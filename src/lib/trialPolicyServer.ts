@@ -150,51 +150,11 @@ export async function resetTrialPolicy(): Promise<SignupTrialState> {
   return signupTrialState({ fresh: true });
 }
 
-/* ── THE SIGN-UP'S STEPS (owner, 2026-10-07: "fewer steps to get in, see if
-   the conversion to the free trial is better; a switch for 2 or 3 steps").
-   3 = account · company · plan, as built; 2 = one account step that also
-   takes the business name and the trades (what the shop does — leads come
-   once it sets its specialties and address on its company page), then the
-   plan. SyncState `signupFlow` = { steps, by, at }; no row = 3. Read by the
-   register page, cached ten seconds per instance like the card. ─────────── */
-export const SIGNUP_FLOW_KEY = "signupFlow";
-export type SignupSteps = 2 | 3;
-/* PASSWORDLESS (2026-10-10): a third setting of the same switch — step 1 is
-   name and email, the address is proven by a six-digit code from an email
-   (lib/signupOtp), then the plan. Stored as `passwordless: true` beside
-   `steps: 2`; a row without it reads as the password sign-up, as before. */
-export interface SignupFlow { steps: SignupSteps; passwordless: boolean; source: "admin" | "default"; by: string | null; at: string | null }
+/* ── THE SIGN-UP'S STEPS: gone (owner, 2026-11-15). The 3-step / 2-step / passwordless switch (SyncState
+   `signupFlow`) chose between the password sign-ups and the passwordless one; sign-up is always passwordless now,
+   so nothing reads or writes the row (an old one on a database is harmless). ─────────────────────────────── */
+/** The ten-second per-instance cache the sign-up switches below share. */
 const STEPS_CACHE_MS = 10_000;
-let stepsCache: { at: number; value: SignupFlow } | null = null;
-
-/** The sign-up's steps in force. Never throws: a hiccup reads as 3, uncached. */
-export async function readSignupFlow({ fresh = false }: { fresh?: boolean } = {}): Promise<SignupFlow> {
-  const now = Date.now();
-  if (!fresh && stepsCache && now - stepsCache.at < STEPS_CACHE_MS) return stepsCache.value;
-  let value: SignupFlow = { steps: 3, passwordless: false, source: "default", by: null, at: null };
-  try {
-    const row = await db.syncState.findUnique({ where: { key: SIGNUP_FLOW_KEY }, select: { cursor: true } });
-    if (row?.cursor) {
-      const r = JSON.parse(row.cursor) as Record<string, unknown>;
-      if (r.steps === 2 || r.steps === 3) value = { steps: r.passwordless === true ? 2 : r.steps, passwordless: r.passwordless === true, source: "admin", by: typeof r.by === "string" ? r.by : null, at: typeof r.at === "string" ? r.at : null };
-    }
-  } catch (err) {
-    console.warn("[signup-flow] read failed, using 3 steps:", err);
-    return value;
-  }
-  stepsCache = { at: now, value };
-  return value;
-}
-export async function signupSteps(): Promise<SignupSteps> {
-  return (await readSignupFlow()).steps;
-}
-export async function setSignupSteps(steps: SignupSteps, by: string | null, passwordless = false): Promise<SignupFlow> {
-  const at = new Date().toISOString();
-  const cursor = JSON.stringify(passwordless ? { steps: 2, passwordless: true, by, at } : { steps, by, at });
-  await db.syncState.upsert({ where: { key: SIGNUP_FLOW_KEY }, create: { key: SIGNUP_FLOW_KEY, cursor }, update: { cursor } });
-  stepsCache = null;
-  return readSignupFlow({ fresh: true });
-}
 
 /* ── THE PLAN AT SIGN-UP (owner, 2026-10-15: "they go automatically into the
    Professional plan, add the card, and once in we tell them they can adjust

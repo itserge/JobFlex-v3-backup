@@ -19,14 +19,10 @@
 // characters they encode, and the donor's three inert `href="…html"` links
 // become the app routes they name.
 //
-// BEHAVIOUR. The donor's own script is ported in full — show/hide password,
-// chip toggling with its live counter, the two-step progression with its
-// literal validation strings, the perk/Google button label swaps, and the
-// `--news-h` measurement that positions the perk block above the quote card.
-// Grafted onto it, unchanged, is the live registration wiring the classic
-// /auth/register page carried: registerAccount (server action) → next-auth
-// signIn, the promo/referral attribution capture, and the Google OAuth entry.
-// No server action, API route or Prisma call was added or altered.
+// BEHAVIOUR. NO PASSWORD ANYWHERE ON THIS PAGE (owner, 2026-11-15): step 1 is always ./passwordless-step — name and
+// email or a phone with a code, or Google — then Stripe. The password sign-up (password + confirm, a company screen,
+// a two-step fold) and its card-less "check your email" plan step were removed; step 2 is the company screen of a
+// signed-in Google owner whose org is not set up (setup mode) and nothing else.
 
 import { PlanConfetti } from "@/components/billing/PlanConfetti";
 import * as React from "react";
@@ -37,7 +33,6 @@ import { getSession, signIn } from "next-auth/react";
 import { trackTraffic, trafficIdentity } from "@/lib/traffic-client";
 import { setSignupPosition, signupLeavingTo, signupProblem, startSignupWatch } from "@/lib/signup-watch";
 import { claimPageLoad, hiddenBefore } from "@/lib/pageClock";
-import { reasonOfMessage } from "@/lib/signup-watch-shared";
 import { TRAFFIC_EVENTS } from "@/lib/traffic-contract";
 import { createPortal } from "react-dom";
 // The store, not Toast.tsx: its re-export still carried the host's framer-motion and tailwind-merge into the
@@ -53,15 +48,13 @@ import { discountPhrase, termDiscountPhrase } from "@/lib/promoDiscount";
 import { PlanCardHead, PlanDealSlot, PlanPrice, PlanTermSwitch, recalledBillingTerm, rememberBillingTerm } from "@/components/billing/PlanTermSwitch";
 import type { UtmParams } from "@/components/v3/landing-e/landing-variants";
 import { GoogleOneTap } from "@/components/auth/google-one-tap";
-import { OpenInBrowser } from "@/components/auth/open-in-browser";
 import { useInAppBrowser } from "@/components/auth/use-in-app-browser";
 import type { InAppBrowser } from "@/lib/inAppBrowser";
-import { trackMetaLeadOnce } from "@/lib/metaLead";
 import { RegisterSprite } from "./register-sprite";
 import { ReferralBanner, type RegisterAttribution } from "./referral-banner";
 import { PasswordlessStep } from "./passwordless-step";
 import { autoPlanFor, type AutoPlanOffer } from "@/lib/signupAutoPlan";
-import { rememberOtpDraft, rememberSignupMode, type SignupMode } from "@/lib/signupMode";
+import { rememberOtpDraft } from "@/lib/signupMode";
 import { forgetOtpDraft, otpPendingState } from "@/actions/signupOtp";
 import { SPOTLIGHT, SPOTLIGHT_MISSING, SPOTLIGHT_TAG, keptAdTool, spotlightInPlan, planCardRows, rememberSpotlightVisit, spotlightBanner, type SpotlightTool } from "@/lib/planSpotlight";
 import type { OtpRestore } from "@/lib/signupOtp";
@@ -76,8 +69,6 @@ import { useTrialOffer, useTrialOfferExposure } from "@/components/providers/tri
 import { trialLine } from "@/lib/trialPolicy";
 import {
   completePendingSignup,
-  requestCardlessTrial,
-  startPendingSignup,
   startVerifiedCardlessTrial,
   updatePendingSignupAttribution,
   updatePendingSignupPages,
@@ -92,8 +83,6 @@ import {
 } from "@/lib/customPlan";
 import styles from "./auth-register.module.css";
 import { ProductMark } from "@/components/brand/ProductMark";
-import { markQaVisitor } from "@/lib/qaEmail";
-import { homeownerDoorFor } from "@/lib/home/homeownerDoor";
 import { ToolsCardPage } from "./tools-card-page";
 import { CARD_DECLINED_LINE, CARD_HOLD_NOTICE } from "@/lib/signupCardHoldWords";
 import { isStripeEmailCode, prettyUsPhone, STRIPE_EMAIL_LINES } from "@/lib/phoneLoginShared";
@@ -209,8 +198,6 @@ export function RegisterContent({
   requiresCard: requiresCardInitial = true,
   initialError = null,
   offerCustom = false,
-  steps = 3,
-  mode = "password",
   otpRestore = null,
   autoPlan = null,
   prefill = null,
@@ -237,26 +224,15 @@ export function RegisterContent({
      the card page for it (handed off by the server, ./checkout). Null: the plan
      cards, as built. */
   autoPlan?: AutoPlanOffer | null;
-  /* THE PASSWORDLESS SIGN-UP (2026-10-10, lib/signupMode): step 1 is
-     ./passwordless-step — name, email, a code from an email — and the plan
-     follows; no password, no company screen. "password" is the sign-up as
-     built, untouched. */
-  mode?: SignupMode;
   /* Where a passwordless sign-up was left: the code screen, or the plan step
      of the pending signup it became (lib/signupOtp draftRestore). */
   otpRestore?: OtpRestore | null;
-  /* THE SIGN-UP'S STEPS (owner, 2026-10-07, lib/trialPolicyServer): 3 =
-     account · company · plan as built; 2 = step 1 also takes the business
-     name and the trades (folded — what the shop does, not lead matching:
-     leads come once specialties and the address are set in Settings) and
-     goes straight to the plan; the company screen is never drawn. */
-  steps?: 2 | 3;
   /* CUSTOM_PLAN_ENABLED (lib/customPlanFlag), read on the server: the custom
      plan's card and page picker on the plan step. */
   offerCustom?: boolean;
   /* signupTrialMode (lib/trialPolicyServer), read on the server. True: the plan
      step opens Stripe Checkout and the card is taken there, as it always was.
-     False: the plan step starts the assigned trial with no card (onStartCardless). */
+     False: the plan step starts the assigned trial with no card (onStartCardlessVerified). */
   requiresCard?: boolean;
   setup?: SetupPrefill | null;
   /* Instagram / Facebook / LINE / TikTok webview, read from the request's
@@ -305,10 +281,8 @@ export function RegisterContent({
      it), the plan step follows in the app (/dashboard/upgrade), and there is
      no pending-signup intent to park: the account already exists. */
   const setupMode = setup !== null;
-  /* The two-step sign-up: the company's part folds into step 1 (never in
-     setup mode, which is the company screen on its own). */
-  const otp = mode === "otp" && !setupMode;
-  const twoStep = steps === 2 && !setupMode && !otp;
+  /* EVERY NEW SIGN-UP IS THE PASSWORDLESS ONE (owner, 2026-11-15): the only other screen is setup mode's company step. */
+  const otp = !setupMode;
   /* Straight to the card page (lib/signupAutoPlan): only ever a new sign-up. The page's answer is from when it was
      drawn; the plan step asks the server again as it opens (signupPlans → `liveAuto`), and that answer wins — a tab
      drawn before the owner turned the switch on (or off), a draft restored, an intent from an earlier visit all get
@@ -316,12 +290,7 @@ export function RegisterContent({
   const [liveAuto, setLiveAuto] = React.useState<AutoPlanOffer | null | undefined>(undefined);
   const auto = setupMode ? null : liveAuto !== undefined ? liveAuto : autoPlan;
   const planMode = auto ? "auto" : "pick";
-  /* THE FORM (landing-e pass A, 2026-09-11; the only form since 2026-09-16):
-     step 1 is name, email, password and — since 2026-09-26 (owner) — a
-     password confirmation, checked here in the browser only; the business
-     name is on step 2 — the progress shows all three steps from the first
-     screen, every analytics event carries `variant: "e"` and the pending
-     signup records it (the admin's d-vs-e history reads on). */
+  /* Every analytics event carries `variant: "e"` and the pending signup records it (the admin's d-vs-e history). */
   const rootRef = React.useRef<HTMLDivElement>(null);
   const addrRef = React.useRef<HTMLInputElement>(null);
 
@@ -359,13 +328,13 @@ export function RegisterContent({
      shop is live" — which read as being sent back (owner's report). The done
      panel now carries a finalizing state (`payBusy`) for that second. */
   const [step, setStep] = React.useState<Step>(
-    setupMode ? 2 : ret ? (ret.sessionId && !ret.cancelled ? 4 : 3) : otpRestore?.signupToken || otpRestore?.stage === "taken" ? 3 : googlePrefill ? (twoStep || otp ? 1 : 2) : 1,
+    setupMode ? 2 : ret ? (ret.sessionId && !ret.cancelled ? 4 : 3) : otpRestore?.signupToken || otpRestore?.stage === "taken" ? 3 : 1,
   );
   useTrialOfferExposure(step === 3);
   /* GOOGLE ON THIS PAGE proves who the visitor is and nothing more (owner,
      2026-09-03). The auth callback parks the verified identity and comes back
      here with ?gsu=<handle>; the handle is read once and step 1 is filled
-     from it, with the password fields replaced by a "verified" note. */
+     from it (./passwordless-step's "verified" screen). */
   const gsu = React.useMemo(() => searchParams?.get("gsu") ?? null, [searchParams]);
   const [google, setGoogle] = React.useState<{ handle: string; email: string } | null>(
     googlePrefill ? { handle: googlePrefill.handle, email: googlePrefill.email } : null,
@@ -373,16 +342,16 @@ export function RegisterContent({
   const lastTrackedStep = React.useRef("");
   /* The passwordless sign-up's email path reads "otp" (traffic page: Email
      code signup); every step event also says which mode it ran in. */
-  const trafficFlow = setupMode ? "setup" : google ? "google" : otp ? "otp" : "standard";
-  const signupMode: SignupMode = otp ? "otp" : "password";
+  const trafficFlow = setupMode ? "setup" : google ? "google" : "otp";
+  const signupMode = "otp";
   /* THE FORM, WATCHED (owner, 2026-10-14: "where exactly do they stop, and is it us?"): which box, how long, every
      refusal with whose side it is, the tab going away and the page closing — lib/signup-watch. */
   React.useEffect(() => startSignupWatch(), []);
   React.useEffect(() => {
     // The email-code screens are the passwordless step's own to name; here the step and the flow.
-    const screen = step >= 4 ? "done" : step === 3 ? "plan" : step === 2 ? "company" : otp ? "" : "account";
+    const screen = step >= 4 ? "done" : step === 3 ? "plan" : step === 2 ? "company" : "";
     setSignupPosition({ step: String(step), flow: trafficFlow, ...(screen ? { screen } : {}) });
-  }, [step, trafficFlow, otp]);
+  }, [step, trafficFlow]);
   React.useEffect(() => {
     if (step === 4) return;
     const key = `${trafficFlow}:${step}`;
@@ -390,15 +359,10 @@ export function RegisterContent({
     // Parent route effects must record the entry pageview before this screen.
     const timer = window.setTimeout(() => {
       lastTrackedStep.current = key;
-      trackTraffic(TRAFFIC_EVENTS.step, { plan_mode: planMode, step, flow: trafficFlow, variant: "e", steps: twoStep || otp ? 2 : 3, mode: signupMode });
+      trackTraffic(TRAFFIC_EVENTS.step, { plan_mode: planMode, step, flow: trafficFlow, variant: "e", steps: 2, mode: signupMode });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [step, trafficFlow, twoStep, otp, signupMode, planMode]);
-  /* `?flow=otp` / `?flow=off` are kept for this browser (lib/signupMode). */
-  React.useEffect(() => {
-    rememberSignupMode(searchParams?.get("flow") ?? null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the page opens
-  }, []);
+  }, [step, trafficFlow, signupMode, planMode]);
   /* True once the ticket minted by completePendingSignup has been redeemed:
      the browser holds a session, and step 4 may point at the dashboard. */
   const [signedIn, setSignedIn] = React.useState(false);
@@ -622,11 +586,6 @@ export function RegisterContent({
    *  back from Stripe on the return URL. */
   const [token, setToken] = React.useState<string | null>(ret?.token ?? otpRestore?.signupToken ?? null);
 
-  /** Step 1's outcome for the analyst: passed, or refused and why. */
-  const step1Outcome = (outcome: "continue" | "error", reason = "", message = "") => {
-    trackTraffic(TRAFFIC_EVENTS.signupStep1, { plan_mode: planMode, outcome, reason, variant: "e", steps: twoStep ? 2 : 3, mode: signupMode });
-    if (outcome === "error") signupProblem(reason, { message });
-  };
   const trialDays =
     planSlug === CUSTOM_PLAN_SLUG
       ? customTrialDays
@@ -691,26 +650,6 @@ export function RegisterContent({
   const [name, setName] = React.useState(setup?.name ?? googlePrefill?.name ?? prefill?.name ?? "");
   const [biz, setBiz] = React.useState(setup?.businessName ?? "");
   const [email, setEmail] = React.useState(setup?.email ?? googlePrefill?.email ?? prefill?.email ?? "");
-  const [password, setPassword] = React.useState("");
-  const [showPw, setShowPw] = React.useState(false);
-  /* THE CONFIRMATION (owner, 2026-09-26). Checked here in the browser only —
-     the server still receives the one password. Its error belongs to the
-     field and prints under it: shown once the visitor leaves the field having
-     typed something, or presses Continue, and gone the moment the two match. */
-  const [password2, setPassword2] = React.useState("");
-  const [showPw2, setShowPw2] = React.useState(false);
-  const [pw2Checked, setPw2Checked] = React.useState(false);
-  const pw2Ref = React.useRef<HTMLInputElement>(null);
-  const pw2Err = !pw2Checked
-    ? null
-    : !password2
-      ? "Type your password again to confirm it."
-      : password2 !== password
-        ? "Passwords do not match."
-        : null;
-  // Step 1 is now gated on a server answer (is this email free?), so it has a
-  // pending state the Continue button reads.
-  const [checking, setChecking] = React.useState(false);
   /* THE FORM BEFORE THE JAVASCRIPT (2026-10-04; the inline prelude in
      app/(auth)/auth/register/page.tsx). On a phone the fields are drawn ~3 s
      before this script takes them over. Whatever was typed in that window is
@@ -735,8 +674,6 @@ export function RegisterContent({
       window.setTimeout(() => {
         if (v.name) setName(v.name);
         if (v.email) setEmail(v.email);
-        if (v.password) setPassword(v.password);
-        if (v.password2) setPassword2(v.password2);
       }, 0);
     }
     if (!firstLoad) return;
@@ -769,11 +706,6 @@ export function RegisterContent({
   const [addr, setAddr] = React.useState("");
   const [phone, setPhone] = React.useState(setup?.companyPhone || setup?.phone || "");
   const [trades, setTrades] = React.useState<TradeType[]>(industry ? [industry] : []);
-  // A homeowner who came in on a trade's contractor ad: the way to a quote instead (lib/home/homeownerDoor, 2026-10-16).
-  const homeDoor = homeownerDoorFor(industry);
-  /* The two-step sign-up's trades fold: open until something is picked (a
-     landing's ?industry= pre-picks one, so that visitor sees it folded). */
-  const [foldOpen, setFoldOpen] = React.useState(!industry);
   // "Other" is the one chip that cannot say what it means on its own. Picking it
   // opens a free-text line so the trade the taxonomy has no word for still
   // reaches the company record instead of being flattened into a shrug.
@@ -794,7 +726,6 @@ export function RegisterContent({
   /* The first name on the done panel. Typed on step 1, or given by Google;
      absent on a Stripe return (a fresh load) so the heading drops the comma. */
   const doneName = name.trim().split(/\s+/)[0] || "";
-  const [googleBusy, setGoogleBusy] = React.useState(false);
 
   React.useEffect(() => {
     /* Already resolved on the server (the normal path) — nothing to fetch, and
@@ -812,15 +743,8 @@ export function RegisterContent({
       setGoogle({ handle: gsu, email: g.email });
       setEmail(g.email);
       if (g.name) setName(g.name);
-      /* STRAIGHT TO STEP 2 (owner's report, 2026-09-03). Coming back from
-         Google used to land on step 1 with the fields filled in, which reads
-         as being sent back to the start — the visitor has just told us who
-         they are. Google supplies everything step 1 asks for EXCEPT the
-         business name, so that one field is drawn on step 2 instead (the same
-         `biz2` field the setup mode already uses) and step 1 is skipped.
-         The email-availability check step 1 would have run happens here; a
-         taken address stops on step 1 with the reason, which is the one case
-         where the visitor still has something to do there. */
+      /* The passwordless step takes the verified identity from here (its "Signed in with Google" screen). The
+         email-availability check happens first; a taken address stops on step 1 with the reason. */
       try {
         const res = await checkEmailAvailable(g.email);
         if (!live) return;
@@ -833,12 +757,12 @@ export function RegisterContent({
            before anything is created, so a failed lookup must not strand a
            verified visitor on a step they cannot complete. */
       }
-      if (live) setStep(twoStep || otp ? 1 : 2);
+      if (live) setStep(1);
     });
     return () => {
       live = false;
     };
-  }, [gsu, googlePrefill, initialError, twoStep, otp]);
+  }, [gsu, googlePrefill, initialError]);
 
   /* ADDRESS SUGGESTIONS on the company address (owner, 2026-09-02). The same
      Google Places attach every blueprint page uses; the list is appended to
@@ -1142,71 +1066,6 @@ export function RegisterContent({
     }
   }
 
-  /* THE CARD-LESS TRIAL (TRIAL_REQUIRES_CARD off). The same two re-stamps
-     the checkout needs, then a confirmation link is emailed
-     (requestCardlessTrial): the account and its assigned trial are created when
-     the link is opened (/auth/register/confirm), not here — the owner's rule,
-     2026-10-01: the address is confirmed before the dashboard opens. The plan
-     step then says where the link went, with a way to send it again. */
-  const [confirmSentTo, setConfirmSentTo] = React.useState<string | null>(null);
-  const [confirmSlug, setConfirmSlug] = React.useState<string | null>(null);
-  const [resent, setResent] = React.useState(false);
-  /* The resend brake, shown: the server allows a link a minute (and three
-     an hour); the button counts the minute down instead of failing. */
-  const [resendAt, setResendAt] = React.useState(0);
-  const [nowTick, setNowTick] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    if (!confirmSentTo || resendAt <= Date.now()) return;
-    const t = window.setInterval(() => setNowTick(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [confirmSentTo, resendAt, nowTick]);
-  const resendIn = Math.max(0, Math.ceil((resendAt - nowTick) / 1000));
-  async function onStartCardless(slug: string | null = planSlug, termAsked?: BillingTerm) {
-    if (payBusy || !slug || !token) return;
-    const term = termAsked ?? termFor(slug);
-    trackTraffic(TRAFFIC_EVENTS.attempt, { plan_mode: planMode, plan: slug, interval: term, intent: "trial", flow: trafficFlow, card: false });
-    setPayBusy(true);
-    setStartingSlug(slug);
-    setPlansErr(null);
-    try {
-      if (slug === CUSTOM_PLAN_SLUG) {
-        const upd = await updatePendingSignupPages(token, customPages);
-        if (!upd.ok) {
-          setPlansErr(upd.error);
-          return;
-        }
-      }
-      const stamped = await updatePendingSignupAttribution(token, attribution);
-      if (!stamped.ok) {
-        setPlansErr(stamped.error);
-        return;
-      }
-      const res = await requestCardlessTrial(token, slug, term, toolFor(slug));
-      if (!res.ok) {
-        trackTraffic(TRAFFIC_EVENTS.error, { step: 3, reason: res.requiresCard ? "trial_needs_card" : "trial_rejected" }); signupProblem(res.requiresCard ? "trial_needs_card" : "trial_rejected");
-        // The day's card-less trials are taken: the same plan step now opens
-        // Stripe Checkout, and the line under it says why.
-        if (res.requiresCard) setRequiresCard(true);
-        if (res.resendAt) {
-          setResendAt(res.resendAt);
-          setNowTick(Date.now());
-        }
-        setPlansErr(res.error);
-        return;
-      }
-      setResendAt(res.resendAt);
-      setNowTick(Date.now());
-      setResent(confirmSentTo !== null);
-      setConfirmSlug(slug);
-      setConfirmSentTo(res.email);
-    } catch {
-      trackTraffic(TRAFFIC_EVENTS.error, { step: 3, reason: "trial_unavailable" }); signupProblem("trial_unavailable");
-      setPlansErr("Couldn't start the trial. Try again.");
-    } finally {
-      setPayBusy(false);
-      setStartingSlug(null);
-    }
-  }
   /* The passwordless plan step asks first whether there is still something
      to sell (otpPendingState): an account for the address by now, or an
      intent that ran out, answers with the gate instead of a payment. */
@@ -1223,7 +1082,7 @@ export function RegisterContent({
       });
       if (shut) return;
     }
-    void (requiresCard ? onStartTrial(slug, term) : otp ? onStartCardlessVerified(slug, term) : onStartCardless(slug, term));
+    void (requiresCard ? onStartTrial(slug, term) : onStartCardlessVerified(slug, term));
   }
 
   /** The gate, when the passwordless intent has nothing left to sell. True: shown. */
@@ -1265,7 +1124,7 @@ export function RegisterContent({
   /* …WITHOUT A CARD (the trial switch at "no card"): the picked plan's trial starts as the step opens, and the done
      panel follows. The step stays blank meanwhile — no plan screen; a refusal shows the cards with its reason. */
   // Not on the new plans: their card page is drawn first (the size and the tool can change there).
-  const autoStart = !!auto && !auto.tools && !toolsCatalog && !requiresCard && step === 3 && !returned && !gate && !confirmSentTo && !plansErr;
+  const autoStart = !!auto && !auto.tools && !toolsCatalog && !requiresCard && step === 3 && !returned && !gate && !plansErr;
   const autoRan = React.useRef(false);
   React.useEffect(() => {
     if (!autoStart || autoRan.current || !autoSlug || !token) return;
@@ -1339,7 +1198,7 @@ export function RegisterContent({
           setDoneNote(`Your workspace is ready for ${res.email}. Sign in to open it.`);
           return;
         }
-        /* THE SESSION IS ESTABLISHED HERE. The password typed on step 1 is
+        /* THE SESSION IS ESTABLISHED HERE. No password exists on this sign-up and the code is
            gone on this fresh load, so the account is signed in with the
            single-use ticket the server minted alongside it (lib/signinTicket).
            Being sent to the login wall after paying read as the signup
@@ -1394,84 +1253,8 @@ export function RegisterContent({
     });
   }
 
-  // Donor `#step1Form` submit. The donor's checks were client-side only, which
-  // meant the one failure a person cannot fix by looking at the form — an email
-  // that is already registered — was not reported until AFTER they had filled in
-  // step 2 and pressed Create account, by which point the message pointed at a
-  // field two screens back. Step 1 now also asks the server whether the address
-  // is free, and only advances on a clean answer.
-  async function onStep1(e: React.FormEvent) {
-    e.preventDefault();
-    if (checking) return;
-    const n = name.trim();
-    const em = email.trim();
-    if (!n || !em) {
-      setErr1("Name and email are required.");
-      step1Outcome("error", "missing");
-      return;
-    }
-    if (em.indexOf("@") === -1) {
-      setErr1("Enter a valid email address.");
-      step1Outcome("error", "email_invalid");
-      return;
-    }
-    if (!google) {
-      if (password.length < 8) {
-        setErr1("Password must be at least 8 characters.");
-        step1Outcome("error", "password_short");
-        return;
-      }
-      /* The two must match before anything is asked of the server. The
-         message is the confirmation field's own (pw2Err), so the general
-         error block is cleared rather than saying it twice. */
-      if (password2 !== password) {
-        setPw2Checked(true);
-        setErr1(null);
-        pw2Ref.current?.focus();
-        step1Outcome("error", "password_mismatch");
-        return;
-      }
-    }
-    setErr1(null);
-    setChecking(true);
-    try {
-      const res = await checkEmailAvailable(em);
-      if (!res.available) {
-        const msg = res.message || "That email is already registered. Try signing in instead.";
-        // The Google button that message points at is not on this screen in
-        // an in-app browser.
-        setErr1(
-          inApp && /Continue with Google/.test(msg)
-            ? "That email signs in with Google. Open this page in your browser (below) to continue with Google."
-            : msg,
-        );
-        step1Outcome("error", /Google/.test(msg) ? "email_google" : /temporary|throwaway|disposable/i.test(msg) ? "email_disposable" : /Too many/.test(msg) ? "rate_limited" : /valid email/.test(msg) ? "email_invalid" : "email_taken", msg);
-        return;
-      }
-    } catch {
-      setErr1(SERVER_TROUBLE);
-      step1Outcome("error", "check_failed");
-      return;
-    } finally {
-      setChecking(false);
-    }
-    step1Outcome("continue");
-    trackMetaLeadOnce(); // Meta Lead: step 1 passed with an address (lib/metaLead)
-    if (twoStep) {
-      /* The company's part of the one step: the business name and the
-         trades are checked and the pending signup starts right here. */
-      await finish(setErr1);
-      return;
-    }
-    setStep(2);
-  }
-
-  /* Donor `finish(withCompany)` — but NOTHING IS CREATED HERE any more.
-     Until 2026-08-28 this wrote the Organization, the owner User and the
-     Membership, signed them in, and only then showed the plan: a visitor who
-     never subscribed still ended up with a workspace. The details are parked as
-     a PENDING INTENT instead (actions/signupCheckout), and the account is
-     created when checkout comes back — or when the testing skip is used. */
+  /* SETUP MODE'S COMPANY SCREEN: a signed-in Google owner whose org is not set up yet (completeCompanySetup), then the
+     plan in the app. The only step 2 left — a new sign-up never draws it (owner, 2026-11-15). */
   /* STEP 2 IS REQUIRED (owner's call, 2026-09-02): the address and at least
      one trade are what the Lead Center matches on, so a shop without them is a
      shop that never receives the free leads the step promises. The
@@ -1484,64 +1267,31 @@ export function RegisterContent({
       signupProblem("biz_missing");
       return;
     }
-    /* The two-step sign-up asks for the address later, in Settings. */
-    if (!twoStep && !addr.trim()) {
+    if (!addr.trim()) {
       report("Enter your company address — leads are matched by distance.");
       signupProblem("addr_missing");
       return;
     }
     if (trades.length === 0) {
-      report(twoStep ? "Pick at least one trade — what you do." : "Pick at least one trade — leads are matched to it.");
-      setFoldOpen(true);
+      report("Pick at least one trade — leads are matched to it.");
       signupProblem("trades_missing");
       return;
     }
     setCreating(true);
     report(null);
     try {
-      if (setupMode) {
-        await completeCompanySetup({
-          businessName: biz.trim(),
-          companyAddress: addr.trim(),
-          companyPhone: phone.trim() || undefined,
-          phone: phone.trim() || undefined,
-          tradeTypes: trades,
-          otherTrade:
-            trades.includes("Other") && otherTrade.trim() ? otherTrade.trim() : undefined,
-        });
-        toast.success("Welcome to JobFlex", "Your company is set up. Pick a plan to go live.");
-        router.push("/dashboard/upgrade" as Route);
-        return;
-      }
-      setDoneNote(biz.trim() + " is ready to send its first proposal.");
-      markQaVisitor(email); // a QA Lab address: no analytics from this browser (lib/qaEmail)
-      const res = await startPendingSignup({
-        analytics: trafficIdentity(),
-        displayedTrialDays: offer.days,
-        name: name.trim(),
+      if (!setupMode) return;
+      await completeCompanySetup({
         businessName: biz.trim(),
-        email: email.trim(),
-        ...(google ? { googleToken: google.handle } : { password }),
-        companyAddress: addr.trim() || undefined,
+        companyAddress: addr.trim(),
         companyPhone: phone.trim() || undefined,
+        phone: phone.trim() || undefined,
         tradeTypes: trades,
         otherTrade:
           trades.includes("Other") && otherTrade.trim() ? otherTrade.trim() : undefined,
-        attribution: attribution ?? undefined,
-        landingIndustry: industry ?? undefined,
-        landingTool: adToolKept ?? undefined,
-        utm: utm ?? undefined,
-        signupVariant: "e",
-        signupMode: twoStep ? "2-step" : "3-step",
       });
-      if (!res.ok) {
-        report(res.error);
-        toast.error("Couldn't continue", res.error);
-        signupProblem(reasonOfMessage(res.error), { message: res.error });
-        return;
-      }
-      setToken(res.token);
-      setStep(3);
+      toast.success("Welcome to JobFlex", "Your company is set up. Pick a plan to go live.");
+      router.push("/dashboard/upgrade" as Route);
     } catch {
       report(SERVER_TROUBLE);
       toast.error("Couldn't continue", SERVER_TROUBLE);
@@ -1555,9 +1305,6 @@ export function RegisterContent({
   // Donor `#googleBtn`: swaps its label for 1600ms. Here the swap accompanies
   // the real next-auth redirect instead of standing in for it.
   function onGoogle() {
-    if (googleBusy) return;
-    setGoogleBusy(true);
-    window.setTimeout(() => setGoogleBusy(false), 1600);
     // A new address comes back here with ?gsu= (auth callback); an address
     // that already has an account signs in and lands on the dashboard. The
     // ad's click id rides to that return in a cookie (2026-10-01).
@@ -1568,11 +1315,10 @@ export function RegisterContent({
         // The return of a new address is built from cookies (lib/googleSignup):
         // the trade and the campaign this page came in on, and the mode — a
         // page handed over from an in-app browser has none of the landing's.
-        if (otp) writeLandingCookies(industry ? resolveLandingVariant(industry) : undefined, utm ?? undefined, adToolKept);
+        writeLandingCookies(industry ? resolveLandingVariant(industry) : undefined, utm ?? undefined, adToolKept);
       })
       .catch(() => {})
       .finally(() => {
-        if (otp) rememberSignupMode(searchParams?.get("flow") ?? null);
         void signIn("google", { callbackUrl: "/auth/register" });
       });
   }
@@ -1725,7 +1471,7 @@ export function RegisterContent({
     </>
   );
 
-  const stepper = twoStep || otp ? (
+  const stepper = otp ? (
     <div className="stepper" id="stepper" data-steps="2">
       <div className={stItem(0, step)} data-step="1">
         <span className="st-n">1</span>
@@ -1830,229 +1576,15 @@ export function RegisterContent({
                 />
                 {step === 1 && !google && !inApp ? <GoogleOneTap /> : null}
               </>
-            ) : (
-            <>
-            <h1 className="auth-h1">Register.</h1>
-
-            <form id="step1Form" noValidate onSubmit={(e) => void onStep1(e)}>
-              {/* The business name is asked for on step 2, so the name
-                  stands alone here, full width. */}
-              <div>
-                <label className="fld">
-                  <span className="fld-lbl">Your name</span>
-                  <input
-                    className="fld-in"
-                    id="name"
-                    placeholder="First and last"
-                    autoComplete="name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
-              </div>
-              <label className="fld">
-                <span className="fld-lbl">Email</span>
-                <input
-                  className="fld-in"
-                  type="email"
-                  id="email"
-                  placeholder="you@yourshop.com"
-                  autoComplete="email"
-                  inputMode="email"
-                  value={email}
-                  readOnly={Boolean(google)}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </label>
-              {google ? (
-                <div className="gsu-note" role="status">
-                  <svg className="ic ic--brand">
-                    <use href="#i-google" />
-                  </svg>
-                  <span>
-                    Verified by Google as <b>{google.email}</b>. No password needed — you&apos;ll
-                    sign in with Google.
-                  </span>
-                </div>
-              ) : null}
-              {!google ? (
-              <>
-              <label className="fld">
-                <span className="fld-lbl">Password</span>
-                <span className="pw-wrap">
-                  <input
-                    className="fld-in"
-                    type={showPw ? "text" : "password"}
-                    id="password"
-                    placeholder="••••••••"
-                    autoComplete="new-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                  />
-                  <button
-                    className="pw-toggle"
-                    type="button"
-                    aria-label={showPw ? "Hide password" : "Show password"}
-                    aria-pressed={showPw}
-                    onClick={() => setShowPw((v) => !v)}
-                  >
-                    <svg className="ic" aria-hidden="true">
-                      <use href={showPw ? "#i-eye-off" : "#i-eye"} />
-                    </svg>
-                  </button>
-                </span>
-                <span className="fld-note">At least 8 characters.</span>
-              </label>
-              {/* CONFIRM PASSWORD (owner, 2026-09-26): the same field, the
-                  same eye, and its own error line under it. */}
-              <label className="fld">
-                <span className="fld-lbl">Confirm password</span>
-                <span className="pw-wrap">
-                  <input
-                    ref={pw2Ref}
-                    className="fld-in"
-                    type={showPw2 ? "text" : "password"}
-                    id="password2"
-                    placeholder="••••••••"
-                    autoComplete="new-password"
-                    value={password2}
-                    aria-invalid={pw2Err ? true : undefined}
-                    aria-describedby="password2Note"
-                    onChange={(e) => setPassword2(e.target.value)}
-                    onBlur={() => {
-                      if (password2) setPw2Checked(true);
-                    }}
-                  />
-                  <button
-                    className="pw-toggle"
-                    type="button"
-                    aria-label={showPw2 ? "Hide confirmation password" : "Show confirmation password"}
-                    aria-pressed={showPw2}
-                    onClick={() => setShowPw2((v) => !v)}
-                  >
-                    <svg className="ic" aria-hidden="true">
-                      <use href={showPw2 ? "#i-eye-off" : "#i-eye"} />
-                    </svg>
-                  </button>
-                </span>
-                <span
-                  className={pw2Err ? "fld-note fld-note--err" : "fld-note"}
-                  id="password2Note"
-                  aria-live="polite"
-                >
-                  {pw2Err ?? "Type it again to confirm."}
-                </span>
-              </label>
-              </>
-              ) : null}
-
-              {twoStep ? (
-                <>
-                  <label className="fld">
-                    <span className="fld-lbl">Business name</span>
-                    <input
-                      className="fld-in"
-                      id="biz1"
-                      placeholder="Company name"
-                      autoComplete="organization"
-                      value={biz}
-                      onChange={(e) => setBiz(e.target.value)}
-                    />
-                  </label>
-                  <details
-                    className="fold"
-                    id="tradesFold"
-                    open={foldOpen}
-                    onToggle={(e) => setFoldOpen((e.currentTarget as HTMLDetailsElement).open)}
-                  >
-                    <summary className="fold-sum">
-                      <span className="fld-lbl">What you do</span>
-                      <span className="fold-val">{trades.length ? trades.join(", ") : "Pick your trades"}</span>
-                      <svg className="ic fold-ic" aria-hidden="true">
-                        <use href="#i-arrow-r" />
-                      </svg>
-                    </summary>
-                    {tradeChips("What you do — your estimators and proposals follow it. To receive leads, set your specialties and address in Settings after you sign in.")}
-                  </details>
-                </>
-              ) : null}
-
-              <button className="btn" type="submit" id="nextBtn" disabled={checking || creating}>
-                {checking ? "Checking…" : creating ? "Creating…" : "Continue"}
-                <svg className="ic">
-                  <use href="#i-arrow-r" />
-                </svg>
-              </button>
-              {/* The "Step 1 of 3 · 14 days free · card at step 3" line that
-                  sat here is gone (owner, 2026-09-26). The trial terms are
-                  stated on the plan step, beside the cards they apply to. */}
-              <div className={err1 ? "err" : "err is-hidden"} id="err1">
-                {err1}
-              </div>
-            </form>
-
-            {inApp ? (
-              <OpenInBrowser app={inApp} />
-            ) : (
-            <>
-            <div className="divider">
-              <span className="kpi-lbl">Have Gmail or a Google account?</span>
-            </div>
-            <button className="btn btn--ghost" type="button" id="googleBtn" onClick={onGoogle}>
-              {googleBusy ? (
-                <>
-                  <svg className="ic">
-                    <use href="#i-check" />
-                  </svg>
-                  Redirecting to Google…
-                </>
-              ) : (
-                <>
-                  <svg className="ic ic--brand">
-                    <use href="#i-google" />
-                  </svg>
-                  Sign up with Google
-                </>
-              )}
-            </button>
-            </>
-            )}
-
-            <div className="foot">
-              Already have an account?{" "}
-              <Link className="link-ink" href={"/auth/login" as Route}>
-                Sign in
-              </Link>
-            </div>
-            {homeDoor ? (
-              <div className="foot foot-home" data-home-door={homeDoor.key}>
-                Homeowner looking for {homeDoor.thing}?{" "}
-                <a className="link-ink" href={homeDoor.href}>
-                  Get quotes from local pros
-                </a>
-              </div>
             ) : null}
-            {/* Google One Tap (pass A): step 1 only, and only with
-                NEXT_PUBLIC_GOOGLE_CLIENT_ID set. */}
-            {step === 1 && !google && !setupMode && !inApp ? <GoogleOneTap /> : null}
-            </>
-            )}
           </div>
 
           {/* ───── ШАГ 2 ───── */}
           <div className={step === 2 ? "step" : "step is-hidden"} id="step2">
             <h1 className="auth-h1">
-              {setupMode || google
-                ? `Welcome${name.trim() ? `, ${name.trim().split(" ")[0]}` : ""}. Tell us about your company.`
-                : "Tell us what you do."}
+              {`Welcome${name.trim() ? `, ${name.trim().split(" ")[0]}` : ""}. Tell us about your company.`}
             </h1>
-            {setupMode ? (
-              <p className="auth-lede">{`Signed in with Google as ${email}. One more step and your shop is live.`}</p>
-            ) : google ? (
-              /* The account does NOT exist yet on this path — it is created
-                 when checkout returns — so this says verified, not signed in. */
-              <p className="auth-lede">{`Verified by Google as ${email}. No password needed.`}</p>
-            ) : null}
+            <p className="auth-lede">{`Signed in with Google as ${email}. One more step and your shop is live.`}</p>
 
             <form
               id="step2Form"
@@ -2107,21 +1639,8 @@ export function RegisterContent({
               </div>
 
               <div className="btn-pair">
-                {setupMode ? null : (
-                  <button
-                    className="btn btn--ghost"
-                    type="button"
-                    id="backBtn"
-                    onClick={() => setStep(1)}
-                  >
-                    <svg className="ic">
-                      <use href="#i-back" />
-                    </svg>
-                    Back
-                  </button>
-                )}
                 <button className="btn" type="submit" id="createBtn" disabled={creating}>
-                  {creating ? (setupMode ? "Saving…" : "Creating…") : setupMode ? "Continue" : "Create account"}
+                  {creating ? "Saving…" : "Continue"}
                 </button>
               </div>
               <div className={err2 ? "err" : "err is-hidden"} id="err2">
@@ -2317,7 +1836,7 @@ export function RegisterContent({
                 {/* MONTHLY | ANNUAL (owner, 2026-10-12): one switch over the row, the landing's and
                     the upgrade page's own (components/billing/PlanTermSwitch). Not drawn when no
                     plan prices a year. */}
-                {showTerms && !confirmSentTo && !gate ? (
+                {showTerms && !gate ? (
                   <PlanTermSwitch className="pw-termsw" value={interval} onChange={setInterval} tag={termTag} />
                 ) : null}
               </div>
@@ -2367,32 +1886,6 @@ export function RegisterContent({
               </div>
             ) : null}
 
-            {confirmSentTo ? (
-              <div className="pw-confirm" role="status">
-                <span className="pw-confirm-k">Check your email</span>
-                <p className="pw-confirm-h">
-                  We sent a link to <b>{confirmSentTo}</b>.
-                </p>
-                <p className="pw-confirm-p">
-                  Open it to create your shop and start the {trialDays}-day free trial — no card needed. The link works for 24 hours{resent ? "; the one sent before it no longer does" : ""}.
-                </p>
-                <div className="pw-confirm-row">
-                  <button
-                    type="button"
-                    className="btn pw-go"
-                    onClick={() => void onStartCardless(confirmSlug)}
-                    disabled={payBusy || resendIn > 0}
-                    aria-busy={payBusy || undefined}
-                  >
-                    {payBusy ? "Sending…" : resendIn > 0 ? `Resend in ${resendIn} s` : "Resend the link"}
-                  </button>
-                  <button type="button" className="pw-confirm-back" onClick={() => setConfirmSentTo(null)} disabled={payBusy}>
-                    Pick another plan
-                  </button>
-                </div>
-              </div>
-            ) : null}
-
             {/* ONE GRID (owner, 2026-10-12): each card is a subgrid of the row's tracks — name, price,
                 deal, the free-until line and the code's line when there are any, the full feature list,
                 the start button — so prices and first rows stand on one line and every card is the
@@ -2401,7 +1894,7 @@ export function RegisterContent({
                 a card no wider than the stylesheet's cap. */}
             {/* THE NEW PLANS' BUILDER (Base + Tools, part 4; owner 2026-11-12): the size and the tools to try, as the
                 visitor built them on the landing — every tick still theirs to change — in place of the Classic cards. */}
-            {toolsCatalog && !confirmSentTo && !gate ? (
+            {toolsCatalog && !gate ? (
               <ToolsCardPage
                 catalog={toolsCatalog}
                 plan={toolsPick.plan}
@@ -2442,7 +1935,7 @@ export function RegisterContent({
               />
             ) : null}
             <div
-              className={"pw-plans" + (confirmSentTo || gate || toolsCatalog ? " is-hidden" : "")}
+              className={"pw-plans" + (gate || toolsCatalog ? " is-hidden" : "")}
               ref={plansRef}
               style={{ "--pw-rows": 5 + (freeUntil ? 1 : 0) + (promo?.percentOff ? 1 : 0) } as React.CSSProperties}
             >
@@ -2677,7 +2170,7 @@ export function RegisterContent({
 
             {/* THE DOTS under the phone's rail: one per card, the one in the middle filled; a
                 press brings that card to the middle (and the choice follows it there). */}
-            {handheld && cardCount > 1 && !confirmSentTo && !gate && !toolsCatalog ? (
+            {handheld && cardCount > 1 && !gate && !toolsCatalog ? (
               <div className="pw-dots" data-plan-dots>
                 {[...orderedPlans.map((p) => ({ slug: p.slug, name: p.name })), ...(cardCount > orderedPlans.length ? [{ slug: CUSTOM_PLAN_SLUG, name: "Custom" }] : [])].map((d, i) => {
                   const at = railAt ?? Math.max(0, [...orderedPlans.map((p) => p.slug), CUSTOM_PLAN_SLUG].indexOf(planSlug ?? ""));

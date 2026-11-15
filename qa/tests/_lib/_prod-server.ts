@@ -1,5 +1,5 @@
 // A PRODUCTION build of the app on localhost, for the checks that drive a browser over it
-// (mobile-sweep.check.ts, signup-flow.check.ts). One dist dir — .cache/next-sweep — so another
+// (mobile-sweep.check.ts, signup-otp.check.ts, signup-no-password.check.ts). One dist dir — .cache/next-sweep — so another
 // session's `next build` cannot swap the files under a run, and the two checks share one build.
 import fs from "node:fs";
 import os from "node:os";

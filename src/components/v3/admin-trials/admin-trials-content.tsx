@@ -12,7 +12,7 @@ import { Fragment, Suspense, use, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import type { TrialCard, TrialPayments, TrialWatchData } from "@/actions/trialWatch";
-import type { SignupFlow, SignupPlanSetting, SignupTrialState, SignupViewSetting } from "@/lib/trialPolicyServer";
+import type { SignupPlanSetting, SignupTrialState, SignupViewSetting } from "@/lib/trialPolicyServer";
 import { TrialPolicyPanel } from "./trial-policy-panel";
 import { SignupStepsPanel } from "./signup-steps-panel";
 import { SignupPlanPanel } from "./signup-plan-panel";
@@ -74,7 +74,6 @@ function StreamedCardLine({ id, card, payments, winback = null }: { id: string; 
 export function AdminTrialsContent({
   data,
   policy,
-  signup,
   plan,
   view,
   pricing,
@@ -85,7 +84,6 @@ export function AdminTrialsContent({
 }: {
   data: TrialWatchData;
   policy: SignupTrialState;
-  signup: SignupFlow;
   plan: SignupPlanSetting;
   view: SignupViewSetting;
   pricing: PricingModelSetting;
@@ -140,7 +138,7 @@ export function AdminTrialsContent({
       )}
 
       <TrialPolicyPanel initial={policy} />
-      <SignupStepsPanel initial={signup} />
+      <SignupStepsPanel />
       <SignupPlanPanel initial={plan} requiresCard={policy.mode === "card"} />
       <SignupViewPanel initial={view} />
       <PricingModelPanel initial={pricing} ready={pricingReady} parts={pricingParts} />

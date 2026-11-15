@@ -20,7 +20,7 @@ scripts:
   # ── signup ──────────────────────────────────────────────────────────────
   - { file: signup-dropoff.check.ts, suite: signup, kind: check, status: live }
   - { file: signup-watch.check.ts, suite: signup, kind: check, status: live }
-  - { file: signup-flow.check.ts, suite: signup, kind: prod, status: live, minutes: 25, note: "landing → register → plan → Checkout hand-off, every industry; own build on :3312" }
+  - { file: signup-no-password.check.ts, suite: signup, kind: prod, status: live, minutes: 25, note: "no input[type=password] on /auth/register under every switch combination and the old flow links; catalogue failure on a QA_DATABASE_URL copy; own build on :3318" }
   - { file: signup-otp.check.ts, suite: signup, kind: prod, status: live, minutes: 25, note: "passwordless sign-up, code squares, the return gate; own build on :3313" }
   - { file: signup-auto-return.check.ts, suite: signup, kind: prod, status: live, minutes: 15, note: "straight to Professional, handed off by the server: step 1 (also without JavaScript), a return and a stale tab → the next document is Stripe for Professional; back from Stripe → the plan cards; checkout=failed → the cards with the line; own build on :3314 (2026-10-17, rebuilt 2026-10-19)" }
 
@@ -274,6 +274,7 @@ scripts:
   - { file: fence-remove-check.js, suite: _archive, kind: page, status: dup, by: fence-test.js, note: "\"removing a run puts the total back\" is fence-test.js's; this copy hard-codes $7,200/$4,800" }
 
   # ── dead (a page or a function that is gone) ────────────────────────────
+  - { file: signup-flow.check.ts, suite: _archive, kind: prod, status: dead, note: "drove the password sign-up (step 1 password + confirm → company → plan), removed 2026-11-15 (owner: no password sign-up); the passwordless path is signup-otp.check.ts + signup.spec.ts, the guard signup-no-password.check.ts" }
   - { file: roof-builder-shot.js, suite: _archive, kind: tool, status: dead, note: "#manSquares / #manPitch / #manualBtn exist nowhere in src; the roof page no longer reads ?builder= (rebuilt data-only 2026-10-01)" }
   - { file: package.json, suite: _archive, kind: tool, status: dead, note: "scripts/qa's own playwright install; replaced by qa/package.json" }
 

@@ -32,13 +32,12 @@ import { detectInAppBrowser } from "@/lib/inAppBrowser";
 import { signupTrialOffer } from "@/lib/trialOfferServer";
 import { readPendingSignup } from "@/actions/signupCheckout";
 import { TrialOfferProvider } from "@/components/providers/trial-offer";
-import { readSignupFlow, readSignupView, signupTrialMode } from "@/lib/trialPolicyServer";
+import { readSignupView, signupTrialMode } from "@/lib/trialPolicyServer";
 import { SIGNUP_VIEW_COOKIE, resolveSignupView, signupViewCoin } from "@/lib/signupView";
 import { identityFromCookie } from "@/lib/traffic-capture-server";
 import { clientIp } from "@/lib/rateLimit";
 import { SignupAppPreview } from "@/components/v3/auth-register-blueprint/app-preview";
 import { SignupViewBeacon } from "@/components/v3/auth-register-blueprint/signup-view-beacon";
-import { SIGNUP_MODE_COOKIE, resolveSignupMode } from "@/lib/signupMode";
 import { OTP_DRAFT_COOKIE, draftRestore } from "@/lib/signupOtp";
 import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "@/lib/disposableEmail";
 import { customPlanOffered } from "@/lib/customPlanFlag";
@@ -209,10 +208,6 @@ export default async function RegisterPage({
      dynamic already, for the cookies above) so step 1 is drawn without the
      Google button from the first paint (lib/inAppBrowser). */
   const inAppBrowser = detectInAppBrowser((await headers()).get("user-agent"));
-  /* THE MODE (2026-10-10, lib/signupMode): the owner's switch, or ?flow=otp
-     in this browser. The passwordless sign-up reopens where it was left
-     (lib/signupOtp): the draft named by ?d= or this browser's cookie. */
-  const signupFlow = await readSignupFlow();
   /* STRAIGHT TO PROFESSIONAL (owner, 2026-10-15, lib/signupAutoPlan): the
      short sign-up — name and email, or Google — and the card page for the
      plan, no company screen and no plan cards. It is the passwordless form
@@ -222,9 +217,13 @@ export default async function RegisterPage({
   const autoPlan: AutoPlanOffer | null = setup
     ? null
     : await autoPlanOffer({ asked: typeof sp.plan === "string" ? sp.plan : null, edition: sp.edition === "deck" ? "deck" : null, tool: spotlight, mainTool: urlTool });
-  const mode = autoPlan ? "otp" : resolveSignupMode(sp.flow, jar.get(SIGNUP_MODE_COOKIE)?.value, signupFlow.passwordless);
+  /* NO PASSWORD SIGN-UP (owner, 2026-11-15): step 1 is always the passwordless form — name and email or a phone with
+     a code, or Google — then Stripe. Nothing chooses it: not the plan above (a catalogue that cannot be read leaves
+     `autoPlan` without a price, never a different form — lib/signupAutoPlanServer), not Admin → Trials, not `?flow=`
+     or the old `jf_signup_flow` cookie. It reopens where it was left (lib/signupOtp): the draft named by ?d= or this
+     browser's cookie. */
   const otpRestore =
-    mode === "otp" && !setup && !google && typeof sp.signup !== "string"
+    !setup && !google && typeof sp.signup !== "string"
       ? await draftRestore(typeof sp.d === "string" ? sp.d : null, jar.get(OTP_DRAFT_COOKIE)?.value ?? null).catch(() => null)
       : null;
   const requiresCard = (await signupTrialMode()) === "card";
@@ -283,8 +282,6 @@ export default async function RegisterPage({
       <RegisterResponsive
         requiresCard={requiresCard}
         appView={appView}
-        steps={signupFlow.steps}
-        mode={mode}
         autoPlan={autoPlan}
         otpRestore={otpRestore}
         offerCustom={customPlanOffered()}

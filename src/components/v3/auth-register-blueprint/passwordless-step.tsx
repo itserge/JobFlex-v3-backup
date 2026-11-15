@@ -48,7 +48,7 @@ import type { InAppBrowser } from "@/lib/inAppBrowser";
 import type { TradeType } from "@/lib/tradeTypes";
 import type { UtmParams } from "@/components/v3/landing-e/landing-variants";
 import type { OtpRestore } from "@/lib/signupOtp";
-import { rememberOtpDraft, rememberSignupMode } from "@/lib/signupMode";
+import { rememberOtpDraft } from "@/lib/signupMode";
 import { trackTraffic } from "@/lib/traffic-client";
 import { setSignupPosition, signupProblem } from "@/lib/signup-watch";
 import { reasonOfMessage } from "@/lib/signup-watch-shared";
@@ -389,7 +389,6 @@ export function PasswordlessStep({
     if (url.searchParams.get("google") !== "1") return;
     url.searchParams.delete("google");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-    rememberSignupMode(url.searchParams.get("flow"));
     onGoogle();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the page opens
   }, []);
@@ -665,9 +664,10 @@ export function PasswordlessStep({
   }
 
   const gmailTyped = /@(gmail|googlemail)\.com\s*$/i.test(email.trim());
-  // Straight to a plan with a card (owner, 2026-10-18): "$0 today" marked, then that plan's own price.
+  // Straight to a plan with a card (owner, 2026-10-18): "$0 today" marked, then that plan's own price — unless the
+  // catalogue could not be read (`unpriced`, lib/signupAutoPlanServer): then the trial's own line.
   const trialText =
-    auto && requiresCard ? (
+    auto && requiresCard && !auto.unpriced ? (
       <>
         <b className={css.today}>$0 today</b>, then <span className={css.nowrap}>{autoPlanAmount(auto)} (with this plan)</span> after your free trial.
       </>

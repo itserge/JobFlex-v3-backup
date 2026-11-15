@@ -1,7 +1,7 @@
 "use server";
 // THE TRIAL CARD SWITCH (2026-10-07) — platform admin only; lib/trialPolicyServer.
 import { requirePlatformAdmin } from "@/lib/orgContext";
-import { resetTrialPolicy, setSignupPlan, setSignupSteps, setSignupView, setTrialRequiresCard, signupTrialState, type SignupFlow, type SignupPlanSetting, type SignupTrialState, type SignupViewSetting } from "@/lib/trialPolicyServer";
+import { resetTrialPolicy, setSignupPlan, setSignupView, setTrialRequiresCard, signupTrialState, type SignupPlanSetting, type SignupTrialState, type SignupViewSetting } from "@/lib/trialPolicyServer";
 import { isSignupViewMode } from "@/lib/signupView";
 import { isPricingModel, setPricingModel, TOOLS_PLANS_READY, type PricingModelSetting } from "@/lib/toolPlans/server";
 
@@ -27,16 +27,7 @@ export async function resetTrialCardPolicyAction(): Promise<Result> {
   }
 }
 
-/** The sign-up's steps, 2 or 3, or the passwordless sign-up (lib/trialPolicyServer). */
-export async function setSignupStepsAction(input: Record<string, unknown> = {}): Promise<{ ok: true; signup: SignupFlow } | { ok: false; error: string }> {
-  const admin = await requirePlatformAdmin();
-  if (input.steps !== 2 && input.steps !== 3) return { ok: false, error: "Pick 2 or 3 steps." };
-  try {
-    return { ok: true, signup: await setSignupSteps(input.steps, admin.name || admin.email || null, input.passwordless === true) };
-  } catch {
-    return { ok: false, error: "The switch could not be saved. Try again." };
-  }
-}
+/* The sign-up's steps switch (3 / 2 / passwordless) is gone (owner, 2026-11-15): sign-up is always passwordless. */
 
 /** The plan at sign-up: the plan cards, or straight to Professional (lib/signupAutoPlan). */
 export async function setSignupPlanAction(input: Record<string, unknown> = {}): Promise<{ ok: true; plan: SignupPlanSetting } | { ok: false; error: string }> {

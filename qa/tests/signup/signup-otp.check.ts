@@ -24,7 +24,7 @@
 //     draft named by ?d= in ANOTHER browser says nothing about the address; on the plan step an
 //     account appearing or the intent running out answers the Start press with the gate, and
 //     "Enter your email again" goes back to step 1 with the fields; in each of the owner's three
-//     sign-ups (3-step, 2-step, passwordless — dev.db's switch put back after);
+//     retired steps rows (3-step, 2-step, passwordless — all passwordless since 2026-11-15; dev.db's row put back after);
 //   · on every step: no console error, no page error, no 4xx/5xx from this server.
 // A production build sends no mail here (mail keys blank) and keeps the code only as a salted
 // hash, so the check writes its own code into the draft (the same hash lib/signupOtp keeps) and
@@ -703,10 +703,9 @@ async function returning(browser: Browser, toStripe: boolean) {
   }
 }
 
-/** The owner's three sign-ups (Admin → Trials; SyncState `signupFlow`, read through a 10 s
- *  cache): the return in each — `?flow=otp`'s cookie in the password ones, the switch itself in
- *  the passwordless one — and the password form untouched by a draft's cookie. dev.db's row is
- *  put back as it was. */
+/** The retired steps switch (SyncState `signupFlow`; Admin → Trials until 2026-11-15, when the password sign-up
+ *  was removed): whatever an old row says — 3-step, 2-step or passwordless — the return works, and a draft's
+ *  cookie never brings a password field back. dev.db's row is put back as it was. */
 async function threeModes(browser: Browser, toStripe: boolean) {
   const KEY = "signupFlow";
   const before = await db.syncState.findUnique({ where: { key: KEY } });
@@ -738,18 +737,19 @@ async function threeModes(browser: Browser, toStripe: boolean) {
         await v.ctx.close();
       }
       if (!pw) continue;
-      // A draft's cookie left from a ?flow=otp visit does not reach the password form.
+      // An old password-mode row beside a draft's cookie: still no password field (owner, 2026-11-15).
       const w = await visitor(browser, "desk");
       try {
         const { draft } = await plantReturning(`otp.mode.pw.${mode.label}.${STAMP}@${MAIL_DOMAIN}`, 3 * HOUR, 25 * HOUR);
         await holdDraft(w, draft);
-        w.step(`${mode.label}: password form`);
+        w.step(`${mode.label}: no password form`);
         const o = await openRegister(w, "");
-        check(`mode ${mode.label}: the password form as ever beside a draft's cookie`, o.step1 && !o.plan && !o.gate && o.password, JSON.stringify(o));
+        const pwFields = await w.page.locator('input[type="password"]').count();
+        check(`mode ${mode.label}: no password field beside a draft's cookie (the password sign-up is gone)`, !o.password && pwFields === 0, JSON.stringify(o));
         const e = w.take();
-        check(`mode ${mode.label}: password form — no console / page / HTTP errors`, !e, e);
+        check(`mode ${mode.label}: no password form — no console / page / HTTP errors`, !e, e);
       } catch (e) {
-        check(`mode ${mode.label}: password form ran through`, false, failed(e, w));
+        check(`mode ${mode.label}: no password form ran through`, false, failed(e, w));
       } finally {
         await w.ctx.close();
       }

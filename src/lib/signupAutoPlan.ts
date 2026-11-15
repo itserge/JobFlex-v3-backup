@@ -34,6 +34,9 @@ export type AutoPlanOffer = {
    *  both), `fromCents` the smallest card (Basic + the tool) for step 1's "Plans start at". The sign-up then opens its
    *  own card page (the tool and the size can change there) instead of handing straight off to Stripe. */
   tools?: { main: ToolId | null; fromCents: number };
+  /** The catalogue could not be read (lib/signupAutoPlanServer): Professional by name, its price unknown here —
+   *  `priceCents` is 0 and step 1 says the trial's own line instead of "then $N". */
+  unpriced?: true;
 };
 
 /** "$79" — the plan's monthly amount alone, for "then $79 (with this plan)". */

@@ -32,7 +32,6 @@ import type { TradeType } from "@/lib/tradeTypes";
 import type { SpotlightTool } from "@/lib/planSpotlight";
 import type { ToolId } from "@/lib/toolPlans/shared";
 import type { UtmParams } from "@/components/v3/landing-e/landing-variants";
-import type { SignupMode } from "@/lib/signupMode";
 import type { OtpRestore } from "@/lib/signupOtp";
 
 /** CLAUDE.md's handheld target: ≤768px. Matches the mobile module's own scale. */
@@ -90,20 +89,15 @@ function RegisterSwitch({
   initialError,
   prefill = null,
   offerCustom,
-  steps,
-  mode,
   otpRestore,
   autoPlan,
   appView = false,
 }: {
-  mode: SignupMode;
   /** The sign-up screen is "inside the app" (lib/signupView): the form is a card over the app's picture. */
   appView?: boolean;
   autoPlan: AutoPlanOffer | null;
   otpRestore: OtpRestore | null;
   offerCustom: boolean;
-  /** The sign-up's steps, the owner's switch (lib/trialPolicyServer): 3 as built, or 2. */
-  steps: 2 | 3;
   setup: SetupPrefill | null;
   google: GooglePrefill | null;
   industry: TradeType | null;
@@ -126,7 +120,7 @@ function RegisterSwitch({
   return (
     <RegisterSheet live={isHandheld} backdrop={isHandheld ? <PhoneBackdrop trade={industry} /> : null}>
       <RegisterContent setup={setup} google={google} industry={industry} spotlight={spotlight} spotlightNarrow={spotlightNarrow} spotlightUrl={spotlightUrl} toolsMain={toolsMain} toolsPicks={toolsPicks}
-        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} steps={steps} mode={mode} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
+        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
     </RegisterSheet>
   );
 }
@@ -153,24 +147,18 @@ export function RegisterResponsive({
   initialError = null,
   prefill = null,
   offerCustom = false,
-  steps = 3,
-  mode = "password",
   otpRestore = null,
   autoPlan = null,
   appView = false,
 }: {
   /** The sign-up screen is "inside the app" (lib/signupView): the form is a card over the app's picture. */
   appView?: boolean;
-  /** The sign-up's mode (lib/signupMode): password as built, or passwordless. */
-  mode?: SignupMode;
   /** Straight to Professional (lib/signupAutoPlan): the plan the server picked, or null for the plan cards. */
   autoPlan?: AutoPlanOffer | null;
   /** Where a passwordless sign-up was left (lib/signupOtp draftRestore). */
   otpRestore?: OtpRestore | null;
   /** CUSTOM_PLAN_ENABLED, read on the server (lib/customPlanFlag). */
   offerCustom?: boolean;
-  /** The sign-up's steps (lib/trialPolicyServer): 3 as built, or 2. */
-  steps?: 2 | 3;
   setup?: SetupPrefill | null;
   google?: GooglePrefill | null;
   /** The landing's trade variant, resolved by the page — see page.tsx. */
@@ -199,6 +187,6 @@ export function RegisterResponsive({
 }) {
   return (
     <RegisterSwitch setup={setup} google={google} industry={industry} spotlight={spotlight} spotlightNarrow={spotlightNarrow} spotlightUrl={spotlightUrl} toolsMain={toolsMain} toolsPicks={toolsPicks}
-        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} steps={steps} mode={mode} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
+        edition={edition} utm={utm} inAppBrowser={inAppBrowser} requiresCard={requiresCard} initialError={initialError} prefill={prefill} offerCustom={offerCustom} autoPlan={autoPlan} otpRestore={otpRestore} appView={appView} />
   );
 }

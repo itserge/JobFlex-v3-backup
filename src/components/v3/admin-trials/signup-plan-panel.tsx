@@ -49,7 +49,7 @@ export function SignupPlanPanel({ initial, requiresCard }: { initial: SignupPlan
           {now}
         </p>
         <p className={t.why}>
-          {why} Takes effect for new signups within seconds and wins over the steps switch above. A visitor who chose a plan
+          {why} Takes effect for new signups within seconds; either way the sign-up is the passwordless one. A visitor who chose a plan
           on the pricing page keeps it; one from an ad for a tool Professional doesn&apos;t have gets the plan that has it; one
           who backs out of the card page sees the plan cards. Every sign-up event carries <code>plan_mode</code>, so the two
           can be compared on the traffic page.
