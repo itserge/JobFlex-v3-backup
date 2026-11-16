@@ -16,7 +16,9 @@
 // (lib/roofTrace/trace), so it stays on the roof whatever window the photo is cut to.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { clearRoofTraceAction, getRoofTrace, saveRoofTraceAction } from "@/actions/adminRoofTrace";
+import { autoDrawRoofAction, clearRoofTraceAction, getRoofTrace, saveRoofTraceAction } from "@/actions/adminRoofTrace";
+import { matchScore } from "@/lib/roofTrace/autoDraw";
+import type { AutoDraft } from "@/lib/roofTrace/autoRun";
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import type { RoofLabDrawing } from "@/lib/roofFacets/server";
 import { EMPTY_EDIT, addPoint, connect, deleteLine, editFromTrace, looseEnds, mergePoints, movePoint, nearestLine, nearestPoint, setType, splitLine, traceFromEdit, type EditPoint, type EditState } from "@/lib/roofTrace/edit";
@@ -53,9 +55,10 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
   const [sel, setSel] = useState<number | null>(null);
   const [chain, setChain] = useState<number | null>(null);
   const [hover, setHover] = useState<EditPoint | null>(null);
-  const [busy, setBusy] = useState<null | "save" | "clear">(null);
+  const [busy, setBusy] = useState<null | "save" | "clear" | "auto">(null);
+  const [auto, setAuto] = useState<AutoDraft | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [confirm, setConfirm] = useState<null | "engine" | "clear">(null);
+  const [confirm, setConfirm] = useState<null | "engine" | "clear" | "auto">(null);
   const [pxW, setPxW] = useState(800);
 
   const svgRef = useRef<SVGSVGElement>(null);
@@ -76,6 +79,7 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
         if (!on) return;
         if (!res.ok) { setPhase("error"); setMsg({ ok: false, text: res.error }); return; }
         if (res.trace) { setSt(editFromTrace(res.trace, win)); setSaved(res.trace); }
+        if (res.auto) setAuto(res.auto);
         setPhase("ready");
       })
       .catch(() => { if (on) { setPhase("error"); setMsg({ ok: false, text: "The saved drawing could not be read just now. Open the roof again to retry." }); } });
@@ -255,7 +259,27 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
     setConfirm(null);
     setSel(null);
     setChain(null);
-    setMsg({ ok: true, text: "The automatic lines are in. Fix what is off, then Save." });
+    setMsg({ ok: true, text: "The height-map lines are in. Fix what is off, then Save." });
+  };
+
+  /** The automatic draft into the editor (a change Undo can take back), with what it took and how it compares. */
+  const loadAuto = (d: AutoDraft) => {
+    commit(editFromTrace(d.body, win));
+    setSel(null);
+    setChain(null);
+    setConfirm(null);
+  };
+
+  const drawAuto = async () => {
+    setConfirm(null);
+    setBusy("auto");
+    setMsg(null);
+    const res = await autoDrawRoofAction(id).catch(() => ({ ok: false as const, error: "The automatic drawing did not come back (the connection dropped or it ran past the time limit). Try again." }));
+    setBusy(null);
+    if (!res.ok) { setMsg({ ok: false, text: res.error }); return; }
+    setAuto(res.draft);
+    loadAuto(res.draft);
+    setMsg({ ok: true, text: "Drawn automatically — check it against the photo, fix what is off, then Save." });
   };
 
   const save = async () => {
@@ -288,6 +312,23 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
   };
 
   const loose = looseEnds(st);
+  const autoWords = (() => {
+    if (!auto) return null;
+    const r = auto.report;
+    const when = new Date(r.at);
+    const parts = [
+      `${r.model}`,
+      `${r.rounds} round${r.rounds === 1 ? "" : "s"}`,
+      `${r.seconds} s`,
+      `${Math.round((r.tokensIn + r.tokensOut) / 1000)}k tokens ≈ ${r.cents < 1 ? "<1" : Math.round(r.cents)}¢`,
+      `${r.photoFrom === "eagleview" ? "EagleView" : "Google"} photo`,
+      `${r.snapped} line${r.snapped === 1 ? "" : "s"} set on the photo's creases`,
+    ];
+    if (r.levels) parts.push(`${r.levels} line${r.levels === 1 ? "" : "s"} made flashing where a lower roof meets a higher one`);
+    return { head: `Automatic drawing, ${Number.isNaN(when.getTime()) ? "" : when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: ${r.lines} lines`, parts, notRoof: r.notRoof, notes: r.notes };
+  })();
+  // how the automatic drawing compares with the drawing a person saved (the answer key while the AI is tested)
+  const score = auto && saved && saved.source !== "auto" ? matchScore(editFromTrace(auto.body, win), editFromTrace(saved, win)) : null;
   const hp = SNAP_PX * mPerPx;
   const snapPoint = hover && phase === "ready" ? nearestPoint(st, hover.x, hover.y, hp) : -1;
   const snapLine = hover && phase === "ready" && snapPoint < 0 && tool === "draw" ? nearestLine(st, hover.x, hover.y, hp) : null;
@@ -390,15 +431,31 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
           {loose ? ` · ${loose} loose ${loose === 1 ? "end" : "ends"}` : ""} · {dirty ? "Not saved yet" : saved ? savedWords(saved) : "Nothing saved — the report draws the automatic lines"}
         </span>
         <div className={r.traceActions}>
+          {confirm === "auto" ? (
+            <>
+              <span className={r.caption}>Draw this roof automatically? About 1–2 minutes and roughly 20–50¢ of AI. Your saved drawing is not touched.</span>
+              <button type="button" className="btn btn-primary btn--sm" onClick={drawAuto} data-roof-trace-auto-yes>Draw</button>
+              <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm(null)}>Not now</button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm("auto")} disabled={phase !== "ready" || busy !== null || !drawing.photo} title={drawing.photo ? undefined : "The automatic drawing needs the aerial photo"} data-roof-trace-auto>
+              {busy === "auto" ? "Drawing… about 1–2 minutes" : "Draw automatically"}
+            </button>
+          )}
+          {auto && confirm !== "auto" && busy !== "auto" ? (
+            <button type="button" className="btn btn-ghost btn--sm" onClick={() => loadAuto(auto)} disabled={phase !== "ready"} data-roof-trace-auto-load>
+              Load the last automatic drawing
+            </button>
+          ) : null}
           {confirm === "engine" ? (
             <>
-              <span className={r.caption}>Replace your lines with the automatic ones?</span>
+              <span className={r.caption}>Replace your lines with the height-map lines?</span>
               <button type="button" className="btn btn-ghost btn--sm" onClick={startFromEngine} data-roof-trace-engine-yes>Replace</button>
               <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm(null)}>Keep mine</button>
             </>
           ) : (
             <button type="button" className="btn btn-ghost btn--sm" onClick={() => (st.lines.length ? setConfirm("engine") : startFromEngine())} disabled={phase !== "ready" || !drawing.model.edges.length} data-roof-trace-engine>
-              Start from the automatic lines
+              Start from the height-map lines
             </button>
           )}
           {saved ? (
@@ -423,6 +480,19 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
         <p className={msg.ok ? r.traceOk : r.fail} role={msg.ok ? "status" : "alert"} data-roof-trace-msg>
           {msg.text}
         </p>
+      ) : null}
+      {autoWords ? (
+        <div className={r.autoReport} data-roof-trace-auto-report>
+          <p className={r.autoHead}>{autoWords.head}</p>
+          <p className={r.autoParts}>{autoWords.parts.join(" · ")}</p>
+          {score ? (
+            <p className={r.autoParts} data-roof-trace-score>
+              Against the saved drawing: covers {Math.round(score.refCovered * 100)}% of its lines · {Math.round(score.autoOnRef * 100)}% of the automatic lines lie on it · {Math.round(score.sameKind * 100)}% the same kind
+            </p>
+          ) : null}
+          {autoWords.notRoof.length ? <p className={r.autoParts}>Left out as not roof: {autoWords.notRoof.join("; ")}</p> : null}
+          {autoWords.notes.length ? <p className={r.autoParts}>The AI noted: {autoWords.notes.join(" · ")}</p> : null}
+        </div>
       ) : null}
     </div>
   );

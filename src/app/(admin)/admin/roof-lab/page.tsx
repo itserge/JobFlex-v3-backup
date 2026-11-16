@@ -13,7 +13,8 @@ import { requirePlatformAdmin } from "@/lib/orgContext";
 import { AdminRoofLabContent } from "@/components/v3/admin-roof-lab/roof-lab-content";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// 300 s: the automatic drawing (lib/roofTrace/autoServer) runs inside this page's function, a minute or two.
+export const maxDuration = 300;
 
 export const metadata: Metadata = {
   title: "JobFlex Admin · Roof facets (test)",

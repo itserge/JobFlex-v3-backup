@@ -327,3 +327,14 @@
   gap: 8px;
 }
 :global(.jf-blueprint .content) .traceOk { margin: 8px 0 0; font-size: 14px; line-height: 1.5; color: var(--success-dark, var(--ink)); }
+
+:global(.jf-blueprint .content) .autoReport {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--blueprint);
+  background: var(--chart-fill);
+  display: grid;
+  gap: 4px;
+}
+:global(.jf-blueprint .content) .autoHead { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--ink); }
+:global(.jf-blueprint .content) .autoParts { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-soft); overflow-wrap: anywhere; }
