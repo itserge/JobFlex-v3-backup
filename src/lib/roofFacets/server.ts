@@ -393,3 +393,43 @@ export async function roofLabPicture(measurementId: string, kind: "photo" | "rel
   const cut = cutPhoto(v.photo, { x0: wx0, y0: wy0, x1: wx0 + Math.round(w.widthM / px), y1: wy0 + Math.round(w.heightM / px) });
   return { ok: true, png: encodePng(cut.data, cut.width, cut.height) };
 }
+
+/**
+ * What the automatic drawing (lib/roofTrace/autoServer, 2026-11-16) works from: the picture's window, the facet
+ * drawing (its lines are the first draft), the aerial photo cut to the window at its own resolution (EagleView's when
+ * it could be lined up, else Google's; null without one), and the height map over the window — heights above sea
+ * level by the window's metres (x right, y down), and the ground's, taken as the low 15th percentile of the window.
+ */
+export interface RoofDrawContext {
+  window: PictureWindow;
+  model: FacetModel;
+  photo: { width: number; height: number; rgb: Uint8Array; mPerPx: number; from: "eagleview" | "google" } | null;
+  heights: { at(x: number, y: number): number | null; ground: number };
+  imageryDate: string | null;
+}
+
+export async function roofDrawContext(measurementId: string): Promise<({ ok: true } & RoofDrawContext) | Fail> {
+  const r = await load(measurementId);
+  if (!r.ok) return r;
+  const v = r.v, w = v.drawing.window, dsm = v.dsm, px = dsm.pixelSizeM;
+  let photo: RoofDrawContext["photo"] = null;
+  if (v.photo) {
+    const wx0 = Math.round((w.e0 - dsm.originX) / px), wy0 = Math.round((dsm.originY - w.n0) / px);
+    const cut = cutPhoto(v.photo, { x0: wx0, y0: wy0, x1: wx0 + Math.round(w.widthM / px), y1: wy0 + Math.round(w.heightM / px) });
+    photo = { width: cut.width, height: cut.height, rgb: cut.data, mPerPx: w.widthM / cut.width, from: v.drawing.photoFrom ?? "google" };
+  }
+  const raw = (x: number, y: number) => dsm.data[Math.min(dsm.height - 1, Math.max(0, y)) * dsm.width + Math.min(dsm.width - 1, Math.max(0, x))];
+  const at = (xm: number, ym: number): number | null => {
+    const fx = (w.e0 + xm - dsm.originX) / px - 0.5, fy = (dsm.originY - (w.n0 - ym)) / px - 0.5;
+    if (fx < 0 || fy < 0 || fx >= dsm.width - 1 || fy >= dsm.height - 1) return null;
+    const xi = Math.floor(fx), yi = Math.floor(fy), tx = fx - xi, ty = fy - yi;
+    const h = (raw(xi, yi) * (1 - tx) + raw(xi + 1, yi) * tx) * (1 - ty) + (raw(xi, yi + 1) * (1 - tx) + raw(xi + 1, yi + 1) * tx) * ty;
+    return Number.isFinite(h) ? h : null;
+  };
+  const sample: number[] = [];
+  const stepM = Math.max(px, Math.max(w.widthM, w.heightM) / 120);
+  for (let y = 0; y < w.heightM; y += stepM) for (let x = 0; x < w.widthM; x += stepM) { const h = at(x, y); if (h != null) sample.push(h); }
+  sample.sort((a, b) => a - b);
+  const ground = sample.length ? sample[Math.floor(sample.length * 0.15)] : 0;
+  return { ok: true, window: w, model: v.drawing.model, photo, heights: { at, ground }, imageryDate: v.drawing.imagery.date };
+}

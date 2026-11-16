@@ -1,0 +1,46 @@
+import "server-only";
+
+// ROOF TRACE · DRAWN AUTOMATICALLY — ON A SAVED MEASUREMENT (2026-11-16). The roof's photo and heights
+// (lib/roofFacets/server roofDrawContext) through the rounds (./autoRun) with OpenAI (./ai); the result kept as the
+// roof's automatic draft (SyncState `roofTraceAuto:<id>`) — never over the drawing a person saved — for the tracing
+// tool to load, correct and save. Callers check who asks.
+
+import { db } from "@/lib/db";
+import { roofDrawContext } from "@/lib/roofFacets/server";
+import { openAiRoof } from "./ai";
+import { runAutoDraw, type AutoDraft, type RoofAi } from "./autoRun";
+
+export type { AutoDraft, AutoDrawReport } from "./autoRun";
+
+export const ROOF_AUTO_PREFIX = "roofTraceAuto:";
+const keyOf = (id: string) => `${ROOF_AUTO_PREFIX}${id}`;
+
+export async function loadAutoDraft(measurementId: string): Promise<AutoDraft | null> {
+  const row = await db.syncState.findUnique({ where: { key: keyOf(measurementId) }, select: { cursor: true } });
+  if (!row) return null;
+  try {
+    const d = JSON.parse(row.cursor) as AutoDraft;
+    return d?.v === 1 && Array.isArray(d.body?.lines) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+const roundsWanted = () => Math.min(3, Math.max(1, Number(process.env.ROOF_AUTO_ROUNDS) || 2));
+
+export async function autoDrawRoof(measurementId: string, ai: RoofAi = openAiRoof()): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
+  const started = Date.now();
+  if (!ai.ready()) return { ok: false, reason: ai.provider === "anthropic" ? "The Anthropic key is not set on this server." : "The AI key (OPENAI_API_KEY) is not set on this server." };
+  const ctx = await roofDrawContext(measurementId);
+  if (!ctx.ok) return { ok: false, reason: ctx.reason };
+  if (!ctx.photo) return { ok: false, reason: "There is no aerial photo of this roof to draw on (no EagleView picture lined up, and Google's could not be fetched)." };
+  // the page stops at 300 s: what loading the photo and heights took comes off the rounds' time
+  const timeBudgetMs = Math.max(30_000, 255_000 - (Date.now() - started));
+  const r = await runAutoDraw({ window: ctx.window, model: ctx.model, photo: ctx.photo, heights: ctx.heights }, ai, { rounds: roundsWanted(), timeBudgetMs });
+  if (!r.ok) return r;
+  const cursor = JSON.stringify(r.draft);
+  await db.syncState.upsert({ where: { key: keyOf(measurementId) }, create: { key: keyOf(measurementId), cursor }, update: { cursor } });
+  const rep = r.draft.report;
+  console.log(`[roof-trace-auto] ${measurementId}: ${rep.lines} lines · ${rep.rounds} round(s) · ${rep.seconds}s · ${rep.model} · ${rep.tokensIn}/${rep.tokensOut} tokens · ${rep.cents}¢ · snapped ${rep.snapped} · retyped ${rep.retyped} (levels ${rep.levels})`);
+  return r;
+}
