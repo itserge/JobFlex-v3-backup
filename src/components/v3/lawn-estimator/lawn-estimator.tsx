@@ -689,6 +689,8 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
         options={options}
         setOptions={setOptions}
         clearSqft={clearSqft}
+        clearingRead={measures.clearing ?? null}
+        stateCode={spot?.state ?? null}
         ownRate={ownRate}
       />
       <button type="button" className={s.link} onClick={() => setShowRates((v) => !v)} data-lawn-rates-toggle>

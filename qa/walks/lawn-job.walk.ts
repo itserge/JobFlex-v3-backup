@@ -5,7 +5,8 @@
 //         top and foot; grass drawn → both job cards carry a price and neither is picked; Regular service → a month
 //         and a visit; + raises a price, a typed one is "Your price", Back to … restores it; One-time job keeps its own
 //         prices (the mowing a third dearer); the Clearing pencil draws ground to clear — its box asks what stands on
-//         it, small trees cost more, left on site costs less; on a plan the land clearing is billed apart; "Make it,
+//         it — read from the tree-height map where there is one (how wooded, about how many trees, the work as a
+//         list) — small trees cost more, left on site costs less, trees counted in and stumps ground out cost more; on a plan the land clearing is billed apart; "Make it,
 //         don't send" makes the estimate; Send wants the client, says so when they have no email, asks first, then
 //         the one-time estimate goes out, and so does the plan; My clients shows the client WAITING
 //         FOR A YES, "They said yes" (asked twice) makes them ACTIVE · PAYING and the tab counts one; Change the
@@ -195,8 +196,20 @@ async function main() {
   check("ground to clear drawn: its area, its tally, its box", (await page.locator('[data-lawn-area-kind="clear"]').count()) === 1 && (await money("[data-lawn-tally-clear]")) > 0 && (await page.locator("[data-lawn-clearing]").count()) === 1);
   check("land clearing is on the job, ticked", (await page.locator('[data-lawn-service="clearing"]').getAttribute("data-lawn-service-on")) === "1");
   const apart = await money("[data-lawn-apart]");
+  const asRead = await priceOf("clearing");
+  check("on a regular service the land clearing is billed apart, not in the month", apart === asRead && apart > 0, { apart, asRead });
+  // What stands on it (2026-11-17): read from the tree-height map where there is one.
+  const hasRead = (await page.locator("[data-lawn-read]").count()) === 1;
+  if (hasRead) {
+    const readText = (await page.locator("[data-lawn-read]").textContent()) ?? "";
+    check("the ground is read from the tree-height map: how wooded, the trees, and the work as a list", /(Open ground|wooded)/.test(readText) && /% under trees/.test(readText) && /(About \d+ tree|No trees over 10 ft)/.test(readText) && (await page.locator("[data-lawn-todo] li").count()) >= 2 && (await page.locator('[data-lawn-clear-level="auto"]').getAttribute("aria-pressed")) === "true", readText.slice(0, 160));
+    await shot(page, "06a-clearing-read");
+  } else {
+    check("no tree-height map here: the page says so and offers the three plain levels", /No tree-height map/.test((await page.locator("[data-lawn-clearing]").textContent()) ?? "") && (await page.locator("[data-lawn-clear-level]").count()) === 3);
+  }
+  await page.locator('[data-lawn-clear-level="brush"]').click();
+  await settle();
   const brush = await priceOf("clearing");
-  check("on a regular service the land clearing is billed apart, not in the month", apart === brush && apart > 0, { apart, brush });
   await page.locator('[data-lawn-clear-level="trees"]').click();
   await settle();
   const trees = await priceOf("clearing");
@@ -208,6 +221,19 @@ async function main() {
   await page.locator("[data-lawn-clear-haul]").check();
   await page.locator('[data-lawn-clear-level="brush"]').click();
   await settle();
+  // The contractor's own count of trees, typed over whatever was read.
+  await page.locator('[data-lawn-tree-up="medium"]').click();
+  await page.locator('[data-lawn-tree-up="medium"]').click();
+  await settle();
+  const withTrees = await priceOf("clearing");
+  check("two medium trees counted in cost more, and the work lists them", withTrees > brush && /Fell 2 medium trees/.test((await page.locator("[data-lawn-todo]").textContent()) ?? ""), { brush, withTrees });
+  await page.locator("[data-lawn-clear-stumps]").check();
+  await settle();
+  check("grinding the stumps out costs more, and the work says so", (await priceOf("clearing")) > withTrees && /Grind out 2 stumps/.test((await page.locator("[data-lawn-todo]").textContent()) ?? ""));
+  await page.locator("[data-lawn-clear-stumps]").uncheck();
+  await page.locator('[data-lawn-tree-count="medium"]').fill("0");
+  await settle();
+  check("no trees again: the brush price again", (await priceOf("clearing")) === brush, { brush });
   await shot(page, "06-clearing");
 
   // 8. Make it, don't send (a one-time job).

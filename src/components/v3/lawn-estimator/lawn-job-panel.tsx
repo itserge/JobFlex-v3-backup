@@ -7,10 +7,12 @@
 import * as React from "react";
 import { Axe, Check, ChevronDown, Droplets, Fence, Flower2, Home, Layers, Leaf, Repeat, Scissors, Shovel, Shrub, Snowflake, SprayCan, Sprout, TreePine, Waves, Wind, Zap } from "lucide-react";
 import s from "./lawn.module.css";
-import { MOWERS, type ClearLevel, type JobType, type LawnQuote, type LawnSettings, type Mower, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
+import { MOWERS, type JobType, type LawnQuote, type LawnSettings, type Mower, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
 import { stepPrice, typedPrice, type JobTotals } from "@/lib/lawn/job";
 import { saveLawnSettings } from "@/actions/lawnEstimator";
 import type { Words } from "./words";
+import { ClearingBox } from "./lawn-clearing";
+import type { ClearingRead } from "@/lib/lawn/clearing";
 
 export const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n >= 1000 || Number.isInteger(n) ? 0 : 2 });
 
@@ -59,7 +61,6 @@ const ICON: Record<ServiceId, { icon: React.ComponentType<{ size?: number }>; to
   snow: { icon: Snowflake, tone: "water" },
   clearing: { icon: Axe, tone: "clear" },
 };
-const LEVELS: ClearLevel[] = ["grass", "brush", "trees"];
 
 /** A price to change: − and + step it, the box takes a typed one; emptied, it goes back to the estimator's. */
 function PriceEdit({ value, own, label, w, onChange }: { value: number; own: boolean; label: string; w: Words; onChange: (p: number | null) => void }) {
@@ -124,6 +125,9 @@ export function JobPanel(props: {
   options: ServiceOptions;
   setOptions: (o: ServiceOptions) => void;
   clearSqft: number;
+  /** What the tree-height map reads on the ground to clear (null with no map there, or a quick estimate). */
+  clearingRead: ClearingRead | null;
+  stateCode: string | null;
   ownRate: boolean;
 }) {
   const { w, jobType, quote, chosen, lines, totals, options, setOptions } = props;
@@ -195,25 +199,7 @@ export function JobPanel(props: {
                 <span className={s.mono}>{w.cutsYear(quote.visits)}</span>
               </div>
             ) : null}
-            {props.clearSqft > 0 ? (
-              <div className={s.clearBox} data-lawn-clearing>
-                <span className={s.lbl} style={{ color: "var(--clearc)" }}>
-                  {w.clearQ} · {Math.round(props.clearSqft).toLocaleString("en-US")} {w.sqft}
-                </span>
-                <div className={s.clearOpts} role="group" aria-label={w.clearQ}>
-                  {LEVELS.map((lv) => (
-                    <button key={lv} type="button" className={`${s.clearOpt} ${options.clearing.level === lv ? s.clearOptOn : ""}`} onClick={() => setOptions({ ...options, clearing: { ...options.clearing, level: lv } })} aria-pressed={options.clearing.level === lv} data-lawn-clear-level={lv}>
-                      <b>{w.clearLevel[lv]}</b>
-                      <span>{w.clearLevelSub[lv]}</span>
-                    </button>
-                  ))}
-                </div>
-                <label className={s.switch}>
-                  <input type="checkbox" className={s.svcTick} checked={options.clearing.haul} onChange={(e) => setOptions({ ...options, clearing: { ...options.clearing, haul: e.target.checked } })} data-lawn-clear-haul />
-                  {options.clearing.haul ? w.haul : w.haulOff}
-                </label>
-              </div>
-            ) : null}
+            {props.clearSqft > 0 ? <ClearingBox w={w} sqft={props.clearSqft} read={props.clearingRead} stateCode={props.stateCode} options={options} setOptions={setOptions} /> : null}
             <div className={s.areasHead}>
               <span className={s.lbl}>{w.included}</span>
               <span className={s.mono}>{w.tapPrice}</span>

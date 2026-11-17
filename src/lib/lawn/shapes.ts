@@ -12,6 +12,7 @@ import { smoothLoop, signedArea, traceLoops } from "./vectorize";
 import { zoneFrame, type YardMeasures, type Zone } from "./measure";
 import { decodeLabels, gridOf, lotMaskOf, measureSite, type LawnSite } from "./site";
 import { yardArea } from "./yard";
+import { readClearing } from "./clearing";
 
 /** "clear" (2026-11-17 — owner: "add option for clearing the land … brushes, small trees … measure the area"): ground
  *  to be cleared — its own area, never mowed, priced as a one-time job. */
@@ -264,6 +265,19 @@ export function drawnLabels(site: LawnSite, base: Uint8Array, shapes: LawnShape[
   return L;
 }
 
+/** The tree-height map's cells, decoded once a property. */
+const canopyCells = new WeakMap<object, Uint8Array>();
+function canopyOf(site: LawnSite) {
+  const c = site.canopy;
+  if (!c || !c.w || !c.h) return null;
+  let cells = canopyCells.get(c);
+  if (!cells) {
+    cells = decodeLabels(c.data, c.w * c.h);
+    canopyCells.set(c, cells);
+  }
+  return { k: c.k, w: c.w, h: c.h, cells };
+}
+
 /** The yard's numbers from the shapes: the edges, zones, trees and slope as the photo shows them along and inside the
  *  shapes, the areas the shapes' own. */
 export function measureShapes(site: LawnSite, base: Uint8Array, shapes: LawnShape[]): { measures: YardMeasures; areas: ShapeAreas } {
@@ -282,6 +296,11 @@ export function measureShapes(site: LawnSite, base: Uint8Array, shapes: LawnShap
     naturalSqft: undefined,
     clearSqft: a.clearSqft,
   };
+  // What stands on the ground to clear, read from the tree-height map under the clearing areas.
+  const clearRings = shapes.filter((s) => s.kind === "clear").map((s) => s.ring);
+  const canopy = clearRings.length ? canopyOf(site) : null;
+  const read = canopy ? readClearing({ grid: gridOf(site), canopy, labels: base, rings: clearRings }) : null;
+  if (read) measures.clearing = read;
   return { measures, areas: a };
 }
 
