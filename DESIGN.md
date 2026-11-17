@@ -475,7 +475,9 @@ monthly" is one 12px line (weight 600) under the price.
   rename, the kind plate, Reshape with the pencil and Delete. At ≤700px the
   plate lies across the map's top and the tally sits at its foot. Positions
   are divided by the shell's CSS zoom (window width / 1728) before they
-  reach the map.
+  reach the map, and on Google's map they go through its overlay pane's
+  measured place — never Google's "container" pixels, which are off under
+  that zoom (a locked area landed up and to the left of the line).
 
 ## Mobile and motion
 

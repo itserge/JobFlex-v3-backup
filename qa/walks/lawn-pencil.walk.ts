@@ -7,12 +7,18 @@
 //         inside the grass comes off it; Escape drops a half-drawn line; a tap with the hand selects the area under it;
 //         Reshape — click the edge, run out and back to it — takes more in; Undo; Save and reopen. The house and the
 //         drive a grass area takes in come out as "not mowed" areas (counted, reported).
+//         And the locked area lands where the line was drawn (2026-11-17 — owner, browser zoom not 100%: "when I circle
+//         it and it finishes, it shows that part somewhere in the bushes"): its outline, found in the picture by its
+//         colour, centred on the drawn loop within 8 px.
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — a platform admin on the stand, so the admin-preview
 // page opens). QA_WALK_SHOTS = a folder for the pictures. LAWN_ADDRESS = the address to read (a real one; the county,
 // USDA and USGS reads are public). The map is Google's when the page has a browser key — on the stand a placeholder,
-// which Google refuses, so the page draws on the USDA photo (the same pencil).
+// which Google refuses, so the page draws on the USDA photo (the same pencil). LAWN_MAP=google walks Google's own map
+// instead: the walk takes the placeholder key off Google's requests, and Google draws its map keyless ("for development
+// purposes only") — the same map, projection and drawing as production.
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { PNG } from "pngjs";
 import { baseUrl } from "../lib/env";
 import { authFile, hasAuth, signInRole } from "../lib/roles";
 
@@ -30,6 +36,7 @@ const NAV = { waitUntil: "domcontentloaded" as const, timeout: 120_000 };
 const SHOTS = process.env.QA_WALK_SHOTS || "";
 const ADDRESS = process.env.LAWN_ADDRESS || "";
 const WIDTH = Number(process.env.WALK_WIDTH || 1440);
+const GOOGLE = process.env.LAWN_MAP === "google";
 const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${WIDTH}-${name}.png`), fullPage: false });
 };
@@ -46,6 +53,13 @@ function watch(page: Page): Page {
 
 async function open(browser: Browser): Promise<{ ctx: BrowserContext; page: Page }> {
   const ctx = await browser.newContext({ storageState: authFile("owner"), viewport: { width: WIDTH, height: 1000 } });
+  if (GOOGLE)
+    await ctx.route(/maps\.googleapis\.com/, (route) => {
+      const u = new URL(route.request().url());
+      if (!u.searchParams.has("key")) return route.continue();
+      u.searchParams.delete("key");
+      return route.continue({ url: u.toString() });
+    });
   return { ctx, page: watch(await ctx.newPage()) };
 }
 
@@ -76,7 +90,8 @@ async function main() {
   await stage.waitFor({ timeout: 30_000 });
   await page.waitForTimeout(3000);
   const kind = await page.locator("[data-lawn-draw-map]").getAttribute("data-lawn-map-kind");
-  check("a map to draw on (Google's, or the USDA photo when Google's can't load)", kind === "google" || kind === "photo", kind);
+  if (GOOGLE) check("Google's satellite map to draw on", kind === "google", kind);
+  else check("a map to draw on (Google's, or the USDA photo when Google's can't load)", kind === "google" || kind === "photo", kind);
   check("the pencil is in hand for grass at the start", (await stage.getAttribute("data-pencil")) === "lawn");
   await stage.scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollBy(0, -90));
@@ -116,6 +131,33 @@ async function main() {
       return { x: cx + rx * Math.cos(a) + Math.sin(i * 1.7), y: cy + ry * Math.sin(a) + Math.cos(i * 2.3) };
     });
   };
+  /** Where a locked grass area's outline is in the picture (its line colour, #d9f99d), in window pixels: the middle of
+   *  the box round the outline's pixels (the outer 2% left off, for a stray bright pixel in the photo). */
+  const outlineAt = async () => {
+    const b = (await stage.boundingBox())!;
+    const png = PNG.sync.read(await page.screenshot({ clip: b }));
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let j = 0; j < png.height; j++)
+      for (let i = 0; i < png.width; i++) {
+        const k = (j * png.width + i) * 4;
+        if (Math.abs(png.data[k] - 217) <= 22 && Math.abs(png.data[k + 1] - 249) <= 22 && Math.abs(png.data[k + 2] - 157) <= 22) {
+          xs.push(i);
+          ys.push(j);
+        }
+      }
+    if (xs.length < 40) return null;
+    xs.sort((p, q) => p - q);
+    ys.sort((p, q) => p - q);
+    const at = (v: number[], f: number) => v[Math.min(v.length - 1, Math.floor(v.length * f))];
+    return {
+      x: b.x + (at(xs, 0.02) + at(xs, 0.98)) / 2,
+      y: b.y + (at(ys, 0.02) + at(ys, 0.98)) / 2,
+      w: at(xs, 0.98) - at(xs, 0.02),
+      h: at(ys, 0.98) - at(ys, 0.02),
+      n: xs.length,
+    };
+  };
   /** Click the first point, then move through the rest with no button held (a trackpad's way). */
   const follow = async (pts: Array<{ x: number; y: number }>) => {
     await page.mouse.move(pts[0].x, pts[0].y);
@@ -153,6 +195,18 @@ async function main() {
   check("its square feet are counted", sq1 > 0, sq1);
   check("the tally's grass is that area", (await num("[data-lawn-tally-grass]")) === sq1, { tally: await num("[data-lawn-tally-grass]"), row: sq1 });
   check("the pencil stays in hand for the next area", (await stage.getAttribute("data-pencil")) === "lawn");
+  // The drawn loop's box: the ellipse's (0.9 of a turn, closed straight back to its start).
+  const drawn = { x0: Math.min(...pa.map((p) => p.x)), x1: Math.max(...pa.map((p) => p.x)), y0: Math.min(...pa.map((p) => p.y)), y1: Math.max(...pa.map((p) => p.y)) };
+  await page.mouse.move(box.x + 4, box.y + box.height - 4);
+  await page.waitForTimeout(600);
+  const o = await outlineAt();
+  const want = { x: (drawn.x0 + drawn.x1) / 2, y: (drawn.y0 + drawn.y1) / 2, w: drawn.x1 - drawn.x0, h: drawn.y1 - drawn.y0 };
+  const miss = o ? Math.round(Math.hypot(o.x - want.x, o.y - want.y) * 10) / 10 : null;
+  check(
+    "the locked area lands where the line was drawn (its outline centred on the loop within 8 px, the same size)",
+    !!o && miss !== null && miss <= 8 && Math.abs(o.w - want.w) <= Math.max(12, want.w * 0.06) && Math.abs(o.h - want.h) <= Math.max(12, want.h * 0.06),
+    o ? { miss, outline: { w: Math.round(o.w), h: Math.round(o.h) }, drawn: { w: Math.round(want.w), h: Math.round(want.h) } } : "no outline found",
+  );
   await shot(page, "03-locked");
 
   // 2. A second grass area: back where it started, and it locks by itself.
