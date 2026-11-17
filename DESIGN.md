@@ -447,6 +447,28 @@ monthly" is one 12px line (weight 600) under the price.
   Under the status line, one sentence in 15px body weight (`.summary`, at
   most 78ch): the day's AI sentence, kept only when every number in it is one
   of the project's, else the rules' own — never a badge, an icon or "AI".
+- The lawn estimator's map tools (owner, 2026-11-16 — "draw it like a pencil
+  … double-click it and lock it";
+  [lawn.module.css](src/components/v3/lawn-estimator/lawn.module.css)). The
+  tools sit ON the map, not in a row above it: a 148px white plate on its top
+  left in a 2px ink frame on a hard `3px 3px 0 var(--ink)` shadow — Move (a
+  hand), Grass, Bark & beds, Not mowed (a pencil with the area's colour as a
+  9px ink-framed square), a 2px ink rule, Undo, Full screen — 44px rows split
+  by `--hair-soft`, the tool in hand filled ink with white type. The tally is
+  the same plate on the top right: each kind a 10px framed square, its word
+  and its square feet in 900 (bark adds the mulch's cubic yards, muted).
+  While drawing, a bar on the map's foot in the same frame: the kind, its
+  square feet, "Double-click to lock" muted, the blue Lock it, Back a stroke,
+  Cancel — one line. The line drawn is the area's colour over a 6px dark
+  casing; the way back to the start a white dash; the start a white dot that
+  grows when the pencil can close on it. Above the map only the sentence of
+  what to do, the Satellite / USDA plate and More (Outline a piece, Suggest
+  from the photo, Redraw the lot line, Clear every area — a white square menu
+  in ink). Under the map, the Areas card: a 44px row per area (colour square,
+  name over its kind, square feet in 900, a lock); the picked row ringed in
+  ink with a 3px blue inside edge opens rename, the kind plate, Reshape with
+  the pencil, Move corners and Delete. At ≤700px the plate lies across the
+  map's top and the tally sits at its foot.
 
 ## Mobile and motion
 
