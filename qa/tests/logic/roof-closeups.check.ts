@@ -77,12 +77,12 @@ const truthUpClose = (round: RoofAiRound) => {
 const input = { window: { e0: E0, n0: N0, widthM: W, heightM: H }, model, photo: { width: PW, height: PH, rgb, mPerPx: MPP, from: "google" as const }, heights: hm };
 const truth = drawing(TRUE);
 (async () => {
-  const without = await runAutoDraw(input, ai(() => null), { rounds: 2, longPx: 640, closeUps: 0 });
+  const without = await runAutoDraw(input, ai(() => null), { rounds: 2, longPx: 640, closeUps: 0, lineChecks: 0 });
   const plain = without.ok ? matchScore(editFromTrace(without.draft.body, { e0: E0, n0: N0 }), truth, 0.15) : null;
   check("without close-ups the run keeps the draft's faults (the missing hip)", !!plain && plain.refCovered < 0.93, plain);
 
   asked.length = 0;
-  const run = await runAutoDraw(input, ai(truthUpClose), { rounds: 2, longPx: 640, closeUps: 6 });
+  const run = await runAutoDraw(input, ai(truthUpClose), { rounds: 2, longPx: 640, closeUps: 6, lineChecks: 0 });
   check("with close-ups: it draws", run.ok, run.ok ? "" : run.reason);
   if (run.ok) {
     const ups = asked.filter((a) => /^Close-up \d+ of \d+/.test(a.prompt));
@@ -95,7 +95,7 @@ const truth = drawing(TRUE);
 
   // a part that does not answer: not used, the rest are, and the report says so
   asked.length = 0;
-  const shaky = await runAutoDraw(input, ai((round, k) => (k === 1 ? null : truthUpClose(round))), { rounds: 2, longPx: 640, closeUps: 6 });
+  const shaky = await runAutoDraw(input, ai((round, k) => (k === 1 ? null : truthUpClose(round))), { rounds: 2, longPx: 640, closeUps: 6, lineChecks: 0 });
   check("a part with no answer is not used (its lines stay), the rest are, and the report says so", shaky.ok && (shaky.draft.report.closeUpsUsed ?? 0) === (shaky.draft.report.closeUps ?? 0) - 1 && shaky.draft.report.notes.some((n) => /close-ups not used/.test(n)), shaky.ok ? { ups: shaky.draft.report.closeUps, used: shaky.draft.report.closeUpsUsed, notes: shaky.draft.report.notes } : "");
   // the join itself, on a drawing whose parts are known: an answer replaces only the lines whose middle lies in its part;
   // a part that has lines and answers with nothing in it is not used
