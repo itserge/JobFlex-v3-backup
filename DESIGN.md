@@ -562,6 +562,26 @@ monthly" is one 12px line (weight 600) under the price.
   44px box for the exact number; the address is optional, with the address
   finder's suggestions (the same finder sits under the start's address box,
   where picking a suggestion measures it at once).
+- The ground to clear, read (owner, 2026-11-17 — "understand how heavy is it
+  forested, and what type of the trees, if it involves carrying, and
+  approximately estimate how many trees up there … evaluate what needs to be
+  done"; [lawn-clearing.tsx](src/components/v3/lawn-estimator/lawn-clearing.tsx)).
+  Inside the red-soft "What is on the ground?" box: a white ink-framed card on
+  a red hard shadow with what the tree-height map reads — a tree icon and how
+  wooded in green 900 caps ("LIGHTLY WOODED"), the share under trees as a lime
+  figure on ink, a 10px framed bar (green = under trees, bark = brush, soft
+  yellow = open), then one line each in 13px/800: about how many trees and the
+  tallest, needles or leaves with what usually grows there in muted type, the
+  brush, the open ground. What to watch for is a solid red line with a warning
+  icon: a large tree is a tree crew's; a tree within falling reach of a
+  building comes down in pieces. Under the card, the level as four choices
+  ("As the photo reads it" first; the picked one filled red); "Trees to take
+  down" — three `− [ n ] +` counts (Small 10–25 ft, Medium 25–60 ft, Large over
+  60 ft) the contractor fixes on site, with "Back to the photo's count"; two
+  ticks with constant labels (Haul it away, Grind the stumps out); and "What
+  needs to be done" as a numbered list in a white framed block, with the
+  permit and power-line reminder muted under it. With no height map there the
+  card is one muted sentence and the three plain levels stay.
 
 - A job that draws for minutes (the roof diagram card, owner 2026-11-17 —
   "you say waiting for the diagram, preparing the diagram";

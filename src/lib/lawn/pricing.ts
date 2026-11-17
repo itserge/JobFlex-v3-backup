@@ -11,6 +11,7 @@
 // number a company can set is in LawnSettings; the defaults are the research's middle. Pure.
 import type { YardMeasures } from "./measure";
 import { climateFor, mowVisits, type StateClimate } from "./season";
+import { clearingWork, treeKind, type TreeCounts } from "./clearing";
 
 export type Mower = "21" | "36" | "48" | "52wb" | "61rider" | "72rider";
 export const MOWERS: Array<{ id: Mower; name: string; rate: [number, number, number] }> = [
@@ -177,8 +178,12 @@ export type PriceMap = Partial<Record<ServiceId, number>>;
  *  debris for every 6,000 sq ft of brush or 3,000 of small trees, three quarters of a person-hour to load each. The
  *  market check is LawnLove's 2026 guide by the acre — brush removal $330–630, lightly wooded $580–2,100, heavily
  *  wooded $3,300–5,600 — shown from a quarter acre up: a smaller patch is a crew's half day, not a slice of an acre. */
-export type ClearLevel = "grass" | "brush" | "trees";
-export const CLEARING: Record<ClearLevel, { sqftPerHr: number; loadSqft: number; market: [number, number]; word: string; basis: string }> = {
+/** "auto" (2026-11-17 — owner: "understand how heavy is it forested … how many trees … evaluate what needs to be
+ *  done"): as the tree-height map reads the ground (lib/lawn/clearing) — the trees counted by size, the brush and
+ *  the open ground measured, the work summed from them. With no map there, or a level picked by hand, the three
+ *  plain levels below. The contractor's own tree count, typed, is priced on top of either. */
+export type ClearLevel = "auto" | "grass" | "brush" | "trees";
+export const CLEARING: Record<Exclude<ClearLevel, "auto">, { sqftPerHr: number; loadSqft: number; market: [number, number]; word: string; basis: string }> = {
   grass: { sqftPerHr: 5000, loadSqft: 0, market: [330, 630], word: "tall grass and weeds", basis: "LawnLove 2026, brush removal $330–630 an acre" },
   brush: { sqftPerHr: 1500, loadSqft: 6000, market: [580, 2100], word: "thick brush and blackberries", basis: "LawnLove 2026, lightly wooded $580–2,100 an acre" },
   trees: { sqftPerHr: 600, loadSqft: 3000, market: [2100, 5600], word: "brush with small trees (trunks under 6 in)", basis: "LawnLove 2026, $2,100–5,600 an acre, between lightly and heavily wooded" },
@@ -201,10 +206,10 @@ export type ServiceOptions = {
   /** The contractor's own prices, typed over the estimator's — kept apart for a one-time job and for a plan. */
   prices: Record<JobType, PriceMap>;
   /** What stands on the ground to clear, and whether the debris is hauled off. */
-  clearing: { level: ClearLevel; haul: boolean };
+  clearing: { level: ClearLevel; haul: boolean; /** Grind the stumps out (else cut low). */ stumps: boolean; /** The contractor's own count, over the photo's; null = as read. */ trees: TreeCounts | null };
 };
 
-export const DEFAULT_OPTIONS: ServiceOptions = { frequency: "weekly", fertRounds: 5, mulchDepthIn: 2, shrubs: { small: 0, medium: 0, large: 0 }, hedgeFaceSqft: 0, irrigationZones: 0, stories: 1, snowPushes: 0, jobType: "plan", prices: { once: {}, plan: {} }, clearing: { level: "brush", haul: true } };
+export const DEFAULT_OPTIONS: ServiceOptions = { frequency: "weekly", fertRounds: 5, mulchDepthIn: 2, shrubs: { small: 0, medium: 0, large: 0 }, hedgeFaceSqft: 0, irrigationZones: 0, stories: 1, snowPushes: 0, jobType: "plan", prices: { once: {}, plan: {} }, clearing: { level: "auto", haul: true, stumps: false, trees: null } };
 
 export type PricingContext = {
   measures: YardMeasures;
@@ -413,23 +418,66 @@ export function priceYard(ctx: PricingContext): LawnQuote {
   // Land clearing: the ground drawn to clear, by what stands on it. A one-time job, never a plan's visit.
   const clearSqft = m.clearSqft ?? 0;
   if (clearSqft > 0) {
-    const c = CLEARING[o.clearing.level];
-    const loads = o.clearing.haul && c.loadSqft ? Math.ceil(clearSqft / c.loadSqft) : 0;
-    const hours = clearSqft / c.sqftPerHr + loads * 0.75 + stopHrs;
-    const price = Math.max(s.minimumStop * 2, round5(hours * rate + (o.clearing.level === "grass" ? 0 : s.equipmentFee) + loads * s.haulFee));
     const acres = clearSqft / 43560;
-    push({
-      id: "clearing",
-      name: "Land clearing",
-      desc: `Clear ${clearSqft.toLocaleString("en-US")} sq ft of ${c.word}: cut to the ground, ${loads ? `loaded and hauled away (${loads} trailer load${loads === 1 ? "" : "s"})` : o.clearing.level === "grass" ? "mulched where it falls" : "piled on site"}; stumps cut low, not ground out`,
-      unitPrice: price,
-      unit: "lot",
-      qty: 1,
-      labor: 0.8,
-      hours: Math.round(hours * 100) / 100,
-      ...(clearSqft >= 10890 ? { market: { low: money(acres * c.market[0] * lf), high: money(acres * c.market[1] * lf), basis: c.basis } } : {}),
-      taxClass: "service",
-    });
+    const sq = clearSqft.toLocaleString("en-US");
+    const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    // As the height map reads it (when it is asked and there is one); the contractor's own count over either.
+    const read = o.clearing.level === "auto" ? (m.clearing ?? null) : null;
+    const level = o.clearing.level === "auto" ? "brush" : o.clearing.level;
+    const counts = o.clearing.trees ?? read?.trees ?? null;
+    if (read || counts) {
+      // The ground: the read's own shares, held to the area as drawn; or the level picked, over all of it.
+      const f = read && read.sqft > 0 ? clearSqft / read.sqft : 1;
+      const ground = read ? { openSqft: read.openSqft * f, brushSqft: read.brushSqft * f, canopySqft: read.canopySqft * f } : level === "grass" ? { openSqft: clearSqft, brushSqft: 0, canopySqft: 0 } : { openSqft: 0, brushSqft: clearSqft, canopySqft: 0 };
+      const trees = counts ?? { small: 0, medium: 0, large: 0 };
+      const work = clearingWork(ground, trees, o.clearing);
+      const n = trees.small + trees.medium + trees.large;
+      const hours = work.hours + stopHrs;
+      const price = Math.max(s.minimumStop * 2, round5(hours * rate + work.machines * s.equipmentFee + work.loads * s.haulFee + work.stumpDollars * lf));
+      const parts = [trees.small ? `${trees.small} small under 25 ft` : "", trees.medium ? `${trees.medium} medium 25–60 ft` : "", trees.large ? `${trees.large} large over 60 ft` : ""].filter(Boolean);
+      const kind = read ? treeKind(read.needles) : null;
+      const wooded = read ? { open: "open ground", light: "lightly wooded", moderate: "moderately wooded", heavy: "heavily wooded" }[read.density] : "";
+      const range = read ? ({ open: [330, 630], light: [580, 2100], moderate: [2100, 3300], heavy: [3300, 5600] } as const)[read.density] : CLEARING[level].market;
+      push({
+        id: "clearing",
+        name: "Land clearing",
+        desc: [
+          `Clear ${sq} sq ft${read ? ` — ${wooded}, ${Math.round(read.cover * 100)}% under trees` : ` of ${CLEARING[level].word}`}`,
+          n ? `about ${plural(n, "tree")} (${parts.join(", ")}${kind ? `; ${kind === "needles" ? "mostly evergreen" : kind === "leaves" ? "mostly leafy" : "evergreen and leafy mixed"}` : ""}) felled, limbed and bucked` : "",
+          ground.brushSqft + ground.canopySqft > 0 ? `${Math.round(ground.brushSqft + ground.canopySqft).toLocaleString("en-US")} sq ft of brush and undergrowth cut` : "the grass and weeds mown down",
+          work.loads ? `debris loaded and hauled away (about ${plural(work.loads, "trailer load")})` : "debris chipped or piled on site",
+          work.stumps ? `${plural(work.stumps, "stump")} ground out` : n ? "stumps cut low, not ground out" : "",
+          read?.nearBuilding ? `${plural(read.nearBuilding, "tree")} within reach of a building taken down in sections` : "",
+          trees.large ? `the large ${trees.large === 1 ? "tree" : "trees"} felled by a tree crew` : "",
+        ]
+          .filter(Boolean)
+          .join("; "),
+        unitPrice: price,
+        unit: "lot",
+        qty: 1,
+        labor: 0.8,
+        hours: Math.round(hours * 100) / 100,
+        ...(clearSqft >= 10890 ? { market: { low: money(acres * range[0] * lf), high: money(acres * range[1] * lf), basis: read ? `LawnLove 2026, ${wooded} land $${range[0].toLocaleString("en-US")}–${range[1].toLocaleString("en-US")} an acre` : CLEARING[level].basis } } : {}),
+        taxClass: "service",
+      });
+    } else {
+      const c = CLEARING[level];
+      const loads = o.clearing.haul && c.loadSqft ? Math.ceil(clearSqft / c.loadSqft) : 0;
+      const hours = clearSqft / c.sqftPerHr + loads * 0.75 + stopHrs;
+      const price = Math.max(s.minimumStop * 2, round5(hours * rate + (level === "grass" ? 0 : s.equipmentFee) + loads * s.haulFee));
+      push({
+        id: "clearing",
+        name: "Land clearing",
+        desc: `Clear ${sq} sq ft of ${c.word}: cut to the ground, ${loads ? `loaded and hauled away (${plural(loads, "trailer load")})` : level === "grass" ? "mulched where it falls" : "piled on site"}; stumps cut low, not ground out`,
+        unitPrice: price,
+        unit: "lot",
+        qty: 1,
+        labor: 0.8,
+        hours: Math.round(hours * 100) / 100,
+        ...(clearSqft >= 10890 ? { market: { low: money(acres * c.market[0] * lf), high: money(acres * c.market[1] * lf), basis: c.basis } } : {}),
+        taxClass: "service",
+      });
+    }
   }
   return { mower, difficulty: diff, climate, visits, services: out, rate };
 }
@@ -477,7 +525,9 @@ export function cleanOptions(raw: unknown): ServiceOptions {
     prices: { once: cleanPrices((o.prices as Record<string, unknown> | undefined)?.once), plan: cleanPrices((o.prices as Record<string, unknown> | undefined)?.plan) },
     clearing: (() => {
       const c = (o.clearing && typeof o.clearing === "object" ? o.clearing : {}) as Record<string, unknown>;
-      return { level: c.level === "grass" || c.level === "trees" ? c.level : "brush", haul: c.haul !== false };
+      const t = (c.trees && typeof c.trees === "object" ? c.trees : null) as Record<string, unknown> | null;
+      const n = (v: unknown) => Math.round(clampNum(v, 0, 5000, 0));
+      return { level: c.level === "grass" || c.level === "trees" || c.level === "brush" ? c.level : "auto", haul: c.haul !== false, stumps: c.stumps === true, trees: t ? { small: n(t.small), medium: n(t.medium), large: n(t.large) } : null };
     })(),
   };
 }

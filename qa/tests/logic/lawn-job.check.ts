@@ -3,7 +3,9 @@
 // a quarter acre; a one-time job against a regular service — one mowing a third dearer, every service once, the plan's
 // monthly without the land clearing; the contractor's own prices kept apart for each kind of job; the price steps;
 // what a client's row reads (paying, late, waiting, not sent, stopped); the smart weekday for a yard that just joined
-// (the day of the clients nearest it, when it has room; else the lightest); and the quick estimate's yard by numbers.
+// (the day of the clients nearest it, when it has room; else the lightest); the quick estimate's yard by numbers; and
+// WHAT STANDS ON THE GROUND TO CLEAR, read from a made-up tree-height map — seven trees of three sizes counted, how
+// wooded, needles told from leaves, the brush, the tree within reach of a building — and the price that follows it.
 //   npx tsx qa/tests/logic/lawn-job.check.ts
 import { CLS } from "../../../src/lib/lawn/classify";
 import { slopeBands } from "../../../src/lib/lawn/measure";
@@ -13,6 +15,7 @@ import { ringSqft, shapeAreas, measureShapes, cleanShapes, nameFor, type LawnSha
 import { priceYard, cleanOptions, DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, CLEARING, type ServiceOptions } from "../../../src/lib/lawn/pricing";
 import { defaultPicked, jobLines, jobQuote, jobTotals, lawnClientState, onceQuote, ONCE_MOW_FACTOR, quickMeasures, stepPrice, typedPrice, withPrices } from "../../../src/lib/lawn/job";
 import { bestWeekday, nearStart, type Placed } from "../../../src/lib/lawn/routes";
+import { clearingWork, packCanopy, readClearing, treeKind, usualTrees, TREE_HOURS } from "../../../src/lib/lawn/clearing";
 import { seasonCalendar } from "../../../src/lib/lawn/calendar";
 import { rulesAt } from "../../../src/lib/lawn/rules";
 import { lawnTaxed } from "../../../src/lib/lawn/tax";
@@ -76,7 +79,9 @@ console.log("── options off the wire");
 const co = cleanOptions({ jobType: "once", prices: { once: { mow: 80, pond: 5, fert: -3 }, plan: "x" }, clearing: { level: "trees", haul: false } });
 check("the job, the prices and the clearing come through clean", co.jobType === "once" && co.prices.once.mow === 80 && !("pond" in co.prices.once) && !("fert" in co.prices.once) && Object.keys(co.prices.plan).length === 0 && co.clearing.level === "trees" && co.clearing.haul === false);
 const old = cleanOptions({ frequency: "biweekly", fertRounds: 4 });
-check("an estimate saved before the job cards is a regular service, brush hauled", old.jobType === "plan" && old.clearing.level === "brush" && old.clearing.haul === true && old.frequency === "biweekly");
+check("an estimate saved before the job cards is a regular service, the ground read by the photo, hauled", old.jobType === "plan" && old.clearing.level === "auto" && old.clearing.haul === true && old.clearing.stumps === false && old.clearing.trees === null && old.frequency === "biweekly");
+const ct2 = cleanOptions({ clearing: { level: "auto", stumps: true, trees: { small: 3.4, medium: -2, large: "x" } } });
+check("the contractor's own tree count comes through whole and never negative", ct2.clearing.stumps === true && ct2.clearing.trees?.small === 3 && ct2.clearing.trees?.medium === 0 && ct2.clearing.trees?.large === 0);
 
 console.log("── a one-time job against a regular service");
 const bed: LawnShape = { id: "bd", kind: "bed", name: "Back bed", ring: rect(120, 150, 160, 190) };
@@ -162,6 +167,81 @@ check("nothing typed: nothing to price", priceYard({ measures: quickMeasures({ l
 const junk = quickMeasures({ lawn: -5, bed: Number.NaN, clear: 1e9 });
 check("junk is held to sense", junk.lawnSqft === 0 && junk.bedSqft === 0 && junk.clearSqft === 2_000_000);
 check("only ground to clear: a one-time job with no grass", priceYard({ measures: quickMeasures({ lawn: 0, bed: 0, clear: 2000 }), settings: DEFAULT_LAWN_SETTINGS, options: DEFAULT_OPTIONS, locationFactor: 1, state: "WA", ownRate: true }).services.map((x) => x.id).join() === "clearing");
+
+console.log("── what stands on the ground to clear");
+// A made-up patch of woods on the same 0.3 m grid: cones for crowns (the top at the trunk, 40% of it at the crown's
+// edge), needles dark in near-infrared and leaves bright, a lawn for the photo to know a leaf by, a strip of brush,
+// and a building just outside the clearing.
+const chm = new Float32Array(W * W);
+const nirW = new Uint8Array(W * W).fill(90);
+const Lw = new Uint8Array(L);
+const plant = (cx: number, cy: number, heightM: number, crownM: number, needles: boolean) => {
+  const r = crownM / 0.3;
+  for (let y = Math.floor(cy - r); y <= cy + r; y++)
+    for (let x = Math.floor(cx - r); x <= cx + r; x++) {
+      const d = Math.hypot(x - cx, y - cy);
+      if (d > r) continue;
+      const i = y * W + x;
+      chm[i] = Math.max(chm[i], heightM * (1 - (0.6 * d) / r));
+      Lw[i] = CLS.TREE;
+      nirW[i] = needles ? 70 : 185;
+    }
+};
+for (const [x, y] of [[165, 25], [165, 60], [165, 95]] as const) plant(x, y, 6, 2, true);
+plant(200, 25, 6, 2, false);
+plant(200, 70, 12, 3.2, true);
+plant(235, 40, 12, 3.2, true);
+plant(230, 90, 24, 4.5, true);
+for (let y = 40; y < 80; y++) for (let x = 176; x < 186; x++) chm[y * W + x] = 2; // brush, 2 m high
+for (let y = 300; y < 340; y++)
+  for (let x = 300; x < 340; x++) {
+    Lw[y * W + x] = CLS.LAWN;
+    nirW[y * W + x] = 200;
+  }
+for (let y = 112; y < 125; y++) for (let x = 236; x < 250; x++) Lw[y * W + x] = CLS.BUILDING;
+const packed = packCanopy(chm, nirW, Lw, grid);
+check("the height map is kept coarse: about 1.2 m a cell", packed.k === 4 && packed.w === 100 && packed.h === 100);
+const woods = readClearing({ grid, canopy: packed, labels: Lw, rings: [clearA.ring] })!;
+check("seven trees found, by size: 4 small, 2 medium, 1 large", woods.trees.small === 4 && woods.trees.medium === 2 && woods.trees.large === 1, JSON.stringify(woods.trees));
+check("the tallest is about 75 ft (the 79 ft tip, averaged over its cell)", woods.tallestFt >= 68 && woods.tallestFt <= 80, `${woods.tallestFt}`);
+check("how wooded: about a fifth under trees — lightly wooded", woods.density === "light" && woods.cover > 0.12 && woods.cover < 0.26, `${Math.round(woods.cover * 100)}%`);
+check("needles told from leaves: mostly evergreen", treeKind(woods.needles) === "needles" && woods.needles! > 0.8 && woods.needles! < 1, `${woods.needles}`);
+check("the brush strip is measured (about 390 sq ft)", near(woods.brushSqft, 390, 170), `${woods.brushSqft}`);
+check("the three shares make the ground read", near(woods.canopySqft + woods.brushSqft + woods.openSqft, woods.sqft, 2) && near(woods.sqft, ringSqft(clearA.ring), 450), `${woods.sqft}`);
+check("one tree stands within falling reach of the building: the large one", woods.nearBuilding === 1, `${woods.nearBuilding}`);
+check("ground with nothing on it reads open, no trees", (() => {
+  const bare = readClearing({ grid, canopy: packed, labels: Lw, rings: [rect(20, 200, 120, 300)] })!;
+  return bare.density === "open" && bare.trees.small + bare.trees.medium + bare.trees.large === 0 && bare.needles === null && bare.openSqft === bare.sqft;
+})());
+check("a crown with its top outside the line is a tree standing outside: it hangs over, it is not counted", (() => {
+  // The line cuts the large tree's crown: its top (px 230, 90) is left outside, a slice of its crown inside.
+  const slice = readClearing({ grid, canopy: packed, labels: Lw, rings: [rect(236, 80, 260, 100)] })!;
+  return slice.canopySqft > 0 && slice.trees.small + slice.trees.medium + slice.trees.large === 0 && slice.tallestFt === 0;
+})());
+check("an area off the map reads nothing", readClearing({ grid, canopy: packed, labels: Lw, rings: [] }) === null);
+check("needles, leaves or both", treeKind(0.9) === "needles" && treeKind(0.1) === "leaves" && treeKind(0.5) === "mixed" && treeKind(null) === null);
+check("what usually grows there, by region", /Douglas-fir/.test(usualTrees("WA")!.needles) && /oak/.test(usualTrees("tx")!.leaves) && usualTrees("HI") === null && usualTrees(null) === null);
+const wk = clearingWork({ openSqft: 5000, brushSqft: 3000, canopySqft: 6000 }, { small: 4, medium: 2, large: 1 }, { haul: true, stumps: true });
+check("the work: hours from the ground and the trees, loads from the debris, a chipper for the bigger trees", wk.loads === 5 && near(wk.hours, 1 + 2 + 2 + 4 * TREE_HOURS.small + 2 * TREE_HOURS.medium + TREE_HOURS.large + 5 * 0.75, 0.01) && wk.machines === 3 && wk.stumps === 7 && wk.stumpDollars === 4 * 75 + 2 * 150 + 300, JSON.stringify(wk));
+check("not hauled: no loads, fewer hours; stumps left: no stump money", clearingWork({ openSqft: 5000, brushSqft: 3000, canopySqft: 6000 }, { small: 4, medium: 2, large: 1 }, { haul: false, stumps: false }).loads === 0 && clearingWork({ openSqft: 5000, brushSqft: 3000, canopySqft: 6000 }, { small: 4, medium: 2, large: 1 }, { haul: false, stumps: false }).stumpDollars === 0);
+
+console.log("── the land clearing priced from what stands there");
+const siteW = { ...site, labels: encodeLabels(Lw), readLabels: encodeLabels(Lw), canopy: { k: packed.k, w: packed.w, h: packed.h, data: encodeLabels(packed.cells) } } as LawnSite;
+const mW = measureShapes(siteW, Lw, [clearA]).measures;
+check("the measures carry the read with the area", !!mW.clearing && mW.clearing.trees.large === 1 && mW.clearSqft! > 0);
+check("no clearing drawn: no read", !measureShapes(siteW, Lw, [lawn]).measures.clearing);
+const priceW = (o: Partial<ServiceOptions["clearing"]> = {}) => priceYard({ measures: mW, settings: DEFAULT_LAWN_SETTINGS, options: { ...DEFAULT_OPTIONS, clearing: { ...DEFAULT_OPTIONS.clearing, ...o } }, locationFactor: 1, state: "WA", ownRate: true }).services.find((x) => x.id === "clearing")!;
+const auto = priceW();
+check("as the photo reads it: the words say how wooded, the trees by size, the building", /lightly wooded, \d+% under trees/.test(auto.desc) && /about 7 trees \(4 small under 25 ft, 2 medium 25–60 ft, 1 large over 60 ft; mostly evergreen\)/.test(auto.desc) && /1 tree within reach of a building taken down in sections/.test(auto.desc) && /the large tree felled by a tree crew/.test(auto.desc), auto.desc);
+check("seven trees cost more than the same ground as plain brush", auto.unitPrice > priceW({ level: "brush" }).unitPrice, `${auto.unitPrice} vs ${priceW({ level: "brush" }).unitPrice}`);
+check("the stumps ground out cost more, and the words count them", priceW({ stumps: true }).unitPrice > auto.unitPrice && /7 stumps ground out/.test(priceW({ stumps: true }).desc) && /stumps cut low/.test(auto.desc));
+check("not hauled costs less", priceW({ haul: false }).unitPrice < auto.unitPrice && /chipped or piled on site/.test(priceW({ haul: false }).desc));
+const mine2 = priceW({ trees: { small: 1, medium: 0, large: 0 } });
+check("the contractor's own count wins over the photo's", mine2.unitPrice < auto.unitPrice && /about 1 tree \(1 small under 25 ft/.test(mine2.desc) && !/tree crew/.test(mine2.desc), mine2.desc);
+check("more trees typed in cost more", priceW({ trees: { small: 4, medium: 2, large: 3 } }).unitPrice > auto.unitPrice);
+const typed = priceYard({ measures: quickMeasures({ lawn: 0, bed: 0, clear: 9000 }), settings: DEFAULT_LAWN_SETTINGS, options: { ...DEFAULT_OPTIONS, clearing: { ...DEFAULT_OPTIONS.clearing, trees: { small: 2, medium: 1, large: 0 } } }, locationFactor: 1, state: "WA", ownRate: true }).services.find((x) => x.id === "clearing")!;
+const plain = priceYard({ measures: quickMeasures({ lawn: 0, bed: 0, clear: 9000 }), settings: DEFAULT_LAWN_SETTINGS, options: DEFAULT_OPTIONS, locationFactor: 1, state: "WA", ownRate: true }).services.find((x) => x.id === "clearing")!;
+check("a quick estimate has no map: plain brush — and trees typed in are priced on top", /thick brush/.test(plain.desc) && typed.unitPrice > plain.unitPrice && /about 3 trees/.test(typed.desc), `${plain.unitPrice} → ${typed.unitPrice}`);
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");
 process.exit(bad ? 1 : 0);
