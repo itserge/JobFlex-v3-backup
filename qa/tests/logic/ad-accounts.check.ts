@@ -2,7 +2,7 @@
 // errors mean for an account, the Pixel's state and the read window.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/ad-accounts.check.ts
 import {
-  DEFAULT_PRODUCTS, accountStatusWord, classifyMetaError, cleanAccountId, cleanColor, cleanPixelId, cleanProductKey, dayMinus, parseLandingKeys, pixelStateFrom, productForLandingKey, syncWindowDays,
+  DEFAULT_PRODUCTS, accountStatusWord, landingWordOf, classifyMetaError, cleanAccountId, cleanColor, cleanPixelId, cleanProductKey, dayMinus, parseLandingKeys, pixelStateFrom, productForLandingKey, syncWindowDays,
 } from "../../../src/lib/ads/shared";
 
 let bad = 0;
@@ -19,7 +19,9 @@ check("colour: #RRGGBB only", cleanColor("#2d6cdf") === "#2D6CDF" && cleanColor(
 check("landing words: trimmed, lower case, deduped", JSON.stringify(parseLandingKeys(" HVAC, heating ,hvac,, bad word ")) === JSON.stringify(["hvac", "heating"]));
 
 const products = DEFAULT_PRODUCTS.map((p) => ({ ...p }));
-check("five products, Deck first (Traffic 1) … Landscaping fifth", products.map((p) => p.key).join() === "deck,hvac,fence,roof,landscaping");
+check("six products, Deck first (Traffic 1) … Landscaping fifth, Remodeler sixth", products.map((p) => p.key).join() === "deck,hvac,fence,roof,landscaping,remodeler");
+check("the Remodeler ad link and the remodel hero find Remodeler", productForLandingKey(products, "remodeler")?.key === "remodeler" && productForLandingKey(products, "kitchen-bath")?.key === "remodeler" && productForLandingKey(products, "remodel")?.key === "remodeler");
+check("a trade as the signup keeps it → a landing word", landingWordOf("Kitchen & Bath") === "kitchen-bath" && landingWordOf("HVAC") === "hvac" && landingWordOf("Roofing") === "roofing" && landingWordOf("") === null && landingWordOf(null) === null);
 check("the landing's own words find the product", productForLandingKey(products, "roofing")?.key === "roof" && productForLandingKey(products, "decking")?.key === "deck" && productForLandingKey(products, "HVAC")?.key === "hvac" && productForLandingKey(products, "fencing")?.key === "fence");
 check("an unknown or empty word finds none", productForLandingKey(products, "plumbing") === null && productForLandingKey(products, "") === null && productForLandingKey(products, null) === null);
 check("an archived product is not found", productForLandingKey([{ key: "hvac", landingKeys: ["hvac"], archived: true }], "hvac") === null);

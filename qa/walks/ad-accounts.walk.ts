@@ -1,7 +1,7 @@
 // WALK — Admin → Advertising → Meta accounts (2026-11-16, multi-account plan part 1; owner's brief: "connect the
 // new account and Pixel through JobFlex Admin, and automatically see its advertising statistics").
 //
-//   page      the five products (Traffic 1–5, the landing's own words), JobFlex's first account (the deployment's,
+//   page      the six products (Traffic 1–6, the landing's own words), JobFlex's first account (the deployment's,
 //             Deck Studio, the Pixel the site loads) added by itself;
 //   read      Read now: name, campaigns over two pages — the archived one and one only the figures name — the days,
 //             30-day spend, the Pixel receiving events; a campaign moved to another product;
@@ -110,7 +110,7 @@ async function main() {
   // ── the page, first use ────────────────────────────────────────────────────
   await reload(page);
   const products = await page.locator("[data-products] tbody tr").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-product")));
-  check("five products, in Traffic 1–5 order", products.join() === "deck,hvac,fence,roof,landscaping", products);
+  check("six products, in Traffic 1–6 order (Remodeler sixth)", products.join() === "deck,hvac,fence,roof,landscaping,remodeler", products);
   const hvacRow = (await page.locator('[data-product="hvac"]').textContent()) ?? "";
   check("HVAC is Traffic 2 with the landing's own words", /Traffic 2/.test(hvacRow) && /hvac, hvac-estimator, heating, cooling/.test(hvacRow), hvacRow);
   check("JobFlex's first account is there by itself, as Deck Studio's", (await card(page, "111111111").count()) === 1 && /Deck Studio/.test((await card(page, "111111111").textContent()) ?? "") && /JobFlex's first account/.test((await card(page, "111111111").textContent()) ?? ""));
@@ -200,7 +200,7 @@ async function main() {
   await reload(page);
   check("an account with no figures removed after an in-page confirm", (await card(page, "444444444").count()) === 0);
 
-  // ── a sixth product ────────────────────────────────────────────────────────
+  // ── a seventh product ────────────────────────────────────────────────────────
   await page.locator("[data-add-product]").click();
   const pf = page.locator("[data-product-form]");
   await pf.getByLabel("Name").fill("Siding Estimator");
@@ -209,7 +209,7 @@ async function main() {
   await pf.getByRole("button", { name: "Add product" }).click();
   await page.waitForTimeout(2000);
   await reload(page);
-  check("a sixth product is Traffic 6, with no code change", /Traffic 6/.test((await page.locator('[data-product="siding"]').textContent()) ?? ""));
+  check("a seventh product is Traffic 7, with no code change", /Traffic 7/.test((await page.locator('[data-product="siding"]').textContent()) ?? ""));
   await shot(page, "04-final");
 
   // ── the investors' figures ─────────────────────────────────────────────────

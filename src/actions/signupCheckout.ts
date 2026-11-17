@@ -87,6 +87,7 @@ import { signupPlanRefusal } from "@/lib/signupPricing";
 import { firstToolsRecord, pickWire, toolsBuild, toolsSignupPick } from "@/lib/toolPlans/cards";
 import { isToolId, toolPlanBySlug, type ToolId } from "@/lib/toolPlans/shared";
 import { writeToolsRecord } from "@/lib/toolPlans/billing";
+import { firstTouchCookie, recordAcquisition } from "@/lib/ads/acquisition";
 
 const pendingSchema = z.object({
   analytics: trafficIdentitySchema.optional().catch(undefined),
@@ -166,6 +167,9 @@ export type PendingRecord = z.infer<typeof pendingSchema> extends infer T
       autoPlan?: boolean;
       /** The short sign-up with a card: no code, so the address is unproven until a sign-in proves it (lib/accountClaim). */
       quick?: boolean;
+      /** The first ad this browser came from (lib/ads/touch `jf_ft`, read off the request by the server — never from
+       *  the form), for the company's Acquisition row (lib/ads/acquisition, multi-account plan part 2). */
+      firstTouch?: string | null;
     }
   : never;
 
@@ -235,6 +239,7 @@ export async function startPendingSignup(raw: unknown): Promise<{ ok: true; toke
     viaGoogle: Boolean(google),
     image: google?.image ?? null,
     createdAt: Date.now(),
+    firstTouch: await firstTouchCookie(),
   } as PendingRecord;
 
   await db.syncState.upsert({
@@ -1045,6 +1050,10 @@ async function createAccountFromPending(
     }
     throw e;
   }
+
+  // The ad that first brought the company, kept for good (lib/ads/acquisition, 2026-11-17). Never throws, never in
+  // the way of the account.
+  await recordAcquisition(orgId, userId, { firstTouch: rec.firstTouch, utm: rec.utm, landingIndustry: rec.landingIndustry, landingTool: rec.landingTool, analytics: rec.analytics });
 
   // Follow-ups work from the first proposal sent (lib/followUps/defaults).
   // Never in the way of the account: /dashboard/crm writes them on the

@@ -78,7 +78,7 @@ export function AdminAdAccountsContent({ data }: { data: AdAccountsPage }) {
           {!data.deploymentConnected ? (
             <p className="ads-warn">JobFlex&apos;s own Meta key isn&apos;t set on this deployment (META_ADS_ACCESS_TOKEN / META_AD_ACCOUNT_ID). Accounts can still be connected with their own access key.</p>
           ) : null}
-          <Products products={data.products} />
+          <Products products={data.products} firstAds={data.firstAds} />
           <section className="ads-step" data-accounts>
             <h2 className="ads-h">Accounts · {data.accounts.length}</h2>
             {data.accounts.length ? (
@@ -100,7 +100,7 @@ export function AdminAdAccountsContent({ data }: { data: AdAccountsPage }) {
 
 /* ── products ─────────────────────────────────────────────────────────────── */
 
-function Products({ products }: { products: AdProductRow[] }) {
+function Products({ products, firstAds }: { products: AdProductRow[]; firstAds: AdAccountsPage["firstAds"] }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   return (
@@ -109,18 +109,19 @@ function Products({ products }: { products: AdProductRow[] }) {
       <div className="ads-table-wrap">
         <table className="ads-table">
           <thead>
-            <tr><th>Traffic</th><th>Product</th><th>Landing words</th><th>Accounts</th><th aria-label="Change" /></tr>
+            <tr><th>Traffic</th><th>Product</th><th>Landing words</th><th>Accounts</th><th title="Companies whose first ad was this product's — each counted once, whatever they use later">Signups · first ad</th><th aria-label="Change" /></tr>
           </thead>
           <tbody>
             {products.map((p) =>
               editing === p.id ? (
-                <tr key={p.id}><td colSpan={5}><ProductForm product={p} onDone={() => setEditing(null)} /></td></tr>
+                <tr key={p.id}><td colSpan={6}><ProductForm product={p} onDone={() => setEditing(null)} /></td></tr>
               ) : (
                 <tr key={p.id} data-product={p.key} className={p.archived ? "is-archived" : undefined}>
                   <td>{p.archived ? "Archived" : `Traffic ${p.trafficNumber}`}</td>
                   <td><span className="ads-dot" style={{ background: p.color }} aria-hidden="true" /> <b>{p.name}</b> <span className="ads-mono">{p.key}</span></td>
                   <td className="ads-mono">{p.landingKeys.length ? p.landingKeys.join(", ") : "—"}</td>
                   <td>{p.accounts}</td>
+                  <td data-first-ad-signups>{firstAds ? p.firstAdSignups : "—"}</td>
                   <td><button type="button" className="ads-link" onClick={() => setEditing(p.id)}>Edit</button></td>
                 </tr>
               ),
@@ -128,6 +129,13 @@ function Products({ products }: { products: AdProductRow[] }) {
           </tbody>
         </table>
       </div>
+      {firstAds ? (
+        <p className="ads-hint" data-first-ads-note>
+          Signups · first ad counts each company once, by the ad that first brought it — never moved by the tools it uses later.
+          {firstAds.since ? ` Kept since ${new Date(firstAds.since).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.` : " None kept yet — the first one arrives with the next signup."}
+          {firstAds.noProduct ? ` ${firstAds.noProduct} signup${firstAds.noProduct === 1 ? "" : "s"} came with no product's ad (unknown or another source).` : ""}
+        </p>
+      ) : null}
       <p className="ads-hint">A visitor whose landing link carries <span className="ads-mono">?tool=</span> or <span className="ads-mono">?industry=</span> with one of a product&apos;s landing words counts for that product.</p>
       {adding ? <ProductForm onDone={() => setAdding(false)} /> : <div><button type="button" className="ads-btn ads-quiet" onClick={() => setAdding(true)} data-add-product>Add a product</button></div>}
     </section>
