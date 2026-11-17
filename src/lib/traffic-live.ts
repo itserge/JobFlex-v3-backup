@@ -259,6 +259,10 @@ export interface LiveVisitor {
   /** The trade the ad sent them to — the landing's `?industry=` ("Roofing",
    *  "HVAC"…), or the trade the account signed up with; "" when unknown. */
   trade: string;
+  /** The landing word the visit's link carried — `?tool=` else `?industry=` / `?trade=`, lower case — and Meta's
+   *  campaign id (`jf_c`), for telling a product's visitors apart (2026-11-17, lib/ads/liveScope). "" when none. */
+  landingWord?: string;
+  adCampaignId?: string;
   /** A signed-in member's organization and user ids, from their events. */
   orgId: string;
   userId: string;
@@ -383,6 +387,23 @@ export function landingTradeOf(urls: readonly string[]): string {
     } catch { /* a malformed URL names no trade */ }
   }
   return "";
+}
+
+/** The first landing word (`?tool=`, else `?industry=` / `?trade=`) and Meta campaign id (`jf_c`) the visit's
+ *  pages carried — raw, lower case — for the product live views (lib/ads/liveScope). */
+export function landingAdOf(urls: readonly string[]): { word: string; cid: string } {
+  let word = "";
+  let cid = "";
+  for (const u of urls) {
+    if (!u || !u.includes("?")) continue;
+    try {
+      const q = new URL(u, "https://www.jobflex.app").searchParams;
+      if (!word) word = (q.get("tool") || q.get("industry") || q.get("trade") || "").trim().toLowerCase().slice(0, 40);
+      if (!cid) { const c = (q.get("jf_c") ?? "").trim(); if (/^\d{3,30}$/.test(c)) cid = c; }
+      if (word && cid) break;
+    } catch { /* a malformed URL names nothing */ }
+  }
+  return { word, cid };
 }
 
 /** Every ad and campaign tag the report shows — what the server looks names up for. */
@@ -1090,6 +1111,7 @@ export function shapeLive(events: LiveEvent[], signups: FreshSignup[], now = Dat
       clicks,
       lockedOut,
       trade: landingTradeOf(visit.map((e) => e.url)) || signupTrade,
+      ...(() => { const la = landingAdOf(visit.map((e) => e.url)); return { landingWord: la.word, adCampaignId: la.cid }; })(),
       orgId: [...list].reverse().find((e) => e.orgId)?.orgId ?? "",
       userId: [...list].reverse().find((e) => e.userId)?.userId ?? "",
       summary,
@@ -1155,7 +1177,7 @@ export function prospectsOf(visitors: LiveVisitor[], converted: LiveVisitor[], n
     const c = recent.get(v.id);
     if (c) {
       recent.delete(v.id);
-      out.push({ ...v, stage: "signed-up", signedUpAt: v.signedUpAt ?? c.signedUpAt, signup: v.signup ?? c.signup, trade: v.trade || c.trade, campaign: v.campaign || c.campaign, content: v.content || c.content });
+      out.push({ ...v, stage: "signed-up", signedUpAt: v.signedUpAt ?? c.signedUpAt, signup: v.signup ?? c.signup, trade: v.trade || c.trade, campaign: v.campaign || c.campaign, content: v.content || c.content, landingWord: v.landingWord || c.landingWord, adCampaignId: v.adCampaignId || c.adCampaignId });
       continue;
     }
     if (v.stage === "member" || v.stage === "signing-in") continue;

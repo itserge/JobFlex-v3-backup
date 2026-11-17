@@ -24,6 +24,9 @@ const answer = (name: string): unknown[][] => {
     visit("0192aa00-0000-4000-8000-000000000001", 1, "/", "facebook", ["Texas", "Dallas", 32.78, -96.8]),
     visit("0192aa00-0000-4000-8000-000000000002", 2, "/auth/register", "facebook", ["Arizona", "Phoenix", 33.45, -112.07]),
     visit("0192aa00-0000-4000-8000-000000000003", 4, "/pricing", "", ["Florida", "Tampa", 27.95, -82.46]),
+    // An HVAC ad's visitor (2026-11-17, the product live views — lib/ads/liveScope): the link carries ?tool=hvac and
+    // Meta's campaign id, as the Meta preset's URL parameters do.
+    (() => { const r = visit("0192aa00-0000-4000-8000-000000000004", 1, "/", "facebook", ["Washington", "Seattle", 47.61, -122.33]); r[5] = "https://www.jobflex.app/?tool=hvac&jf_c=220001&utm_source=fb"; return r; })(),
   ];
   if (name === "live totals") return [[1480, 1212, 64, 51, 58, 47, 133, 118, 402, 371, 190, 160]];
   // Traffic by product (lib/ads/productTraffic, 2026-11-17): word, Meta campaign id, utm_campaign, country, state,

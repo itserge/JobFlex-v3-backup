@@ -16,6 +16,7 @@ import { perAdSignupCents, type AdSpendToday } from "@/lib/adSpendTodayShared";
 import { LivePlatforms } from "./live-platforms";
 import { Ago, setClockPeriod } from "./ticker";
 import { sameReport } from "./live-diff";
+import { scopeLiveReport, visitBelongs, type LiveScope } from "@/lib/ads/liveScope";
 import { liveChimes, type ChimeMemory } from "@/lib/live-chimes";
 import { armSound, playChime, readSoundOn, serverSoundOn, subscribeSoundOn, writeSoundOn } from "./live-sound";
 
@@ -91,8 +92,10 @@ function clock(iso: string, timezone: string): string {
   try { return new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "numeric", minute: "2-digit" }).format(new Date(iso)); } catch { return ""; }
 }
 
-export function LivePanel({ initial, timezone, fullHistory = false, ledger = null }: { initial: LiveReport; timezone: string; fullHistory?: boolean; ledger?: SignupLedger | null }) {
-  const [report, setReport] = useState(initial);
+export function LivePanel({ initial, timezone, fullHistory = false, ledger = null, scope = null }: { initial: LiveReport; timezone: string; fullHistory?: boolean; ledger?: SignupLedger | null; /** One product's visitors only (its Traffic page, lib/ads/liveScope, 2026-11-17); the same read, narrowed here. */ scope?: LiveScope | null }) {
+  const [raw, setReport] = useState(initial);
+  // A product's page shows its own visitors: every count below is counted again from them (lib/ads/liveScope).
+  const report = useMemo(() => (scope ? scopeLiveReport(raw, scope) : raw), [raw, scope]);
   const [includeDev, setIncludeDev] = useState(false);
   const [adsOnly, setAdsOnly] = useState(false);
   const [pending, setPending] = useState(false);
@@ -253,14 +256,14 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
     if (longSpan) {
       // The span's people, through the same filters as the list; their own
       // converts are already among them, so nothing is merged in.
-      const spanRows = (historyReady && history ? history.visitors : []).filter((v) => (!adsOnly || v.fromAd || v.stage === "signed-up") && (!platform || v.platform === platform));
+      const spanRows = (historyReady && history ? (scope ? history.visitors.filter((v) => visitBelongs(scope, v)) : history.visitors) : []).filter((v) => (!adsOnly || v.fromAd || v.stage === "signed-up") && (!platform || v.platform === platform));
       return mapView === "prospects" ? prospectsOf(spanRows, []) : spanRows;
     }
     const inWindow = rows.filter((v) => span === 30 || v.active);
     if (mapView !== "prospects") return inWindow;
     // The day's converts follow the platform card, never the span: they stay a day.
     return prospectsOf(inWindow, report.converted.filter((v) => !platform || v.platform === platform));
-  }, [longSpan, historyReady, history, adsOnly, rows, span, mapView, report.converted, platform]);
+  }, [longSpan, historyReady, history, adsOnly, rows, span, mapView, report.converted, platform, scope]);
   const converts = useMemo(() => onMap.filter((v) => v.stage === "signed-up").length, [onMap]);
   // The signups the live poll knows — the window's and the day's — for the
   // rail beside the map (2026-10-04): a new one there makes the rail re-read.
@@ -300,7 +303,7 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
         <small>{c.fromAds > 0 ? `${fmt(c.fromAds)} from ads` : "none from ads"}{c.signingUp > 0 ? ` · ${fmt(c.signingUp)} signing up` : ""}</small>
       </div>
       <div data-tone="lead">
-        <span>Visitors today</span>
+        <span>{scope ? "Whole site · visitors today" : "Visitors today"}</span>
         <strong>{t ? fmt(t.today) : "—"}</strong>
         <AsOf note={report.totalsStale} timezone={timezone}/>
         <small data-trend={trend === null ? "flat" : trend > 0 ? "up" : trend < 0 ? "down" : "flat"}>
@@ -317,9 +320,9 @@ export function LivePanel({ initial, timezone, fullHistory = false, ledger = nul
         <small>{report.today.signups > 0 ? `${fmt(report.today.fromAds)} from ads` : t && t.today > 0 ? `${fmt(t.today)} visitors, none yet` : "none yet"}</small>
       </div>
       {/* Spent on ads today (owner, 2026-10-15), right after the signups it bought. */}
-      <AdSpendTile spend={report.adSpend ?? null} adSignups={report.today.fromAds} timezone={timezone}/>
+      {scope ? null : <AdSpendTile spend={report.adSpend ?? null} adSignups={report.today.fromAds} timezone={timezone}/>}
       <div data-tone="mute">
-        <span>Visitors since {TRAFFIC_SINCE_SHORT}</span>
+        <span>{scope ? "Whole site · since " : "Visitors since "}{TRAFFIC_SINCE_SHORT}</span>
         <strong>{t ? fmt(t.allTime) : "—"}</strong>
         <AsOf note={report.totalsStale} timezone={timezone}/>
         <small>{t ? `${fmt(t.last7Days)} in the last 7 days · ${fmt(t.yesterday)} yesterday` : "totals unavailable"}</small>

@@ -20,6 +20,7 @@ import { cachedRows, POSTHOG_TTL } from "@/lib/posthog-cache";
 import { runTrafficQuery } from "@/lib/traffic-server";
 import { HOST_SQL, UA_SQL, BROWSER_TYPE_SQL, visitorRuleSql } from "@/lib/traffic-visitor";
 import { landingWordOf, parseLandingKeys, productForLandingKey } from "@/lib/ads/shared";
+import type { LiveScope } from "@/lib/ads/liveScope";
 
 export const RANGES = { "7": 7, "30": 30, "90": 90, all: 0 } as const;
 export type RangeKey = keyof typeof RANGES;
@@ -141,31 +142,24 @@ function stateOf(address: string | null | undefined): string | null {
   return m ? m[1].toUpperCase() : null;
 }
 
-/** On the site now, for one product: the live view's visitors (the Traffic page's own read — no extra PostHog
- *  question) whose campaign or landing trade is this product's. Signed-in members are left out. */
-export interface LiveRow { id: string; stage: string; source: string; campaign: string; page: string; place: string; active: boolean; lastAt: string }
-export async function liveForProduct(productKey: string, visitors: Array<{ id: string; stage: string; source: string; campaign: string; trade: string; pageLabel: string; place: string; active: boolean; lastAt: string; orgId?: string }>): Promise<LiveRow[]> {
+/** What makes a visitor this product's, for its live panel (lib/ads/liveScope): its campaigns' Meta ids and names
+ *  (a campaign's own product, else its account's primary one) and its landing words. Null when there is no such product. */
+export async function liveScopeFor(productKey: string): Promise<LiveScope | null> {
   try {
-    const [products, campaigns, accounts] = await Promise.all([
-      db.adProduct.findMany({ where: { archivedAt: null }, select: { id: true, key: true, landingKeys: true } }),
-      db.adCampaign.findMany({ select: { name: true, productId: true, accountId: true } }),
-      db.adAccount.findMany({ select: { id: true, products: { where: { primary: true }, select: { productId: true } } } }),
-    ]);
-    const keyById = new Map(products.map((p) => [p.id, p.key]));
-    const words = products.map((p) => ({ key: p.key, landingKeys: parseLandingKeys(p.landingKeys) }));
-    const primary = new Map(accounts.map((a) => [a.id, a.products[0]?.productId ?? null]));
-    const byName = new Map<string, Set<string | null>>();
-    for (const c of campaigns) if (c.name) byName.set(c.name, (byName.get(c.name) ?? new Set()).add(keyById.get(c.productId ?? primary.get(c.accountId) ?? "") ?? null));
-    return visitors
-      .filter((v) => !v.orgId)
-      .filter((v) => {
-        const named = v.campaign ? byName.get(v.campaign) : undefined;
-        const k = named && named.size === 1 ? [...named][0] : productForLandingKey(words, landingWordOf(v.trade))?.key ?? null;
-        return k === productKey;
-      })
-      .map((v) => ({ id: v.id, stage: v.stage, source: v.source, campaign: v.campaign, page: v.pageLabel, place: v.place, active: v.active, lastAt: v.lastAt }));
+    const p = await db.adProduct.findUnique({ where: { key: productKey } });
+    if (!p) return null;
+    const campaigns = await db.adCampaign.findMany({
+      where: { OR: [{ productId: p.id }, { productId: null, account: { products: { some: { productId: p.id, primary: true } } } }] },
+      select: { externalId: true, name: true },
+    });
+    return {
+      key: p.key, name: p.name,
+      campaignIds: campaigns.map((c) => c.externalId).filter((x) => /^\d{3,30}$/.test(x)),
+      campaignNames: [...new Set(campaigns.map((c) => c.name).filter(Boolean))],
+      words: [...new Set([p.key, ...parseLandingKeys(p.landingKeys)])],
+    };
   } catch {
-    return [];
+    return null;
   }
 }
 
