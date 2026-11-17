@@ -67,7 +67,11 @@ async function main() {
   check("…its visitors (40, all from ads)", /Website visitors\s*40/.test(jf) && /40 from ads/.test(jf), jf.slice(0, 200));
   check("…Meta's spend", /\$\d/.test((await hv.locator("[data-meta-tiles]").textContent()) ?? ""));
   check("…the day-by-day table", (await hv.locator("[data-days] tbody tr").count()) >= 1);
-  check("…on the site now: the live view's HVAC visitors (none of the stand-in's three are HVAC's)", /On the site now/.test((await hv.locator("[data-live]").textContent()) ?? "") && /Nobody from HVAC Estimator's ads|on the site now|just left/.test((await hv.locator("[data-live]").textContent()) ?? ""));
+  // The Traffic page's own live panel and map, narrowed to HVAC (the PostHog stand-in's 4th visitor: ?tool=hvac + jf_c).
+  await hv.locator("[data-product-live] section[aria-label='Live now']").waitFor({ timeout: 30_000 }).catch(() => undefined);
+  const liveHv = (await hv.locator("[data-product-live]").textContent()) ?? "";
+  check("…the live panel with its map, HVAC's visitor only (Seattle), whole-site tiles marked", /Live now/.test(liveHv) && /1 visitor on the map/.test(liveHv) && /Seattle/.test(liveHv) && !/Dallas|Phoenix|Tampa/.test(liveHv) && /Whole site/.test(liveHv), liveHv.slice(0, 400));
+  check("…the map itself is drawn", (await hv.locator("[data-product-live] svg").count()) >= 1);
   check("…its campaign", /220001/.test((await hv.locator("[data-campaigns-all]").textContent()) ?? ""));
   check("…WA in its states", /WA/.test((await hv.locator("[data-states]").textContent()) ?? ""));
   const row = hv.locator(`[data-customer="${ORG}"]`);
@@ -88,6 +92,10 @@ async function main() {
   const moved = page.locator(`[data-customer="${ORG}"]`);
   check("…now on Fence's page, marked corrected", (await moved.count()) === 1 && /corrected by an admin/.test((await moved.textContent()) ?? ""));
   check("Fence lists its archived campaign", /Archived/.test((await page.locator("[data-campaigns-all]").textContent()) ?? ""));
+  await open(page, "/admin/traffic/products/deck?range=7");
+  await page.locator("[data-product-live] section[aria-label='Live now']").waitFor({ timeout: 30_000 }).catch(() => undefined);
+  const liveDeck = (await page.locator("[data-product-live]").textContent()) ?? "";
+  check("Deck's live panel: not HVAC's visitor", /Live now/.test(liveDeck) && !/Seattle/.test(liveDeck), liveDeck.slice(0, 300));
 
   // ── links ──
   await open(page, "/admin/traffic");

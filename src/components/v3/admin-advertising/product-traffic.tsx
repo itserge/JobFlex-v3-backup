@@ -11,7 +11,10 @@ import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { correctFirstAd } from "@/actions/adAccounts";
-import type { CustomerRow, LiveRow, ProductBlock, ProductTraffic } from "@/lib/ads/productTraffic";
+import type { CustomerRow, ProductBlock, ProductTraffic } from "@/lib/ads/productTraffic";
+import type { LiveReport } from "@/lib/traffic-live";
+import type { LiveScope } from "@/lib/ads/liveScope";
+import { LivePanel } from "@/components/v3/admin-traffic/live-panel";
 import "./ad-accounts.css";
 import "./product-traffic.css";
 
@@ -142,7 +145,7 @@ export function ProductsOverview({ data }: { data: ProductTraffic }) {
 
 /* ── one product ───────────────────────────────────────────────────────────── */
 
-export function ProductDashboard({ data, productKey, live = null }: { data: ProductTraffic; productKey: string; live?: LiveRow[] | null }) {
+export function ProductDashboard({ data, productKey, live = null, scope = null }: { data: ProductTraffic; productKey: string; live?: LiveReport | null; scope?: LiveScope | null }) {
   const b = data.products.find((p) => p.key === productKey);
   if (!b) return <div className="jf-ads"><p className="ads-error">No such product.</p></div>;
   const maxSpend = Math.max(1, ...b.days.map((d) => d.spendCents));
@@ -179,31 +182,16 @@ export function ProductDashboard({ data, productKey, live = null }: { data: Prod
         <Tiles b={b} visitorsError={data.visitorsError} />
       </section>
 
-      <section className="ads-step" data-live>
-        <h2 className="ads-h">On the site now · {live === null ? "—" : live.filter((v) => v.active).length}</h2>
-        {live === null ? (
-          <p className="ads-empty">The live view isn&apos;t answering — see <Link href={"/admin/traffic" as Route}>All traffic</Link>.</p>
-        ) : live.length ? (
-          <div className="ads-table-wrap">
-            <table className="ads-table">
-              <thead><tr><th>Visitor</th><th>Where they are</th><th>From</th><th>Page</th><th>Last seen</th></tr></thead>
-              <tbody>
-                {live.slice(0, 30).map((v) => (
-                  <tr key={v.id}>
-                    <td><b>{v.stage.toLowerCase().replace(/_/g, " ")}</b>{v.active ? <small>on the site now</small> : <small>just left</small>}</td>
-                    <td>{v.place || "—"}</td>
-                    <td>{v.source}{v.campaign ? <small>{v.campaign}</small> : null}</td>
-                    <td>{v.page}</td>
-                    <td>{new Date(v.lastAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <section className="ads-step" data-product-live>
+        <h2 className="ads-h">Live · {b.name}&apos;s visitors</h2>
+        {live && scope ? (
+          <div className="pt-live">
+            <LivePanel initial={live} timezone="America/Los_Angeles" scope={scope} />
           </div>
         ) : (
-          <p className="ads-empty">Nobody from {b.name}&apos;s ads on the site in the last 30 minutes.</p>
+          <p className="ads-empty">The live view isn&apos;t answering — see <Link href={"/admin/traffic" as Route}>All traffic</Link>.</p>
         )}
-        <p className="ads-hint">From the Traffic page&apos;s live view: visitors whose ad campaign or landing trade is {b.name}&apos;s. The full live map is on <Link href={"/admin/traffic" as Route}>All traffic</Link>.</p>
+        <p className="ads-hint">The Traffic page&apos;s own live view and map, with only the visitors whose ad campaign or landing link is {b.name}&apos;s. &ldquo;Whole site&rdquo; tiles count everyone.</p>
       </section>
 
       <section className="ads-step" data-days>

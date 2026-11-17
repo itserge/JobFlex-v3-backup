@@ -121,3 +121,7 @@
   letter-spacing: 0.04em;
   color: var(--ink-soft);
 }
+/* The Traffic page's live panel (its own CSS module) inside a product's page. */
+.jf-ads.jf-ads .pt-live {
+  min-width: 0;
+}

@@ -7,7 +7,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requirePlatformAdmin } from "@/lib/orgContext";
-import { liveForProduct, productTraffic } from "@/lib/ads/productTraffic";
+import { liveScopeFor, productTraffic } from "@/lib/ads/productTraffic";
 import { getLiveTraffic } from "@/actions/trafficDashboard";
 import { ProductDashboard } from "@/components/v3/admin-advertising/product-traffic";
 
@@ -23,12 +23,13 @@ export default async function AdminProductTrafficPage({ params, searchParams }: 
   const { key } = await params;
   if (!/^[a-z0-9][a-z0-9-]{1,29}$/.test(key)) notFound();
   const sp = await searchParams;
-  const [data, live] = await Promise.all([
+  const [data, live, scope] = await Promise.all([
     productTraffic(typeof sp.range === "string" ? sp.range : null),
-    // The Traffic page's live read (cached a minute, lib/posthog-cache) — not a new PostHog question.
+    // The Traffic page's live read (cached a minute, lib/posthog-cache) — not a new PostHog question. The product's
+    // page shows the same live panel and map, narrowed to its visitors (owner, 2026-11-17: "a map like in the picture").
     getLiveTraffic().catch(() => null),
+    liveScopeFor(key),
   ]);
   if (data.ready && !data.products.some((p) => p.key === key)) notFound();
-  const liveRows = live ? await liveForProduct(key, live.visitors) : null;
-  return <ProductDashboard data={data} productKey={key} live={liveRows} />;
+  return <ProductDashboard data={data} productKey={key} live={live} scope={scope} />;
 }
