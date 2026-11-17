@@ -531,6 +531,37 @@ monthly" is one 12px line (weight 600) under the price.
   state needs; a button that changes something asks "Sure? …" on itself.
   **Schedule**: the week's days as cards, today on a green hard shadow with a
   TODAY stamp, stops numbered in green squares.
+- The lawn schedule made plain, My clients with everyone, the quick estimate
+  (owner, 2026-11-17 — "how is this work? The scheduling. Make it more
+  understandable, especially for Mexican … make smart scheduling"; "it says 0
+  when I have clients"; "if the person knows exactly … just add like a manual
+  simple estimate"). **Schedule**: under the title a soft-green framed card
+  "How the schedule works" — three white ink-framed lines, each with a yellow
+  numbered square; what a button did is said in one solid green bar (red when
+  it failed), never a browser alert. "Not on the schedule yet" lists who
+  waits, each a soft-yellow row with a 6px yellow left rule and the ONE button
+  that puts them there: a plan waiting for a yes → green "They said yes — put
+  on the schedule" (asks Sure? on itself); a one-time job → a day picker and
+  green "Put on that day". The week's line carries its sum in lime on ink
+  ("This week: 3 stops · 2h15 of work · 0h20 driving"). Each stop: a numbered
+  square (green for a plan's visit, bark for a one-time job), the client in
+  900, one muted line (time · what · minutes · drive), then Map, green Done
+  (asks Sure?) and a "Move to…" picker of the week's other days. "Coming up"
+  lists the next visits after the week, so an empty week is never a blank
+  page; with nobody at all, a white card on a green hard shadow says how to
+  get the first client on. A client who says yes is given their mowing day by
+  the server (the day of the clients nearest them, when it has room; else
+  the lightest) and the bar says which day and why. **My clients** lists every
+  client of the company: those on a lawn plan first, then the rest stamped
+  NO PLAN YET with a green "New estimate" that opens the estimator with their
+  address; a search box above the list; the tab's lime count is every client.
+  **Quick estimate** (no map): on the start, a soft-yellow strip "Know the
+  yard already?" with a yellow button; the yard is three rows — Grass to mow,
+  Bark & beds, Ground to clear — each a colour square and name, a row of
+  size chips (name over its square feet, the picked one filled green) and a
+  44px box for the exact number; the address is optional, with the address
+  finder's suggestions (the same finder sits under the start's address box,
+  where picking a suggestion measures it at once).
 
 ## Mobile and motion
 

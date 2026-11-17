@@ -8,6 +8,7 @@
 // The contractor's own price, typed over the estimator's, wins — kept apart for each kind of job. Pure.
 import type { JobType, LawnQuote, PriceMap, PricedService, ServiceId } from "./pricing";
 import type { PlanVisit } from "./calendar";
+import type { YardMeasures } from "./measure";
 
 /** A one-time mowing against a weekly visit: the grass is taller, the clippings heavier. */
 export const ONCE_MOW_FACTOR = 1.3;
@@ -119,4 +120,43 @@ export function lawnClientState(status: string, unpaidDue: Array<Date | null>, n
   if (status === "SENT") return "waiting";
   if (status === "DRAFT") return "unsent";
   return "stopped";
+}
+
+/** THE QUICK ESTIMATE (2026-11-17 — owner: "instead of looking into the address … if the person knows exactly … just
+ *  add like a manual simple estimate. Make it smart"): the yard by three numbers, no map. What the map would have
+ *  measured is taken as a plain yard has it — a lawn about as long as it is wide, three tenths of its edge along
+ *  pavement, two tenths along the house, four tenths along the fence, the beds a third longer round than a square;
+ *  flat, no trees in it, no house to clean gutters on. The contractor's − and + do the rest. */
+export const QUICK_SIZES = {
+  lawn: [2500, 5000, 10000, 21780, 43560],
+  bed: [0, 200, 500, 1000],
+  clear: [0, 1000, 10890, 21780, 43560],
+} as const;
+export function quickMeasures(n: { lawn: number; bed: number; clear: number }): YardMeasures {
+  const whole = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(2_000_000, Math.round(v))) : 0);
+  const lawn = whole(n.lawn);
+  const bed = whole(n.bed);
+  const clear = whole(n.clear);
+  const around = lawn > 0 ? 4 * Math.sqrt(lawn) : 0;
+  const bedAround = bed > 0 ? Math.round(4 * Math.sqrt(bed) * 1.3) : 0;
+  return {
+    lotSqft: lawn + bed + clear + (lawn > 0 ? 2500 : 0),
+    lawnSqft: lawn,
+    lawnByZone: { front: Math.round(lawn * 0.4), back: lawn - Math.round(lawn * 0.4), side: 0 },
+    bedSqft: bed,
+    treeCanopySqft: 0,
+    yardCanopySqft: 0,
+    yardSqft: lawn + bed,
+    canopyOverLawnSqft: 0,
+    hardSqft: lawn > 0 ? 600 : 0,
+    houseSqft: 0,
+    poolSqft: 0,
+    treesInLawn: 0,
+    edges: { hardFt: Math.round(around * 0.3), bedFt: Math.min(bedAround, Math.round(around * 0.3)), houseFt: Math.round(around * 0.2), treeFt: 0, lotLineFt: Math.round(around * 0.4) },
+    bedPerimeterFt: bedAround,
+    slope: { flat: 1, moderate: 0, steep: 0, tooSteep: 0, samples: 0, source: "none" },
+    frontEdge: null,
+    confidence: { level: "amber", score: 60, reasons: ["Typed in, not measured"] },
+    clearSqft: clear,
+  };
 }

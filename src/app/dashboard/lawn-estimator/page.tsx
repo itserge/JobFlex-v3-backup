@@ -24,5 +24,6 @@ export default async function LawnEstimatorPage({ searchParams }: { searchParams
   if (!open) notFound();
   const p = await searchParams;
   const draft = Array.isArray(p.draft) ? p.draft[0] : p.draft;
-  return <LawnEstimator key={draft ?? "new"} initialDraftId={draft && /^[a-f0-9-]{8,40}$/i.test(draft) ? draft : null} />;
+  const client = Array.isArray(p.client) ? p.client[0] : p.client;
+  return <LawnEstimator key={draft ?? client ?? "new"} initialDraftId={draft && /^[a-f0-9-]{8,40}$/i.test(draft) ? draft : null} initialClientId={client && /^[a-z0-9_-]{6,64}$/i.test(client) ? client : null} />;
 }

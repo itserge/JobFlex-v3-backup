@@ -2,7 +2,8 @@
 // a lawn off the lawn), land clearing priced by what stands on it and whether it's hauled, the market shown only from
 // a quarter acre; a one-time job against a regular service — one mowing a third dearer, every service once, the plan's
 // monthly without the land clearing; the contractor's own prices kept apart for each kind of job; the price steps;
-// and what a client's row reads (paying, late, waiting, not sent, stopped).
+// what a client's row reads (paying, late, waiting, not sent, stopped); the smart weekday for a yard that just joined
+// (the day of the clients nearest it, when it has room; else the lightest); and the quick estimate's yard by numbers.
 //   npx tsx qa/tests/logic/lawn-job.check.ts
 import { CLS } from "../../../src/lib/lawn/classify";
 import { slopeBands } from "../../../src/lib/lawn/measure";
@@ -10,7 +11,8 @@ import { encodeLabels, type LawnSite } from "../../../src/lib/lawn/site";
 import { fromPx, type Grid } from "../../../src/lib/lawn/geo";
 import { ringSqft, shapeAreas, measureShapes, cleanShapes, nameFor, type LawnShape } from "../../../src/lib/lawn/shapes";
 import { priceYard, cleanOptions, DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, CLEARING, type ServiceOptions } from "../../../src/lib/lawn/pricing";
-import { defaultPicked, jobLines, jobQuote, jobTotals, lawnClientState, onceQuote, ONCE_MOW_FACTOR, stepPrice, typedPrice, withPrices } from "../../../src/lib/lawn/job";
+import { defaultPicked, jobLines, jobQuote, jobTotals, lawnClientState, onceQuote, ONCE_MOW_FACTOR, quickMeasures, stepPrice, typedPrice, withPrices } from "../../../src/lib/lawn/job";
+import { bestWeekday, nearStart, type Placed } from "../../../src/lib/lawn/routes";
 import { seasonCalendar } from "../../../src/lib/lawn/calendar";
 import { rulesAt } from "../../../src/lib/lawn/rules";
 import { lawnTaxed } from "../../../src/lib/lawn/tax";
@@ -121,6 +123,45 @@ check("running, nothing unpaid: paying", lawnClientState("ACTIVE", [], now) === 
 check("running, a bill not due yet: still paying", lawnClientState("ACTIVE", [new Date("2026-11-25T00:00:00Z")], now) === "paying");
 check("running, a bill past due: late", lawnClientState("ACTIVE", [new Date("2026-11-25T00:00:00Z"), new Date("2026-11-01T00:00:00Z")], now) === "late");
 check("sent: waiting; made: not sent; canceled or run out: stopped", lawnClientState("SENT", [], now) === "waiting" && lawnClientState("DRAFT", [], now) === "unsent" && lawnClientState("CANCELED", [], now) === "stopped" && lawnClientState("EXPIRED", [], now) === "stopped");
+
+console.log("── the smart weekday for a yard that just joined");
+const at = (lat: number, lng: number) => ({ lat, lng });
+const west: Placed[] = [at(47.6, -122.4), at(47.601, -122.401), at(47.602, -122.399)].map((x) => ({ at: x, minutes: 45, weekday: 1 }));
+const east: Placed[] = [at(47.6, -122.1), at(47.601, -122.101)].map((x) => ({ at: x, minutes: 45, weekday: 3 }));
+const town = [...west, ...east];
+const d0 = bestWeekday({ at: at(47.6, -122.3), minutes: 45 }, []);
+check("the first yard of all takes Monday", d0.weekday === 1 && d0.why === "first");
+const d1 = bestWeekday({ at: at(47.6005, -122.4005), minutes: 45 }, town);
+check("a yard beside the Monday clients goes on Monday, and says how many are close", d1.weekday === 1 && d1.why === "near" && d1.near === 3, JSON.stringify(d1));
+const d2 = bestWeekday({ at: at(47.6005, -122.1005), minutes: 45 }, town);
+check("a yard beside the Wednesday clients goes on Wednesday", d2.weekday === 3 && d2.why === "near" && d2.near === 2, JSON.stringify(d2));
+const d3 = bestWeekday({ at: at(48.5, -121), minutes: 45 }, town);
+check("far from everyone: the lightest day, an empty one first", d3.weekday === 2 && d3.why === "light", JSON.stringify(d3));
+const full = west.map((x) => ({ ...x, minutes: 150 }));
+const d4 = bestWeekday({ at: at(47.6005, -122.4005), minutes: 45 }, [...full, ...east]);
+check("a day with no room is passed over, however near", d4.weekday !== 1 && d4.why === "light", JSON.stringify(d4));
+const d5 = bestWeekday({ at: null, minutes: 45 }, town);
+check("no place known: the lightest day", d5.why === "light" && d5.weekday === 2);
+const d6 = bestWeekday({ at: at(47.6005, -122.4005), minutes: 45 }, west.map((x) => ({ ...x, weekday: 6 })), { days: 5 });
+check("a Saturday route stays a day to join", d6.weekday === 6 && d6.why === "near");
+
+const shopNear = at(47.61, -122.33);
+check("a shop near the day's stops is the day's start", nearStart(shopNear, west) === shopNear);
+check("a shop in another state is no start at all", nearStart(at(41.77, -88.15), west) === null);
+check("no shop, or no stops: as given", nearStart(null, west) === null && nearStart(shopNear, []) === shopNear);
+
+console.log("── the quick estimate: the yard by its numbers");
+const qm = quickMeasures({ lawn: 5000, bed: 500, clear: 1000 });
+check("the numbers as typed, no house, flat", qm.lawnSqft === 5000 && qm.bedSqft === 500 && qm.clearSqft === 1000 && qm.houseSqft === 0 && qm.slope.flat === 1 && qm.treesInLawn === 0);
+const qq = priceYard({ measures: qm, settings: DEFAULT_LAWN_SETTINGS, options: DEFAULT_OPTIONS, locationFactor: 1, state: "WA", ownRate: true });
+const ids = qq.services.map((x) => x.id);
+const qmow = qq.services.find((x) => x.id === "mow")!;
+check("it prices like a yard that size: mowing, mulch, clearing — and no gutters", ids.includes("mow") && ids.includes("mulch") && ids.includes("clearing") && !ids.includes("gutters"), ids.join());
+check("a medium yard's mowing lands in the market's range", qmow.unitPrice >= qmow.market!.low * 0.85 && qmow.unitPrice <= qmow.market!.high * 1.15, `${qmow.unitPrice} in ${qmow.market!.low}–${qmow.market!.high}`);
+check("nothing typed: nothing to price", priceYard({ measures: quickMeasures({ lawn: 0, bed: 0, clear: 0 }), settings: DEFAULT_LAWN_SETTINGS, options: DEFAULT_OPTIONS, locationFactor: 1, state: "WA", ownRate: true }).services.length === 0);
+const junk = quickMeasures({ lawn: -5, bed: Number.NaN, clear: 1e9 });
+check("junk is held to sense", junk.lawnSqft === 0 && junk.bedSqft === 0 && junk.clearSqft === 2_000_000);
+check("only ground to clear: a one-time job with no grass", priceYard({ measures: quickMeasures({ lawn: 0, bed: 0, clear: 2000 }), settings: DEFAULT_LAWN_SETTINGS, options: DEFAULT_OPTIONS, locationFactor: 1, state: "WA", ownRate: true }).services.map((x) => x.id).join() === "clearing");
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");
 process.exit(bad ? 1 : 0);

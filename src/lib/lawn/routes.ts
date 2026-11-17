@@ -117,3 +117,45 @@ export function nextWorkday(d: Date): Date {
   const n = new Date(d.getTime() + 86400000);
   return n.getUTCDay() === 0 ? new Date(n.getTime() + 86400000) : n;
 }
+
+/** A yard already on the routes: where it is, its crew minutes, its mowing weekday (1 = Monday … 6 = Saturday). */
+export type Placed = { at: LatLng; minutes: number; weekday: number };
+
+/** SMART PLACEMENT (2026-11-17 — owner: "make smart scheduling"): the mowing weekday for a yard that just joined.
+ *  The day of the clients nearest it — within `nearMiles` — when that day still has room (`dayMinutes` of work, the
+ *  driving counted a quarter on top); else the lightest day, an empty one first. The first yard of all takes Monday.
+ *  `near` is how many clients of that day are that close — the words on the screen say it. */
+export function bestWeekday(yard: { at: LatLng | null; minutes: number }, others: Placed[], opts: { days?: number; dayMinutes?: number; nearMiles?: number } = {}): { weekday: number; why: "near" | "light" | "first"; near: number } {
+  const days = Math.max(1, Math.min(6, Math.round(opts.days ?? 5)));
+  const cap = opts.dayMinutes ?? 420;
+  const nearMiles = opts.nearMiles ?? 4;
+  if (!others.length) return { weekday: 1, why: "first", near: 0 };
+  // The crew's days, and any day a yard already sits on (a Saturday route stays one).
+  const all = [...new Set([...Array.from({ length: days }, (_, i) => i + 1), ...others.map((o) => o.weekday)])].sort((a, b) => a - b);
+  const load = (d: number) => others.filter((o) => o.weekday === d).reduce((t, o) => t + o.minutes, 0) * 1.25;
+  const fits = (d: number) => load(d) + yard.minutes <= cap;
+  if (yard.at) {
+    const here = yard.at;
+    const ranked = all
+      .map((d) => {
+        const miles = others.filter((o) => o.weekday === d).map((o) => milesBetween(here, o.at));
+        return { d, nearest: miles.length ? Math.min(...miles) : Infinity, near: miles.filter((m) => m <= nearMiles).length };
+      })
+      .filter((r) => r.nearest <= nearMiles && fits(r.d))
+      .sort((a, b) => a.nearest - b.nearest || load(a.d) - load(b.d));
+    if (ranked.length) return { weekday: ranked[0].d, why: "near", near: ranked[0].near };
+  }
+  const light = [...all].sort((a, b) => load(a) - load(b) || a - b)[0];
+  return { weekday: light, why: "light", near: 0 };
+}
+
+/** The shop as the day's start — or null when it is nowhere near the stops (2026-11-17: a company address in another
+ *  state put a four-day "drive" before the first stop and the stop landed on another day). A shop over `maxMiles`
+ *  from every stop of the day is a wrong address or a yard far from home: the day then starts at its westmost stop. */
+export function nearStart(shop: LatLng | null, stops: Array<{ at: LatLng }>, maxMiles = 100): LatLng | null {
+  if (!shop || !stops.length) return shop;
+  return stops.some((s) => milesBetween(shop, s.at) <= maxMiles) ? shop : null;
+}
+
+/** The longest leg the clock is moved by: a stop is never pushed into another day by the drive to it. */
+export const MAX_LEG_MINUTES = 120;
