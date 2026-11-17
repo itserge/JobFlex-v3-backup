@@ -26,6 +26,15 @@ const answer = (name: string): unknown[][] => {
     visit("0192aa00-0000-4000-8000-000000000003", 4, "/pricing", "", ["Florida", "Tampa", 27.95, -82.46]),
   ];
   if (name === "live totals") return [[1480, 1212, 64, 51, 58, 47, 133, 118, 402, 371, 190, 160]];
+  // Traffic by product (lib/ads/productTraffic, 2026-11-17): word, Meta campaign id, utm_campaign, country, state,
+  // from an ad, visitors — HVAC by its campaign id, Deck by its campaign's name, Roofing by its word, the rest none.
+  if (name === "product visitors") return [
+    ["hvac", "220001", "HVAC — heat pump load calc", "US", "WA", 1, 40],
+    ["decking", "", "Deck Studio — 3D to permit", "US", "CA", 1, 120],
+    ["roofing", "", "", "US", "FL", 1, 25],
+    ["", "", "", "US", "TX", 0, 300],
+    ["", "", "", "CA", "ON", 0, 7],
+  ];
   // The report under the live view (lib/traffic-server getTrafficReport), in each query's column order.
   if (name === "overview") return [["current", 1212, 1050, 162, 140, 1490, 3920], ["previous", 0, 0, 0, 0, 0, 0], ["people", 1180, 610, 590, 0, 0, 0], ["coverage", 1790000000, 1790000000, 0, 0, 0, 0]];
   if (name === "trend") return Array.from({ length: 30 }, (_, i) => {

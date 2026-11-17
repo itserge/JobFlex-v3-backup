@@ -55,7 +55,12 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
     // Added 2026-11-16 (multi-account plan part 1): one Meta ad account per JobFlex product — connect it, its Pixel,
     // its campaigns and reads (lib/ads). The product Traffic pages and the all-accounts map come here next.
     label: "Advertising",
-    items: [{ label: "Meta accounts", icon: "i-link", href: "/admin/advertising/accounts" }],
+    items: [
+      { label: "Meta accounts", icon: "i-link", href: "/admin/advertising/accounts" },
+      // Added 2026-11-17 (part 4): Traffic 1 Deck Studio, 2 HVAC … — each product's ads and the customers it first
+      // brought, and every product side by side (lib/ads/productTraffic).
+      { label: "Traffic by product", icon: "i-chart", href: "/admin/traffic/products" },
+    ],
   },
   {
     label: "Manage",
