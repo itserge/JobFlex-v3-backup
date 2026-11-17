@@ -196,10 +196,14 @@ export async function updateAdAccount(id: string, input: AccountInput): Promise<
   }
   if (input.syncEnabled !== undefined) data.syncEnabled = !!input.syncEnabled;
   if (input.capiEnabled !== undefined) data.capiEnabled = !!input.capiEnabled;
-  if (input.tokenSource === "env") {
+  // The key changes only when the source does (or a new own key is pasted): saving the form for the Pixel or the
+  // product must not reset an account's state — "Key expired" stays until a read says otherwise.
+  if (input.tokenSource === "env" && a.tokenSource !== "env") {
     if (!deploymentToken()) return fail("JobFlex has no Meta key of its own (META_ADS_ACCESS_TOKEN).");
     Object.assign(data, { tokenSource: "env", tokenEnc: null, status: "NEW", statusDetail: null });
-  } else if (input.tokenSource === "own" || (input.ownKey ?? "").trim()) {
+  } else if (input.tokenSource === "env") {
+    /* already JobFlex's key — nothing about the key changes */
+  } else if ((input.tokenSource === "own" && a.tokenSource !== "own") || (input.ownKey ?? "").trim()) {
     const sealed = sealKey(input.ownKey);
     if (!sealed.ok) return sealed;
     if (!sealed.value && !a.tokenEnc) return fail("Paste this account's access key.");

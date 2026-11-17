@@ -168,6 +168,7 @@ async function main() {
   await page.waitForTimeout(2500);
   await reload(page);
   check("a Pixel the key can't read says so", /Can't be read/.test((await card(page, "333333333").textContent()) ?? "") && sql(`select pixelStatus from AdAccount where externalId='333333333';`) === "ERROR");
+  check("…and saving the Pixel kept the account's state (still 'Key expired')", sql(`select status from AdAccount where externalId='333333333';`) === "RECONNECT" && /Key expired — reconnect/.test((await card(page, "333333333").textContent()) ?? ""));
   await shot(page, "03-connected");
 
   // ── history stays ──────────────────────────────────────────────────────────
