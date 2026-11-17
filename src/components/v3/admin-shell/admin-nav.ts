@@ -67,6 +67,9 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
       // Added 2026-11-17 (part 6): campaigns / accounts / products side by side; what in the tracking needs a look.
       { label: "Compare campaigns", icon: "i-chart", href: "/admin/advertising/compare" },
       { label: "Tracking checks", icon: "i-check", href: "/admin/advertising/checks" },
+      // Added 2026-11-17 (owner: "bring all my ads … select which one to run … upload it from there"): every ad film,
+      // where each runs and how it does, "Run this ad" into an existing ad set, and new films uploaded (lib/adLibrary).
+      { label: "Ad library", icon: "i-play", href: "/admin/advertising/library" },
     ],
   },
   {
