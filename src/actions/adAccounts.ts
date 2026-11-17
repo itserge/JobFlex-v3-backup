@@ -8,6 +8,7 @@ import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { addAdAccount, addAdProduct, removeAdAccount, setCampaignProduct, updateAdAccount, updateAdProduct } from "@/lib/ads/accounts";
 import { checkAdPixel, syncAdAccount, syncAllAdAccounts } from "@/lib/ads/sync";
+import { correctAcquisition } from "@/lib/ads/acquisition";
 
 type Done = { ok: true; note?: string } | { ok: false; error: string };
 
@@ -131,4 +132,20 @@ export async function editAdProduct(id: string, raw: unknown): Promise<Done> {
   if (!r.ok) return r;
   refresh();
   return { ok: true };
+}
+
+/** An admin's correction of a company's first ad (lib/ads/acquisition correctAcquisition): the product it counts for,
+ *  with the reason — every changed field logged with who, when, before and after. Traffic by product. */
+export async function correctFirstAd(organizationId: string, productKey: string | null, reason: string): Promise<Done> {
+  const admin = await requirePlatformAdmin();
+  if (!Id.safeParse(organizationId).success) return { ok: false, error: "No such company." };
+  if (productKey !== null && !/^[a-z0-9][a-z0-9-]{1,29}$/.test(productKey)) return { ok: false, error: "Pick a product." };
+  const r = await correctAcquisition(organizationId, { productKey }, String((admin as { id?: string; email?: string }).id ?? (admin as { email?: string }).email ?? "admin"), String(reason ?? ""));
+  if (!r.ok) return r;
+  try {
+    revalidatePath("/admin/traffic/products", "layout");
+  } catch {
+    /* not cached */
+  }
+  return { ok: true, note: r.changed ? "Corrected — the change and its reason are logged." : "Nothing changed." };
 }
