@@ -4,6 +4,7 @@
 // page and the public accept page call. Owner, manager or estimator for the
 // shop's side; the accept action is public and keyed by the plan's token.
 
+import { placeLawnPlan } from "@/lib/lawn/routeServer";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { Route } from "next";
@@ -190,6 +191,8 @@ export async function activateServicePlan(planId: string): Promise<void> {
   const plan = await db.servicePlan.findFirst({ where: { id: planId, organizationId }, select: { clientId: true } });
   if (!plan) return;
   await activatePlan(planId, { acceptedName: "Signed with the office", actorId: user.id });
+  // A lawn plan gets its mowing day by where the yard is (lib/lawn/routeServer); any other plan is left as booked.
+  await placeLawnPlan(planId).catch(() => null);
   refresh(plan.clientId);
 }
 
@@ -247,6 +250,7 @@ export async function acceptServicePlanPublic(token: string, fd: FormData): Prom
   if (!plan) redirect("/plan/missing" as Route);
   if (plan.status === "DRAFT" || plan.status === "SENT") {
     await activatePlan(plan.id, { acceptedName: name });
+    await placeLawnPlan(plan.id).catch(() => null);
     refresh(plan.clientId);
   }
   redirect(`/plan/${encodeURIComponent(t)}?accepted=1` as Route);
