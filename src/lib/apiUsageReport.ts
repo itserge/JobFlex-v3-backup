@@ -14,6 +14,7 @@ import { planDisplayName } from "@/lib/planCatalog";
 import { PLAN_MONTHLY_USD } from "@/lib/planPricing";
 import type { PaidService } from "@/lib/paidApiCosts";
 import type { UsageOrgDTO, UsagePeriod, UsageReport, UsageServiceDTO, UsageStatus } from "@/lib/apiUsageShared";
+import { toolsMonthlyCentsByOrg } from "@/lib/toolPlans/numbersServer";
 
 const DAY = 86_400_000;
 
@@ -70,6 +71,8 @@ export async function readUsageReport(period: UsagePeriod, focusOrgId: string | 
     }),
   ]);
   const orgById = new Map(orgs.map((o) => [o.id, o]));
+  // A new-plans shop pays its plan AND its tools and extra people (2026-11-17, lib/toolPlans/numbersServer).
+  const toolsCents = await toolsMonthlyCentsByOrg(orgs.flatMap((o) => (o.subscription ? [{ organizationId: o.id, plan: o.subscription.plan }] : [])));
   const allById = new Map(allTime.map((a) => [a.organizationId, a._sum.cents ?? 0]));
   const pagesById = new Map(
     pageRows.map((p) => {
@@ -87,6 +90,7 @@ export async function readUsageReport(period: UsagePeriod, focusOrgId: string | 
     if (status === "free") return 0;
     const key = (sub?.plan ?? "").toUpperCase();
     if (key === "CUSTOM") return customPriceCents(pagesById.get(orgId) ?? []);
+    if (toolsCents.has(orgId)) return toolsCents.get(orgId) ?? null;
     if (Object.prototype.hasOwnProperty.call(catalogCents, key)) return catalogCents[key];
     return key in PLAN_MONTHLY_USD ? PLAN_MONTHLY_USD[key] * 100 : null;
   };
