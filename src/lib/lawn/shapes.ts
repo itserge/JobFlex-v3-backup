@@ -408,6 +408,48 @@ export function outlineAt(site: LawnSite, labels: Uint8Array, at: LatLng, taken:
   return { id: newId(), kind, name: nameFor(kind, zoneOfShape(site, ring, labels), taken), ring };
 }
 
+/** What isn't grass inside a grass area the contractor drew round (2026-11-16 — the owner's first area took in the
+ *  house and the drive: 48,048 sq ft "to mow"): the house, the drive and paving, a pool, as the USDA photo reads them,
+ *  each piece of a fair size made a "not mowed" area inside it — on the map and in the list to see, and to delete when
+ *  the reading is wrong — so the grass counts only grass. Clipped to the area; the photo's own reading (not the yard
+ *  pass), since the yard pass may have left a far corner out. */
+export const NOT_MOWED_READ: Array<{ cls: number; word: string; minSqft: number; tolFt: number }> = [
+  { cls: CLS.BUILDING, word: "House", minSqft: 150, tolFt: 1.5 },
+  { cls: CLS.HARD, word: "Drive & paving", minSqft: 120, tolFt: 1.5 },
+  { cls: CLS.WATER, word: "Pool", minSqft: 80, tolFt: 1.2 },
+];
+export function notMowedInside(site: LawnSite, ring: LatLng[], taken: string[] = []): LawnShape[] {
+  if (ring.length < 3) return [];
+  const g = gridOf(site);
+  const N = g.w * g.h;
+  const read = decodeLabels(site.readLabels, N);
+  const inside = rasterOf(site, ring);
+  const sqftPx = (g.gsdM * M_TO_FT) ** 2;
+  const names = [...taken];
+  const out: LawnShape[] = [];
+  for (const c of NOT_MOWED_READ) {
+    const m = new Uint8Array(N);
+    let any = 0;
+    for (let i = 0; i < N; i++)
+      if (inside[i] && read[i] === c.cls) {
+        m[i] = 1;
+        any++;
+      }
+    if (any * sqftPx < c.minSqft) continue;
+    for (const loop of traceLoops(m, g.w, g.h)) {
+      if (signedArea(loop) * sqftPx < c.minSqft) continue;
+      const r = toRing(site, loop, c.tolFt);
+      if (r.length < 3) continue;
+      let name = c.word;
+      for (let n = 2; names.includes(name); n++) name = `${c.word} ${n}`;
+      names.push(name);
+      out.push({ id: newId(), kind: "cut", name, ring: r });
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
+}
+
 /** A shape as the contractor drew it (corners clicked), named for where it lies. */
 export function drawnShape(site: LawnSite, kind: ShapeKind, ring: LatLng[], labels: Uint8Array, taken: string[]): LawnShape {
   return { id: newId(), kind, name: nameFor(kind, zoneOfShape(site, ring, labels), taken), ring };

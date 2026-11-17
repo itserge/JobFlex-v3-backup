@@ -1,19 +1,22 @@
 "use client";
 // THE YARD, DRAWN (lawn estimator, 2026-10-19 — owner: "let's just have a good pic and the contractor can draw lines
-// and get the sq ft to cut — make it smart"; the pencil, 2026-11-16 — "draw it like a pencil where you see the grass
-// needs to be cut, then double-click it and lock it"). Google's satellite photo — the sharpest aerial there is — with
-// the lot line over it and the contractor's areas: grass, bark and beds, and what isn't mowed. The pencil (use-pencil)
-// draws them; a locked area is labelled with its name and square feet, taps to select, and keeps its shape unless it is
-// reshaped with the pencil or its corners are let loose ("Move corners"). With "Outline a piece" one tap traces a lawn
-// or bed from the USDA photo's reading; the USDA photo itself can be laid over the satellite where Google's is out of
-// date. Google Maps' own terms apply: the photo is shown, never read by the app — the reading is the USDA photo's. When
-// Google's map can't load (no key, a refused key) the host draws on the USDA photo instead (photo-draw-map).
+// and get the sq ft to cut — make it smart"; the pencil, 2026-11-16 — "click that spot and run with the fingers, that's
+// where it should go, and when I stop, double-click, it stops"). Google's satellite photo — the sharpest aerial there
+// is — with the lot line over it and the contractor's areas: grass, bark and beds, and what isn't mowed. The pencil
+// (use-pencil) draws them; a locked area is labelled with its name and square feet, taps to select, and keeps its shape
+// unless it is reshaped with the pencil. With "Outline a piece" one tap traces a lawn or bed from the USDA photo's
+// reading; the USDA photo itself can be laid over the satellite where Google's is out of date. Google Maps' own terms
+// apply: the photo is shown, never read by the app — the reading is the USDA photo's. When Google's map can't load (no
+// key, a refused key) the host draws on the USDA photo instead (photo-draw-map).
+// Taps are hit-tested here, not by Google: the dashboard shell scales the page with CSS `zoom`, and Google's own click
+// position is then short of the pointer by the zoom (see use-pencil / FenceDrawMap) — so a tap is measured in the map's
+// own pixels and turned into a position through the overlay's projection.
 import * as React from "react";
 import s from "./lawn.module.css";
 import { loadMapsLibrary, isMapsBrowserEnabled } from "@/lib/googleMaps";
-import type { LatLng } from "@/lib/lawn/geo";
-import { labelPoint, ringSqft, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
-import { usePencil, type PencilMode, type Projection } from "./use-pencil";
+import type { LatLng, Pt } from "@/lib/lawn/geo";
+import { labelPoint, ringSqft, type LawnShape } from "@/lib/lawn/shapes";
+import { hostZoom, localPoint, usePencil, type PencilMode, type Projection } from "./use-pencil";
 import { PencilOverlay } from "./pencil-overlay";
 import { SHAPE_STYLE } from "./shape-style";
 
@@ -24,6 +27,7 @@ type GMaps = any;
 export type Bounds = { south: number; west: number; north: number; east: number };
 
 const Z = { lot: 5, lawn: 10, cut: 12, bed: 14, selected: 20 };
+const ORDER = { lawn: 0, cut: 1, bed: 2 } as const;
 
 export type DrawMapProps = {
   center: LatLng;
@@ -41,20 +45,34 @@ export type DrawMapProps = {
   pencil: PencilMode | null;
   /** "Outline a piece": a tap traces the lawn or bed under it. */
   wand: boolean;
-  /** The selected area whose corners are let loose to drag. */
-  corners: string | null;
   /** The other areas and the lot line, for the pencil's line to go onto. */
   snapRings: LatLng[][];
   onLock: (ring: LatLng[]) => void;
   onReshape: (ring: LatLng[]) => void;
   onWand: (at: LatLng) => void;
-  onEdit: (id: string, ring: LatLng[]) => void;
   onSelect: (id: string | null) => void;
   onNote: (words: string) => void;
   onPutDown: () => void;
   /** The map couldn't load (no key, blocked, refused): the host shows the USDA photo instead. */
   onUnavailable: () => void;
 };
+
+/** Inside a polygon (screen pixels). */
+export function insidePx(p: Pt, r: Pt[]): boolean {
+  let c = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i].y > p.y !== r[j].y > p.y && p.x < ((r[j].x - r[i].x) * (p.y - r[i].y)) / (r[j].y - r[i].y) + r[i].x) c = !c;
+  return c;
+}
+/** The area on top under a tap: beds over what isn't mowed over grass, the selected one first. */
+export function areaAt(p: Pt, shapes: LawnShape[], selected: string | null, toPx: (ll: LatLng) => Pt | null): string | null {
+  const hit = [...shapes]
+    .sort((a, b) => (b.id === selected ? 1 : 0) - (a.id === selected ? 1 : 0) || ORDER[b.kind] - ORDER[a.kind])
+    .find((sh) => {
+      const r = sh.ring.map(toPx).filter((q): q is Pt => !!q);
+      return r.length >= 3 && insidePx(p, r);
+    });
+  return hit ? hit.id : null;
+}
 
 type Api = { overlay: GMaps; LatLng: GMaps; Point: GMaps } | null;
 /** A point's place on the screen, through the map's projection (null before the map has drawn). */
@@ -89,7 +107,7 @@ const sameRing = (a: LatLng[], b: LatLng[]) => a.length === b.length && a.every(
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 
 export function LawnDrawMap(props: DrawMapProps) {
-  const { center, lotRing, frame, usda, imagery, shapes, sqftOf, selected, pencil, wand, corners, snapRings } = props;
+  const { center, lotRing, frame, usda, imagery, shapes, sqftOf, selected, pencil, wand, snapRings } = props;
   const stageRef = React.useRef<HTMLDivElement>(null);
   const mountRef = React.useRef<HTMLDivElement>(null);
   const api = React.useRef<{
@@ -100,12 +118,12 @@ export function LawnDrawMap(props: DrawMapProps) {
     overlay: GMaps;
     ground: GMaps | null;
     labelHost: HTMLDivElement | null;
-    polys: Map<string, { poly: GMaps; kind: ShapeKind; listeners: GMaps[] }>;
+    polys: Map<string, GMaps>;
   } | null>(null);
   const [ready, setReady] = React.useState(false);
   // The label pane exists once the map has added its overlay — a moment after the map itself.
   const [labelPane, setLabelPane] = React.useState(false);
-  // How the pencil turns a map position into a place on the screen and back: the overlay's projection, read at call time.
+  // How a map position becomes a place on the screen and back: the overlay's projection, read at call time.
   const [proj, setProj] = React.useState<Projection | null>(null);
   const [view, setView] = React.useState(0);
   // The latest props for the map's own listeners, which are attached once.
@@ -113,7 +131,6 @@ export function LawnDrawMap(props: DrawMapProps) {
   React.useEffect(() => {
     live.current = props;
   });
-  const syncing = React.useRef(false);
   const labels = React.useRef<Label[]>([]);
 
   const target = pencil === "reshape" ? (shapes.find((x) => x.id === selected) ?? null) : null;
@@ -165,7 +182,7 @@ export function LawnDrawMap(props: DrawMapProps) {
           // Full screen is the host's (the tools go with the map).
           fullscreenControl: false,
           keyboardShortcuts: false,
-          // A double-click locks an area here; Google's double-click zoom would fight it.
+          // A double-click finishes an area here; Google's double-click zoom would fight it.
           disableDoubleClickZoom: true,
           clickableIcons: false,
         });
@@ -174,7 +191,7 @@ export function LawnDrawMap(props: DrawMapProps) {
         const lot = [...lotRing, lotRing[0]].filter(Boolean);
         new maps.Polyline({ map, path: lot, clickable: false, strokeColor: "#000000", strokeOpacity: 0.45, strokeWeight: 4, zIndex: Z.lot });
         new maps.Polyline({ map, path: lot, clickable: false, strokeOpacity: 0, zIndex: Z.lot + 1, icons: [{ icon: { path: "M 0,-1 0,1", strokeColor: "#fbcfe8", strokeOpacity: 1, strokeWeight: 2, scale: 3 }, offset: "0", repeat: "11px" }] });
-        // A projection for the pencil and a pane for the labels.
+        // A projection for the pencil and the taps, and a pane for the labels.
         const overlay = new maps.OverlayView();
         overlay.onAdd = () => {
           const host = document.createElement("div");
@@ -200,10 +217,9 @@ export function LawnDrawMap(props: DrawMapProps) {
         overlay.onRemove = () => api.current?.labelHost?.remove();
         api.current = { maps, map, LatLng: core.LatLng, Point: core.Point, overlay, ground: null, labelHost: null, polys: new Map() };
         overlay.setMap(map);
-        const ll = (e: GMaps): LatLng => ({ lat: e.latLng.lat(), lng: e.latLng.lng() });
-        // The view moved: the pencil's line and its snapping follow (once a frame).
+        // The view moved: the pencil's line and its snapping follow (once a frame). Each listener is removed through
+        // itself (a bare `.remove` loses its `this` and throws).
         let raf = 0;
-        // Each listener removed through itself (a bare `.remove` loses its `this` and throws).
         const moved = map.addListener("bounds_changed", () => {
           if (raf) return;
           raf = requestAnimationFrame(() => {
@@ -211,13 +227,8 @@ export function LawnDrawMap(props: DrawMapProps) {
             setView((v) => v + 1);
           });
         });
-        const clicked = map.addListener("click", (e: GMaps) => {
-          if (live.current.wand) live.current.onWand(ll(e));
-          else if (!live.current.pencil) live.current.onSelect(null);
-        });
         cleanups.push(
           () => moved.remove(),
-          () => clicked.remove(),
           () => cancelAnimationFrame(raf),
         );
         setReady(true);
@@ -239,13 +250,48 @@ export function LawnDrawMap(props: DrawMapProps) {
       for (const c of cleanups) safe(c);
       const a = api.current;
       if (a) {
-        for (const p of a.polys.values()) safe(() => p.poly.setMap(null));
+        for (const p of a.polys.values()) safe(() => p.setMap(null));
         safe(() => a.overlay.setMap(null));
       }
       api.current = null;
     };
     // The map is built once per property (the host keys it by the read); the rest follows in the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A tap with the hand selects the area under it (or none); with "Outline a piece" it traces the piece under it. A
+  // press that moves is the map being dragged, not a tap.
+  React.useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    let downAt: { x: number; y: number } | null = null;
+    const down = (e: PointerEvent) => {
+      downAt = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    };
+    const up = (e: PointerEvent) => {
+      const d = downAt;
+      downAt = null;
+      const L = live.current;
+      if (!d || L.pencil || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+      if ((e.target as Element | null)?.closest?.("[data-pencil-skip]")) return;
+      const a = api.current;
+      if (!a) return;
+      const p = localPoint(el, e, hostZoom(el));
+      const toPx = (ll: LatLng) => pxOf(a, ll);
+      if (L.wand) {
+        const pr = a.overlay.getProjection?.();
+        const q = pr ? pr.fromContainerPixelToLatLng(new a.Point(p.x, p.y)) : null;
+        if (q) L.onWand({ lat: q.lat(), lng: q.lng() });
+        return;
+      }
+      L.onSelect(areaAt(p, L.shapes, L.selected, toPx));
+    };
+    el.addEventListener("pointerdown", down, true);
+    el.addEventListener("pointerup", up, true);
+    return () => {
+      el.removeEventListener("pointerdown", down, true);
+      el.removeEventListener("pointerup", up, true);
+    };
   }, []);
 
   // The labels: each shape's name and size at the point inside it farthest from its edges.
@@ -266,13 +312,11 @@ export function LawnDrawMap(props: DrawMapProps) {
     placeLabels(a, labels.current);
   }, [ready, labelPane, shapes, sqftOf, selected]);
 
-  // The shapes: one polygon each, kept in step with the list. Locked: a tap selects; only "Move corners" lets the
-  // selected one's corners be dragged.
+  // The areas: one polygon each, kept in step with the list — locked (never dragged by Google; taps are ours).
   React.useEffect(() => {
     const a = api.current;
     if (!ready || !a) return;
     const seen = new Set<string>();
-    syncing.current = true;
     for (const sh of shapes) {
       seen.add(sh.id);
       const st = SHAPE_STYLE[sh.kind];
@@ -284,66 +328,26 @@ export function LawnDrawMap(props: DrawMapProps) {
         strokeOpacity: 1,
         strokeWeight: on ? 3 : 2,
         zIndex: on ? Z.selected : Z[sh.kind],
-        clickable: !pencil && !wand,
-        editable: on && corners === sh.id && !pencil,
+        clickable: false,
+        editable: false,
       };
-      let rec = a.polys.get(sh.id);
-      if (!rec) {
-        const poly = new a.maps.Polygon({ map: a.map, paths: sh.ring, ...opts });
-        const id = sh.id;
-        const emit = () => {
-          if (syncing.current) return;
-          const path = poly.getPath();
-          const ring: LatLng[] = [];
-          for (let i = 0; i < path.getLength(); i++) {
-            const q = path.getAt(i);
-            ring.push({ lat: q.lat(), lng: q.lng() });
-          }
-          live.current.onEdit(id, ring);
-        };
-        const path = poly.getPath();
-        const listeners = [
-          poly.addListener("click", () => live.current.onSelect(id)),
-          poly.addListener("rightclick", (e: GMaps) => {
-            const p = poly.getPath();
-            if (e.vertex != null && p.getLength() > 3) p.removeAt(e.vertex);
-          }),
-          path.addListener("set_at", emit),
-          path.addListener("insert_at", emit),
-          path.addListener("remove_at", emit),
-        ];
-        rec = { poly, kind: sh.kind, listeners };
-        a.polys.set(sh.id, rec);
-      } else {
-        const path = rec.poly.getPath();
-        const cur: LatLng[] = [];
-        for (let i = 0; i < path.getLength(); i++) cur.push({ lat: path.getAt(i).lat(), lng: path.getAt(i).lng() });
-        if (!sameRing(cur, sh.ring)) {
-          // A new path object: the old one's listeners go with it, so they're re-attached.
-          for (const l of rec.listeners.slice(2)) l.remove();
-          rec.poly.setPath(sh.ring);
-          const np = rec.poly.getPath();
-          const id = sh.id;
-          const emit = () => {
-            if (syncing.current) return;
-            const ring: LatLng[] = [];
-            for (let i = 0; i < np.getLength(); i++) ring.push({ lat: np.getAt(i).lat(), lng: np.getAt(i).lng() });
-            live.current.onEdit(id, ring);
-          };
-          rec.listeners = [rec.listeners[0], rec.listeners[1], np.addListener("set_at", emit), np.addListener("insert_at", emit), np.addListener("remove_at", emit)];
-        }
-        rec.kind = sh.kind;
-        rec.poly.setOptions(opts);
+      const poly = a.polys.get(sh.id);
+      if (!poly) {
+        a.polys.set(sh.id, new a.maps.Polygon({ map: a.map, paths: sh.ring, ...opts }));
+        continue;
       }
+      const path = poly.getPath();
+      const cur: LatLng[] = [];
+      for (let i = 0; i < path.getLength(); i++) cur.push({ lat: path.getAt(i).lat(), lng: path.getAt(i).lng() });
+      if (!sameRing(cur, sh.ring)) poly.setPath(sh.ring);
+      poly.setOptions(opts);
     }
-    for (const [id, rec] of a.polys) {
+    for (const [id, poly] of a.polys) {
       if (seen.has(id)) continue;
-      for (const l of rec.listeners) l.remove();
-      rec.poly.setMap(null);
+      poly.setMap(null);
       a.polys.delete(id);
     }
-    syncing.current = false;
-  }, [ready, shapes, selected, pencil, wand, corners]);
+  }, [ready, shapes, selected]);
 
   // The pointer: a pencil's crosshair, a hand to move the map (Space held too), a pointer to tap with "Outline a piece".
   React.useEffect(() => {
@@ -364,17 +368,7 @@ export function LawnDrawMap(props: DrawMapProps) {
     <div className={s.drawWrap} data-lawn-draw-map data-lawn-map-kind="google">
       <div ref={stageRef} className={s.drawStage} style={{ touchAction: pencil ? "none" : undefined }} data-pencil={pencil ?? "none"}>
         <div ref={mountRef} className={s.drawMap} />
-        <PencilOverlay
-          state={pen.state}
-          proj={proj}
-          mode={pencil}
-          view={view}
-          targetName={target?.name}
-          onLock={pen.lock}
-          onBack={pen.back}
-          onCancel={pen.cancel}
-          onDoneReshape={() => props.onPutDown()}
-        />
+        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} />
       </div>
       {!ready ? <div className={s.mapAttr} style={{ left: 6, right: "auto", top: 6, bottom: "auto" }}>Loading the satellite photo…</div> : null}
       {imagery === "usda" ? <div className={s.mapAttr}>USDA NAIP aerial over Google</div> : null}

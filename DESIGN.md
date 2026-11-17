@@ -448,7 +448,8 @@ monthly" is one 12px line (weight 600) under the price.
   most 78ch): the day's AI sentence, kept only when every number in it is one
   of the project's, else the rules' own — never a badge, an icon or "AI".
 - The lawn estimator's map tools (owner, 2026-11-16 — "draw it like a pencil
-  … double-click it and lock it";
+  … double-click it and lock it"; redone the same day — "click that spot and
+  run with the fingers … double-click, it stops and disconnects";
   [lawn.module.css](src/components/v3/lawn-estimator/lawn.module.css)). The
   tools sit ON the map, not in a row above it: a 148px white plate on its top
   left in a 2px ink frame on a hard `3px 3px 0 var(--ink)` shadow — Move (a
@@ -457,18 +458,24 @@ monthly" is one 12px line (weight 600) under the price.
   by `--hair-soft`, the tool in hand filled ink with white type. The tally is
   the same plate on the top right: each kind a 10px framed square, its word
   and its square feet in 900 (bark adds the mulch's cubic yards, muted).
-  While drawing, a bar on the map's foot in the same frame: the kind, its
-  square feet, "Double-click to lock" muted, the blue Lock it, Back a stroke,
-  Cancel — one line. The line drawn is the area's colour over a 6px dark
-  casing; the way back to the start a white dash; the start a white dot that
-  grows when the pencil can close on it. Above the map only the sentence of
-  what to do, the Satellite / USDA plate and More (Outline a piece, Suggest
-  from the photo, Redraw the lot line, Clear every area — a white square menu
-  in ink). Under the map, the Areas card: a 44px row per area (colour square,
-  name over its kind, square feet in 900, a lock); the picked row ringed in
-  ink with a 3px blue inside edge opens rename, the kind plate, Reshape with
-  the pencil, Move corners and Delete. At ≤700px the plate lies across the
-  map's top and the tally sits at its foot.
+  Drawing: a click starts the line exactly there, the line then follows the
+  pointer (no button held) in the area's colour over a 6px dark casing with a
+  dot at its end, the way back to the start a white dash, the start a white
+  dot that grows when the pointer comes back near it; a double-click (or
+  coming back to the start) closes and locks it. While drawing, a bar on the
+  map's foot in the same frame: the kind, its square feet, "Double-click to
+  finish · Esc cancels" muted, Cancel — one line; nothing there to travel to.
+  A grass area that takes in the house, the drive or a pool gets them as
+  "not mowed" areas (dark, dashed white) read from the USDA photo. Above the
+  map only the sentence of what to do, the Satellite / USDA plate and More
+  (Outline a piece, Suggest from the photo, Redraw the lot line, Clear every
+  area — a white square menu in ink). Under the map, the Areas card: a 44px
+  row per area (colour square, name over its kind, square feet in 900, a
+  lock); the picked row ringed in ink with a 3px blue inside edge opens
+  rename, the kind plate, Reshape with the pencil and Delete. At ≤700px the
+  plate lies across the map's top and the tally sits at its foot. Positions
+  are divided by the shell's CSS zoom (window width / 1728) before they
+  reach the map.
 
 ## Mobile and motion
 
