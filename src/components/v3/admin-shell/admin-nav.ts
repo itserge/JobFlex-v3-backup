@@ -60,6 +60,8 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
       // Added 2026-11-17 (part 4): Traffic 1 Deck Studio, 2 HVAC … — each product's ads and the customers it first
       // brought, and every product side by side (lib/ads/productTraffic).
       { label: "Traffic by product", icon: "i-chart", href: "/admin/traffic/products" },
+      // Added 2026-11-17 (part 5): every account's campaigns on one US map — delivery, visitors, customers.
+      { label: "Ads map", icon: "i-target", href: "/admin/advertising/map" },
     ],
   },
   {

@@ -4925,6 +4925,7 @@ model AdAccount {
   products  AdAccountProduct[]
   campaigns AdCampaign[]
   stats     AdDailyStat[]
+  geoStats  AdGeoStat[]
   syncLogs  AdSyncLog[]
 
   @@unique([platform, externalId])
@@ -4963,6 +4964,7 @@ model AdCampaign {
   account AdAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
   product AdProduct?    @relation(fields: [productId], references: [id], onDelete: SetNull)
   stats   AdDailyStat[]
+  geoStats AdGeoStat[]
 
   @@unique([accountId, externalId])
 }
@@ -5087,4 +5089,27 @@ model AdInteraction {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, at])
+}
+
+/// One campaign's figures in one region on one day, as Meta reports them with its `region` breakdown (2026-11-17,
+/// multi-account plan part 5 — the all-accounts map). Meta's own geography: where the ads were SHOWN, aggregated, never
+/// a visitor's location. `region` is Meta's name ("California", "Ontario", "Unknown"); `state` its US code when it is a
+/// US state, else null. Read once a day per account (lib/ads/sync readGeo); a re-read day replaces its rows.
+model AdGeoStat {
+  id          String   @id @default(cuid())
+  accountId   String
+  campaignId  String
+  date        String // YYYY-MM-DD, the account's time zone
+  region      String
+  state       String?
+  spendCents  Int      @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  reach       Int      @default(0)
+
+  account  AdAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  campaign AdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, date, region])
+  @@index([accountId, date])
 }

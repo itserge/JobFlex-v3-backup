@@ -13,13 +13,14 @@ import "server-only";
 import { db } from "@/lib/db";
 import { accessKeyFor, ensureAdDefaults } from "@/lib/ads/accounts";
 import { graphGet, graphList, MetaGraphError } from "@/lib/ads/metaGraph";
-import { accountStatusWord, dayMinus, pixelStateFrom, syncWindowDays, type AccountStatus } from "@/lib/ads/shared";
+import { accountStatusWord, dayMinus, pixelStateFrom, stateCodeOf, syncWindowDays, type AccountStatus } from "@/lib/ads/shared";
 
 export interface AccountSyncResult { accountId: string; ok: boolean; campaigns: number; rows: number; days: number; error: string | null; status: AccountStatus }
 
 interface AccountInfo { id?: string; name?: string; currency?: string; timezone_name?: string; account_status?: number }
 interface CampaignRow { id?: string; name?: string; status?: string; effective_status?: string; objective?: string; start_time?: string; stop_time?: string }
 interface InsightRow { campaign_id?: string; campaign_name?: string; date_start?: string; spend?: string; impressions?: string; clicks?: string; inline_link_clicks?: string; reach?: string }
+interface GeoRow { campaign_id?: string; date_start?: string; region?: string; spend?: string; impressions?: string; clicks?: string; reach?: string }
 interface PixelInfo { id?: string; name?: string; last_fired_time?: string; is_unavailable?: boolean }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -156,6 +157,53 @@ export async function syncAdAccount(accountId: string, trigger: "cron" | "admin"
   }
 }
 
+/** META'S GEOGRAPHY (part 5, the all-accounts map): each campaign's figures by region and day — where the ads were
+ *  shown. Once a day per account (SyncState `adgeo:<account>`): the first read 30 days, later 7 (Meta corrects recent
+ *  days). Its own failure never fails the account's read; the figures kept stay. Never throws. */
+const GEO_EVERY_MS = 20 * 60 * 60 * 1000;
+export async function readGeo(accountId: string, opts: { force?: boolean } = {}): Promise<{ ok: boolean; rows: number; error: string | null; skipped?: boolean }> {
+  const a = await db.adAccount.findUnique({ where: { id: accountId } });
+  if (!a) return { ok: false, rows: 0, error: "No such account." };
+  const mark = `adgeo:${accountId}`;
+  const was = await db.syncState.findUnique({ where: { key: mark } }).catch(() => null);
+  let last: { at?: string; ok?: boolean } = {};
+  try { last = was ? JSON.parse(was.cursor) : {}; } catch { last = {}; }
+  if (!opts.force && last.ok && last.at && Date.now() - Date.parse(last.at) < GEO_EVERY_MS) return { ok: true, rows: 0, error: null, skipped: true };
+  const key = accessKeyFor(a);
+  if (!key) return { ok: false, rows: 0, error: "No access key." };
+  const save = (v: object) => db.syncState.upsert({ where: { key: mark }, update: { cursor: JSON.stringify(v) }, create: { key: mark, cursor: JSON.stringify(v) } }).catch(() => undefined);
+  try {
+    const until = todayIn(a.timezone);
+    const since = dayMinus(until, (last.ok ? 7 : 30) - 1);
+    const rows = await graphList<GeoRow>(`act_${a.externalId}/insights`, {
+      level: "campaign", breakdowns: "region", time_increment: "1", fields: "campaign_id,spend,impressions,clicks,reach",
+      time_range: JSON.stringify({ since, until }), limit: "500",
+    }, key, { maxPages: 120 });
+    const campaigns = await db.adCampaign.findMany({ where: { accountId }, select: { id: true, externalId: true } });
+    const idOf = new Map(campaigns.map((c) => [c.externalId, c.id]));
+    const out = new Map<string, { accountId: string; campaignId: string; date: string; region: string; state: string | null; spendCents: number; impressions: number; clicks: number; reach: number }>();
+    for (const r of rows) {
+      const campaignId = typeof r.campaign_id === "string" ? idOf.get(r.campaign_id) : undefined;
+      const date = typeof r.date_start === "string" && DATE.test(r.date_start) ? r.date_start : null;
+      const region = typeof r.region === "string" && r.region.trim() ? r.region.trim().slice(0, 80) : "Unknown";
+      if (!campaignId || !date) continue;
+      out.set(`${campaignId}|${date}|${region}`, { accountId, campaignId, date, region, state: stateCodeOf(region), spendCents: cents(r.spend), impressions: int(r.impressions), clicks: int(r.clicks), reach: int(r.reach) });
+    }
+    const reported = [...new Set([...out.values()].map((r) => r.campaignId))];
+    const dates = [...new Set([...out.values()].map((r) => r.date))];
+    await db.$transaction([
+      db.adGeoStat.deleteMany({ where: { accountId, campaignId: { in: reported }, OR: [{ date: { gte: since, lte: until } }, { date: { in: dates } }] } }),
+      db.adGeoStat.createMany({ data: [...out.values()] }),
+    ]);
+    await save({ at: new Date().toISOString(), ok: true, rows: out.size, since, until });
+    return { ok: true, rows: out.size, error: null };
+  } catch (e) {
+    const error = e instanceof MetaGraphError ? e.message : e instanceof Error ? e.message.split("\n").pop()?.slice(0, 160) ?? "failed" : "failed";
+    await save({ ...last, lastTryAt: new Date().toISOString(), error });
+    return { ok: false, rows: 0, error };
+  }
+}
+
 /** When the account's Pixel last received an event. Never throws. */
 export async function checkAdPixel(accountId: string): Promise<{ ok: boolean; error: string | null }> {
   const a = await db.adAccount.findUnique({ where: { id: accountId } });
@@ -192,6 +240,8 @@ export async function syncAllAdAccounts(trigger: "cron" | "admin" | "page", stal
     const r = await syncAdAccount(a.id, trigger).catch((e) => ({ accountId: a.id, ok: false, campaigns: 0, rows: 0, days: 0, error: e instanceof Error ? e.message : "failed", status: "ERROR" as const }));
     out.push(r);
     if (r.ok && a.pixelId) await checkAdPixel(a.id).catch(() => undefined);
+    // Meta's geography for the map, once a day (part 5); its failure is its own.
+    if (r.ok) await readGeo(a.id).catch(() => undefined);
   }
   return out;
 }

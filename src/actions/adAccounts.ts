@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { addAdAccount, addAdProduct, removeAdAccount, setCampaignProduct, updateAdAccount, updateAdProduct } from "@/lib/ads/accounts";
-import { checkAdPixel, syncAdAccount, syncAllAdAccounts } from "@/lib/ads/sync";
+import { checkAdPixel, readGeo, syncAdAccount, syncAllAdAccounts } from "@/lib/ads/sync";
 import { correctAcquisition } from "@/lib/ads/acquisition";
 
 type Done = { ok: true; note?: string } | { ok: false; error: string };
@@ -52,6 +52,7 @@ export async function connectAdAccount(raw: unknown): Promise<Done> {
   if (!made.ok) return made;
   const r = await syncAdAccount(made.value.id, "admin");
   await checkAdPixel(made.value.id);
+  if (r.ok) await readGeo(made.value.id).catch(() => undefined);
   refresh();
   return r.ok
     ? { ok: true, note: `Connected — ${r.campaigns} campaign${r.campaigns === 1 ? "" : "s"}, ${r.days} day${r.days === 1 ? "" : "s"} of figures read.` }
@@ -84,6 +85,8 @@ export async function readAdAccountNow(id: string): Promise<Done> {
   if (!Id.safeParse(id).success) return { ok: false, error: "No such account." };
   const r = await syncAdAccount(id, "admin");
   await checkAdPixel(id);
+  // The map's geography (part 5): once a day — Read now reads it too when it is due.
+  if (r.ok) await readGeo(id).catch(() => undefined);
   refresh();
   return r.ok ? { ok: true, note: `${r.campaigns} campaign${r.campaigns === 1 ? "" : "s"}, ${r.days} day${r.days === 1 ? "" : "s"} read.` } : { ok: false, error: r.error ?? "The read failed." };
 }

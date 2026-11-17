@@ -73,11 +73,12 @@ export async function graphGet<T>(path: string, params: Record<string, string>, 
 }
 
 /** Every page of a list edge (campaigns, insights). Throws on any page's failure — a half-read list is never kept. */
-export async function graphList<T>(path: string, params: Record<string, string>, token: string): Promise<T[]> {
+export async function graphList<T>(path: string, params: Record<string, string>, token: string, opts: { maxPages?: number } = {}): Promise<T[]> {
   const out: T[] = [];
+  const most = opts.maxPages ?? MAX_PAGES;
   let next: string | undefined = urlFor(path, params, token);
   for (let page = 0; next; page++) {
-    if (page >= MAX_PAGES) throw new MetaGraphError("Meta's list is longer than JobFlex reads in one go — shorten the date range.", "ERROR", null, 0);
+    if (page >= most) throw new MetaGraphError("Meta's list is longer than JobFlex reads in one go — shorten the date range.", "ERROR", null, 0);
     const body = (await getUrl(next)) as { data?: T[]; paging?: { next?: string } };
     out.push(...(Array.isArray(body?.data) ? body.data : []));
     const n = body?.paging?.next;
