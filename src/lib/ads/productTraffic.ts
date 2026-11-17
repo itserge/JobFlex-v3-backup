@@ -50,6 +50,8 @@ export interface CustomerRow {
   orgId: string; name: string; signedUpAt: string; source: "first-touch" | "signup-tags" | "unknown" | "before-tracking";
   platform: string | null; campaign: string | null; state: string | null; plan: string; status: string; paying: boolean; mrr: number;
   tools: string[]; lastActiveAt: string | null; corrected: boolean;
+  /** The read campaign (AdCampaign.id) its first ad was, when known — the map's campaign filter. */
+  campaignId: string | null;
 }
 export interface ProductBlock {
   key: string | null; // null = no product's ad (unknown, organic, other)
@@ -68,6 +70,8 @@ export interface ProductTraffic {
   total: { money: Money; funnel: Funnel };
   visitorsError: string | null;
   ready: boolean;
+  /** The visitor rows as the map wants them (part 5): product, campaign when known, country / state, how many. */
+  visitorCells: Array<{ productKey: string | null; campaignId: string | null; country: string; state: string | null; visitors: number; fromAd: boolean }>;
 }
 
 const zeroMoney = (): Money => ({ spendCents: 0, impressions: 0, clicks: 0, linkClicks: 0, reach: 0 });
@@ -165,7 +169,7 @@ export async function liveForProduct(productKey: string, visitors: Array<{ id: s
 
 export async function productTraffic(rangeKey: string | null | undefined): Promise<ProductTraffic> {
   const range = rangeOf(rangeKey);
-  const empty: ProductTraffic = { range, products: [], total: { money: zeroMoney(), funnel: { visitors: null, visitorsFromAds: null, signups: 0, trials: 0, paying: 0, newMrr: 0 } }, visitorsError: null, ready: false };
+  const empty: ProductTraffic = { range, products: [], total: { money: zeroMoney(), funnel: { visitors: null, visitorsFromAds: null, signups: 0, trials: 0, paying: 0, newMrr: 0 } }, visitorsError: null, ready: false, visitorCells: [] };
   let products;
   try {
     products = await db.adProduct.findMany({ where: { archivedAt: null }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
@@ -237,8 +241,11 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
   }
 
   // Visitors.
+  const visitorCells: ProductTraffic["visitorCells"] = [];
   for (const v of visitors.rows) {
     const k = keyOfCampaignRef(v.cid || null, v.camp || null) ?? productForLandingKey(words, v.word)?.key ?? null;
+    const vc = v.cid ? campaignByExt.get(v.cid) : v.camp && campaignsByName.get(v.camp)?.length === 1 ? campaignsByName.get(v.camp)![0] : undefined;
+    visitorCells.push({ productKey: k, campaignId: vc?.id ?? null, country: v.country, state: v.country === "US" && /^[A-Z]{2}$/.test(v.region) ? v.region : null, visitors: v.visitors, fromAd: v.fromAd });
     const b = block(k);
     if (b.funnel.visitors !== null) b.funnel.visitors += v.visitors;
     if (b.funnel.visitorsFromAds !== null && v.fromAd) b.funnel.visitorsFromAds += v.visitors;
@@ -313,6 +320,7 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     b.customers.push({
       orgId: o.id, name: o.name, signedUpAt: o.createdAt.toISOString(), source, platform, campaign, state: st,
       plan: sub?.plan ?? "FREE", status: sub?.status ?? "NONE", paying, mrr, tools, lastActiveAt: lastByOrg.get(o.id)?.toISOString() ?? null, corrected: !!a?.correctedAt,
+      campaignId: ref?.id ?? null,
     });
   }
 
@@ -341,5 +349,5 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     if (total.funnel.visitorsFromAds !== null && b.funnel.visitorsFromAds !== null) total.funnel.visitorsFromAds += b.funnel.visitorsFromAds;
     total.funnel.signups += b.funnel.signups; total.funnel.trials += b.funnel.trials; total.funnel.paying += b.funnel.paying; total.funnel.newMrr += b.funnel.newMrr;
   }
-  return { range, products: out, total, visitorsError: visitors.error, ready: true };
+  return { range, products: out, total, visitorsError: visitors.error, ready: true, visitorCells };
 }
