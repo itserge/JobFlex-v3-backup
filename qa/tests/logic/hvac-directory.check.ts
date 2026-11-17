@@ -60,8 +60,22 @@ const stats = calibrationStats([
 ok("Calibration counts rows with actuals", stats.n === 3 && stats.tonsN === 3 && stats.priceN === 3, JSON.stringify(stats));
 ok("Tons within half a ton on 2 of 3", Math.abs(stats.tonsWithinHalf - 2 / 3) < 0.001 && stats.tonsMae === 0.5, `${stats.tonsWithinHalf} ${stats.tonsMae}`);
 ok("Price MAPE and bias", stats.priceMape === 6.4 && stats.priceBiasPct === -0.3, `${stats.priceMape} ${stats.priceBiasPct}`);
-ok("Line names the gate", /3 jobs with actuals/.test(calibrationLine(stats)) && /17 more/.test(calibrationLine(stats)), calibrationLine(stats));
-ok("Empty line invites actuals", /No actuals/.test(calibrationLine(calibrationStats([]))));
+// 2026-11-17: the line is the contractor's — it counts his jobs in his words and no longer shows the team's twenty-job gate.
+ok("Line counts the jobs, without the twenty-job gate", /3 jobs with what you quoted/.test(calibrationLine(stats)) && !/more to the|twenty/.test(calibrationLine(stats)), calibrationLine(stats));
+ok("Empty line invites the first one", /Nothing recorded yet/.test(calibrationLine(calibrationStats([]))));
+
+// ── 2026-11-17: an old sheet's HSPF is not HSPF2 ──
+{
+  const old = `AHRI Certified Reference Number,Outdoor Unit Brand Name,Outdoor Unit Model Number,Cooling Capacity (A2) - Single or High Stage (95F),SEER2,HSPF,Heating Capacity (H1) - Single or High Stage (47F),Refrigerant Type,Model Status
+209000001,ACME,HP-OLD-36,36000,15.2,8.8,35000,R-454B,Active
+209000002,ACME,HP-NEW-36,36000,15.2,,35000,R-454B,Active`;
+  const both = `AHRI Certified Reference Number,Outdoor Unit Brand Name,Outdoor Unit Model Number,Cooling Capacity (A2) - Single or High Stage (95F),SEER2,HSPF,HSPF2 (Region IV),Heating Capacity (H1) - Single or High Stage (47F),Refrigerant Type,Model Status
+209000003,ACME,HP-BOTH-36,36000,15.2,9.0,7.8,35000,R-454B,Active`;
+  const o = parseDirectoryCsv(old);
+  const row = o.items.find((i) => i.model.startsWith("HP-OLD-36"));
+  ok("An HSPF column is converted to HSPF2 (8.8 → 7.5), not stored as it stands", !!row && row.hspf2 === 7.5, JSON.stringify(row?.hspf2));
+  ok("…and a row with both keeps the sheet's own HSPF2", parseDirectoryCsv(both).items[0]?.hspf2 === 7.8, JSON.stringify(parseDirectoryCsv(both).items[0]?.hspf2));
+}
 
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

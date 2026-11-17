@@ -17,6 +17,16 @@ const BTU_PER_KW = 3412;
 /** A heat kit's minimum airflow, the makers' tables: about 60 CFM per kW (a 53 °F rise). */
 const CFM_PER_KW = 60;
 
+/**
+ * What a unit rated at 95 °F makes on a hotter design afternoon, as a share of its rating: about half a percent
+ * less for every degree over 95 (the makers' expanded tables run 0.4–0.7% a degree for conventional equipment),
+ * never taken below 85%. 1 at 95 °F and under.
+ */
+export function hotDesignFactor(coolingF: number): number {
+  const over = Math.max(0, coolingF - 95);
+  return 1 - Math.min(0.15, over * 0.005);
+}
+
 /** Rated cooling capacity of a cooling product, BTU/h. */
 export function ratedCoolingBtuh(item: CatalogItem): number {
   if (item.coolingBtuh && item.coolingBtuh > 0) return item.coolingBtuh;
@@ -158,6 +168,17 @@ export function evaluateItem(item: CatalogItem, load: LoadResult, c: DesignCondi
     const miss = ratio >= 1 ? (ratio - 1) * 100 : (1 - ratio) * 80;
     score -= heatingGoverns && !keepsGas ? Math.round(miss * 0.2) : Math.round(miss);
     reasons.push(`Cooling ${Math.round(ratio * 100)}% of the ${load.coolingTotalBtuh.toLocaleString("en-US")} BTU/h load${heatingGoverns ? " — heating governs, so Manual S allows up to " + Math.round(upper * 100) + "%" : ""}.`);
+    // Where the house is hotter than the rating (2026-11-17). The catalog's capacity is the 95 °F figure; the load
+    // is at the county's design temperature. In Phoenix (108 °F) a unit makes about 6% less than its plate, so
+    // "95% of the load" on paper is 89% on the design afternoon. SAID beside the unit, not scored: leaning small
+    // is the shop's rule (2026-10-08, above) and stays — the contractor sees what the heat costs this size and
+    // decides whether to step up.
+    const hot = hotDesignFactor(c.coolingF);
+    const there = Math.round(ratio * hot * 100);
+    // Said where it changes the answer: a size that slips under 90% on the design afternoon, anywhere hotter than
+    // the rating; and the plain figure from 105 °F up, where the gap is 5% and more. (Not on every Dallas estimate.)
+    if (hot < 1 && there < 90) reasons.push(`Rated at 95 °F: at the ${c.coolingF} °F design it makes about ${there}% of the load — under Manual S's 90% on the hottest afternoons. Check the maker's expanded data, or step up a size.`);
+    else if (hot <= 0.95) reasons.push(`Rated at 95 °F: at the ${c.coolingF} °F design it makes about ${there}% of the load — confirm on the maker's expanded data.`);
     // The ducts that are there (lib/hvac/ductCalc, 2026-10-08): a size whose
     // airflow the measured ducts cannot carry drops behind a size they can;
     // the old unit that kept up on the hottest days holds a bigger one back.
@@ -167,6 +188,17 @@ export function evaluateItem(item: CatalogItem, load: LoadResult, c: DesignCondi
     if (item.staging === "variable") { score += 6; reasons.push("Variable capacity: better humidity control and part-load efficiency."); }
     else if (item.staging === "two-stage") { score += 3; }
     if (c.humidity === "humid" && item.staging === "single" && ratio > 1.1) { score -= 6; reasons.push("Single-stage and oversized in a humid climate: short cycles, poor dehumidification."); }
+  }
+
+  if (item.kind === "ductless" && load.heatingBtuh > 0) {
+    // A wall head is a heat pump, and in a room with no other heat it IS the heat (2026-11-17): the cooling fit
+    // was checked and the heating never was. Said, not scored — the head is sized on the cooling window, and
+    // the contractor decides whether the room keeps its baseboard.
+    const atDesign = heatPumpCapacityAt(item, c.heatingF);
+    out.heatAtDesignBtuh = Math.round(atDesign);
+    const typical = !(item.heat17Btuh && item.heat17Btuh > 0) && !(item.heat5Btuh && item.heat5Btuh > 0) && c.heatingF < 47;
+    if (atDesign >= load.heatingBtuh) reasons.push(`Heats the zone too: carries its ${load.heatingBtuh.toLocaleString("en-US")} BTU/h heating load at ${c.heatingF} °F${typical ? " (a typical cold-weather output — the row carries no low-temperature rating)" : ""}.`);
+    else reasons.push(`Heating: about ${Math.round((atDesign / load.heatingBtuh) * 100)}% of the zone's ${load.heatingBtuh.toLocaleString("en-US")} BTU/h at ${c.heatingF} °F${typical ? " (a typical cold-weather output — the row carries no low-temperature rating)" : ""} — keep the room's other heat for the coldest nights, or step the head up.`);
   }
 
   if (item.kind === "package" && item.heatKind === "electric") {
@@ -337,7 +369,12 @@ export function selectSystem(catalog: CatalogItem[], load: LoadResult, c: Design
       // available unit over its window — said so, not hidden as "no fit".
       const over = candidates.filter((x) => /allows up to/.test(x.disqualified ?? "") && (x.item.kind === "heat-pump" || x.item.kind === "air-conditioner" || x.item.kind === "package" || x.item.kind === "ductless")).sort((a, b) => ratedCoolingBtuh(a.item) - ratedCoolingBtuh(b.item) || b.score - a.score);
       const smallest = over[0];
-      if (smallest && ratedCoolingBtuh(smallest.item) <= Math.min(...pool.filter((i) => i.kind === smallest.item.kind).map((i) => ratedCoolingBtuh(i) || Infinity))) {
+      // "The smallest made" among the rows the house can take at all (2026-11-17): a smaller row that is ruled out
+      // for its refrigerant, its brand or its state used to stand in as "a smaller one exists", and the page said
+      // "no unit fits" with the right unit in the catalog.
+      const sizeOnly = (x: SelectionCandidate) => !x.disqualified || /Manual S (allows up to|wants at least)/.test(x.disqualified);
+      const made = candidates.filter((x) => x.item.kind === smallest?.item.kind && sizeOnly(x)).map((x) => ratedCoolingBtuh(x.item) || Infinity);
+      if (smallest && ratedCoolingBtuh(smallest.item) <= Math.min(...made)) {
         const chosen: SelectionCandidate = { ...smallest, disqualified: undefined, score: 60, reasons: [`Cooling ${Math.round((smallest.coolingRatio ?? 0) * 100)}% of the load — over Manual S's window, but the smallest ${smallest.item.kind === "ductless" ? "head" : "unit"} made; accepted as the smallest available, confirm with the inspector.`, ...smallest.reasons.filter((r) => !/^Cooling /.test(r))] };
         return { chosen, runnerUp: over[1] ?? null, candidates, targetTons, systems: 1 };
       }

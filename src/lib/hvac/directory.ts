@@ -102,7 +102,11 @@ export function parseDirectoryCsv(text: string): DirectoryImport | { items: []; 
     const btuInput = num(get(cells, "btuInput"));
     const heat47 = num(get(cells, "heat47Btuh"));
     const cooling = num(get(cells, "coolingBtuh"));
-    const hspf2 = num(get(cells, "hspf2")) ?? num(get(cells, "hspf"));
+    // An older sheet carries HSPF (the 2022 test); the floor and the estimate read HSPF2 (the 2023 test, about 15%
+    // lower for a split system — DOE's crosswalk: 8.8 HSPF ≈ 7.5 HSPF2). Stored as it was, an 8.2 HSPF unit passed
+    // a 7.5 HSPF2 floor it does not meet (2026-11-17).
+    const hspfOld = num(get(cells, "hspf"));
+    const hspf2 = num(get(cells, "hspf2")) ?? (hspfOld !== undefined ? Math.round(hspfOld * 0.85 * 10) / 10 : undefined);
     const kind: EquipmentKind = afueRaw !== undefined || (btuInput !== undefined && cooling === undefined) ? "furnace" : heat47 !== undefined || hspf2 !== undefined ? "heat-pump" : "air-conditioner";
     const duct = (get(cells, "ductConfig") ?? "").toLowerCase();
     const finalKind: EquipmentKind = kind !== "furnace" && /ductless|mini.?split|multi.?split/.test(duct) ? "ductless" : kind !== "furnace" && /package|rooftop/.test(duct) ? "package" : kind;

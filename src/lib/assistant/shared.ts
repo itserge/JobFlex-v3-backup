@@ -253,10 +253,10 @@ export function stepIndex(tool: string, progress: string | null): number {
 
 const HVAC_JOB_FACT: Record<string, string> = {
   "replace-system": "Full system",
-  "replace-outdoor": "Outdoor unit",
+  "replace-outdoor": "Outside unit only",
   "replace-furnace": "Furnace",
   "add-ac": "Add cooling",
-  "heat-pump-conversion": "Heat pump",
+  "heat-pump-conversion": "Switch to a heat pump",
   ductless: "Ductless zone",
   "water-heater": "Water heater",
 };

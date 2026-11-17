@@ -95,8 +95,44 @@ function windowShares(m: BuildingModel): Array<{ label: string; share: number; g
   return [...byLabel.entries()].map(([label, v]) => ({ label, ...v }));
 }
 
-export function computeBlockLoad(m: BuildingModel, c: DesignConditions, opts: { zone?: boolean } = {}): LoadResult {
+/**
+ * The house as the tables can read it (2026-11-17). An estimate saved by an older engine, a spreadsheet import or
+ * the Operator can carry a word the tables no longer have ("double-pane"), or a figure that is not a number — and
+ * the load then threw on `undefined.u` or came back NaN, which the page showed as a blank design. Each such field
+ * falls back to the table's middle row and SAYS so, so the number on the screen is never built on a silent guess.
+ */
+function readable(m: BuildingModel, notes: string[]): BuildingModel {
+  const out: BuildingModel = { ...m };
+  const pick = <K extends keyof BuildingModel>(key: K, table: Record<string, unknown>, fallback: BuildingModel[K], word: string) => {
+    const v = out[key];
+    if (v === undefined || v === null || !(String(v) in table)) {
+      if (v !== undefined && v !== null) notes.push(`${word} "${String(v)}" is not a value the load tables carry — taken as ${String(fallback)} until it is set again.`);
+      out[key] = fallback;
+    }
+  };
+  pick("windowType", WINDOW, "double", "Window type");
+  pick("wallInsulation", WALL_U, "r13", "Wall insulation");
+  pick("ceilingInsulation", CEILING_U, "r30", "Attic insulation");
+  pick("foundation", FLOOR, "slab", "Foundation");
+  pick("tightness", ACH50, "average", "Air tightness");
+  pick("roofColor", ROOF_COLOR_ADD, "medium", "Roof color");
+  pick("shading", SHADING_FACTOR, "some", "Shading");
+  if (out.wallConstruction !== undefined && !(out.wallConstruction in WALL_BUILD)) { notes.push(`Wall construction "${String(out.wallConstruction)}" is not a value the load tables carry — taken as wood frame.`); out.wallConstruction = undefined; }
+  if (out.sidingColor !== undefined && !(out.sidingColor in SIDING_COLOR_ADD)) out.sidingColor = undefined;
+  if (out.doorType !== undefined && !(out.doorType in DOOR_BY_TYPE)) out.doorType = undefined;
+  const fin = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  if (!fin(out.conditionedSqft)) out.conditionedSqft = 0;
+  if (!fin(out.storeys)) out.storeys = 1;
+  if (!fin(out.ceilingHeightFt)) out.ceilingHeightFt = 0;
+  if (!fin(out.occupants)) out.occupants = 0;
+  if (!fin(out.windowToFloor) || out.windowToFloor <= 0) { out.windowToFloor = 0.15; notes.push("Window share of the floor was not a number — taken as 15% until the windows are counted."); }
+  if (out.perimeterFt !== undefined && !fin(out.perimeterFt)) out.perimeterFt = undefined;
+  return out;
+}
+
+export function computeBlockLoad(m0: BuildingModel, c: DesignConditions, opts: { zone?: boolean } = {}): LoadResult {
   const assumptions: string[] = [];
+  const m = readable(m0, assumptions);
   // A whole house is at least a 200 sq ft box; a ductless zone can be a
   // 100 sq ft room (the engine floors it there and says so).
   const area = Math.max(opts.zone ? 100 : 200, m.conditionedSqft);
@@ -122,7 +158,13 @@ export function computeBlockLoad(m: BuildingModel, c: DesignConditions, opts: { 
   const side = glassBySide(m);
   const typedTotal = typeof m.windowSqft === "number" && m.windowSqft > 0 ? m.windowSqft : 0;
   const glassMeasured = !!side || typedTotal > 0;
-  const windowSqft = side ? side.total : typedTotal > 0 ? typedTotal : area * m.windowToFloor;
+  const askedGlass = side ? side.total : typedTotal > 0 ? typedTotal : area * m.windowToFloor;
+  // Glass cannot be more than the walls it sits in (2026-11-17): 5,000 sq ft typed for a 2,000 sq ft house (a
+  // slipped digit, or the floor area typed in the glass box) used to price as a greenhouse. Capped at 60% of the
+  // outside wall, and said — the design step shows the note beside the load.
+  const glassCap = Math.round(perimeter * ceiling * storeys * 0.6);
+  const windowSqft = glassCap > 0 && askedGlass > glassCap ? glassCap : askedGlass;
+  if (windowSqft < askedGlass) assumptions.push(`Window area ${Math.round(askedGlass).toLocaleString("en-US")} sq ft is more than this house's walls can hold — counted as ${windowSqft.toLocaleString("en-US")} sq ft (60% of the outside wall). Check the glass figure.`);
   if (side) assumptions.push(`Glass by side as typed: north ${Math.round(side.N)}, east ${Math.round(side.E)}, south ${Math.round(side.S)}, west ${Math.round(side.W)} sq ft — ${Math.round(side.total)} sq ft in all${typedTotal > 0 && Math.abs(typedTotal - side.total) > 1 ? ` (the ${Math.round(typedTotal)} sq ft typed as the window area stands aside)` : ""}.`);
   // Doors (2026-10-18): counted and typed, else two a storey up to two storeys — the 40 sq ft a storey the load always used.
   const doorCount = typeof m.doorCount === "number" && m.doorCount >= 0 ? Math.round(m.doorCount) : 2 * Math.min(2, storeys);

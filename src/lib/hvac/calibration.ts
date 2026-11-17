@@ -45,9 +45,10 @@ export function calibrationStats(rows: CalibrationRow[]): CalibrationStats {
 
 /** One line for the Recent card's head. */
 export function calibrationLine(s: CalibrationStats): string {
-  if (!s.n) return "No actuals recorded yet — record what you quoted on a few jobs and the fit shows here.";
-  const parts = [`${s.n} job${s.n === 1 ? "" : "s"} with actuals`];
+  if (!s.n) return "Nothing recorded yet — tell us what you ended up quoting on a few jobs and we show how close the estimates run.";
+  const parts = [`${s.n} job${s.n === 1 ? "" : "s"} with what you quoted`];
   if (s.tonsN) parts.push(`size within ½ ton on ${Math.round(s.tonsWithinHalf * 100)}% (${s.tonsN})`);
   if (s.priceN) parts.push(`price off by ${s.priceMape}% on average, running ${s.priceBiasPct >= 0 ? "high" : "low"} ${Math.abs(s.priceBiasPct)}% (${s.priceN})`);
-  return parts.join(" · ") + (s.n < 20 ? ` · ${20 - s.n} more to the twenty-job gate` : " · twenty-job gate met");
+  // The twenty-job count is the team's own yardstick (the header above); the contractor is not shown it.
+  return parts.join(" · ");
 }

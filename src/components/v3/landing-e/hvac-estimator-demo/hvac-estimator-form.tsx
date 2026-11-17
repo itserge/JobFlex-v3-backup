@@ -54,7 +54,7 @@ import type { WalkthroughAnalysis } from "@/lib/estimate/video-schema";
 import type { BuildingModel, CatalogItem, EngineResult, Provenance } from "@/lib/hvac/types";
 import { runEngine } from "@/lib/hvac/engine";
 import { countiesFor } from "@/lib/hvac/designConditions";
-import { CATALOG_CSV_COLUMNS, DEFAULT_RATE_CARD, buildLedger, normalizeRateCard, tiersFor, waterHeaterOptions, type HvacRateCard, type LedgerLine } from "@/lib/hvac/ledger";
+import { CATALOG_CSV_COLUMNS, DEFAULT_RATE_CARD, betterBase, buildLedger, normalizeRateCard, tiersFor, waterHeaterOptions, type HvacRateCard, type LedgerLine } from "@/lib/hvac/ledger";
 import { DEFAULT_JOB, JOBS, jobDef, type JobInput, type JobKind , type OutdoorKind } from "@/lib/hvac/jobs";
 import { applyNameplate, applyStated, applyStatedNested, applyTypedModelNumber, applyWalkthrough, modelFromSite, type NameplateRead, type SiteFacts } from "@/lib/hvac/intake";
 import { designConditionsFor } from "@/lib/hvac/designConditions";
@@ -648,8 +648,8 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], demo 
       const r0 = runEngine(model, { catalog: catalogItems, job, input: jobInput, outdoorKind: kind });
       // The engine fell back to the other kind: this one is not on offer.
       if (!r0.selection.chosen || r0.selection.chosen.item.kind !== kind) return [];
-      const fits = r0.selection.candidates.filter((c) => !c.disqualified && c.item.kind === kind);
-      const base = fits.filter((c) => c.item.tier === "mid").sort((a, b) => b.score - a.score)[0] ?? r0.selection.chosen;
+      // The unit the estimate would open on (lib/hvac/ledger betterBase): Better when it is this pick in another grade.
+      const base = betterBase(r0, model) ?? r0.selection.chosen;
       const r = base.item.id === r0.selection.chosen.item.id ? r0 : runEngine(model, { catalog: catalogItems, job, input: jobInput, outdoorKind: kind, pick: base.item.id });
       const l = buildLedger(r, model, card.card, catalogItems, { job, input: jobInput, linesetFt });
       const furnace = l.materials.some((x) => x.id === "eq-furnace");
@@ -686,8 +686,9 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], demo 
     }
     const chosen = engineRaw.selection.chosen;
     if (!chosen) return engineRaw;
-    const mid = engineRaw.selection.candidates.filter((c) => !c.disqualified && c.item.kind === chosen.item.kind && c.item.tier === "mid").sort((a, b) => b.score - a.score)[0];
-    return mid && mid.item.id !== chosen.item.id ? rerun(mid.item.id) : engineRaw;
+    // Better as the base quote only when it is the engine's pick in another grade (lib/hvac/ledger betterBase, 2026-11-17).
+    const mid = betterBase(engineRaw, model);
+    return mid ? rerun(mid.item.id) : engineRaw;
   }, [engineRaw, pickId, model, catalogItems, custom, job, jobInput, outdoorKind]);
   const ledger = React.useMemo(() => (engine && model && catalog ? buildLedger(engine, model, card.card, catalogItems, { job, input: jobInput, linesetFt, pick: pickId ?? undefined }) : null), [engine, model, catalog, catalogItems, card, job, jobInput, linesetFt, pickId]);
   // The service lines priced away from the menu on THIS estimate: a labor line

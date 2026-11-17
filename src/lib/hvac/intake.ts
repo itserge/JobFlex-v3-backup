@@ -198,11 +198,16 @@ const LABELS: Array<{ re: RegExp; apply: (m: BuildingModel, v: string, p: Proven
   { re: /exterior doors?|doors? count|number of doors/i, apply: (m, v, p) => { const n = num(v); if (n !== undefined && n >= 0 && n <= 20) setFact(m, "doorCount", Math.round(n), p); } },
   { re: /siding colou?r|exterior colou?r|wall colou?r|paint colou?r/i, apply: (m, v, p) => { const c = colourBucket(v); if (c) setFact(m, "sidingColor", c, p); } },
   { re: /wall (construction|type)|walls? (are|built)|construction type/i, apply: (m, v, p) => { const w = wallBuildBucket(v); if (w) setFact(m, "wallConstruction", w, p); } },
-  { re: /square\s*f|sq\.?\s*ft|conditioned|floor area/i, apply: (m, v, p) => { const n = num(v); if (n && n > 200) setFact(m, "conditionedSqft", Math.round(n), p); } },
+  // The heated floor area — not the garage's, the lot's, the attic's or the glass's (2026-11-17: "Garage square
+  // feet: 480" and "Unconditioned basement: 900 sq ft" used to become the size of the house).
+  { re: /^(?!.*\b(garage|carport|lot|attic|basement|crawl ?space|porch|deck|patio|roof|yard|shed|shop|windows?|glass|skylights?|doors?|return|grilles?|ducts?|unfinished|unconditioned|unheated)\b).*(square\s*f|sq\.?\s*ft|conditioned|floor area)/i, apply: (m, v, p) => { const n = num(v); if (n && n > 200) setFact(m, "conditionedSqft", Math.round(n), p); } },
   { re: /stor(e)?y|stories|floors|levels/i, apply: (m, v, p) => { const n = num(v); if (n && n >= 1 && n <= 4) setFact(m, "storeys", Math.round(n), p); } },
-  { re: /ceiling/i, apply: (m, v, p) => { const n = num(v); if (n && n >= 7 && n <= 20) setFact(m, "ceilingHeightFt", n, p); } },
+  // The ceiling's HEIGHT — "Ceiling insulation: R19" is the attic's R-value, read further down, not a 19 ft ceiling (2026-11-17).
+  { re: /ceiling(?!s?\s*(insulation|r-?\s*\d|fans?|joists?|type|material))/i, apply: (m, v, p) => { if (/\br-?\s*\d/i.test(v)) return; const n = num(v); if (n && n >= 7 && n <= 20) setFact(m, "ceilingHeightFt", n, p); } },
   { re: /year built|built in|age of (the )?(house|home)/i, apply: (m, v, p) => { const n = num(v); if (n && n > 1800 && n < 2100) setFact(m, "yearBuilt", Math.round(n), p); } },
-  { re: /occupant|people|bedrooms?/i, apply: (m, v, p) => { const n = num(v); if (n && n >= 1 && n <= 12) setFact(m, "occupants", /bedroom/i.test(v) ? n + 1 : n, p); } },
+  // Manual J counts the people as the bedrooms plus one. The word "bedroom" is in the LABEL ("Bedrooms: 3"), which the
+  // rule used to look for in the value — so three bedrooms were three people (2026-11-17).
+  { re: /occupant|people|bedrooms?/i, apply: (m, v, p) => { const n = num(v); if (n && n >= 1 && n <= 12) setFact(m, "occupants", /bedroom/i.test(`${p.note ?? ""} ${v}`) && !/occupant|people/i.test(p.note ?? "") ? n + 1 : n, p); } },
   { re: /main breaker|service size|panel|service amps/i, apply: (m, v, p) => { const n = num(v); if (n && [60, 100, 125, 150, 200, 225, 400].includes(n)) setNested(m, "electrical.mainAmps", n, p); } },
   { re: /free .*slots?|open .*slots?|spare/i, apply: (m, v, p) => { const n = num(v); if (n !== undefined && n >= 0 && n <= 40) setNested(m, "electrical.freeSlots", n, p); } },
   { re: /static/i, apply: (m, v, p) => { const n = num(v); if (n !== undefined && n > 0 && n < 3) setNested(m, "ducts.measuredTespInWc", n, p); } },
