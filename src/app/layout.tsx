@@ -6,6 +6,8 @@ import "./globals.css";
 import { ToastHostLazy } from "@/components/ui/toast-host-lazy";
 import { AttributionCapture } from "@/components/attribution-capture";
 import { FirstTouchCapture } from "@/components/first-touch-capture";
+import { pixelLive, pixelSnippet } from "@/lib/ads/pixelPick";
+import { EXISTING_PIXEL_ID } from "@/lib/ads/shared";
 import { PostHogCapture } from "@/components/providers/posthog-capture";
 import { CookieBanner } from "@/components/consent/cookie-banner";
 
@@ -58,33 +60,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // attributes, nothing below it.
     <html lang="en" className={`${inter.variable} ${jbMono.variable}`} suppressHydrationWarning>
       <head>
-        {/* Meta Pixel Code — the ad owner's snippet, word for word (2026-10-17).
-            Every page of the live site only (VERCEL_ENV=production: not preview,
-            not local, not the QA Lab), no consent gate. The one other event is
-            Lead (lib/metaLead). */}
-        {process.env.VERCEL_ENV === "production" ? (
+        {/* Meta Pixel Code — the ad owner's snippet (2026-10-17), with ONE Pixel picked per browser (2026-11-17,
+            multi-account plan part 3, lib/ads/pixelPick): the Pixel of the product whose ad first brought this
+            browser, else the one on this page's link, else the Deck account's — the one always loaded here. Only
+            that Pixel is initialised, so every event below goes to it alone. Every page of the live site only
+            (VERCEL_ENV=production: not preview, not local, not the QA Lab), no consent gate; a local stand may
+            turn it on with META_PIXEL_STAND=1 (its walks stub Meta's script). The other events: Lead
+            (lib/metaLead), CompleteRegistration and StartTrial (dashboard layout). */}
+        {pixelLive() ? (
           <>
-            <Script
-              id="meta-pixel"
-              strategy="afterInteractive"
-              dangerouslySetInnerHTML={{
-                __html: `
-!function(f,b,e,v,n,t,s)
-{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];
-s.parentNode.insertBefore(t,s)}(window, document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '1086396204114658');
-fbq('track', 'PageView');
-`,
-              }}
-            />
+            <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />
             <noscript>
               {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text -- Meta's tag as given, no attributes added */}
-              <img height="1" width="1" style={{ display: "none" }} src="https://www.facebook.com/tr?id=1086396204114658&ev=PageView&noscript=1" />
+              <img height="1" width="1" style={{ display: "none" }} src={`https://www.facebook.com/tr?id=${EXISTING_PIXEL_ID}&ev=PageView&noscript=1`} />
             </noscript>
           </>
         ) : null}

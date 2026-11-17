@@ -166,6 +166,11 @@ export interface AdAccountRow {
   lastAttemptAt: string | null;
   lastError: string | null;
   campaignCount: number;
+  /** Meta's Conversions API: the server's own copy of the conversions to this Pixel (lib/ads/capi). */
+  capiEnabled: boolean;
+  capiLastAt: string | null;
+  capiLastEvent: string | null;
+  capiLastError: string | null;
   products: Array<{ id: string; key: string; name: string; color: string; primary: boolean }>;
   spend30Cents: number;
   campaigns: Array<{ id: string; externalId: string; name: string; status: string; effectiveStatus: string; productKey: string | null; spend30Cents: number; clicks30: number; impressions30: number }>;

@@ -9,7 +9,7 @@ import * as React from "react";
 const WAIT_MS = 10_000;
 const sentHere = new Set<string>();
 
-export function MetaPixelOnce({ name, organizationId }: { name: string; organizationId: string }) {
+export function MetaPixelOnce({ name, organizationId, eventId }: { name: string; organizationId: string; /** Shared with the server's copy (lib/ads/capi) so Meta counts one. */ eventId?: string }) {
   React.useEffect(() => {
     const key = `jf_meta_${name}:${organizationId}`;
     if (sentHere.has(key)) return;
@@ -30,7 +30,8 @@ export function MetaPixelOnce({ name, organizationId }: { name: string; organiza
         if (Date.now() - started < WAIT_MS) timer = window.setTimeout(send, 200);
         return;
       }
-      fbq("track", name);
+      if (eventId) fbq("track", name, {}, { eventID: eventId });
+      else fbq("track", name);
       sentHere.add(key);
       try {
         window.localStorage.setItem(key, "1");
@@ -40,6 +41,6 @@ export function MetaPixelOnce({ name, organizationId }: { name: string; organiza
     };
     send();
     return () => window.clearTimeout(timer);
-  }, [name, organizationId]);
+  }, [name, organizationId, eventId]);
   return null;
 }

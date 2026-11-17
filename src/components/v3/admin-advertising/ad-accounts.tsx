@@ -217,9 +217,17 @@ function AccountCard({ a, products, canKeepOwnKeys }: { a: AdAccountRow; product
         <div><dt>Campaigns</dt><dd>{a.campaignCount}</dd></div>
         <div><dt>Spend · 30 days</dt><dd>{money(a.spend30Cents, a.currency)}</dd></div>
         <div><dt>Access key</dt><dd>{a.tokenSource === "env" ? "JobFlex's Meta key" : a.ownKeySaved ? "Its own key (kept sealed)" : "Its own key — missing"}</dd></div>
+        <div data-capi>
+          <dt>Server events</dt>
+          <dd>
+            <span className={`ads-state is-${!a.capiEnabled ? "wait" : a.capiLastError ? "bad" : "ok"}`}>{a.capiEnabled ? "On" : "Off"}</span>
+            {a.capiLastAt ? <small>{a.capiLastError ? `Last try ${when(a.capiLastAt)}: ${a.capiLastEvent} failed` : `Last sent ${when(a.capiLastAt)}: ${a.capiLastEvent}`}</small> : a.capiEnabled ? <small>Nothing sent yet</small> : null}
+          </dd>
+        </div>
       </dl>
       {a.lastError ? <p className="ads-error" data-sync-error>{a.lastError}</p> : null}
       {a.pixelStatus === "ERROR" && a.pixelDetail ? <p className="ads-error">{a.pixelDetail}</p> : null}
+      {a.capiEnabled && a.capiLastError ? <p className="ads-error" data-capi-error>Server event not sent: {a.capiLastError}</p> : null}
 
       <div className="ads-tabs" role="group" aria-label="Show">
         <button type="button" className="ads-link" aria-pressed={open === "campaigns"} onClick={() => setOpen(open === "campaigns" ? null : "campaigns")}>Campaigns ({a.campaigns.length})</button>
@@ -322,12 +330,13 @@ function EditAccount({ a, products, canKeepOwnKeys, onDone }: { a: AdAccountRow;
   const [pixelId, setPixelId] = useState(a.pixelId ?? "");
   const [source, setSource] = useState<"env" | "own">(a.tokenSource);
   const [ownKey, setOwnKey] = useState("");
+  const [capi, setCapi] = useState(a.capiEnabled);
   return (
     <form
       className="ads-form"
       onSubmit={(e) => {
         e.preventDefault();
-        act.run(() => editAdAccount(a.id, { productId, alsoProductIds: also, pixelId, ...(a.isDeploymentAccount ? {} : { tokenSource: source, ownKey }) }), onDone);
+        act.run(() => editAdAccount(a.id, { productId, alsoProductIds: also, pixelId, capiEnabled: capi, ...(a.isDeploymentAccount ? {} : { tokenSource: source, ownKey }) }), onDone);
       }}
       data-edit-account
     >
@@ -339,6 +348,9 @@ function EditAccount({ a, products, canKeepOwnKeys, onDone }: { a: AdAccountRow;
           <label key={p.id} className="ads-radio"><input type="checkbox" checked={also.includes(p.id)} onChange={(e) => setAlso(e.target.checked ? [...also, p.id] : also.filter((x) => x !== p.id))} /> {p.name}</label>
         ))}
       </fieldset>
+      <label className="ads-radio ads-wide" data-capi-toggle>
+        <input type="checkbox" checked={capi} onChange={(e) => setCapi(e.target.checked)} /> Send server events to this Pixel (Conversions API) — sign-ups, trials and first payments of the customers its ads brought, matched to the browser&apos;s by event id so Meta counts each once
+      </label>
       {a.isDeploymentAccount ? <p className="ads-hint ads-wide">This account reads with JobFlex&apos;s Meta key from the deployment.</p> : <KeyChoice source={source} setSource={setSource} ownKey={ownKey} setOwnKey={setOwnKey} canKeepOwnKeys={canKeepOwnKeys} deploymentConnected saved={a.ownKeySaved} />}
       <div className="ads-acts">
         <button type="submit" className="ads-btn" disabled={act.pending}>{act.pending ? "Saving…" : "Save"}</button>
