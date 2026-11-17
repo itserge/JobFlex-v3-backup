@@ -8,18 +8,13 @@ import * as React from "react";
 import s from "./lawn.module.css";
 import { fromPx, toPx, type Grid, type LatLng, type Pt } from "@/lib/lawn/geo";
 import { labelPoint, ringSqft } from "@/lib/lawn/shapes";
-import { usePencil, type Projection } from "./use-pencil";
+import { hostZoom, localPoint, usePencil, type Projection } from "./use-pencil";
 import { PencilOverlay } from "./pencil-overlay";
 import { SHAPE_STYLE } from "./shape-style";
-import type { DrawMapProps } from "./lawn-draw-map";
+import { areaAt, type DrawMapProps } from "./lawn-draw-map";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 const ORDER = { lawn: 0, cut: 1, bed: 2 } as const;
-const inside = (p: Pt, r: Pt[]) => {
-  let c = false;
-  for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i].y > p.y !== r[j].y > p.y && p.x < ((r[j].x - r[i].x) * (p.y - r[i].y)) / (r[j].y - r[i].y) + r[i].x) c = !c;
-  return c;
-};
 
 type View = { k: number; x: number; y: number };
 
@@ -110,24 +105,24 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      const r = el.getBoundingClientRect();
-      zoomAt(Math.exp(-e.deltaY * 0.0022), { x: e.clientX - r.left, y: e.clientY - r.top });
+      zoomAt(Math.exp(-e.deltaY * 0.0022), localPoint(el, e, hostZoom(el)));
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   }, [zoomAt]);
 
-  const drag = React.useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
+  // The dashboard shell scales the page (CSS zoom): window pixels are divided by it to be the photo's own.
+  const drag = React.useRef<{ id: number; x: number; y: number; moved: boolean; z: number } | null>(null);
   const onDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || (e.target as Element).closest("[data-pencil-skip]")) return;
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, z: hostZoom(e.currentTarget as HTMLElement) };
     if (panning) e.currentTarget.setPointerCapture(e.pointerId);
   };
   const onMove = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
-    const dx = e.clientX - d.x;
-    const dy = e.clientY - d.y;
+    const dx = (e.clientX - d.x) / d.z;
+    const dy = (e.clientY - d.y) / d.z;
     if (!d.moved && Math.hypot(dx, dy) < 4) return;
     d.moved = true;
     if (!panning) return;
@@ -142,15 +137,10 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
     const d = drag.current;
     drag.current = null;
     if (!d || d.moved || !proj || pencil) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const p = { x: e.clientX - r.left, y: e.clientY - r.top };
+    const p = localPoint(e.currentTarget as HTMLElement, e, d.z);
     const at = proj.toLL(p);
     if (wand && at) return live.current.onWand(at);
-    // The area on top under the tap: beds over what isn't mowed over grass, the selected one first.
-    const hit = [...shapes]
-      .sort((a, b) => (b.id === selected ? 1 : 0) - (a.id === selected ? 1 : 0) || ORDER[b.kind] - ORDER[a.kind])
-      .find((sh) => inside(p, sh.ring.map((q) => proj.toPx(q)!)));
-    live.current.onSelect(hit ? hit.id : null);
+    live.current.onSelect(areaAt(p, shapes, selected, proj.toPx));
   };
 
   const ring = (r: LatLng[]) => (proj ? r.map((q) => proj.toPx(q)!).map((q) => `${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(" ") : "");
@@ -223,17 +213,7 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
             {l.text}
           </div>
         ))}
-        <PencilOverlay
-          state={pen.state}
-          proj={proj}
-          mode={pencil}
-          view={view}
-          targetName={target?.name}
-          onLock={pen.lock}
-          onBack={pen.back}
-          onCancel={pen.cancel}
-          onDoneReshape={() => props.onPutDown()}
-        />
+        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} />
         <div className={s.zoomBtns} data-pencil-skip>
           <button type="button" aria-label="Zoom in" onClick={() => zoomAt(1.4)} data-lawn-zoom-in>
             +

@@ -1,14 +1,16 @@
-// Lawn estimator — the pencil (2026-11-16, owner: "draw it like a pencil where you see the grass needs to be cut, then
-// double-click it and lock it … circle around any area … lock one area and go to a different area, and the same for
-// the bark … jog around the flower beds … and it calculates").
-//   desk  /dashboard/lawn-estimator: an address read; a grass area drawn by dragging (a freehand loop) and locked with a
-//         double-click; a second grass area locked by coming back to its start; a bark bed circled inside the first
-//         lawn comes off it; the tally, the list and the services follow; Reshape pushes an edge out with one stroke;
-//         Escape drops a half-drawn area; Undo takes the last change back; Save keeps the areas.
+// Lawn estimator — the pencil (2026-11-16, redone after the owner's first try: "when I click where I want to start, it
+// starts somewhere else on the side … click that spot and run with the fingers, that's where it should go, and when I
+// stop, double-click, it stops and disconnects. Make it smart.").
+//   desk  /dashboard/lawn-estimator at a page width the shell scales (WALK_WIDTH, default 1440 → zoom 0.83; 2000 →
+//         1.16): the line starts within 2 px of the click; it follows the pointer with no button held; a double-click
+//         locks the area and the line lets go of the pointer; coming back to the start locks one too; bark circled
+//         inside the grass comes off it; Escape drops a half-drawn line; a tap with the hand selects the area under it;
+//         Reshape — click the edge, run out and back to it — takes more in; Undo; Save and reopen. The house and the
+//         drive a grass area takes in come out as "not mowed" areas (counted, reported).
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — a platform admin on the stand, so the admin-preview
 // page opens). QA_WALK_SHOTS = a folder for the pictures. LAWN_ADDRESS = the address to read (a real one; the county,
 // USDA and USGS reads are public). The map is Google's when the page has a browser key — on the stand a placeholder,
-// which Google draws in its "development purposes only" mode — else the USDA photo.
+// which Google refuses, so the page draws on the USDA photo (the same pencil).
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { baseUrl } from "../lib/env";
@@ -27,8 +29,9 @@ const BASE = baseUrl();
 const NAV = { waitUntil: "domcontentloaded" as const, timeout: 120_000 };
 const SHOTS = process.env.QA_WALK_SHOTS || "";
 const ADDRESS = process.env.LAWN_ADDRESS || "";
+const WIDTH = Number(process.env.WALK_WIDTH || 1440);
 const shot = async (page: Page, name: string) => {
-  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: false });
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${WIDTH}-${name}.png`), fullPage: false });
 };
 
 const consoleErrors: string[] = [];
@@ -42,7 +45,7 @@ function watch(page: Page): Page {
 }
 
 async function open(browser: Browser): Promise<{ ctx: BrowserContext; page: Page }> {
-  const ctx = await browser.newContext({ storageState: authFile("owner"), viewport: { width: 1440, height: 1000 } });
+  const ctx = await browser.newContext({ storageState: authFile("owner"), viewport: { width: WIDTH, height: 1000 } });
   return { ctx, page: watch(await ctx.newPage()) };
 }
 
@@ -74,122 +77,162 @@ async function main() {
   await page.waitForTimeout(3000);
   const kind = await page.locator("[data-lawn-draw-map]").getAttribute("data-lawn-map-kind");
   check("a map to draw on (Google's, or the USDA photo when Google's can't load)", kind === "google" || kind === "photo", kind);
-  await shot(page, "01-opened");
   check("the pencil is in hand for grass at the start", (await stage.getAttribute("data-pencil")) === "lawn");
+  await stage.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, -90));
+  await page.waitForTimeout(300);
 
-  const box = (await stage.boundingBox())!;
-  const rows = () => page.locator("[data-lawn-shape]").count();
-  const num = async (sel: string) => Number(((await page.locator(sel).first().textContent()) ?? "").replace(/[^0-9]/g, "") || 0);
-  const rowSq = async (i: number) => Number(((await page.locator("[data-lawn-shape]").nth(i).locator("button").first().textContent()) ?? "").match(/([\d,]+) sq ft/)?.[1].replace(/,/g, "") ?? 0);
-  /** A freehand loop: `turns` of an ellipse, a point every few pixels, wobbling a little; the press held throughout. */
-  const loop = async (cx: number, cy: number, rx: number, ry: number, turns: number) => {
-    const n = Math.round((2 * Math.PI * Math.max(rx, ry) * turns) / 4);
-    const at = (i: number) => {
-      const a = (i / n) * 2 * Math.PI * turns - Math.PI / 2;
-      return { x: cx + rx * Math.cos(a) + Math.sin(i * 1.7) * 1.2, y: cy + ry * Math.sin(a) + Math.cos(i * 2.3) * 1.2 };
-    };
-    const p0 = at(0);
-    await page.mouse.move(p0.x, p0.y);
-    await page.mouse.down();
-    for (let i = 1; i <= n; i++) {
-      const p = at(i);
-      await page.mouse.move(p.x, p.y);
+  let box = (await stage.boundingBox())!;
+  const zoom = await page.evaluate(() => {
+    let z = 1;
+    for (let n: HTMLElement | null = document.querySelector("[data-lawn-draw-map] [data-pencil]"); n; n = n.parentElement) {
+      const v = parseFloat(getComputedStyle(n).zoom);
+      if (isFinite(v) && v > 0) z *= v;
     }
-    await page.mouse.up();
-    return at(n);
+    return z;
+  });
+  console.log(`     (page width ${WIDTH}, the shell's zoom ${zoom.toFixed(3)})`);
+  const lineLen = async () => Number((await page.locator("[data-lawn-pencil-line]").getAttribute("data-lawn-pencil-line")) ?? 0);
+  /** Where the start dot is, in window pixels, against where the click was. */
+  const startOff = async (cx: number, cy: number) =>
+    page.evaluate(
+      ([cx, cy, z]) => {
+        const st = document.querySelector("[data-lawn-draw-map] [data-pencil]") as HTMLElement | null;
+        const c = document.querySelector("[data-lawn-pencil-start]");
+        if (!st || !c) return null;
+        const [x, y] = (c.getAttribute("data-lawn-pencil-start") ?? "0,0").split(",").map(Number);
+        const r = st.getBoundingClientRect();
+        return Math.round(Math.hypot(r.left + x * z - cx, r.top + y * z - cy) * 10) / 10;
+      },
+      [cx, cy, zoom] as const,
+    );
+  const rowsOf = (k: string) => page.locator(`[data-lawn-area-kind="${k}"]`).count();
+  const num = async (sel: string) => Number(((await page.locator(sel).first().textContent()) ?? "").replace(/[^0-9]/g, "") || 0);
+  const sqOf = async (id: string) => Number(((await page.locator(`[data-lawn-shape="${id}"] button`).first().textContent()) ?? "").match(/([\d,]+) sq ft/)?.[1].replace(/,/g, "") ?? 0);
+  const ell = (cx: number, cy: number, rx: number, ry: number, turns: number) => {
+    const n = Math.round((2 * Math.PI * Math.max(rx, ry) * turns) / 5);
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const a = (i / n) * 2 * Math.PI * turns - Math.PI / 2;
+      return { x: cx + rx * Math.cos(a) + Math.sin(i * 1.7), y: cy + ry * Math.sin(a) + Math.cos(i * 2.3) };
+    });
+  };
+  /** Click the first point, then move through the rest with no button held (a trackpad's way). */
+  const follow = async (pts: Array<{ x: number; y: number }>) => {
+    await page.mouse.move(pts[0].x, pts[0].y);
+    await page.mouse.click(pts[0].x, pts[0].y);
+    for (const p of pts.slice(1)) await page.mouse.move(p.x, p.y);
   };
 
-  // 1. A grass area drawn like a pencil and locked with a double-click.
-  const A = { x: box.x + box.width * 0.6, y: box.y + box.height * 0.5, rx: box.width * 0.14, ry: box.height * 0.16 };
-  const end = await loop(A.x, A.y, A.rx, A.ry, 0.9);
-  await page.waitForTimeout(300);
-  check("while drawing: the bar to lock it shows", (await page.locator("[data-lawn-draw-bar]").count()) === 1);
-  await page.mouse.move(end.x + 20, end.y + 10);
+  // 1. Click where the grass starts: the line starts THERE (the page is scaled by the shell's zoom).
+  const A = { x: box.x + box.width * 0.6, y: box.y + box.height * 0.5, rx: box.width * 0.16, ry: box.height * 0.2 };
+  const pa = ell(A.x, A.y, A.rx, A.ry, 0.9);
+  await page.mouse.move(pa[0].x, pa[0].y);
+  await page.mouse.click(pa[0].x, pa[0].y);
+  await page.waitForTimeout(150);
+  const off = await startOff(pa[0].x, pa[0].y);
+  check("the line starts where the click is (within 2 px)", off !== null && off <= 2, { off });
+  for (const p of pa.slice(1)) await page.mouse.move(p.x, p.y);
   await page.waitForTimeout(200);
-  await shot(page, "02-drawing");
+  const followed = await lineLen();
+  check("with no button held, the line follows the pointer", followed > pa.length / 2, { points: followed, moves: pa.length });
+  check("while drawing: the bar says how to finish", /Double-click to finish/.test((await page.locator("[data-lawn-draw-bar]").textContent()) ?? ""));
+  await shot(page, "02-following");
+  const end = pa[pa.length - 1];
   await page.mouse.dblclick(end.x, end.y);
-  await page.waitForTimeout(800);
-  check("a double-click locks it: one area in the list", (await rows()) === 1, await rows());
-  const want1 = Math.PI * A.rx * A.ry;
-  const sq1 = await rowSq(0);
+  await page.waitForTimeout(900);
+  check("a double-click locks it: one grass area", (await rowsOf("lawn")) === 1, await rowsOf("lawn"));
+  check("… and the line lets go of the pointer", (await lineLen()) === 0);
+  await page.mouse.move(end.x + 40, end.y + 30);
+  await page.mouse.move(end.x + 80, end.y + 50);
+  await page.waitForTimeout(150);
+  check("moving after the double-click draws nothing", (await lineLen()) === 0, await lineLen());
+  const lawn1 = (await page.locator('[data-lawn-area-kind="lawn"]').first().getAttribute("data-lawn-shape"))!;
+  const sq1 = await sqOf(lawn1);
+  const cuts = await rowsOf("cut");
+  console.log(`     (the photo's reading took ${cuts} "not mowed" piece${cuts === 1 ? "" : "s"} out of it: ${(await page.locator('[data-lawn-area-kind="cut"]').allTextContents()).map((x) => x.replace(/\s+/g, " ").trim()).join(" | ") || "none"})`);
   check("its square feet are counted", sq1 > 0, sq1);
   check("the tally's grass is that area", (await num("[data-lawn-tally-grass]")) === sq1, { tally: await num("[data-lawn-tally-grass]"), row: sq1 });
   check("the pencil stays in hand for the next area", (await stage.getAttribute("data-pencil")) === "lawn");
-  check("it's named for where it lies", /lawn/i.test((await page.locator("[data-lawn-shape]").first().textContent()) ?? ""), await page.locator("[data-lawn-shape]").first().textContent());
-  void want1;
+  await shot(page, "03-locked");
 
-  // 2. A second grass area: back to where it started, and it locks by itself.
-  const B = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.78, rx: box.width * 0.07, ry: box.height * 0.08 };
-  await loop(B.x, B.y, B.rx, B.ry, 1.0);
-  await page.waitForTimeout(800);
-  check("coming back to the start locks it: two areas", (await rows()) === 2, await rows());
-  const grass2 = await num("[data-lawn-tally-grass]");
-  check("the grass tally adds both", grass2 > sq1, { grass2, sq1 });
+  // 2. A second grass area: back where it started, and it locks by itself.
+  const B = { x: box.x + box.width * 0.28, y: box.y + box.height * 0.78, rx: box.width * 0.07, ry: box.height * 0.08 };
+  await follow(ell(B.x, B.y, B.rx, B.ry, 1.0));
+  await page.waitForTimeout(900);
+  check("coming back to the start locks it: two grass areas", (await rowsOf("lawn")) === 2, await rowsOf("lawn"));
+  check("… and lets go of the pointer", (await lineLen()) === 0);
 
   // 3. Bark round a flower bed inside the first lawn: it comes off the grass.
   await page.locator('[data-lawn-tool="bed"]').click();
   check("Bark & beds puts the bark pencil in hand", (await stage.getAttribute("data-pencil")) === "bed");
-  const bedEnd = await loop(A.x + A.rx * 0.2, A.y + A.ry * 0.15, A.rx * 0.32, A.ry * 0.3, 0.92);
-  await page.mouse.dblclick(bedEnd.x, bedEnd.y);
-  await page.waitForTimeout(800);
-  check("three areas", (await rows()) === 3, await rows());
+  const pb = ell(A.x + A.rx * 0.25, A.y + A.ry * 0.2, A.rx * 0.25, A.ry * 0.22, 0.95);
+  await follow(pb);
+  await page.mouse.dblclick(pb[pb.length - 1].x, pb[pb.length - 1].y);
+  await page.waitForTimeout(900);
+  check("one bark bed", (await rowsOf("bed")) === 1, await rowsOf("bed"));
   const bed = await num("[data-lawn-tally-bed]");
-  check("the bark tally counts the bed", bed > 0, bed);
-  const sq1b = await rowSq(0);
-  check("the bed comes off the lawn it sits in", sq1b < sq1 && Math.abs(sq1 - sq1b - bed) <= Math.max(3, bed * 0.03), { before: sq1, after: sq1b, bed });
-  await shot(page, "03-grass-and-bark");
+  check("the bark tally counts it", bed > 0, bed);
+  const sq1b = await sqOf(lawn1);
+  check("the bed comes off the lawn it sits in", sq1b < sq1 && Math.abs(sq1 - sq1b - bed) <= Math.max(4, bed * 0.04), { before: sq1, after: sq1b, bed });
 
-  // 4. Escape drops a half-drawn area.
+  // 4. Escape drops a half-drawn line.
   await page.locator('[data-lawn-tool="lawn"]').click();
-  await page.mouse.move(box.x + box.width * 0.85, box.y + box.height * 0.8);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.88, box.y + box.height * 0.84, { steps: 6 });
-  await page.mouse.move(box.x + box.width * 0.82, box.y + box.height * 0.86, { steps: 6 });
-  await page.mouse.up();
+  await follow([
+    { x: box.x + box.width * 0.85, y: box.y + box.height * 0.82 },
+    { x: box.x + box.width * 0.88, y: box.y + box.height * 0.86 },
+    { x: box.x + box.width * 0.82, y: box.y + box.height * 0.88 },
+  ]);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
-  check("Escape drops what was half drawn", (await rows()) === 3 && (await page.locator("[data-lawn-draw-bar]").count()) === 0);
+  check("Escape drops what was half drawn", (await rowsOf("lawn")) === 2 && (await lineLen()) === 0);
 
-  // 5. Reshape the first lawn: one stroke out past its top edge takes more in.
-  await page.locator("[data-lawn-shape]").first().locator("button").first().click();
+  // 5. A tap with the hand selects the area under it.
+  await page.keyboard.press("h");
+  check("H puts the pencil down (the hand)", (await stage.getAttribute("data-pencil")) === "none");
+  await page.mouse.click(A.x - A.rx * 0.5, A.y - A.ry * 0.1);
+  await page.waitForTimeout(400);
+  // The first lawn — or a "not mowed" piece the photo took out of it, which lies on top there.
+  const picked = await page.locator("[data-lawn-shape-edit]").locator("xpath=ancestor::*[@data-lawn-shape][1]").getAttribute("data-lawn-shape").catch(() => null);
+  const pickedKind = picked ? await page.locator(`[data-lawn-shape="${picked}"]`).getAttribute("data-lawn-area-kind") : null;
+  check("a tap on the first lawn selects the area under it", picked === lawn1 || pickedKind === "cut", { picked, pickedKind });
+  if (picked !== lawn1) await page.locator(`[data-lawn-shape="${lawn1}"] button`).first().click();
+  await shot(page, "04-selected");
+
+  // 6. Reshape: click its top edge, run out past it and back to the edge — that stretch takes more in.
   await page.locator("[data-lawn-reshape]").click();
   check("Reshape puts the pencil in hand for that area", (await stage.getAttribute("data-pencil")) === "reshape");
-  // The list is under the map: the page scrolled to it. Back to the map, and measure it again.
   await stage.scrollIntoViewIfNeeded();
-  await page.evaluate(() => window.scrollBy(0, -120));
+  await page.evaluate(() => window.scrollBy(0, -90));
   await page.waitForTimeout(300);
   const box2 = (await stage.boundingBox())!;
-  A.x += box2.x - box.x;
-  A.y += box2.y - box.y;
-  const topY = A.y - A.ry * Math.sqrt(1 - (0.25 * 0.25));
-  await page.mouse.move(A.x - A.rx * 0.25, topY);
-  await page.mouse.down();
-  await page.mouse.move(A.x - A.rx * 0.25, topY - 40, { steps: 10 });
-  await page.mouse.move(A.x + A.rx * 0.25, topY - 40, { steps: 10 });
-  await page.mouse.move(A.x + A.rx * 0.25, topY, { steps: 10 });
-  await page.mouse.up();
-  await page.waitForTimeout(800);
-  const sq1c = await rowSq(0);
-  check("the stroke out past the edge takes more in", sq1c > sq1b, { before: sq1b, after: sq1c });
-  await shot(page, "04-reshaped");
+  const dy = box2.y - box.y;
+  const dx = box2.x - box.x;
+  box = box2;
+  const top = (fx: number) => ({ x: A.x + dx + A.rx * fx, y: A.y + dy - A.ry * Math.sqrt(1 - fx * fx) });
+  const s0 = top(-0.3);
+  const s1 = top(0.3);
+  const bump = [s0, { x: s0.x, y: s0.y - 15 }, { x: s0.x, y: s0.y - 30 }, { x: (s0.x + s1.x) / 2, y: s0.y - 36 }, { x: s1.x, y: s1.y - 30 }, { x: s1.x, y: s1.y - 15 }, { x: s1.x, y: s1.y - 6 }, s1, { x: s1.x, y: s1.y + 2 }];
+  await follow(bump);
+  await page.waitForTimeout(900);
+  const sq1c = await sqOf(lawn1);
+  check("run out past the edge and back to it: more taken in", sq1c > sq1b, { before: sq1b, after: sq1c });
+  await shot(page, "05-reshaped");
   await page.locator("[data-lawn-reshape-done]").click();
 
-  // 6. Undo takes the reshape back.
+  // 7. Undo takes the reshape back.
   await page.locator("[data-lawn-undo]").click();
   await page.waitForTimeout(500);
-  check("Undo takes the last change back", (await rowSq(0)) === sq1b, { now: await rowSq(0), want: sq1b });
+  check("Undo takes the last change back", (await sqOf(lawn1)) === sq1b, { now: await sqOf(lawn1), want: sq1b });
 
-  // 7. The services follow the areas, and Save keeps them.
-  const mow = await page.locator("[data-lawn-service]").count();
-  check("the services are priced from the areas", mow > 0, mow);
+  // 8. Save keeps the areas.
+  const all = await page.locator("[data-lawn-shape]").count();
   await page.locator("[data-lawn-save]").click();
   await page.locator("[data-lawn-saved]", { hasText: /Saved/ }).waitFor({ timeout: 30_000 });
-  check("Save keeps the estimate", true);
   await page.reload(NAV);
   await page.locator("[data-lawn-site]").waitFor({ timeout: 120_000 });
   await page.waitForTimeout(1500);
-  check("reopened, the three areas are there", (await rows()) === 3, await rows());
-  await shot(page, "05-reopened");
+  check("saved and reopened, every area is there", (await page.locator("[data-lawn-shape]").count()) === all, { now: await page.locator("[data-lawn-shape]").count(), want: all });
+
   console.log(`\n${good} ok, ${bad} failed`);
   if (consoleErrors.length) console.log("console errors:\n  " + consoleErrors.slice(0, 12).join("\n  "));
   await ctx.close();

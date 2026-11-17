@@ -15,7 +15,7 @@ import { PhotoDrawMap } from "./photo-draw-map";
 import { KIND_TOOL, SHAPE_STYLE } from "./shape-style";
 import type { PencilMode } from "./use-pencil";
 import { decodeLabels, encodeLabels, lotMaskOf, withYard, type LawnSite } from "@/lib/lawn/site";
-import { drawnShape, measureShapes, outlineAt, startBounds, suggestShapes, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
+import { drawnShape, measureShapes, notMowedInside, outlineAt, startBounds, suggestShapes, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
 import { fromMerc, type LatLng } from "@/lib/lawn/geo";
 import { DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, MOWERS, priceYard, type LawnSettings, type Mower, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
 import { monthsOf } from "@/lib/lawn/season";
@@ -35,14 +35,14 @@ const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "O
 type Tool = ShapeKind | "wand" | "lot" | "reshape";
 const KINDS: ShapeKind[] = ["lawn", "bed", "cut"];
 const TOOL_HINT: Record<Tool, string> = {
-  lawn: "Hold and draw round the grass, like a pencil. Double-click to lock it — or come back to where you started. Then draw the next area.",
-  bed: "Hold and draw round the bark, the flower beds, the rock. Drawn inside the grass, it comes off the grass.",
-  cut: "Draw round what isn't mowed inside the grass — a patio, a garden, a play area. It comes off the grass.",
+  lawn: "Click where the grass starts, then run the line round it — no need to hold the button. Double-click to finish and lock it (or come back to the start). The house and the drive inside come out by themselves.",
+  bed: "Click where the bed starts and run the line round the bark or the flower bed; double-click to finish. Inside the grass, it comes off the grass.",
+  cut: "Click and run the line round what isn't mowed — a patio, a garden, a play area; double-click to finish. It comes off the grass.",
   wand: "Tap a lawn or a bed on the photo: it's outlined from the USDA photo's reading — then reshape it with the pencil.",
-  lot: "Draw the lot line round the property (or click its corners); lock it to measure the property again on it.",
-  reshape: "Draw from the area's edge to its edge: out past it to take more in, in from it to leave some out.",
+  lot: "Click a corner of the lot and run the line round it; double-click to finish — the property is measured again on it.",
+  reshape: "Click on the area's edge, run the line out (or in), and come back to the edge — that stretch is redrawn.",
 };
-const HAND_HINT = "Drag to move the map; tap an area to rename it, change it or reshape it. Pick Grass or Bark & beds to draw.";
+const HAND_HINT = "Drag to move the map; tap an area to rename it, change its kind or reshape it. Pick Grass or Bark & beds to draw.";
 const PENCILS = new Set<Tool>(["lawn", "bed", "cut", "lot", "reshape"]);
 
 /** Ticked by default: the season's core, and what the yard plainly needs. */
@@ -62,8 +62,6 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
   const [past, setPast] = React.useState<LawnShape[][]>([]);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [tool, setTool] = React.useState<Tool | null>("lawn");
-  // The selected area whose corners are let loose to drag (on Google's map).
-  const [corners, setCorners] = React.useState<string | null>(null);
   const [imagery, setImagery] = React.useState<"google" | "usda">("google");
   const [mapDown, setMapDown] = React.useState(false);
   const [note, setNote] = React.useState<string | null>(null);
@@ -185,11 +183,14 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
       return;
     }
     const sh = drawnShape(site, tool, ring, labels, names);
-    const next = [...shapes, sh];
+    // Grass drawn round the house or the drive: those come out of it as "not mowed" areas, read from the USDA photo.
+    const out = tool === "lawn" ? notMowedInside(site, ring, [...names, sh.name]) : [];
+    const next = [...shapes, sh, ...out];
     commit(next);
     setSelected(null);
     const net = (site && labels ? measureShapes(site, labels, next).areas.each[sh.id]?.net : 0) ?? 0;
-    setNote(`${sh.name} locked — ${Math.round(net).toLocaleString("en-US")} sq ft. Draw the next area${tool === "lawn" ? ", or pick Bark & beds for the beds" : ""}.`);
+    const took = out.length ? ` (${[...new Set(out.map((x) => x.name.replace(/ \d+$/, "").toLowerCase()))].join(", ")} taken out — delete one under Areas if the photo got it wrong)` : "";
+    setNote(`${sh.name} locked — ${Math.round(net).toLocaleString("en-US")} sq ft${tool === "lawn" ? " to mow" : ""}${took}. Draw the next area${tool === "lawn" ? ", or pick Bark & beds for the beds" : ""}.`);
   };
   /** One stroke redrew a stretch of the selected area's edge. */
   const reshapeArea = (ring: LatLng[]) => {
@@ -204,12 +205,10 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
   /** A tool picked: a pencil, the hand (null), or the tap outline. */
   const pick = (t: Tool | null) => {
     setTool(t);
-    setCorners(null);
     setMoreOpen(false);
     if (t && t !== "reshape") setSelected(null);
     setNote(null);
   };
-  const editShape = (id: string, ring: LatLng[]) => commit(shapes.map((x) => (x.id === id ? { ...x, ring } : x)));
   const wand = (at: LatLng) => {
     if (!site || !labels) return;
     const sh = outlineAt(site, labels, at, names);
@@ -232,7 +231,7 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
     commit(next);
     setSelected(null);
     setTool(null);
-    setNote(`${next.length} outline${next.length === 1 ? "" : "s"} from the USDA photo — tap one to fit its corners, delete what isn't serviced.`);
+    setNote(`${next.length} outline${next.length === 1 ? "" : "s"} from the USDA photo — tap one to reshape it with the pencil, delete what isn't serviced.`);
   };
   const undo = () => {
     if (!past.length) return;
@@ -466,15 +465,12 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
     selected,
     pencil,
     wand: tool === "wand",
-    corners,
     snapRings,
     onLock: lockArea,
     onReshape: reshapeArea,
     onWand: wand,
-    onEdit: editShape,
     onSelect: (id: string | null) => {
       setSelected(id);
-      setCorners(null);
       if (id) setTool(null);
     },
     onNote: (w: string) => setNote(w),
@@ -624,13 +620,12 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
             {shapes.map((x) => {
               const on = x.id === selected;
               return (
-                <div key={x.id} className={`${s.areaRow} ${on ? s.areaRowOn : ""}`} data-lawn-shape={x.id}>
+                <div key={x.id} className={`${s.areaRow} ${on ? s.areaRowOn : ""}`} data-lawn-shape={x.id} data-lawn-area-kind={x.kind}>
                   <button
                     type="button"
                     className={s.areaMain}
                     onClick={() => {
                       setSelected(on ? null : x.id);
-                      setCorners(null);
                       if (!on) setTool(null);
                     }}
                     aria-expanded={on}
@@ -658,11 +653,6 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
                         <button type="button" className={`${s.btn} ${s.btnSm} ${tool === "reshape" ? s.btnOn : ""}`} onClick={() => pick(tool === "reshape" ? null : "reshape")} data-lawn-reshape>
                           <Pencil size={14} aria-hidden="true" /> {tool === "reshape" ? "Reshaping…" : "Reshape with the pencil"}
                         </button>
-                        {!mapDown ? (
-                          <button type="button" className={`${s.btn} ${s.btnSm} ${corners === sel.id ? s.btnOn : ""}`} onClick={() => setCorners(corners === sel.id ? null : sel.id)} data-lawn-corners>
-                            {corners === sel.id ? "Lock the corners" : "Move corners"}
-                          </button>
-                        ) : null}
                         <button
                           type="button"
                           className={`${s.btn} ${s.btnSm} ${s.btnDanger}`}
