@@ -490,9 +490,12 @@
 :global(.jf-blueprint .content) .stopN { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: var(--lawn); color: #fff; font-size: 11px; font-weight: 900; }
 :global(.jf-blueprint .content) .barFillLawn { background: var(--lawn); }
 
-/* The tool plate and the tally with a fifth kind; the month strip in colour. */
-:global(.jf-blueprint .content) .toolPlate { width: 160px; }
-:global(.jf-blueprint .content) .plateBtn { height: 42px; }
+/* The tool plate and the tally with a fifth kind; the month strip in colour. The plate's column is the desk's: on a
+   phone (≤ 700 px) it is the row across the map's top, and these two would squeeze its seven buttons into 160 px. */
+@media (min-width: 701px) {
+  :global(.jf-blueprint .content) .toolPlate { width: 160px; }
+  :global(.jf-blueprint .content) .plateBtn { height: 42px; }
+}
 :global(.jf-blueprint .content) .monthCell { padding: 8px 9px; border: 1.5px solid var(--hair-soft); border-radius: var(--radius); background: #fff; min-width: 0; }
 :global(.jf-blueprint .content) .monthOn { border-color: var(--lawn); background: var(--lawn-soft); }
 @media (prefers-reduced-motion: reduce) {

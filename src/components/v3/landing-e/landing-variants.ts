@@ -68,7 +68,7 @@ export type LandingVariant = {
    *  one of the three estimator sequences. */
   visual: "dashboard" | "roof" | "fence" | "hvac" | "smart" | "deck";
   /** The estimator's demo film in the shot's place (demo-film.tsx, files in
-   *  demo-media.ts) — HVAC, roofing and fencing since 2026-10-19. The shot
+   *  demo-media.ts) — HVAC, roofing and fencing since 2026-10-19, landscaping since 2026-11-17. The shot
    *  above stays the showcase's. */
   film?: DemoFilmKey;
   /** For visual "smart": which job the sequence prices. */
@@ -419,6 +419,9 @@ export const LANDING_VARIANTS: Record<LandingVariantKey, LandingVariant | null> 
     primaryCta: "Start free — estimate a yard",
     showcaseSlide: "smart",
     visual: "smart",
+    // The lawn & landscape estimator's film in the hero (2026-11-17, advertisement/landscape); the
+    // Smart sequence stays the showcase's.
+    film: "landscape",
     scenario: "landscaping",
   },
   flooring: {
