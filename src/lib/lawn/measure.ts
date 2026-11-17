@@ -28,6 +28,8 @@ export type YardMeasures = {
   /** The maintained yard as one area (lawn, beds, pool, house and the paving beside them, gaps under 12 ft closed) —
    *  the outline on the map (2026-10-19). */
   yardSqft?: number;
+  /** Ground the contractor drew to be cleared — brush, small trees (2026-11-17); absent on yards measured before. */
+  clearSqft?: number;
   /** Tree crowns over the lawn: the grass under them is mowed too, but can't be seen from the air. */
   canopyOverLawnSqft: number;
   hardSqft: number;

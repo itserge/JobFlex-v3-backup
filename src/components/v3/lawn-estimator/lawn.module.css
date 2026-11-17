@@ -75,7 +75,9 @@
 @media (max-width: 1100px) { :global(.jf-blueprint .content) .work { grid-template-columns: minmax(0, 1fr); } }
 :global(.jf-blueprint .content) .stage { display: grid; gap: 10px; min-width: 0; }
 :global(.jf-blueprint .content) .side { display: grid; gap: 12px; position: sticky; top: 12px; min-width: 0; }
-@media (max-width: 1100px) { :global(.jf-blueprint .content) .side { position: static; } }
+@media (max-width: 1100px) { :global(.jf-blueprint .content) .side { position: static; }
+:global(.jf-blueprint .content) .work { grid-template-columns: minmax(0, 1fr) 450px; }
+@media (max-width: 1100px) { :global(.jf-blueprint .content) .work { grid-template-columns: minmax(0, 1fr); } } }
 :global(.jf-blueprint .content) .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 :global(.jf-blueprint .content) .toolSep { width: 1px; height: 26px; background: var(--hair-soft); margin: 0 4px; }
 :global(.jf-blueprint .content) .mapWrap { position: relative; width: 100%; border: var(--border); border-radius: var(--radius); overflow: hidden; background: #e8ece6; touch-action: none; }
@@ -228,4 +230,271 @@
   :global(.jf-blueprint .content) .tally { top: auto; bottom: 8px; left: 8px; right: auto; max-width: calc(100% - 70px); }
   :global(.jf-blueprint .content) .drawBar { bottom: auto; top: 70px; flex-wrap: wrap; justify-content: center; }
   :global(.jf-blueprint .content) .areaEdit { padding-left: 12px; }
+}
+
+/* ============================================================
+   THE ESTIMATOR IN COLOUR (2026-11-17 — owner: "lots of black and white … add some design, some interactivity …
+   show the important buttons, not hide them in the scroll … make it simple, they don't want to think").
+   Still the Blueprint sheet — ink frames, 2px corners, hard shadows, no gradients — with the yard's own colours
+   filled in solid: green for grass and money coming in, bark amber for a one-time job, red for ground to clear and
+   money owed, lime on ink for the bar that sends. DESIGN.md has the entry.
+   ============================================================ */
+:global(.jf-blueprint .content) .studio {
+  --lawn: #187a34; --lawn-dark: #105a25; --lawn-soft: #e4f4e1; --lime: #c3f24b;
+  --bark: #b4610a; --bark-soft: #fdf0d9; --sun: #ffd23f; --sun-soft: #fff5cf;
+  --clearc: #c0362c; --clearc-soft: #fde8e5; --water: #1d6fbf; --water-soft: #e2effb;
+}
+
+/* Tabs: the estimator's three rooms, and the language. */
+:global(.jf-blueprint .content) .tabs { display: flex; align-items: stretch; flex-wrap: wrap; gap: 0; background: #fff; border: var(--border); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--ink); }
+:global(.jf-blueprint .content) .tabsBrand { display: inline-flex; align-items: center; gap: 8px; padding: 0 14px; min-height: 48px; background: var(--lawn); color: #fff; font-size: 12px; font-weight: 900; letter-spacing: 0.14em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .tab { display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; min-height: 48px; border-left: 2px solid var(--ink); background: #fff; color: var(--ink); font-size: 12.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; text-decoration: none; cursor: pointer; transition: background 0.12s; }
+:global(.jf-blueprint .content) .tab:hover { background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .tab:focus-visible { outline: 2px solid var(--blueprint); outline-offset: -3px; }
+:global(.jf-blueprint .content) .tabOn,
+:global(.jf-blueprint .content) .tabOn:hover { background: var(--ink); color: #fff; }
+:global(.jf-blueprint .content) .tabCount { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; background: var(--lime); color: var(--ink); border: 1.5px solid var(--ink); font-size: 12px; font-weight: 900; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .tabOn .tabCount { border-color: #fff; }
+:global(.jf-blueprint .content) .tabsSpace { flex: 1 1 auto; border-left: 2px solid var(--ink); display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 0 10px; min-height: 48px; }
+:global(.jf-blueprint .content) .lang { display: inline-flex; border: var(--border-thin); border-radius: var(--radius); overflow: hidden; }
+:global(.jf-blueprint .content) .langB { height: 30px; min-width: 40px; padding: 0 8px; border: 0; background: #fff; color: var(--ink); font: 800 11.5px/1 var(--font); letter-spacing: 0.08em; cursor: pointer; }
+:global(.jf-blueprint .content) .langB + .langB { border-left: 1.5px solid var(--ink); }
+:global(.jf-blueprint .content) .langOn { background: var(--sun); }
+
+/* Start: the address, big. */
+:global(.jf-blueprint .content) .hero { display: grid; gap: 14px; padding: 22px; background: var(--lawn); color: #fff; border: var(--border); border-radius: var(--radius); box-shadow: 4px 4px 0 var(--ink); }
+:global(.jf-blueprint .content) .heroTitle { font-size: 34px; font-weight: 900; letter-spacing: -0.02em; text-transform: uppercase; line-height: 1; }
+:global(.jf-blueprint .content) .heroSub { max-width: 68ch; font-size: 14px; line-height: 1.5; color: #e9f7e6; margin: 0; }
+:global(.jf-blueprint .content) .heroForm { display: flex; gap: 10px; flex-wrap: wrap; align-items: stretch; }
+:global(.jf-blueprint .content) .heroIn { flex: 1 1 320px; min-width: 0; height: 56px; padding: 0 14px; border: var(--border); border-radius: var(--radius); background: #fff; color: var(--ink); font: 700 17px/1 var(--font); }
+:global(.jf-blueprint .content) .heroIn:focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
+:global(.jf-blueprint .content) .heroLbl { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #d6f0d1; }
+:global(.jf-blueprint .content) .btnGo { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 56px; padding: 0 26px; border: var(--border); border-radius: var(--radius); background: var(--sun); color: var(--ink); font: 900 15px/1 var(--font); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; cursor: pointer; transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+:global(.jf-blueprint .content) .btnGo:hover { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--ink); }
+:global(.jf-blueprint .content) .btnGo:active { transform: none; box-shadow: none; }
+:global(.jf-blueprint .content) .btnGo:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+:global(.jf-blueprint .content) .btnGo[disabled] { opacity: 0.5; pointer-events: none; }
+:global(.jf-blueprint .content) .howRow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 800px) { :global(.jf-blueprint .content) .howRow { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+:global(.jf-blueprint .content) .how { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--lawn-dark); border: 1.5px solid rgba(255, 255, 255, 0.35); border-radius: var(--radius); font-size: 12.5px; font-weight: 700; line-height: 1.3; }
+:global(.jf-blueprint .content) .howN { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; background: var(--sun); color: var(--ink); border: 1.5px solid var(--ink); font-size: 13px; font-weight: 900; }
+:global(.jf-blueprint .content) .payStrip { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 12px 16px; background: var(--lawn-soft); border: var(--border); border-radius: var(--radius); color: var(--ink); text-decoration: none; font-size: 14px; font-weight: 800; }
+:global(.jf-blueprint .content) .payStrip:hover { box-shadow: 3px 3px 0 var(--ink); transform: translate(-1px, -1px); }
+:global(.jf-blueprint .content) .payStrip b { color: var(--lawn-dark); font-weight: 900; }
+:global(.jf-blueprint .content) .payStrip span:last-child { font-size: 11.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--lawn-dark); }
+
+/* The four steps, lit as they are done. */
+:global(.jf-blueprint .content) .guide { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: var(--border); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content) .guideStep { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 9px 12px; font-size: 12px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .guideStep + .guideStep { border-left: 2px solid var(--ink); }
+:global(.jf-blueprint .content) .guideStep span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint .content) .guideN { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 1.5px solid var(--ink); background: #fff; color: var(--ink); font-size: 12.5px; font-weight: 900; letter-spacing: 0; }
+:global(.jf-blueprint .content) .guideDone { color: var(--lawn-dark); background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .guideDone .guideN { background: var(--lawn); color: #fff; }
+:global(.jf-blueprint .content) .guideNow { color: var(--ink); background: var(--sun-soft); }
+:global(.jf-blueprint .content) .guideNow .guideN { background: var(--sun); }
+@media (max-width: 700px) { :global(.jf-blueprint .content) .guideStep span:last-child { display: none; } :global(.jf-blueprint .content) .guideStep { justify-content: center; } }
+
+:global(.jf-blueprint .content) .mapLabelClear { border-color: #ef4444; color: #450a0a; }
+/* What just happened (an area locked, an edge redrawn), on the map between the tools and the tally: the pencil draws
+   through it, and it goes away by itself. */
+:global(.jf-blueprint .content) .mapToast { position: absolute; z-index: 6; top: 12px; left: 186px; right: 216px; margin: 0 auto; width: fit-content; max-width: 460px; padding: 8px 12px; background: var(--lawn-soft); color: var(--lawn-dark); border: var(--border); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--ink); font-size: 12.5px; font-weight: 700; line-height: 1.4; pointer-events: none; }
+@media (max-width: 700px) { :global(.jf-blueprint .content) .mapToast { top: 68px; left: 8px; right: 8px; max-width: none; } }
+:global(.jf-blueprint .content) .side { position: static; }
+
+/* A folded card. */
+:global(.jf-blueprint .content) .fold { background: #fff; border: var(--border); border-radius: var(--radius); }
+:global(.jf-blueprint .content) .fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; cursor: pointer; list-style: none; }
+:global(.jf-blueprint .content) .fold > summary::-webkit-details-marker { display: none; }
+:global(.jf-blueprint .content) .fold > summary:hover { background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .fold > summary svg { transition: transform 0.15s var(--ease); flex: none; }
+:global(.jf-blueprint .content) .fold[open] > summary svg { transform: rotate(180deg); }
+:global(.jf-blueprint .content) .fold[open] > summary { border-bottom: 1.5px solid var(--hair-soft); }
+:global(.jf-blueprint .content) .foldBody { display: grid; gap: 12px; padding: 14px 16px; }
+
+/* What is the job? Two cards, both prices showing. */
+:global(.jf-blueprint .content) .jobCards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+:global(.jf-blueprint .content) .jobCard { position: relative; display: grid; gap: 4px; align-content: start; min-width: 0; padding: 12px 12px 12px; border: var(--border); border-top-width: 8px; border-radius: var(--radius); background: #fff; color: var(--ink); text-align: left; font-family: var(--font); cursor: pointer; transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease), background 0.12s; }
+:global(.jf-blueprint .content) .jobCard:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--ink); }
+:global(.jf-blueprint .content) .jobCard:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+:global(.jf-blueprint .content) .jobCard[disabled] { opacity: 0.55; pointer-events: none; }
+:global(.jf-blueprint .content) .jobOnce { border-top-color: var(--bark); }
+:global(.jf-blueprint .content) .jobPlan { border-top-color: var(--lawn); }
+:global(.jf-blueprint .content) .jobOnce.jobOn { background: var(--bark-soft); box-shadow: 4px 4px 0 var(--bark); }
+:global(.jf-blueprint .content) .jobPlan.jobOn { background: var(--lawn-soft); box-shadow: 4px 4px 0 var(--lawn); }
+:global(.jf-blueprint .content) .jobName { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 900; letter-spacing: 0.1em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .jobLine { font-size: 12px; line-height: 1.35; color: var(--muted); min-height: 2.7em; }
+:global(.jf-blueprint .content) .jobPrice { font-size: 28px; font-weight: 900; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.05; }
+:global(.jf-blueprint .content) .jobPriceSub { font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .jobCheck { position: absolute; right: 8px; top: 8px; display: none; align-items: center; justify-content: center; width: 22px; height: 22px; background: var(--ink); color: #fff; }
+:global(.jf-blueprint .content) .jobName { padding-right: 26px; }
+:global(.jf-blueprint .content) .jobOn .jobCheck { display: inline-flex; }
+
+/* The services: a tick, a colour tile, the words, the price with its − and +. */
+:global(.jf-blueprint .content) .svcList { display: grid; gap: 6px; }
+:global(.jf-blueprint .content) .svcRow { display: grid; grid-template-columns: 24px 34px minmax(0, 1fr) max-content; gap: 4px 10px; align-items: center; padding: 8px 10px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; transition: background 0.12s, border-color 0.12s, opacity 0.12s; }
+:global(.jf-blueprint .content) .svcRow:hover { background: #fbfdf9; }
+:global(.jf-blueprint .content) .svcOff { border-color: var(--hair); background: transparent; }
+:global(.jf-blueprint .content) .svcOff .svcIcon,
+:global(.jf-blueprint .content) .svcOff .svcText,
+:global(.jf-blueprint .content) .svcOff .price { opacity: 0.5; }
+:global(.jf-blueprint .content) .svcTick { appearance: none; -webkit-appearance: none; width: 24px; height: 24px; margin: 0; border: 2px solid var(--ink); border-radius: var(--radius); background: #fff; cursor: pointer; display: inline-grid; place-content: center; transition: background 0.12s; }
+:global(.jf-blueprint .content) .svcTick::after { content: ""; width: 11px; height: 6px; border-left: 3px solid #fff; border-bottom: 3px solid #fff; transform: rotate(-45deg) translate(1px, -1px) scale(0); transition: transform 0.12s var(--ease-soft); }
+:global(.jf-blueprint .content) .svcTick:checked { background: var(--lawn); }
+:global(.jf-blueprint .content) .svcTick:checked::after { transform: rotate(-45deg) translate(1px, -1px) scale(1); }
+:global(.jf-blueprint .content) .svcTick:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+:global(.jf-blueprint .content) .svcIcon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--lawn-soft); color: var(--lawn-dark); }
+:global(.jf-blueprint .content) .toneBark { background: var(--bark-soft); color: var(--bark); }
+:global(.jf-blueprint .content) .toneWater { background: var(--water-soft); color: var(--water); }
+:global(.jf-blueprint .content) .toneClear { background: var(--clearc-soft); color: var(--clearc); }
+:global(.jf-blueprint .content) .toneSun { background: var(--sun-soft); color: #8a5a00; }
+:global(.jf-blueprint .content) .svcText { display: grid; gap: 1px; min-width: 0; cursor: pointer; }
+:global(.jf-blueprint .content) .svcName2 { font-size: 13.5px; font-weight: 800; line-height: 1.25; }
+:global(.jf-blueprint .content) .svcLine { font-size: 11.5px; color: var(--muted); line-height: 1.3; }
+:global(.jf-blueprint .content) .svcFoot { grid-column: 3 / 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 11px; }
+:global(.jf-blueprint .content) .tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 1.5px solid currentColor; font-size: 10.5px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
+:global(.jf-blueprint .content) .tagGood { color: var(--lawn-dark); background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .tagWarn { color: #8a4b00; background: var(--sun-soft); }
+:global(.jf-blueprint .content) .tagOwn { color: var(--blueprint); background: #eaf1fb; }
+:global(.jf-blueprint .content) .tagMuted { color: var(--muted); border-color: var(--hair); background: #fff; font-weight: 700; text-transform: none; letter-spacing: 0; }
+
+/* A price you can change: − [ $45 ] +. */
+:global(.jf-blueprint .content) .price { display: grid; justify-items: end; gap: 2px; }
+:global(.jf-blueprint .content) .priceBox { display: inline-flex; align-items: stretch; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; }
+:global(.jf-blueprint .content) .priceBtn { width: 26px; border: 0; background: #fff; color: var(--ink); font: 900 16px/1 var(--font); cursor: pointer; }
+:global(.jf-blueprint .content) .priceBtn:hover { background: var(--sun); }
+:global(.jf-blueprint .content) .priceBtn:focus-visible { outline: 2px solid var(--blueprint); outline-offset: -2px; }
+:global(.jf-blueprint .content) .priceVal { width: 76px; min-width: 0; height: 32px; padding: 0 6px; border: 0; border-left: 1.5px solid var(--ink); border-right: 1.5px solid var(--ink); background: #fff; color: var(--ink); font: 900 15px/1 var(--font); font-variant-numeric: tabular-nums; text-align: center; cursor: text; }
+:global(.jf-blueprint .content) .priceVal:hover { background: var(--sun-soft); }
+:global(.jf-blueprint .content) .priceVal:focus-visible { outline: 2px solid var(--blueprint); outline-offset: -2px; background: var(--sun-soft); }
+:global(.jf-blueprint .content) .priceOwn .priceVal { background: #eaf1fb; }
+:global(.jf-blueprint .content) .priceUnit { font-size: 10.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+
+/* What stands on the ground to clear. */
+:global(.jf-blueprint .content) .clearBox { display: grid; gap: 8px; padding: 10px; border: 1.5px solid var(--clearc); border-radius: var(--radius); background: var(--clearc-soft); }
+:global(.jf-blueprint .content) .clearOpts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+:global(.jf-blueprint .content) .clearOpt { display: grid; gap: 3px; justify-items: start; min-width: 0; padding: 8px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; color: var(--ink); text-align: left; font-family: var(--font); cursor: pointer; }
+:global(.jf-blueprint .content) .clearOpt:hover { box-shadow: 2px 2px 0 var(--ink); transform: translate(-1px, -1px); }
+:global(.jf-blueprint .content) .clearOpt b { font-size: 12px; font-weight: 800; line-height: 1.2; }
+:global(.jf-blueprint .content) .clearOpt span { font-size: 10.5px; color: var(--muted); line-height: 1.25; }
+:global(.jf-blueprint .content) .clearOptOn,
+:global(.jf-blueprint .content) .clearOptOn:hover { background: var(--clearc); color: #fff; box-shadow: none; transform: none; }
+:global(.jf-blueprint .content) .clearOptOn span { color: #ffe1dc; }
+:global(.jf-blueprint .content) .switch { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+
+/* The sum, in the job's colour. */
+:global(.jf-blueprint .content) .sum { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; padding: 12px; border: var(--border); border-radius: var(--radius); font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .sumOnce { background: var(--bark-soft); }
+:global(.jf-blueprint .content) .sumPlan { background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .sum dt { font-size: 12.5px; font-weight: 700; color: var(--ink-soft, #2a2a2a); }
+:global(.jf-blueprint .content) .sum dd { margin: 0; font-weight: 900; text-align: right; }
+:global(.jf-blueprint .content) .sumBig { font-size: 30px; letter-spacing: -0.02em; line-height: 1; }
+:global(.jf-blueprint .content) .sumTop { align-self: end; font-size: 11px !important; font-weight: 800 !important; letter-spacing: 0.12em; text-transform: uppercase; }
+
+/* THE BAR THAT SENDS: always in sight at the foot of the page. */
+:global(.jf-blueprint .content) .cta { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; padding: 10px 14px; background: var(--ink); color: #fff; border: var(--border); border-radius: var(--radius); box-shadow: 0 -3px 0 rgba(10, 10, 10, 0.12); }
+:global(.jf-blueprint .content) .ctaTotal { display: grid; gap: 1px; min-width: 150px; }
+:global(.jf-blueprint .content) .ctaKind { font-size: 10.5px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: #cfcfcf; }
+:global(.jf-blueprint .content) .ctaBig { font-size: 26px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.05; color: var(--lime); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:global(.jf-blueprint .content) .ctaBig small { font-size: 12.5px; font-weight: 800; letter-spacing: 0; color: #fff; }
+:global(.jf-blueprint .content) .ctaSmall { font-size: 11.5px; font-weight: 700; color: #cfcfcf; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .ctaClient { flex: 1 1 220px; min-width: 0; position: relative; display: grid; gap: 3px; }
+:global(.jf-blueprint .content) .ctaClient .lbl { color: #cfcfcf; }
+:global(.jf-blueprint .content) .ctaClient .in { height: 40px; border-color: #fff; }
+:global(.jf-blueprint .content) .ctaPicked { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; background: #1c1c1c; border: 1.5px solid #fff; border-radius: var(--radius); font-size: 13.5px; font-weight: 800; }
+:global(.jf-blueprint .content) .ctaPicked span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint .content) .ctaPicked button { border: 0; background: none; color: var(--lime); font: 800 11px/1 var(--font); letter-spacing: 0.08em; text-transform: uppercase; text-decoration: underline; cursor: pointer; }
+:global(.jf-blueprint .content) .ctaFound { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 30; display: grid; max-height: 260px; overflow: auto; background: #fff; color: var(--ink); border: var(--border); border-radius: var(--radius); box-shadow: 4px 4px 0 rgba(10, 10, 10, 0.5); }
+:global(.jf-blueprint .content) .ctaFound button { display: grid; gap: 1px; padding: 9px 12px; border: 0; background: #fff; text-align: left; font-family: var(--font); cursor: pointer; }
+:global(.jf-blueprint .content) .ctaFound button + button { border-top: 1px solid var(--hair-soft); }
+:global(.jf-blueprint .content) .ctaFound button:hover { background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .ctaFound b { font-size: 13.5px; font-weight: 800; }
+:global(.jf-blueprint .content) .ctaFound span { font-size: 11.5px; color: var(--muted); }
+:global(.jf-blueprint .content) .ctaFound p { margin: 0; padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
+:global(.jf-blueprint .content) .ctaBtns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+:global(.jf-blueprint .content) .btnSend { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 48px; padding: 0 20px; border: 2px solid #fff; border-radius: var(--radius); background: var(--lime); color: var(--ink); font: 900 13.5px/1 var(--font); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; cursor: pointer; transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+:global(.jf-blueprint .content) .btnSend:hover { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 #fff; }
+:global(.jf-blueprint .content) .btnSend:active { transform: none; box-shadow: none; }
+:global(.jf-blueprint .content) .btnSend:focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
+:global(.jf-blueprint .content) .btnSend[disabled] { opacity: 0.45; pointer-events: none; }
+:global(.jf-blueprint .content) .btnGhost { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 48px; padding: 0 14px; border: 2px solid #fff; border-radius: var(--radius); background: transparent; color: #fff; font: 800 11.5px/1 var(--font); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; cursor: pointer; text-decoration: none; }
+:global(.jf-blueprint .content) .btnGhost:hover { background: #fff; color: var(--ink); }
+:global(.jf-blueprint .content) .btnGhost:focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
+:global(.jf-blueprint .content) .btnGhost[disabled] { opacity: 0.45; pointer-events: none; }
+:global(.jf-blueprint .content) .ctaMsg { flex: 1 1 100%; display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 8px 10px; background: #1c1c1c; border: 1.5px solid var(--lime); border-radius: var(--radius); font-size: 13.5px; font-weight: 700; }
+:global(.jf-blueprint .content) .ctaMsgWarn { border-color: var(--sun); }
+:global(.jf-blueprint .content) .ctaMsg a { color: var(--lime); font-weight: 800; text-decoration: underline; text-underline-offset: 2px; }
+@media (max-width: 700px) {
+  :global(.jf-blueprint .content) .ctaBtns { margin-left: 0; width: 100%; }
+  :global(.jf-blueprint .content) .btnSend { flex: 1 1 auto; }
+}
+
+/* My clients. */
+:global(.jf-blueprint .content) .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 1000px) { :global(.jf-blueprint .content) .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+:global(.jf-blueprint .content) .tile { display: grid; gap: 2px; align-content: start; min-width: 0; padding: 14px 16px; border: var(--border); border-radius: var(--radius); background: #fff; color: var(--ink); text-align: left; font-family: var(--font); cursor: pointer; transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+:global(.jf-blueprint .content) .tile:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--ink); }
+:global(.jf-blueprint .content) .tile:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+:global(.jf-blueprint .content) .tileL { font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .tileN { font-size: 40px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .tileS { font-size: 12.5px; font-weight: 700; }
+:global(.jf-blueprint .content) .tileGreen { background: var(--lawn); color: #fff; }
+:global(.jf-blueprint .content) .tileGreen .tileS { color: #dff3da; }
+:global(.jf-blueprint .content) .tileAmber { background: var(--sun); }
+:global(.jf-blueprint .content) .tileRed { background: var(--clearc); color: #fff; }
+:global(.jf-blueprint .content) .tileRed .tileS { color: #ffe1dc; }
+:global(.jf-blueprint .content) .tileOn { box-shadow: 4px 4px 0 var(--ink); transform: translate(-1px, -1px); }
+:global(.jf-blueprint .content) .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+:global(.jf-blueprint .content) .filter { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border: var(--border-thin); border-radius: var(--radius); background: #fff; color: var(--ink); font: 800 11px/1 var(--font); letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
+:global(.jf-blueprint .content) .filter:hover { background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .filterOn,
+:global(.jf-blueprint .content) .filterOn:hover { background: var(--ink); color: #fff; }
+:global(.jf-blueprint .content) .filter b { font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .clientList { display: grid; gap: 8px; }
+:global(.jf-blueprint .content) .clientRow { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.5fr) auto; gap: 8px 16px; align-items: center; padding: 12px 14px 12px 18px; background: #fff; border: var(--border); border-left-width: 8px; border-radius: var(--radius); }
+@media (max-width: 900px) { :global(.jf-blueprint .content) .clientRow { grid-template-columns: minmax(0, 1fr); } }
+:global(.jf-blueprint .content) .clientRow[data-state="paying"] { border-left-color: var(--lawn); }
+:global(.jf-blueprint .content) .clientRow[data-state="late"] { border-left-color: var(--clearc); }
+:global(.jf-blueprint .content) .clientRow[data-state="waiting"] { border-left-color: var(--sun); }
+:global(.jf-blueprint .content) .clientRow[data-state="unsent"] { border-left-color: var(--muted-light, #888); }
+:global(.jf-blueprint .content) .clientRow[data-state="stopped"] { border-left-color: var(--muted-faint, #b0aea8); background: #faf9f6; }
+:global(.jf-blueprint .content) .clientWho { display: grid; gap: 3px; min-width: 0; }
+:global(.jf-blueprint .content) .clientName { font-size: 16px; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint .content) .clientAddr { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint .content) .stamp { justify-self: start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1.5px solid var(--ink); font-size: 10.5px; font-weight: 900; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
+:global(.jf-blueprint .content) .stamp[data-state="paying"] { background: var(--lawn); color: #fff; }
+:global(.jf-blueprint .content) .stamp[data-state="late"] { background: var(--clearc); color: #fff; }
+:global(.jf-blueprint .content) .stamp[data-state="waiting"] { background: var(--sun); }
+:global(.jf-blueprint .content) .stamp[data-state="unsent"] { background: #fff; }
+:global(.jf-blueprint .content) .stamp[data-state="stopped"] { background: #e8e6e0; color: var(--muted); border-color: var(--muted-light, #888); }
+:global(.jf-blueprint .content) .stamp[data-state="won"],
+:global(.jf-blueprint .content) .stamp[data-state="done"],
+:global(.jf-blueprint .content) .stamp[data-state="paid"] { background: var(--lawn); color: #fff; }
+:global(.jf-blueprint .content) .stamp[data-state="sent"],
+:global(.jf-blueprint .content) .stamp[data-state="seen"] { background: var(--sun); }
+:global(.jf-blueprint .content) .stamp[data-state="lost"] { background: #e8e6e0; color: var(--muted); border-color: var(--muted-light, #888); }
+:global(.jf-blueprint .content) .clientFacts { display: grid; gap: 2px; min-width: 0; font-size: 12.5px; color: var(--ink-soft, #2a2a2a); }
+:global(.jf-blueprint .content) .clientMoney { font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .factGood { color: var(--lawn-dark); font-weight: 800; }
+:global(.jf-blueprint .content) .factBad { color: var(--clearc); font-weight: 800; }
+:global(.jf-blueprint .content) .clientActs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+@media (max-width: 900px) { :global(.jf-blueprint .content) .clientActs { justify-content: flex-start; } }
+:global(.jf-blueprint .content) .btnLawn { background: var(--lawn); border-color: var(--ink); color: #fff; }
+:global(.jf-blueprint .content) .jobRow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px 14px; align-items: center; padding: 9px 12px; border: 1.5px solid var(--hair-soft); border-radius: var(--radius); background: #fff; color: var(--ink); text-decoration: none; }
+:global(.jf-blueprint .content) .jobRow:hover { border-color: var(--ink); }
+@media (max-width: 700px) { :global(.jf-blueprint .content) .jobRow { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* The schedule's today. */
+:global(.jf-blueprint .content) .dayToday { box-shadow: 4px 4px 0 var(--lawn); }
+:global(.jf-blueprint .content) .dayToday .head { background: var(--lawn-soft); }
+:global(.jf-blueprint .content) .stopN { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; background: var(--lawn); color: #fff; font-size: 11px; font-weight: 900; }
+:global(.jf-blueprint .content) .barFillLawn { background: var(--lawn); }
+
+/* The tool plate and the tally with a fifth kind; the month strip in colour. */
+:global(.jf-blueprint .content) .toolPlate { width: 160px; }
+:global(.jf-blueprint .content) .plateBtn { height: 42px; }
+:global(.jf-blueprint .content) .monthCell { padding: 8px 9px; border: 1.5px solid var(--hair-soft); border-radius: var(--radius); background: #fff; min-width: 0; }
+:global(.jf-blueprint .content) .monthOn { border-color: var(--lawn); background: var(--lawn-soft); }
+@media (prefers-reduced-motion: reduce) {
+  :global(.jf-blueprint .content) .btnGo, :global(.jf-blueprint .content) .btnSend, :global(.jf-blueprint .content) .jobCard, :global(.jf-blueprint .content) .tile, :global(.jf-blueprint .content) .svcTick::after { transition: none; }
 }

@@ -1,12 +1,15 @@
 "use client";
-// ROUTE DAYS (lawn estimator, 2026-10-18). The week's lawn-plan visits by day, each day in the order the crew drives
-// it from the shop, with the drive and the crew's hours; "Balance my mowing days" gives every yard a weekday by where
-// it is, "Rained out" pushes a day to the next.
+// THE SCHEDULE (lawn estimator route days, 2026-10-18; a tab of the estimator in its colours and both languages since
+// 2026-11-17 — owner: "schedule inside the lawn estimator"). The week's lawn-plan visits by day, each day in the order
+// the crew drives it from the shop, with the drive and the crew's hours; today stands out; "Balance my mowing days"
+// gives every yard a weekday by where it is, "Rained out" pushes a day to the next.
 import * as React from "react";
+import { ChevronLeft, ChevronRight, CloudRain } from "lucide-react";
 import s from "./lawn.module.css";
+import { LawnTabs } from "./lawn-tabs";
+import { useLawnWords } from "./words";
 import { balanceMowingDays, loadRouteWeek, rainDelay, type RouteDay } from "@/actions/lawnEstimator";
 
-const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const hm = (min: number) => `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`;
 const mondayOf = (d: Date) => {
   const x = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -14,20 +17,32 @@ const mondayOf = (d: Date) => {
   return new Date(x.getTime() - (dow - 1) * 86400000);
 };
 
+const dayIn = (timeZone: string | undefined) => {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  } catch {
+    return "";
+  }
+};
+
 export function RouteWeek() {
+  const { w, lang, setLang } = useLawnWords();
   const [week, setWeek] = React.useState(() => mondayOf(new Date()));
   const [days, setDays] = React.useState<RouteDay[] | null>(null);
-  const [info, setInfo] = React.useState<{ plans: number; unlocated: number; shop: boolean; timeZone: string } | null>(null);
+  const [info, setInfo] = React.useState<{ plans: number; unlocated: number; shop: boolean; timeZone: string; next: string | null } | null>(null);
   const [msg, setMsg] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [crewDays, setCrewDays] = React.useState(5);
   const ws = week.toISOString().slice(0, 10);
+  const thisWeek = mondayOf(new Date()).toISOString().slice(0, 10);
+  // Today, on the company's own calendar.
+  const today = dayIn(info?.timeZone);
 
   const load = React.useCallback(async () => {
     const r = await loadRouteWeek({ weekStart: ws });
     if (!r.ok) return setMsg(r.error);
     setDays(r.days);
-    setInfo({ plans: r.plans, unlocated: r.unlocated, shop: r.shop, timeZone: r.timeZone });
+    setInfo({ plans: r.plans, unlocated: r.unlocated, shop: r.shop, timeZone: r.timeZone, next: r.next });
   }, [ws]);
   React.useEffect(() => {
     let live = true;
@@ -35,7 +50,7 @@ export function RouteWeek() {
       if (!live) return;
       if (!r.ok) return setMsg(r.error);
       setDays(r.days);
-      setInfo({ plans: r.plans, unlocated: r.unlocated, shop: r.shop, timeZone: r.timeZone });
+      setInfo({ plans: r.plans, unlocated: r.unlocated, shop: r.shop, timeZone: r.timeZone, next: r.next });
     });
     return () => {
       live = false;
@@ -44,34 +59,34 @@ export function RouteWeek() {
 
   return (
     <div className={s.studio} data-lawn-routes>
+      <LawnTabs active="schedule" w={w} lang={lang} setLang={setLang} />
       <header className={s.pageHead}>
         <div>
-          <div className={s.kicker}>
-            Lawn &amp; landscape estimator · Route days <span className={s.adminNote}>Admin preview</span>
-          </div>
-          <h1 className={s.pageTitle}>Route days</h1>
-          <p className={s.pageSub}>The week&apos;s lawn-plan visits, each day in driving order from your shop — nearby yards on the same day, as few days as the work fills. Times follow the route, in your company&apos;s time zone; the calendar and the crews see the same.</p>
+          <h1 className={s.pageTitle}>{w.scheduleTitle}</h1>
+          <p className={s.pageSub}>{w.scheduleSub}</p>
         </div>
-        <a className={`${s.btn} ${s.btnSm}`} href="/dashboard/lawn-estimator">
-          ← The estimator
-        </a>
       </header>
-      {msg ? <p className={s.note}>{msg}</p> : null}
+      {msg ? <p className={`${s.note} ${s.noteGood}`}>{msg}</p> : null}
       <section className={s.card}>
         <div className={s.body}>
           <div className={s.row}>
-            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setWeek(new Date(week.getTime() - 7 * 86400000))}>
-              ← Week
+            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setWeek(new Date(week.getTime() - 7 * 86400000))} aria-label={w.prevWeek} data-lawn-week-prev>
+              <ChevronLeft size={16} aria-hidden="true" />
             </button>
-            <span className={s.cardTitle} style={{ fontSize: 13 }}>
-              Week of {week.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}
+            <span className={s.cardTitle} style={{ fontSize: 14, minWidth: 150, textAlign: "center" }}>
+              {ws === thisWeek ? w.thisWeek : w.weekOf(week.toLocaleDateString(w.locale, { month: "short", day: "numeric", timeZone: "UTC" }))}
             </span>
-            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setWeek(new Date(week.getTime() + 7 * 86400000))}>
-              Week →
+            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setWeek(new Date(week.getTime() + 7 * 86400000))} aria-label={w.nextWeek} data-lawn-week-next>
+              <ChevronRight size={16} aria-hidden="true" />
             </button>
+            {ws !== thisWeek ? (
+              <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setWeek(mondayOf(new Date()))}>
+                {w.thisWeek}
+              </button>
+            ) : null}
             <span className={s.toolSep} />
             <label className={s.tool} style={{ fontSize: 12.5, fontWeight: 700 }}>
-              Mowing days a week
+              {w.daysAWeek}
               <select className={s.in} style={{ width: 70, height: 34 }} value={crewDays} onChange={(e) => setCrewDays(Number(e.target.value))}>
                 {[3, 4, 5, 6].map((n) => (
                   <option key={n} value={n}>
@@ -82,74 +97,90 @@ export function RouteWeek() {
             </label>
             <button
               type="button"
-              className={`${s.btn} ${s.btnSm} ${s.btnPrimary}`}
+              className={`${s.btn} ${s.btnSm} ${s.btnLawn}`}
               disabled={busy || !info?.plans}
               onClick={async () => {
-                if (!window.confirm(`Give every yard a mowing day (Monday–${WEEKDAY[crewDays]}) by where it is, and move its coming mowings to that day?`)) return;
+                if (!window.confirm(w.balanceSure(w.weekdays[crewDays]))) return;
                 setBusy(true);
                 const r = await balanceMowingDays({ days: crewDays });
                 setBusy(false);
                 if (!r.ok) return setMsg(r.error);
-                setMsg(`Balanced: ${r.perDay.map((d) => `${WEEKDAY[d.weekday]} ${d.yards} yard${d.yards === 1 ? "" : "s"} (${hm(d.minutes)})`).join(" · ")} — ${r.moved} mowings moved.`);
+                setMsg(w.balanced(r.perDay.map((d) => `${w.weekdays[d.weekday]} ${w.yards(d.yards)} (${hm(d.minutes)})`).join(" · "), r.moved));
                 void load();
               }}
               data-lawn-balance
             >
-              {busy ? "Balancing…" : "Balance my mowing days"}
+              {busy ? w.balancing : w.balance}
             </button>
           </div>
+          {info?.next && days && !days.some((d) => d.stops.length) && info.next.slice(0, 10) > ws ? (
+            <p className={`${s.note} ${s.noteGood}`} data-lawn-next-visit>
+              {w.nothingThisWeek(new Date(`${info.next}T12:00:00Z`).toLocaleDateString(w.locale, { month: "short", day: "numeric", timeZone: "UTC" }))}{" "}
+              <button type="button" className={s.link} onClick={() => setWeek(mondayOf(new Date(`${info.next}T12:00:00`)))} data-lawn-next-go>
+                {w.goThere} →
+              </button>
+            </p>
+          ) : null}
           {info ? (
             <p className={s.note}>
-              {info.plans} lawn plan{info.plans === 1 ? "" : "s"} active{info.unlocated ? ` · ${info.unlocated} without a location (made before route days) — not routed` : ""}
-              {info.shop ? "" : " · set the company's address in Settings so routes start from the shop"}
+              {w.plansActive(info.plans)}
+              {info.unlocated ? ` · ${w.unlocated(info.unlocated)}` : ""}
+              {info.shop ? "" : ` · ${w.noShop}`}
             </p>
           ) : null}
         </div>
       </section>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
         {(days ?? []).filter((d) => new Date(`${d.date}T12:00:00Z`).getUTCDay() !== 0 || d.stops.length).map((d) => {
           const dow = new Date(`${d.date}T12:00:00Z`).getUTCDay();
           const dayLoad = d.crewMinutes + d.driveMinutes;
+          const isToday = d.date === today;
           return (
-            <section key={d.date} className={s.card} data-lawn-route-day={d.date}>
+            <section key={d.date} className={`${s.card} ${isToday ? s.dayToday : ""}`} data-lawn-route-day={d.date} data-lawn-today={isToday ? "1" : "0"}>
               <div className={s.head}>
                 <div>
-                  <div className={s.cardTitle} style={{ fontSize: 12.5 }}>
-                    {WEEKDAY[dow]} {Number(d.date.slice(8))}
+                  <div className={s.cardTitle} style={{ fontSize: 13 }}>
+                    {w.weekdays[dow]} {Number(d.date.slice(8))}
+                    {isToday ? (
+                      <span className={s.stamp} data-state="paying" style={{ marginLeft: 8 }}>
+                        {w.today}
+                      </span>
+                    ) : null}
                   </div>
-                  <p className={s.cardSub}>{d.stops.length ? `${d.stops.length} stop${d.stops.length === 1 ? "" : "s"} · ${hm(d.crewMinutes)} on site · ${hm(d.driveMinutes)} driving` : "Nothing booked"}</p>
+                  <p className={s.cardSub}>{d.stops.length ? `${w.stops(d.stops.length)} · ${hm(d.crewMinutes)} ${w.onSite} · ${hm(d.driveMinutes)} ${w.driving}` : w.nothingBooked}</p>
                 </div>
                 {d.stops.length ? (
                   <button
                     type="button"
                     className={`${s.btn} ${s.btnSm}`}
                     onClick={async () => {
-                      if (!window.confirm(`Rained out? Move ${WEEKDAY[dow]}'s ${d.stops.length} lawn visits to the next working day?`)) return;
+                      if (!window.confirm(w.rainSure(w.weekdays[dow], d.stops.length))) return;
                       const r = await rainDelay({ date: d.date });
                       if (!r.ok) return setMsg(r.error);
-                      setMsg(`${r.moved} visits moved to ${r.to}.`);
+                      setMsg(w.rainMoved(r.moved, r.to));
                       void load();
                     }}
                     data-lawn-rain={d.date}
                   >
-                    Rained out
+                    <CloudRain size={14} aria-hidden="true" /> {w.rainedOut}
                   </button>
                 ) : null}
               </div>
-              <div className={s.body} style={{ gap: 6 }}>
+              <div className={s.body} style={{ gap: 8 }}>
                 {d.stops.length ? (
-                  <div className={s.bar} title={`${hm(dayLoad)} of an 8-hour day`}>
-                    <div className={s.barFill} style={{ width: `${Math.min(100, (dayLoad / 480) * 100)}%`, background: dayLoad > 480 ? "#b45309" : undefined }} />
+                  <div className={s.bar} title={`${hm(dayLoad)} / 8h`}>
+                    <div className={`${s.barFill} ${s.barFillLawn}`} style={{ width: `${Math.min(100, (dayLoad / 480) * 100)}%`, background: dayLoad > 480 ? "var(--clearc)" : undefined }} />
                   </div>
                 ) : null}
                 {d.stops.map((x, i) => (
                   <div key={x.visitId} style={{ display: "grid", gridTemplateColumns: "auto minmax(0,1fr)", gap: "0 8px", fontSize: 12.5 }}>
-                    <span className={s.mono}>{i + 1}</span>
+                    <span className={s.stopN}>{i + 1}</span>
                     <span style={{ fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.client}</span>
                     <span />
                     <span className={s.note} style={{ fontSize: 11.5 }}>
-                      {new Date(x.startsAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: info?.timeZone })} · {x.label} · {x.minutes} min{x.driveFromPrev ? ` · ${x.driveFromPrev} min drive` : ""}
-                      {x.located ? "" : " · no location"}
+                      {new Date(x.startsAt).toLocaleTimeString(w.locale, { hour: "numeric", minute: "2-digit", timeZone: info?.timeZone })} · {x.label} · {x.minutes} {w.min}
+                      {x.driveFromPrev ? ` · ${w.minDrive(x.driveFromPrev)}` : ""}
+                      {x.located ? "" : ` · ${w.noLocation}`}
                     </span>
                   </div>
                 ))}

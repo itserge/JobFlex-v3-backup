@@ -1,0 +1,317 @@
+// Lawn estimator — the job, the prices, the clients (2026-11-17 — owner: "make me a better design and polish the lawn
+// estimator … as simple as possible, see the pricing, and they can adjust it … one-time job … or the plan … client
+// base … schedule inside … add option for clearing the land … show the important buttons, not hide them in the scroll").
+//   desk  /dashboard/lawn-estimator: the tabs and the EN / ES switch; the bar that sends stays in sight at the page's
+//         top and foot; grass drawn → both job cards carry a price and neither is picked; Regular service → a month
+//         and a visit; + raises a price, a typed one is "Your price", Back to … restores it; One-time job keeps its own
+//         prices (the mowing a third dearer); the Clearing pencil draws ground to clear — its box asks what stands on
+//         it, small trees cost more, left on site costs less; on a plan the land clearing is billed apart; "Make it,
+//         don't send" makes the estimate; Send wants the client, says so when they have no email, asks first, then
+//         the one-time estimate goes out, and so does the plan; My clients shows the client WAITING
+//         FOR A YES, "They said yes" (asked twice) makes them ACTIVE · PAYING and the tab counts one; Change the
+//         price moves their month; the Schedule
+//         marks today; Spanish puts every word of the screen in Spanish; Save and reopen keeps the job and the price.
+// Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — a platform admin there), a client named by
+// LAWN_CLIENT (default "Maria Lopez", with an email) and one by LAWN_CLIENT_NO_EMAIL (default "Tom Becker", without), LAWN_ADDRESS (a real address; the county, USDA and USGS reads
+// are public), QA_WALK_SHOTS for pictures. The map is the USDA photo surface on the stand (its Google key is a
+// placeholder) — the same pencil; LAWN_MAP=google walks Google's own map, keyless, as lawn-pencil.walk does.
+import path from "node:path";
+import { chromium, type Page } from "@playwright/test";
+import { baseUrl } from "../lib/env";
+import { authFile, hasAuth, signInRole } from "../lib/roles";
+
+let bad = 0;
+let good = 0;
+const check = (name: string, ok: boolean, extra: unknown = "") => {
+  if (!ok) bad++;
+  else good++;
+  const more = extra === "" || extra === undefined ? "" : ` — ${typeof extra === "string" ? extra : JSON.stringify(extra)}`;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${more}`);
+};
+
+const BASE = baseUrl();
+const NAV = { waitUntil: "domcontentloaded" as const, timeout: 120_000 };
+const SHOTS = process.env.QA_WALK_SHOTS || "";
+const ADDRESS = process.env.LAWN_ADDRESS || "";
+const CLIENT = process.env.LAWN_CLIENT || "Maria Lopez";
+const NO_EMAIL = process.env.LAWN_CLIENT_NO_EMAIL || "Tom Becker";
+const WIDTH = Number(process.env.WALK_WIDTH || 1440);
+const shot = async (page: Page, name: string, fullPage = false) => {
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${WIDTH}-${name}.png`), fullPage });
+};
+const consoleErrors: string[] = [];
+const NOISE = /Download the React DevTools|\[HMR\]|\[Fast Refresh\]|favicon|webpack-hmr|_next\/static\/.*\.map|Failed to load resource|Google Maps JavaScript API|InvalidKey|gm_authFailure|maps\.googleapis/i;
+
+async function main() {
+  if (!ADDRESS) throw new Error("LAWN_ADDRESS is not set");
+  const browser = await chromium.launch();
+  if (!hasAuth("owner")) {
+    const r = await signInRole(browser, "owner");
+    if (!r.ok) throw new Error(`sign-in: ${r.note}`);
+  }
+  const ctx = await browser.newContext({ storageState: authFile("owner"), viewport: { width: WIDTH, height: 1000 }, locale: "en-US" });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+  // LAWN_MAP=google: Google's own map, keyless ("for development purposes only") — production's surface.
+  if (process.env.LAWN_MAP === "google")
+    await ctx.route(/maps\.googleapis\.com/, (route) => {
+      const u = new URL(route.request().url());
+      if (!u.searchParams.has("key")) return route.continue();
+      u.searchParams.delete("key");
+      return route.continue({ url: u.toString() });
+    });
+  const page = await ctx.newPage();
+  page.on("console", (m) => {
+    if (m.type() === "error" && !NOISE.test(m.text())) consoleErrors.push(`${new URL(page.url()).pathname}: ${m.text().slice(0, 200)}`);
+  });
+  page.on("pageerror", (e) => consoleErrors.push(`${new URL(page.url()).pathname}: ${e.message.slice(0, 200)}`));
+  const money = async (sel: string) => Number(((await page.locator(sel).first().textContent()) ?? "").replace(/[^0-9.]/g, "") || 0);
+  const priceOf = async (id: string) => Number((await page.locator(`[data-lawn-service="${id}"] [data-lawn-price]`).inputValue()).replace(/[^0-9.]/g, "") || 0);
+  /** The bar that sends is inside the window (its foot not below the window's). */
+  const barInSight = async () =>
+    page.evaluate(() => {
+      const r = document.querySelector("[data-lawn-cta]")?.getBoundingClientRect();
+      return !!r && r.height > 30 && r.top >= 0 && r.bottom <= window.innerHeight + 1;
+    });
+  const settle = () => page.waitForTimeout(550);
+
+  // 1. The start: tabs, the address, the language.
+  await page.goto(`${BASE}/dashboard/lawn-estimator`, NAV);
+  await page.locator("[data-tour-root] button", { hasText: /Not now|Skip/ }).first().click({ timeout: 2500 }).catch(() => {});
+  await page.locator("[data-lawn-start]").waitFor({ timeout: 60_000 });
+  check("the tabs: New estimate, My clients, Schedule", (await page.locator("[data-lawn-tab]").count()) === 3 && (await page.locator('[data-lawn-tab="estimate"]').getAttribute("aria-current")) === "page");
+  check("the start asks for the address in English", /price a yard/i.test((await page.locator("[data-lawn-start] h1").textContent()) ?? ""));
+  await page.locator("[data-lawn-lang-es]").click();
+  await page.waitForTimeout(250);
+  check("ES puts the start in Spanish", /cotiza un jard/i.test((await page.locator("[data-lawn-start] h1").textContent()) ?? "") && /medir/i.test((await page.locator("[data-lawn-measure]").textContent()) ?? ""));
+  await shot(page, "01-start-es");
+  await page.locator("[data-lawn-lang-en]").click();
+  await page.waitForTimeout(250);
+  await shot(page, "02-start");
+
+  // 2. The yard.
+  await page.locator("[data-lawn-address]").fill(ADDRESS);
+  for (let i = 0; i < 20 && !(await page.locator("[data-lawn-reading], [data-lawn-site]").count()); i++) {
+    await page.locator("[data-lawn-measure]").click();
+    await page.waitForTimeout(750);
+  }
+  try {
+    await page.locator("[data-lawn-site]").waitFor({ timeout: 180_000 });
+  } catch (e) {
+    await shot(page, "00-failed");
+    console.log("console errors:\n  " + consoleErrors.slice(0, 12).join("\n  "));
+    throw e;
+  }
+  const stage = page.locator("[data-lawn-draw-map] [data-pencil]");
+  await stage.waitFor({ timeout: 30_000 });
+  await page.waitForTimeout(3000);
+  const surface = await page.locator("[data-lawn-draw-map]").getAttribute("data-lawn-map-kind");
+  if (process.env.LAWN_MAP === "google") check("Google's satellite map to draw on", surface === "google", surface);
+  check("the yard opens; step 1 (draw) is the one lit", (await page.locator("[data-lawn-guide]").getAttribute("data-lawn-guide")) === "0");
+  check("before anything is drawn the bar says to pick the job and Send is off", (await page.locator("[data-lawn-cta]").getAttribute("data-lawn-cta-job")) === "none" && (await page.locator("[data-lawn-send]").isDisabled()));
+  check("the bar that sends is in sight at the top of the page", await barInSight());
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(300);
+  check("… and at the foot of the page", await barInSight());
+  await stage.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, -90));
+  await page.waitForTimeout(300);
+  check("… and with the map on screen", await barInSight());
+
+  const box = (await stage.boundingBox())!;
+  const ell = (cx: number, cy: number, rx: number, ry: number) => {
+    const n = Math.round((2 * Math.PI * Math.max(rx, ry) * 0.9) / 5);
+    return Array.from({ length: n + 1 }, (_, i) => {
+      const a = (i / n) * 2 * Math.PI * 0.9 - Math.PI / 2;
+      return { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) };
+    });
+  };
+  const draw = async (cx: number, cy: number, rx: number, ry: number) => {
+    const pts = ell(cx, cy, rx, ry);
+    await page.mouse.move(pts[0].x, pts[0].y);
+    await page.mouse.click(pts[0].x, pts[0].y);
+    for (const p of pts.slice(1)) await page.mouse.move(p.x, p.y);
+    const end = pts[pts.length - 1];
+    await page.mouse.dblclick(end.x, end.y);
+    await page.waitForTimeout(900);
+  };
+
+  // 3. Grass: both cards carry a price, neither is picked.
+  await draw(box.x + box.width * 0.62, box.y + box.height * 0.42, box.width * 0.13, box.height * 0.16);
+  check("grass drawn: one grass area", (await page.locator('[data-lawn-area-kind="lawn"]').count()) === 1);
+  await settle();
+  const onceCard = await money('[data-lawn-job-price="once"]');
+  const planCard = await money('[data-lawn-job-price="plan"]');
+  check("both job cards carry their price", onceCard > 0 && planCard > 0, { onceCard, planCard });
+  check("neither is picked yet: step 2 is lit, Send is off, the panel says to pick", (await page.locator("[data-lawn-guide]").getAttribute("data-lawn-guide")) === "1" && (await page.locator('[data-lawn-job-on="1"]').count()) === 0 && (await page.locator("[data-lawn-send]").isDisabled()) && (await page.locator("[data-lawn-pick-job]").count()) === 1 && /pick one of the two/i.test((await page.locator("[data-lawn-pick-job]").textContent()) ?? ""));
+  await shot(page, "03-pick-the-job");
+
+  // 4. Regular service.
+  await page.locator('[data-lawn-job="plan"]').click();
+  await settle();
+  const weekly = await priceOf("mow");
+  const month0 = await money("[data-lawn-monthly]");
+  check("Regular service: a month in the sum and in the bar, the mowing a visit", (await page.locator("[data-lawn-totals]").getAttribute("data-lawn-totals-job")) === "plan" && month0 > 0 && (await money("[data-lawn-cta-total]")) === month0 && weekly > 0 && /a month/.test((await page.locator("[data-lawn-cta-total]").textContent()) ?? ""), { weekly, month0 });
+  check("step 3 is lit and Send is on", (await page.locator("[data-lawn-guide]").getAttribute("data-lawn-guide")) === "2" && !(await page.locator("[data-lawn-send]").isDisabled()));
+  await shot(page, "04-regular-service");
+
+  // 5. A price changed with +, then typed, then put back.
+  await page.locator('[data-lawn-service="mow"] [data-lawn-price-up]').click();
+  await settle();
+  const up = await priceOf("mow");
+  check("+ raises the mowing by its step and the month follows", up > weekly && (await money("[data-lawn-monthly]")) > month0, { weekly, up });
+  check("it is marked Your price, with the way back", /your price/i.test((await page.locator('[data-lawn-service="mow"]').textContent()) ?? "") && (await page.locator('[data-lawn-service="mow"] [data-lawn-price-reset]').count()) === 1);
+  const box2 = page.locator('[data-lawn-service="mow"] [data-lawn-price]');
+  await box2.click();
+  await box2.fill("72");
+  await box2.press("Enter");
+  await settle();
+  check("a typed price is taken", (await priceOf("mow")) === 72);
+  await shot(page, "05-your-price");
+
+  // 6. One-time job keeps its own prices.
+  await page.locator('[data-lawn-job="once"]').click();
+  await settle();
+  const onceMow = await priceOf("mow");
+  check("One-time job: its own mowing price, a third over the weekly visit — not the plan's typed one", onceMow === Math.round((weekly * 1.3) / 5) * 5, { weekly, onceMow });
+  check("… one total, in the sum and the bar", (await page.locator("[data-lawn-totals]").getAttribute("data-lawn-totals-job")) === "once" && (await money("[data-lawn-once-total]")) === (await money("[data-lawn-cta-total]")) && /total/.test((await page.locator("[data-lawn-cta-total]").textContent()) ?? ""));
+  await page.locator('[data-lawn-job="plan"]').click();
+  await settle();
+  check("back on the regular service the typed price is still there", (await priceOf("mow")) === 72);
+
+  // 7. Ground to clear.
+  await page.locator('[data-lawn-tool="clear"]').click();
+  check("the Clearing pencil is in hand", (await stage.getAttribute("data-pencil")) === "clear");
+  await draw(box.x + box.width * 0.36, box.y + box.height * 0.7, box.width * 0.09, box.height * 0.1);
+  await settle();
+  check("ground to clear drawn: its area, its tally, its box", (await page.locator('[data-lawn-area-kind="clear"]').count()) === 1 && (await money("[data-lawn-tally-clear]")) > 0 && (await page.locator("[data-lawn-clearing]").count()) === 1);
+  check("land clearing is on the job, ticked", (await page.locator('[data-lawn-service="clearing"]').getAttribute("data-lawn-service-on")) === "1");
+  const apart = await money("[data-lawn-apart]");
+  const brush = await priceOf("clearing");
+  check("on a regular service the land clearing is billed apart, not in the month", apart === brush && apart > 0, { apart, brush });
+  await page.locator('[data-lawn-clear-level="trees"]').click();
+  await settle();
+  const trees = await priceOf("clearing");
+  check("brush with small trees costs more than brush", trees > brush, { brush, trees });
+  await page.locator("[data-lawn-clear-haul]").uncheck();
+  await settle();
+  const onSite = await priceOf("clearing");
+  check("left on site costs less than hauled away", onSite < trees, { trees, onSite });
+  await page.locator("[data-lawn-clear-haul]").check();
+  await page.locator('[data-lawn-clear-level="brush"]').click();
+  await settle();
+  await shot(page, "06-clearing");
+
+  // 8. Make it, don't send (a one-time job).
+  await page.locator('[data-lawn-job="once"]').click();
+  await settle();
+  check("the one-time job has the land clearing in its total", (await money("[data-lawn-once-total]")) >= onceMow + brush - 1);
+  await page.locator("[data-lawn-proposal]").click();
+  await page.locator('[data-lawn-sent="made"]').waitFor({ timeout: 60_000 });
+  const made = (await page.locator("[data-lawn-made] a").getAttribute("href")) ?? "";
+  check("Make it, don't send: the estimate is made, with the way to open it", /\/dashboard\/proposals\/.+/.test(made), made);
+  check("step 4 is done", (await page.locator("[data-lawn-guide]").getAttribute("data-lawn-guide")) === "4");
+  await shot(page, "07-made");
+
+  // 9. Send a one-time job: the client first; no email → a word; then the question, then it goes.
+  await page.locator("[data-lawn-send]").click();
+  check("Send without a client asks for the client", (await page.locator("[data-lawn-cta-warn]").count()) === 1 && (await page.locator("[data-lawn-cta-ask]").count()) === 0);
+  const pickClient = async (name: string) => {
+    await page.locator("[data-lawn-client]").fill(name.split(" ")[0]);
+    await page.locator("[data-lawn-client-option]", { hasText: name }).first().click({ timeout: 15_000 });
+  };
+  await pickClient(NO_EMAIL);
+  await page.locator("[data-lawn-send]").click();
+  check("a client with no email: a word instead of a send", /no email/i.test((await page.locator("[data-lawn-cta-warn]").textContent()) ?? "") && (await page.locator("[data-lawn-cta-ask]").count()) === 0);
+  await page.locator("[data-lawn-client-picked] button").click();
+  await pickClient(CLIENT);
+  check("the client is on the bar", new RegExp(CLIENT).test((await page.locator("[data-lawn-client-picked]").textContent()) ?? ""));
+  await page.locator("[data-lawn-send]").click();
+  check("Send asks first, with the total and the name", new RegExp(CLIENT).test((await page.locator("[data-lawn-cta-ask]").textContent()) ?? "") && /\$\d/.test((await page.locator("[data-lawn-cta-ask]").textContent()) ?? "") && !/a month/.test((await page.locator("[data-lawn-cta-ask]").textContent()) ?? ""));
+  await page.locator("[data-lawn-send-yes]").click();
+  await page.locator('[data-lawn-sent="sent"], [data-lawn-sent="failed"]').first().waitFor({ timeout: 90_000 });
+  check("the one-time estimate went to the client", (await page.locator('[data-lawn-sent="sent"]').count()) === 1 && new RegExp(`Sent to ${CLIENT}`).test((await page.locator("[data-lawn-made]").textContent()) ?? ""));
+
+  // 10. Send a regular service: the plan to say yes to.
+  await page.locator('[data-lawn-job="plan"]').click();
+  await settle();
+  const month1 = await money("[data-lawn-monthly]");
+  await page.locator("[data-lawn-send]").click();
+  check("Send asks first, with the month and the name", new RegExp(CLIENT).test((await page.locator("[data-lawn-cta-ask]").textContent()) ?? "") && /a month/.test((await page.locator("[data-lawn-cta-ask]").textContent()) ?? ""));
+  await shot(page, "08-ask");
+  await page.locator("[data-lawn-send-yes]").click();
+  await page.locator('[data-lawn-sent="plan"]').waitFor({ timeout: 60_000 });
+  check("the plan went out, and the land clearing is offered as its own estimate", (await page.locator("[data-lawn-apart-note]").count()) === 1 && (await page.locator("[data-lawn-apart-make]").count()) === 1);
+  await page.locator("[data-lawn-apart-make]").click();
+  await page.locator("[data-lawn-apart-note] a").waitFor({ timeout: 60_000 });
+  check("… made, with the way to open it", /\/dashboard\/proposals\/.+/.test((await page.locator("[data-lawn-apart-note] a").getAttribute("href")) ?? ""));
+  await shot(page, "09-sent");
+
+  // 10. Save; Spanish on the yard.
+  await page.locator("[data-lawn-save]").click();
+  await page.waitForFunction(() => /Saved \d/.test(document.querySelector("[data-lawn-saved]")?.textContent ?? ""), null, { timeout: 30_000 });
+  const draftUrl = page.url();
+  check("saved, the address bar carries the estimate", /draft=/.test(draftUrl));
+  await page.locator("[data-lawn-lang-es]").click();
+  await page.waitForTimeout(300);
+  const es = (await page.locator("[data-lawn-site]").textContent()) ?? "";
+  check("ES puts the yard in Spanish: the tools, the job, the services, the bar", /Pasto/.test(es) && /Limpieza/.test(es) && /Servicio fijo/.test(es) && /Trabajo único/.test(es) && /Corte de pasto/.test(es) && /Enviar el plan/.test(es) && /al mes/.test(es) && !/Regular service|One-time job|Send the plan/.test(es));
+  await shot(page, "10-yard-es");
+  await page.locator("[data-lawn-lang-en]").click();
+  await page.goto(draftUrl, NAV);
+  await page.locator("[data-lawn-site]").waitFor({ timeout: 120_000 });
+  await settle();
+  check("reopened: the regular service is still picked, with the typed price", (await page.locator('[data-lawn-job="plan"]').getAttribute("data-lawn-job-on")) === "1" && (await priceOf("mow")) === 72 && near(await money("[data-lawn-monthly]"), month1, 0.02), { month1 });
+
+  // 11. My clients.
+  await page.locator('[data-lawn-tab="clients"]').click();
+  await page.locator("[data-lawn-client-list]").waitFor({ timeout: 60_000 });
+  const row = page.locator("[data-lawn-client-row]", { hasText: CLIENT }).first();
+  check("My clients: the client is WAITING FOR A YES", (await row.getAttribute("data-state")) === "waiting" && /waiting for a yes/i.test((await row.textContent()) ?? ""));
+  check("the tiles count them", (await money('[data-lawn-tile="waiting"] span:nth-child(2)')) >= 1);
+  await shot(page, "11-clients-waiting");
+  await row.locator('[data-lawn-act="yes"]').click();
+  check("a button that changes something asks Sure? on itself", /sure\?/i.test((await row.locator('[data-lawn-act="yes"]').textContent()) ?? "") && (await row.getAttribute("data-state")) === "waiting");
+  await row.locator('[data-lawn-act="yes"]').click();
+  await page.locator(`[data-lawn-client-row][data-state="paying"]`, { hasText: CLIENT }).first().waitFor({ timeout: 60_000 });
+  const paying = page.locator(`[data-lawn-client-row][data-state="paying"]`, { hasText: CLIENT }).first();
+  const txt = (await paying.textContent()) ?? "";
+  check("They said yes: the client is ACTIVE · PAYING, a month, a next visit", /active · paying/i.test(txt) && /a month/.test(txt) && /next visit/i.test(txt), txt.slice(0, 160));
+  check("a bill that isn't due yet is not money owed late", /nobody is late/i.test((await page.locator('[data-lawn-tile="late"]').textContent()) ?? "") && /not due yet/i.test((await page.locator('[data-lawn-tile="late"]').textContent()) ?? "") && (await money('[data-lawn-tile="late"] span:nth-child(2)')) === 0);
+  check("the tab's count follows at once", Number(await page.locator("[data-lawn-tab-count]").textContent()) >= 1);
+  check("the green tile counts one paying, with what comes in every month", (await money('[data-lawn-tile="paying"] span:nth-child(2)')) >= 1 && /every month/.test((await page.locator('[data-lawn-tile="paying"]').textContent()) ?? ""));
+  await paying.locator('[data-lawn-act="price"]').click();
+  await paying.locator("[data-lawn-client-price]").fill("215");
+  await paying.locator("[data-lawn-client-price-save]").click();
+  await page.waitForFunction((name) => [...document.querySelectorAll("[data-lawn-client-row]")].some((r) => (r.textContent ?? "").includes(name) && /\$215 a month/.test(r.querySelector("[data-lawn-client-monthly]")?.textContent ?? "")), CLIENT, { timeout: 60_000 });
+  check("Change the price: the client's month is the new one, and the green tile's too", /\$215 every month/.test((await page.locator('[data-lawn-tile="paying"]').textContent()) ?? ""));
+  check("the one-time jobs list the estimates made, the sent one as sent", (await page.locator("[data-lawn-job-row]").count()) >= 3 && (await page.locator('[data-lawn-job-row="sent"]').count()) >= 1);
+  await page.locator('[data-lawn-tile="paying"]').click();
+  check("a tile filters the list to its clients", (await page.locator("[data-lawn-client-row]").count()) === (await page.locator('[data-lawn-client-row][data-state="paying"]').count()));
+  await shot(page, "12-clients-paying", true);
+  await page.reload(NAV);
+  await page.locator("[data-lawn-tab-count]").waitFor({ timeout: 60_000 });
+  check("the tab counts the clients on a running plan", Number(await page.locator("[data-lawn-tab-count]").textContent()) >= 1);
+
+  // 12. The schedule.
+  await page.locator('[data-lawn-tab="schedule"]').click();
+  await page.locator("[data-lawn-route-day]").first().waitFor({ timeout: 60_000 });
+  check("the Schedule shows the week, today marked", (await page.locator("[data-lawn-route-day]").count()) >= 6 && (await page.locator('[data-lawn-today="1"]').count()) === 1);
+  check("a week with nothing in it says when the next visit is, with the way there", (await page.locator("[data-lawn-next-visit]").count()) === 1);
+  await shot(page, "13-schedule", true);
+  await page.locator("[data-lawn-next-go]").click();
+  await page.waitForFunction(() => document.querySelectorAll("[data-lawn-route-day] [class*=stopN]").length > 0, null, { timeout: 60_000 });
+  check("… and that week has the visit, the client's name on it", new RegExp(CLIENT).test((await page.locator("[data-lawn-routes]").textContent()) ?? ""));
+  await shot(page, "14-schedule-next", true);
+
+  check("no page errors", consoleErrors.length === 0, consoleErrors.slice(0, 6));
+  await ctx.close();
+  await browser.close();
+  console.log(`\n${good} ok, ${bad} failed`);
+  process.exit(bad ? 1 : 0);
+}
+const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
