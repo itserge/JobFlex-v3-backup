@@ -8,11 +8,14 @@
 // every service priced by the crew's time at the company's rate, beside what the market charges, and a proposal for
 // the season. Admin preview.
 import * as React from "react";
+import { ChevronDown, Expand, Hand, Lock, Pencil, Shrink, Trash2, Undo2 } from "lucide-react";
 import s from "./lawn.module.css";
-import { YardMap } from "./yard-map";
-import { LawnDrawMap, SHAPE_STYLE } from "./lawn-draw-map";
+import { LawnDrawMap } from "./lawn-draw-map";
+import { PhotoDrawMap } from "./photo-draw-map";
+import { KIND_TOOL, SHAPE_STYLE } from "./shape-style";
+import type { PencilMode } from "./use-pencil";
 import { decodeLabels, encodeLabels, lotMaskOf, withYard, type LawnSite } from "@/lib/lawn/site";
-import { drawnShape, KIND_WORD as SHAPE_WORD, measureShapes, outlineAt, startBounds, suggestShapes, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
+import { drawnShape, measureShapes, outlineAt, startBounds, suggestShapes, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
 import { fromMerc, type LatLng } from "@/lib/lawn/geo";
 import { DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, MOWERS, priceYard, type LawnSettings, type Mower, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
 import { monthsOf } from "@/lib/lawn/season";
@@ -27,16 +30,20 @@ const sqft = (n: number) => `${Math.round(n).toLocaleString("en-US")} sq ft`;
 const area = (n: number) => (n >= 21780 ? `${(n / 43560).toFixed(2)} acres` : sqft(n));
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** The drawing tools: a kind of shape, a one-tap outline, or the lot line. */
-type Tool = ShapeKind | "wand" | "lot";
+/** The drawing tools (2026-11-16, the pencil): an area of a kind, the lot line, a reshape of the selected area, or a
+ *  one-tap outline. No tool = the hand: move the map, tap an area to select it. */
+type Tool = ShapeKind | "wand" | "lot" | "reshape";
 const KINDS: ShapeKind[] = ["lawn", "bed", "cut"];
 const TOOL_HINT: Record<Tool, string> = {
-  lawn: "Click the lawn's corners on the photo; click the first corner, double-click or Finish to close it. Corners snap onto the other shapes and the lot line.",
-  bed: "Click the bed's corners. Drawn inside a lawn, it comes off the lawn.",
-  cut: "Outline what isn't mowed inside a lawn — a patio, a garden, a play area. It comes off the lawn.",
-  wand: "Tap a lawn or a bed on the photo: it's outlined from the USDA photo's reading — then drag its corners to fit.",
-  lot: "Click the lot's corners in order; Finish measures the property again on that lot line.",
+  lawn: "Hold and draw round the grass, like a pencil. Double-click to lock it — or come back to where you started. Then draw the next area.",
+  bed: "Hold and draw round the bark, the flower beds, the rock. Drawn inside the grass, it comes off the grass.",
+  cut: "Draw round what isn't mowed inside the grass — a patio, a garden, a play area. It comes off the grass.",
+  wand: "Tap a lawn or a bed on the photo: it's outlined from the USDA photo's reading — then reshape it with the pencil.",
+  lot: "Draw the lot line round the property (or click its corners); lock it to measure the property again on it.",
+  reshape: "Draw from the area's edge to its edge: out past it to take more in, in from it to leave some out.",
 };
+const HAND_HINT = "Drag to move the map; tap an area to rename it, change it or reshape it. Pick Grass or Bark & beds to draw.";
+const PENCILS = new Set<Tool>(["lawn", "bed", "cut", "lot", "reshape"]);
 
 /** Ticked by default: the season's core, and what the yard plainly needs. */
 function defaultPicked(sv: PricedService[]): Set<ServiceId> {
@@ -55,9 +62,14 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
   const [past, setPast] = React.useState<LawnShape[][]>([]);
   const [selected, setSelected] = React.useState<string | null>(null);
   const [tool, setTool] = React.useState<Tool | null>("lawn");
+  // The selected area whose corners are let loose to drag (on Google's map).
+  const [corners, setCorners] = React.useState<string | null>(null);
   const [imagery, setImagery] = React.useState<"google" | "usda">("google");
   const [mapDown, setMapDown] = React.useState(false);
   const [note, setNote] = React.useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = React.useState(false);
+  const [full, setFull] = React.useState(false);
+  const mapCardRef = React.useRef<HTMLDivElement>(null);
   const [settings, setSettings] = React.useState<LawnSettings>(DEFAULT_LAWN_SETTINGS);
   const [ownRate, setOwnRate] = React.useState(false);
   const [options, setOptions] = React.useState<ServiceOptions>(DEFAULT_OPTIONS);
@@ -164,16 +176,37 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
     setShapes(next);
   };
   const names = shapes.map((x) => x.name);
-  const closeShape = (kind: ShapeKind | "lot", ring: LatLng[]) => {
-    if (!site || !labels) return;
-    if (kind === "lot") {
+  /** The pencil locked an area: it joins the list under its name, and the pencil stays in hand for the next one. */
+  const lockArea = (ring: LatLng[]) => {
+    if (!site || !labels || !tool || tool === "wand" || tool === "reshape") return;
+    if (tool === "lot") {
       setTool(null);
       void read({ lat: site.lat, lng: site.lng, address: site.address, ring });
       return;
     }
-    const sh = drawnShape(site, kind, ring, labels, names);
-    commit([...shapes, sh]);
-    setSelected(sh.id);
+    const sh = drawnShape(site, tool, ring, labels, names);
+    const next = [...shapes, sh];
+    commit(next);
+    setSelected(null);
+    const net = (site && labels ? measureShapes(site, labels, next).areas.each[sh.id]?.net : 0) ?? 0;
+    setNote(`${sh.name} locked — ${Math.round(net).toLocaleString("en-US")} sq ft. Draw the next area${tool === "lawn" ? ", or pick Bark & beds for the beds" : ""}.`);
+  };
+  /** One stroke redrew a stretch of the selected area's edge. */
+  const reshapeArea = (ring: LatLng[]) => {
+    const sh = shapes.find((x) => x.id === selected);
+    if (!sh || !site || !labels) return;
+    const before = sqftOf[sh.id] ?? 0;
+    const next = shapes.map((x) => (x.id === sh.id ? { ...x, ring } : x));
+    commit(next);
+    const after = measureShapes(site, labels, next).areas.each[sh.id]?.net ?? 0;
+    setNote(`${sh.name}: ${Math.round(before).toLocaleString("en-US")} → ${Math.round(after).toLocaleString("en-US")} sq ft. Draw across the edge again, or Done.`);
+  };
+  /** A tool picked: a pencil, the hand (null), or the tap outline. */
+  const pick = (t: Tool | null) => {
+    setTool(t);
+    setCorners(null);
+    setMoreOpen(false);
+    if (t && t !== "reshape") setSelected(null);
     setNote(null);
   };
   const editShape = (id: string, ring: LatLng[]) => commit(shapes.map((x) => (x.id === id ? { ...x, ring } : x)));
@@ -205,6 +238,42 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
     if (!past.length) return;
     setShapes(past[past.length - 1]);
     setPast(past.slice(0, -1));
+  };
+  // Keys on the yard: G grass, B bark & beds, N not mowed, H (or V) the hand, ⌘Z undo — never while typing. The pencil
+  // takes ⌘Z itself while a drawing is open.
+  const keys = React.useRef({ undo, pick });
+  React.useEffect(() => {
+    keys.current = { undo, pick };
+  });
+  React.useEffect(() => {
+    if (phase !== "site") return;
+    const kd = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        keys.current.undo();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const t: Tool | null | undefined = k === "g" ? "lawn" : k === "b" ? "bed" : k === "n" ? "cut" : k === "h" || k === "v" ? null : undefined;
+      if (t !== undefined) keys.current.pick(t);
+    };
+    window.addEventListener("keydown", kd);
+    return () => window.removeEventListener("keydown", kd);
+  }, [phase]);
+  // Full screen takes the map and its tools together.
+  React.useEffect(() => {
+    const f = () => setFull(!!document.fullscreenElement && document.fullscreenElement === mapCardRef.current);
+    document.addEventListener("fullscreenchange", f);
+    return () => document.removeEventListener("fullscreenchange", f);
+  }, []);
+  const toggleFull = () => {
+    const el = mapCardRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void el.requestFullscreen?.().catch(() => {});
   };
   const toggle = (id: ServiceId) => {
     const next = new Set(chosen);
@@ -376,9 +445,42 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
   // The USDA photo's corners, for laying it over the satellite.
   const usdaSw = fromMerc({ x: g.box[0], y: g.box[1] });
   const usdaNe = fromMerc({ x: g.box[2], y: g.box[3] });
+  const photoUrl = site.photo ? `/api/lawn/photo?item=${encodeURIComponent(site.photo.itemId)}&box=${g.box.map((v) => v.toFixed(2)).join(",")}&w=${g.w}&h=${g.h}&kind=rgb` : "";
   const sel = shapes.find((x) => x.id === selected) ?? null;
   const lawnShapes = shapes.filter((x) => x.kind === "lawn");
-  const photoUrl = site.photo ? `/api/lawn/photo?item=${encodeURIComponent(site.photo.itemId)}&box=${g.box.map((v) => v.toFixed(2)).join(",")}&w=${g.w}&h=${g.h}&kind=rgb` : "";
+  // The pencil, if one is in hand; what its line goes onto (the other areas and the lot line — never the area being
+  // reshaped itself).
+  const pencil: PencilMode | null = tool && PENCILS.has(tool) ? (tool as PencilMode) : null;
+  const snapRings = [...shapes.filter((x) => !(tool === "reshape" && x.id === selected)).map((x) => x.ring), site.lot.ring];
+  // The tally on the map: grass to mow, bark and beds (with the mulch they take), what isn't mowed.
+  const cutSqft = shapes.filter((x) => x.kind === "cut").reduce((t, x) => t + (shaped?.areas.each[x.id]?.sqft ?? 0), 0);
+  const mulchYd = quote.services.find((x) => x.id === "mulch")?.qty ?? 0;
+  const mapProps = {
+    center: { lat: site.lat, lng: site.lng },
+    lotRing: site.lot.ring,
+    frame,
+    usda: site.photo ? { url: photoUrl, bounds: { south: usdaSw.lat, west: usdaSw.lng, north: usdaNe.lat, east: usdaNe.lng } } : null,
+    imagery,
+    shapes,
+    sqftOf,
+    selected,
+    pencil,
+    wand: tool === "wand",
+    corners,
+    snapRings,
+    onLock: lockArea,
+    onReshape: reshapeArea,
+    onWand: wand,
+    onEdit: editShape,
+    onSelect: (id: string | null) => {
+      setSelected(id);
+      setCorners(null);
+      if (id) setTool(null);
+    },
+    onNote: (w: string) => setNote(w),
+    onPutDown: () => pick(null),
+    onUnavailable: () => setMapDown(true),
+  };
   const mowLine = quote.services.find((x) => x.id === "mow");
   const months = monthsOf(quote.climate);
   return (
@@ -403,139 +505,183 @@ export function LawnEstimator({ initialDraftId }: { initialDraftId?: string | nu
       {error ? <p className={`${s.note} ${s.noteWarn}`}>{error}</p> : null}
       <div className={s.work}>
         <div className={s.stage}>
-          <div className={s.toolbar} data-lawn-tools>
-            <span className={s.lbl} style={{ marginRight: 4 }}>
-              Draw
-            </span>
-            {KINDS.map((k) => (
-              <button
-                key={k}
-                type="button"
-                className={`${s.btn} ${s.btnSm} ${tool === k ? s.btnOn : ""}`}
-                onClick={() => {
-                  setTool((t) => (t === k ? null : k));
-                  setSelected(null);
-                }}
-                aria-pressed={tool === k}
-                data-lawn-tool={k}
-              >
-                <span className={s.swatch} style={{ background: SHAPE_STYLE[k].fill }} />
-                {k === "cut" ? "Cut out" : SHAPE_WORD[k]}
-              </button>
-            ))}
-            <button type="button" className={`${s.btn} ${s.btnSm} ${tool === "wand" ? s.btnOn : ""}`} onClick={() => setTool((t) => (t === "wand" ? null : "wand"))} aria-pressed={tool === "wand"} data-lawn-tool="wand">
-              Outline a piece
-            </button>
-            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={suggest} data-lawn-suggest>
-              Suggest from the photo
-            </button>
-            <span className={s.toolSep} />
-            <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={undo} disabled={!past.length} data-lawn-undo>
-              Undo
-            </button>
-            <button
-              type="button"
-              className={`${s.btn} ${s.btnSm}`}
-              disabled={!shapes.length}
-              onClick={() => {
-                if (!window.confirm("Clear every shape?")) return;
-                commit([]);
-                setSelected(null);
-                setTool("lawn");
-              }}
-              data-lawn-clear
-            >
-              Clear
-            </button>
-            <span className={s.toolSep} />
-            <div className={s.seg} role="group" aria-label="Photo">
-              <button type="button" className={`${s.segB} ${imagery === "google" ? s.on : ""}`} onClick={() => setImagery("google")} data-lawn-imagery="google">
-                Satellite
-              </button>
-              <button type="button" className={`${s.segB} ${imagery === "usda" ? s.on : ""}`} onClick={() => setImagery("usda")} disabled={!site.photo} data-lawn-imagery="usda">
-                USDA {site.photo ? new Date(site.photo.date).getUTCFullYear() : ""}
-              </button>
-            </div>
-            <button type="button" className={`${s.btn} ${s.btnSm} ${tool === "lot" ? s.btnOn : ""}`} onClick={() => setTool((t) => (t === "lot" ? null : "lot"))} data-lawn-lot-draw>
-              {tool === "lot" ? "Cancel lot line" : "Redraw lot line"}
-            </button>
-          </div>
-          <p className={`${s.note} ${note ? s.noteGood : ""}`} data-lawn-hint>
-            {note ?? (tool ? TOOL_HINT[tool] : shapes.length ? "Tap a shape to rename it, change it or drag its corners; right-click a corner to take it out." : "Pick Lawn and click around the grass — or Suggest from the photo and adjust.")}
-          </p>
-          {mapDown ? (
-            <>
-              <p className={`${s.note} ${s.noteWarn}`}>The satellite map didn&apos;t load here — the USDA photo is shown; drawing needs the satellite map.</p>
-              <YardMap w={g.w} h={g.h} gsdM={g.gsdM} photoUrl={photoUrl} labels={labels} lot={lotInfo.mask} lotRing={lotInfo.ring} paint={null} brushPx={1} view="both" onStroke={() => {}} />
-            </>
-          ) : (
-            <LawnDrawMap
-              key={site.readAt}
-              center={{ lat: site.lat, lng: site.lng }}
-              lotRing={site.lot.ring}
-              frame={frame}
-              usda={site.photo ? { url: photoUrl, bounds: { south: usdaSw.lat, west: usdaSw.lng, north: usdaNe.lat, east: usdaNe.lng } } : null}
-              imagery={imagery}
-              shapes={shapes}
-              sqftOf={sqftOf}
-              selected={selected}
-              tool={tool}
-              onClose={closeShape}
-              onWand={wand}
-              onEdit={editShape}
-              onSelect={(id) => {
-                setSelected(id);
-                if (id) setTool(null);
-              }}
-              onUnavailable={() => setMapDown(true)}
-            />
-          )}
-          {sel ? (
-            <div className={s.toolbar} data-lawn-shape-edit>
-              <input className={s.in} style={{ maxWidth: 200 }} value={sel.name} onChange={(e) => setShapes(shapes.map((x) => (x.id === sel.id ? { ...x, name: e.target.value.slice(0, 60) } : x)))} aria-label="Shape name" data-lawn-shape-name />
-              <div className={s.seg} role="group" aria-label="Kind">
-                {KINDS.map((k) => (
-                  <button key={k} type="button" className={`${s.segB} ${sel.kind === k ? s.on : ""}`} onClick={() => commit(shapes.map((x) => (x.id === sel.id ? { ...x, kind: k } : x)))} data-lawn-shape-kind={k}>
-                    {SHAPE_WORD[k]}
-                  </button>
-                ))}
+          <div className={s.mapHead} data-lawn-tools>
+            <p className={`${s.note} ${note ? s.noteGood : ""} ${s.mapHint}`} data-lawn-hint>
+              {note ?? (tool ? TOOL_HINT[tool] : HAND_HINT)}
+            </p>
+            <div className={s.row}>
+              <div className={s.seg} role="group" aria-label="Photo">
+                <button type="button" className={`${s.segB} ${imagery === "google" && !mapDown ? s.on : ""}`} onClick={() => setImagery("google")} disabled={mapDown} data-lawn-imagery="google">
+                  Satellite
+                </button>
+                <button type="button" className={`${s.segB} ${imagery === "usda" || mapDown ? s.on : ""}`} onClick={() => setImagery("usda")} disabled={!site.photo || mapDown} data-lawn-imagery="usda">
+                  USDA {site.photo ? new Date(site.photo.date).getUTCFullYear() : ""}
+                </button>
               </div>
-              <span className={s.mono}>
-                {sqft(sqftOf[sel.id] ?? 0)} · {Math.round(shaped?.areas.each[sel.id]?.ft ?? 0).toLocaleString("en-US")} ft around
-              </span>
-              <button
-                type="button"
-                className={`${s.btn} ${s.btnSm} ${s.btnDanger}`}
-                onClick={() => {
-                  commit(shapes.filter((x) => x.id !== sel.id));
-                  setSelected(null);
-                }}
-                data-lawn-shape-delete
-              >
-                Delete
-              </button>
-              <button type="button" className={`${s.btn} ${s.btnSm}`} onClick={() => setSelected(null)}>
-                Done
-              </button>
+              <div className={s.more}>
+                <button type="button" className={`${s.btn} ${s.btnSm} ${moreOpen ? s.btnOn : ""}`} onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} data-lawn-more>
+                  More <ChevronDown size={14} aria-hidden="true" />
+                </button>
+                {moreOpen ? (
+                  <div className={s.moreMenu} role="menu" data-lawn-more-menu>
+                    <button type="button" role="menuitem" onClick={() => pick(tool === "wand" ? null : "wand")} data-lawn-tool="wand">
+                      <b>Outline a piece</b>
+                      <span>Tap a lawn or bed — traced from the USDA photo</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        suggest();
+                      }}
+                      data-lawn-suggest
+                    >
+                      <b>Suggest from the photo</b>
+                      <span>Every lawn and bed the USDA photo reads, to adjust</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => pick(tool === "lot" ? null : "lot")} data-lawn-lot-draw>
+                      <b>{tool === "lot" ? "Cancel the lot line" : "Redraw the lot line"}</b>
+                      <span>When the county&apos;s line is off</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!shapes.length}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        if (!window.confirm("Clear every area?")) return;
+                        commit([]);
+                        setSelected(null);
+                        pick("lawn");
+                      }}
+                      data-lawn-clear
+                    >
+                      <b className={s.dangerWord}>Clear every area</b>
+                      <span>Undo brings them back</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             </div>
-          ) : null}
-          {shapes.length ? (
-            <div className={s.shapeList} data-lawn-shapes>
-              {shapes.map((x) => (
-                <button key={x.id} type="button" className={`${s.shapeRow} ${x.id === selected ? s.shapeRowOn : ""}`} onClick={() => { setSelected(x.id); setTool(null); }} data-lawn-shape={x.id}>
-                  <span className={s.shapeKey} style={{ background: SHAPE_STYLE[x.kind].fill }} />
-                  <span>
-                    {x.name}
-                    {x.kind === "cut" ? <span className={s.note}> — off the lawn</span> : null}
+          </div>
+          <div className={`${s.mapCard} ${full ? s.mapCardFull : ""}`} ref={mapCardRef} data-lawn-map-card>
+            {mapDown ? (
+              <PhotoDrawMap key={site.readAt} {...mapProps} grid={g} photoUrl={photoUrl} />
+            ) : (
+              <LawnDrawMap key={site.readAt} {...mapProps} />
+            )}
+            <div className={s.toolPlate} role="toolbar" aria-label="Draw" data-lawn-plate>
+              <button type="button" className={`${s.plateBtn} ${!tool ? s.plateOn : ""}`} onClick={() => pick(null)} aria-pressed={!tool} title="Move the map, tap an area (H)" data-lawn-tool="hand">
+                <Hand size={18} aria-hidden="true" />
+                <span>Move</span>
+              </button>
+              {KINDS.map((k) => (
+                <button key={k} type="button" className={`${s.plateBtn} ${tool === k ? s.plateOn : ""}`} onClick={() => pick(tool === k ? null : k)} aria-pressed={tool === k} title={`Draw ${KIND_TOOL[k].toLowerCase()} (${k === "lawn" ? "G" : k === "bed" ? "B" : "N"})`} data-lawn-tool={k}>
+                  <span className={s.plateIcon}>
+                    <Pencil size={16} aria-hidden="true" />
+                    <i style={{ background: SHAPE_STYLE[k].fill }} />
                   </span>
-                  <span className={s.mono}>{sqft(sqftOf[x.id] ?? 0)}</span>
+                  <span>{KIND_TOOL[k]}</span>
                 </button>
               ))}
-              <div className={s.note} style={{ textAlign: "right" }} data-lawn-shape-totals>
-                {lawnShapes.length} lawn piece{lawnShapes.length === 1 ? "" : "s"} · {sqft(measures.lawnSqft)} to mow · {sqft(measures.bedSqft)} of beds
-              </div>
+              <span className={s.plateRule} />
+              <button type="button" className={s.plateBtn} onClick={undo} disabled={!past.length} title="Undo (⌘Z)" data-lawn-undo>
+                <Undo2 size={18} aria-hidden="true" />
+                <span>Undo</span>
+              </button>
+              <button type="button" className={s.plateBtn} onClick={toggleFull} title={full ? "Leave full screen" : "Full screen"} data-lawn-full>
+                {full ? <Shrink size={18} aria-hidden="true" /> : <Expand size={18} aria-hidden="true" />}
+                <span>{full ? "Exit" : "Full screen"}</span>
+              </button>
             </div>
-          ) : null}
+            <div className={s.tally} data-lawn-tally>
+              <span>
+                <i style={{ background: SHAPE_STYLE.lawn.fill }} />
+                Grass <b data-lawn-tally-grass>{sqft(measures.lawnSqft)}</b>
+              </span>
+              <span>
+                <i style={{ background: SHAPE_STYLE.bed.fill }} />
+                Bark &amp; beds <b data-lawn-tally-bed>{sqft(measures.bedSqft)}</b>
+                {mulchYd ? <em> · {mulchYd} cu yd at {options.mulchDepthIn}&quot;</em> : null}
+              </span>
+              {cutSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.cut.fill }} />
+                  Not mowed <b>{sqft(cutSqft)}</b>
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <section className={s.areas} data-lawn-shapes>
+            <div className={s.areasHead}>
+              <span className={s.cardTitle}>Areas</span>
+              <span className={s.note} data-lawn-shape-totals>
+                {lawnShapes.length} grass area{lawnShapes.length === 1 ? "" : "s"} · {sqft(measures.lawnSqft)} to mow · {sqft(measures.bedSqft)} of bark &amp; beds
+              </span>
+            </div>
+            {!shapes.length ? <p className={s.note}>Nothing drawn yet. Pick Grass and draw round the lawn on the photo.</p> : null}
+            {shapes.map((x) => {
+              const on = x.id === selected;
+              return (
+                <div key={x.id} className={`${s.areaRow} ${on ? s.areaRowOn : ""}`} data-lawn-shape={x.id}>
+                  <button
+                    type="button"
+                    className={s.areaMain}
+                    onClick={() => {
+                      setSelected(on ? null : x.id);
+                      setCorners(null);
+                      if (!on) setTool(null);
+                    }}
+                    aria-expanded={on}
+                  >
+                    <span className={s.shapeKey} style={{ background: SHAPE_STYLE[x.kind].fill }} />
+                    <span className={s.areaName}>
+                      {x.name}
+                      <span className={s.areaKind}>{x.kind === "cut" ? "Not mowed — off the grass" : KIND_TOOL[x.kind]}</span>
+                    </span>
+                    <span className={s.areaSq}>{sqft(sqftOf[x.id] ?? 0)}</span>
+                    <Lock size={13} aria-label="Locked" className={s.areaLock} />
+                  </button>
+                  {on && sel ? (
+                    <div className={s.areaEdit} data-lawn-shape-edit>
+                      <input className={s.in} value={sel.name} onChange={(e) => setShapes(shapes.map((y) => (y.id === sel.id ? { ...y, name: e.target.value.slice(0, 60) } : y)))} aria-label="Area name" data-lawn-shape-name />
+                      <div className={s.seg} role="group" aria-label="Kind">
+                        {KINDS.map((k) => (
+                          <button key={k} type="button" className={`${s.segB} ${sel.kind === k ? s.on : ""}`} onClick={() => commit(shapes.map((y) => (y.id === sel.id ? { ...y, kind: k } : y)))} data-lawn-shape-kind={k}>
+                            {KIND_TOOL[k]}
+                          </button>
+                        ))}
+                      </div>
+                      <span className={s.mono}>{Math.round(shaped?.areas.each[sel.id]?.ft ?? 0).toLocaleString("en-US")} ft around</span>
+                      <div className={s.row}>
+                        <button type="button" className={`${s.btn} ${s.btnSm} ${tool === "reshape" ? s.btnOn : ""}`} onClick={() => pick(tool === "reshape" ? null : "reshape")} data-lawn-reshape>
+                          <Pencil size={14} aria-hidden="true" /> {tool === "reshape" ? "Reshaping…" : "Reshape with the pencil"}
+                        </button>
+                        {!mapDown ? (
+                          <button type="button" className={`${s.btn} ${s.btnSm} ${corners === sel.id ? s.btnOn : ""}`} onClick={() => setCorners(corners === sel.id ? null : sel.id)} data-lawn-corners>
+                            {corners === sel.id ? "Lock the corners" : "Move corners"}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className={`${s.btn} ${s.btnSm} ${s.btnDanger}`}
+                          onClick={() => {
+                            commit(shapes.filter((y) => y.id !== sel.id));
+                            setSelected(null);
+                            if (tool === "reshape") setTool(null);
+                          }}
+                          data-lawn-shape-delete
+                        >
+                          <Trash2 size={14} aria-hidden="true" /> Delete
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </section>
           <div className={s.numbers} data-lawn-numbers>
             <Num v={sqft(measures.lawnSqft)} l="Lawn" />
             <Num v={sqft(measures.lawnByZone.front)} l="Front lawn" />
