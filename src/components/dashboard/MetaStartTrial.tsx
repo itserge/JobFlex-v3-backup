@@ -40,6 +40,8 @@ export function MetaStartTrial({ event }: { event: MetaStartTrialEvent }) {
         event.value === null
           ? { content_name: event.contentName }
           : { value: event.value, currency: event.currency, predicted_ltv: event.predictedLtv, content_name: event.contentName },
+        // Shared with the server's copy (lib/ads/capi) so Meta counts one.
+        { eventID: event.eventId },
       );
       sentHere.add(key);
       try {

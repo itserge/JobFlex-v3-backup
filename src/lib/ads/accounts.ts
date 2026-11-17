@@ -105,6 +105,7 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
     syncEnabled: a.syncEnabled, status: asStatus(a.status), statusDetail: a.statusDetail, pixelStatus: asPixel(a.pixelStatus), pixelDetail: a.pixelDetail,
     pixelLastFiredAt: iso(a.pixelLastFiredAt), pixelCheckedAt: iso(a.pixelCheckedAt), lastSyncAt: iso(a.lastSyncAt), lastAttemptAt: iso(a.lastAttemptAt),
     lastError: a.lastError, campaignCount: a.campaignCount,
+    capiEnabled: a.capiEnabled, capiLastAt: iso(a.capiLastAt), capiLastEvent: a.capiLastEvent, capiLastError: a.capiLastError,
     products: a.products
       .sort((x, y) => Number(y.primary) - Number(x.primary) || x.product.sortOrder - y.product.sortOrder)
       .map((ap) => ({ id: ap.product.id, key: ap.product.key, name: ap.product.name, color: ap.product.color, primary: ap.primary })),
@@ -135,6 +136,8 @@ export interface AccountInput {
   tokenSource?: "env" | "own";
   ownKey?: string;
   syncEnabled?: boolean;
+  /** The server's own copy of the conversions (Conversions API). New accounts: on unless said otherwise. */
+  capiEnabled?: boolean;
 }
 
 async function productExists(id: string | undefined): Promise<boolean> {
@@ -173,6 +176,8 @@ export async function addAdAccount(input: AccountInput): Promise<Result<{ id: st
   const row = await db.adAccount.create({
     data: {
       platform: "meta", externalId: ext, pixelId: pixel, pixelStatus: pixel ? "CONFIGURED" : "NONE", tokenSource: source, tokenEnc, syncEnabled: input.syncEnabled !== false,
+      // Part 3 (2026-11-17): a newly connected account sends the server's copy of its conversions from the start.
+      capiEnabled: input.capiEnabled !== false,
       products: { create: [{ productId: input.productId as string, primary: true }, ...alsoOk.map((productId) => ({ productId, primary: false }))] },
     },
     select: { id: true },
@@ -190,6 +195,7 @@ export async function updateAdAccount(id: string, input: AccountInput): Promise<
     if (pixel !== a.pixelId) Object.assign(data, { pixelId: pixel, pixelStatus: pixel ? "CONFIGURED" : "NONE", pixelDetail: null, pixelLastFiredAt: null, pixelCheckedAt: null });
   }
   if (input.syncEnabled !== undefined) data.syncEnabled = !!input.syncEnabled;
+  if (input.capiEnabled !== undefined) data.capiEnabled = !!input.capiEnabled;
   if (input.tokenSource === "env") {
     if (!deploymentToken()) return fail("JobFlex has no Meta key of its own (META_ADS_ACCESS_TOKEN).");
     Object.assign(data, { tokenSource: "env", tokenEnc: null, status: "NEW", statusDetail: null });

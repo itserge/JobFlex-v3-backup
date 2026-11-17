@@ -59,6 +59,8 @@ import { metaStartTrialEvent, type MetaStartTrialEvent } from "@/lib/metaStartTr
 import { MetaStartTrial } from "@/components/dashboard/MetaStartTrial";
 import { metaCompleteRegistrationEvent, type MetaCompleteRegistrationEvent } from "@/lib/metaCompleteRegistration";
 import { MetaPixelOnce } from "@/components/dashboard/MetaPixelOnce";
+import { after } from "next/server";
+import { capiVisitor, sendCapiEvent } from "@/lib/ads/capi";
 import { TrafficContext } from "@/components/providers/traffic-context";
 import { TrialWatchMount } from "@/components/v3/trial-watch/trial-watch-mount";
 import { trialView, type TrialView } from "@/lib/cardlessTrial";
@@ -210,6 +212,24 @@ export default async function DashboardBlueprintLayout({
     plan = planRow === undefined ? null : (planRow?.plan ?? "FREE");
     paymentFailed = ["PAST_DUE", "UNPAID"].includes(planRow?.status ?? "");
     if (planRow?.status === "TRIALING") startTrial = await metaStartTrialEvent(ctx.organizationId);
+    // The server's own copies (Conversions API, lib/ads/capi — 2026-11-17): the same events with the same ids, at the
+    // same moment; sent after the response, once per company, only where the company's Pixel's account has them on.
+    if (registered || startTrial) {
+      const visitor = await capiVisitor("/dashboard");
+      const capiOrg = ctx.organizationId;
+      const capiEmail = ctx.user.email;
+      const reg = registered;
+      const st = startTrial;
+      after(async () => {
+        if (reg) await sendCapiEvent({ event: "CompleteRegistration", eventId: reg.eventId, organizationId: capiOrg, email: capiEmail, visitor });
+        if (st) {
+          await sendCapiEvent({
+            event: "StartTrial", eventId: st.eventId, organizationId: capiOrg, email: capiEmail, visitor,
+            custom: st.value === null ? { content_name: st.contentName } : { value: st.value, currency: st.currency, predicted_ltv: st.predictedLtv, content_name: st.contentName },
+          });
+        }
+      });
+    }
     // The tour waits for the company screen: one thing at a time.
     tour = phoneSetup ? null : await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);
   } catch {
@@ -269,7 +289,7 @@ export default async function DashboardBlueprintLayout({
     <>
       {/* Outside the shell: on a phone the mapped handheld pages replace `children`, and this must mount on both. */}
       {startTrial ? <MetaStartTrial event={startTrial} /> : null}
-      {registered ? <MetaPixelOnce name="CompleteRegistration" organizationId={registered.organizationId} /> : null}
+      {registered ? <MetaPixelOnce name="CompleteRegistration" organizationId={registered.organizationId} eventId={registered.eventId} /> : null}
       {/* Outside the shell for the same reason: the desk and the handheld trees both carry the tour. */}
       {tour ? <OnboardingTour view={tour} /> : null}
       {phoneSetup ? <PhoneSetupSheet view={phoneSetup} /> : null}

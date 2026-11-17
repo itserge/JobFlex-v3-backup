@@ -4912,6 +4912,13 @@ model AdAccount {
   lastAttemptAt    DateTime?
   lastError        String?
   campaignCount    Int       @default(0)
+  // Meta's Conversions API (part 3, 2026-11-17): the server's own copy of CompleteRegistration / StartTrial /
+  // Purchase to this account's Pixel, deduplicated with the browser's by event id (lib/ads/capi). Off until an admin
+  // turns it on for the first (Deck) account — its tracking stays as it was; on for accounts connected after.
+  capiEnabled      Boolean   @default(false)
+  capiLastAt       DateTime?
+  capiLastEvent    String?
+  capiLastError    String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 

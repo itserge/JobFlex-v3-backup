@@ -86,3 +86,23 @@ export async function graphList<T>(path: string, params: Record<string, string>,
   }
   return out;
 }
+
+/** One POST (the Conversions API's /<pixel>/events): form body, no retry — a conversion is sent once, and a second
+ *  try after a timeout could count it twice. Throws MetaGraphError. */
+export async function graphPost<T>(path: string, form: Record<string, string>, token: string): Promise<T> {
+  const body = new URLSearchParams({ ...form, access_token: token });
+  let res: Response;
+  try {
+    res = await fetch(`${HOST()}/${VERSION()}/${path.replace(/^\/+/, "")}`, { method: "POST", body, signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store" });
+  } catch (e) {
+    const timeout = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+    throw new MetaGraphError(timeout ? "Meta took too long to answer." : "Meta did not answer.", "ERROR", null, 0);
+  }
+  const json = (await res.json().catch(() => ({}))) as GraphErrorBody & T;
+  if (!res.ok || json?.error) {
+    const err = json?.error;
+    const code = typeof err?.code === "number" ? err.code : null;
+    throw new MetaGraphError(tidy(err?.error_user_msg || err?.message || `HTTP ${res.status}`), classifyMetaError(code, typeof err?.error_subcode === "number" ? err.error_subcode : null, res.status), code, res.status);
+  }
+  return json as T;
+}

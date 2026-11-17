@@ -12,6 +12,7 @@
 // sign-up — no StartTrial then — and sends it when it adds one during the trial (its record's cardAt). A card-less
 // trial that never adds a card never sends it.
 import { db } from "@/lib/db";
+import { pixelLive } from "@/lib/ads/pixelPick";
 import { getPlanCatalog } from "@/lib/planCatalogServer";
 import { readToolCatalog } from "@/lib/toolPlans/prices";
 import { isToolsSlug } from "@/lib/toolPlans/shared";
@@ -29,6 +30,8 @@ export type MetaStartTrialEvent = {
   predictedLtv: number | null;
   /** The plan's slug ("professional", "tools-professional"). */
   contentName: string;
+  /** The id the browser's and the server's copy share, so Meta counts one (lib/ads/capi, 2026-11-17). */
+  eventId: string;
 };
 
 /** The StartTrial due for this company now, or null. Never throws.
@@ -36,7 +39,7 @@ export type MetaStartTrialEvent = {
  *  plans (Plans switch, 2026-11-11) had no catalog price, a null price dropped every trial's StartTrial for two days
  *  while the ads optimized on it. An unpriced trial now goes without a value, and the log says so. */
 export async function metaStartTrialEvent(organizationId: string, now = new Date()): Promise<MetaStartTrialEvent | null> {
-  if (process.env.VERCEL_ENV !== "production") return null;
+  if (!pixelLive()) return null;
   let sub;
   try {
     sub = await db.subscription.findUnique({
@@ -59,7 +62,7 @@ export async function metaStartTrialEvent(organizationId: string, now = new Date
     return null;
   });
   if (!price) console.warn(`[metaStartTrial] no price for plan ${slug}: StartTrial sent without a value`);
-  return { organizationId, value: price?.value ?? null, currency: "USD", predictedLtv: price?.ltv ?? null, contentName: slug };
+  return { organizationId, value: price?.value ?? null, currency: "USD", predictedLtv: price?.ltv ?? null, contentName: slug, eventId: `st-${organizationId}` };
 }
 
 /** The price the subscription carries: its Stripe price when the catalog mirrors it, else the plan's catalog price for
