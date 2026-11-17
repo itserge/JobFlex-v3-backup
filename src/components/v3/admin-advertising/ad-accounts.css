@@ -1,0 +1,376 @@
+/* ============================================================================
+   ADMIN → ADVERTISING → META ACCOUNTS (2026-11-16) — ./ad-accounts.tsx
+   Plain CSS like the other admin pages (client-import/import.css): every rule
+   starts with the root class doubled so the shell's resets never win. Values
+   come from the globals.css tokens. Light only, like the admin shell.
+   ========================================================================= */
+
+.jf-ads.jf-ads {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+  max-width: 1120px;
+  color: var(--ink);
+}
+.jf-ads.jf-ads .page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+.jf-ads.jf-ads .ads-lead {
+  margin: -6px 0 0;
+  max-width: 72ch;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.jf-ads.jf-ads .ads-step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.jf-ads.jf-ads .ads-h {
+  margin: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ink);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.jf-ads.jf-ads .ads-mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.jf-ads.jf-ads .ads-hint,
+.jf-ads.jf-ads .ads-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-muted, var(--ink-soft));
+}
+.jf-ads.jf-ads .ads-note,
+.jf-ads.jf-ads .ads-error,
+.jf-ads.jf-ads .ads-warn {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--r-sm);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.jf-ads.jf-ads .ads-note {
+  background: var(--paper-deep);
+  border: 1px solid var(--ink-line);
+}
+.jf-ads.jf-ads .ads-error {
+  background: var(--paper-deep);
+  border: 1px solid var(--danger, #b42318);
+  color: var(--danger, #b42318);
+}
+.jf-ads.jf-ads .ads-warn {
+  background: var(--paper-deep);
+  border: 1px dashed var(--ink);
+}
+.jf-ads.jf-ads .ads-bad {
+  color: var(--danger, #b42318);
+}
+
+/* ── buttons ─────────────────────────────────────────────────────────────── */
+.jf-ads.jf-ads .ads-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.jf-ads.jf-ads .ads-btn {
+  padding: 8px 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--r-sm);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.jf-ads.jf-ads .ads-btn.ads-quiet {
+  background: var(--paper);
+  color: var(--ink);
+}
+.jf-ads.jf-ads .ads-btn[aria-pressed="true"] {
+  background: var(--paper-deep);
+  color: var(--ink);
+}
+.jf-ads.jf-ads .ads-btn:disabled,
+.jf-ads.jf-ads .ads-link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.jf-ads.jf-ads .ads-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent, var(--ink));
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.jf-ads.jf-ads .ads-link[aria-pressed="true"] {
+  color: var(--ink);
+  text-decoration-thickness: 2px;
+}
+
+/* ── tables ──────────────────────────────────────────────────────────────── */
+.jf-ads.jf-ads .ads-table-wrap {
+  overflow-x: auto;
+  min-width: 0;
+}
+.jf-ads.jf-ads .ads-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.jf-ads.jf-ads .ads-table th {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ink);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.jf-ads.jf-ads .ads-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ink-line);
+  vertical-align: top;
+}
+.jf-ads.jf-ads .ads-table td small {
+  display: block;
+  margin-top: 2px;
+}
+.jf-ads.jf-ads .ads-table tr.is-archived td {
+  color: var(--ink-muted, var(--ink-soft));
+}
+.jf-ads.jf-ads .ads-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  vertical-align: baseline;
+}
+.jf-ads.jf-ads .ads-select {
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+/* ── account cards ───────────────────────────────────────────────────────── */
+.jf-ads.jf-ads .ads-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.jf-ads.jf-ads .ads-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px 18px;
+  background: var(--paper);
+  border: 1.5px solid var(--ink);
+  border-left-width: 6px;
+  border-radius: var(--r-sm);
+}
+.jf-ads.jf-ads .ads-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.jf-ads.jf-ads .ads-card-title {
+  margin: 6px 0 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+.jf-ads.jf-ads .ads-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.jf-ads.jf-ads .ads-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border: 1.5px solid var(--ink-line);
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.jf-ads.jf-ads .ads-chip-quiet {
+  color: var(--ink-soft);
+  border-style: dashed;
+}
+.jf-ads.jf-ads .ads-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px 18px;
+  margin: 0;
+}
+.jf-ads.jf-ads .ads-facts div {
+  min-width: 0;
+}
+.jf-ads.jf-ads .ads-facts dt {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.jf-ads.jf-ads .ads-facts dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.jf-ads.jf-ads .ads-facts dd small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.jf-ads.jf-ads .ads-state {
+  font-weight: 700;
+}
+.jf-ads.jf-ads .ads-state::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--ink-line);
+  vertical-align: 1px;
+}
+.jf-ads.jf-ads .ads-state.is-ok::before {
+  background: var(--emerald, #1f8a4c);
+}
+.jf-ads.jf-ads .ads-state.is-wait::before {
+  background: var(--amber, #c98a00);
+}
+.jf-ads.jf-ads .ads-state.is-bad {
+  color: var(--danger, #b42318);
+}
+.jf-ads.jf-ads .ads-state.is-bad::before {
+  background: var(--danger, #b42318);
+}
+.jf-ads.jf-ads .ads-tabs,
+.jf-ads.jf-ads .ads-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+.jf-ads.jf-ads .ads-card-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--ink-line);
+}
+.jf-ads.jf-ads .ads-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-size: 13.5px;
+}
+
+/* ── forms ───────────────────────────────────────────────────────────────── */
+.jf-ads.jf-ads .ads-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px 16px;
+  align-items: end;
+  padding: 14px 16px;
+  background: var(--paper-deep);
+  border: 1px solid var(--ink-line);
+  border-radius: var(--r-sm);
+}
+.jf-ads.jf-ads .ads-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.jf-ads.jf-ads .ads-form input:not([type="radio"]):not([type="checkbox"]):not([type="color"]) {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.jf-ads.jf-ads .ads-form input[type="color"] {
+  width: 64px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--ink-line);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+}
+.jf-ads.jf-ads .ads-form .ads-wide,
+.jf-ads.jf-ads .ads-form .ads-acts,
+.jf-ads.jf-ads .ads-form .ads-note,
+.jf-ads.jf-ads .ads-form .ads-error {
+  grid-column: 1 / -1;
+}
+.jf-ads.jf-ads .ads-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.jf-ads.jf-ads .ads-form fieldset.ads-also {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.jf-ads.jf-ads .ads-form legend {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.jf-ads.jf-ads .ads-form label.ads-radio {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--ink);
+}
