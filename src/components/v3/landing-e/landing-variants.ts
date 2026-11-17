@@ -916,6 +916,12 @@ const LOOKUP: Record<string, LandingVariantKey> = (() => {
   return t;
 })();
 
+/** Every word the landing reads as a trade (keys, names, slugs, aliases) → its key. The Pixel map (lib/ads/pixelMap,
+ *  2026-11-18) sends each of them to the Pixel of the landing it opens. */
+export function landingWordTable(): Readonly<Record<string, LandingVariantKey>> {
+  return LOOKUP;
+}
+
 /** `?industry=Fencing`, `?trade=fence`, `?industry=Kitchen%20%26%20Bath`, `?industry=gc`
  *  → the key; anything else → undefined (the default page). Case and
  *  surrounding whitespace do not matter. */

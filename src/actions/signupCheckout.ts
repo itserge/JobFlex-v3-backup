@@ -88,6 +88,7 @@ import { firstToolsRecord, pickWire, toolsBuild, toolsSignupPick } from "@/lib/t
 import { isToolId, toolPlanBySlug, type ToolId } from "@/lib/toolPlans/shared";
 import { writeToolsRecord } from "@/lib/toolPlans/billing";
 import { firstTouchCookie, recordAcquisition } from "@/lib/ads/acquisition";
+import { bindOrgPixel, signupPixel } from "@/lib/ads/visitorPixel";
 
 const pendingSchema = z.object({
   analytics: trafficIdentitySchema.optional().catch(undefined),
@@ -170,6 +171,10 @@ export type PendingRecord = z.infer<typeof pendingSchema> extends infer T
       /** The first ad this browser came from (lib/ads/touch `jf_ft`, read off the request by the server — never from
        *  the form), for the company's Acquisition row (lib/ads/acquisition, multi-account plan part 2). */
       firstTouch?: string | null;
+      /** The Meta Pixel this person is bound to (lib/ads/visitorPixel, 2026-11-18): the browser's `jf_px` read off the
+       *  request when the sign-up started (or the code draft's, from the browser that started it) — the company keeps
+       *  it, and its StartTrial goes to it alone. */
+      metaPixel?: string | null;
     }
   : never;
 
@@ -240,6 +245,7 @@ export async function startPendingSignup(raw: unknown): Promise<{ ok: true; toke
     image: google?.image ?? null,
     createdAt: Date.now(),
     firstTouch: await firstTouchCookie(),
+    metaPixel: await signupPixel({ industry: data.landingIndustry, tool: null }),
   } as PendingRecord;
 
   await db.syncState.upsert({
@@ -266,6 +272,8 @@ export async function readPendingSignup(token: string): Promise<{
   trialOffer: TrialOffer;
   customPages: string[];
   attribution: { kind: "promo" | "ref"; code: string } | null;
+  /** The Meta Pixel the sign-up is bound to (the register page names it to the browser — components/meta-pixel-hint). */
+  metaPixel: string | null;
 } | null> {
   const rec = await loadPending(token);
   return rec
@@ -279,6 +287,7 @@ export async function readPendingSignup(token: string): Promise<{
         trialOffer: storedTrialOffer(rec.trialOffer),
         customPages: normalizeCustomPages(rec.customPages),
         attribution: rec.attribution ?? null,
+        metaPixel: rec.metaPixel ?? null,
       }
     : null;
 }
@@ -1054,6 +1063,10 @@ async function createAccountFromPending(
   // The ad that first brought the company, kept for good (lib/ads/acquisition, 2026-11-17). Never throws, never in
   // the way of the account.
   await recordAcquisition(orgId, userId, { firstTouch: rec.firstTouch, utm: rec.utm, landingIndustry: rec.landingIndustry, landingTool: rec.landingTool, analytics: rec.analytics });
+  // The person's Meta Pixel, kept on the company for good (lib/ads/visitorPixel): the dashboard's pages initialise it
+  // and its StartTrial goes to it alone, whichever browser finishes the sign-up. An intent from before it was kept:
+  // this request's binding, else its landing's Pixel, else the default. Never throws.
+  await bindOrgPixel(orgId, rec.metaPixel ?? (await signupPixel({ industry: rec.landingIndustry, tool: rec.landingTool })));
 
   // Follow-ups work from the first proposal sent (lib/followUps/defaults).
   // Never in the way of the account: /dashboard/crm writes them on the

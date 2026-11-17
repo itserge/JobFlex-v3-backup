@@ -6,7 +6,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/orgContext";
-import { addAdAccount, addAdProduct, removeAdAccount, setCampaignProduct, updateAdAccount, updateAdProduct } from "@/lib/ads/accounts";
+import { addAdAccount, addAdProduct, markDefaultPixel, removeAdAccount, setCampaignProduct, updateAdAccount, updateAdProduct } from "@/lib/ads/accounts";
 import { checkAdPixel, readGeo, syncAdAccount, syncAllAdAccounts } from "@/lib/ads/sync";
 import { correctAcquisition } from "@/lib/ads/acquisition";
 
@@ -30,7 +30,7 @@ const AccountIn = z.object({
   tokenSource: z.enum(["env", "own"]).optional(),
   ownKey: z.string().max(700).optional(),
   syncEnabled: z.boolean().optional(),
-  capiEnabled: z.boolean().optional(),
+  pixelEnabled: z.boolean().optional(),
 });
 const ProductIn = z.object({
   key: z.string().max(40).optional(),
@@ -69,6 +69,16 @@ export async function editAdAccount(id: string, raw: unknown): Promise<Done> {
   if (p.data.pixelId !== undefined) await checkAdPixel(id);
   refresh();
   return { ok: true };
+}
+
+/** The default Pixel — every landing without its own (lib/ads/pixelMap). */
+export async function makeDefaultPixel(id: string): Promise<Done> {
+  await requirePlatformAdmin();
+  if (!Id.safeParse(id).success) return { ok: false, error: "No such account." };
+  const r = await markDefaultPixel(id);
+  if (!r.ok) return r;
+  refresh();
+  return { ok: true, note: "This Pixel is the default now — live on the site within a few minutes." };
 }
 
 export async function deleteAdAccount(id: string): Promise<Done> {

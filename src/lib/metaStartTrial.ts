@@ -30,7 +30,7 @@ export type MetaStartTrialEvent = {
   predictedLtv: number | null;
   /** The plan's slug ("professional", "tools-professional"). */
   contentName: string;
-  /** The id the browser's and the server's copy share, so Meta counts one (lib/ads/capi, 2026-11-17). */
+  /** The event's id (`st-<org>`): Meta counts one StartTrial per company even if a second browser sends it. */
   eventId: string;
 };
 

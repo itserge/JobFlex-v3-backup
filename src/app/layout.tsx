@@ -60,13 +60,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // attributes, nothing below it.
     <html lang="en" className={`${inter.variable} ${jbMono.variable}`} suppressHydrationWarning>
       <head>
-        {/* Meta Pixel Code — the ad owner's snippet (2026-10-17), with ONE Pixel picked per browser (2026-11-17,
-            multi-account plan part 3, lib/ads/pixelPick): the Pixel of the product whose ad first brought this
-            browser, else the one on this page's link, else the Deck account's — the one always loaded here. Only
-            that Pixel is initialised, so every event below goes to it alone. Every page of the live site only
-            (VERCEL_ENV=production: not preview, not local, not the QA Lab), no consent gate; a local stand may
-            turn it on with META_PIXEL_STAND=1 (its walks stub Meta's script). The other events: Lead
-            (lib/metaLead), CompleteRegistration and StartTrial (dashboard layout). */}
+        {/* Meta Pixel Code — the ad owner's snippet (2026-10-17), with ONE Pixel per person (owner, 2026-11-18,
+            lib/ads/pixelPick): the Pixel of the landing they came from, as Admin → Advertising → Meta accounts sets
+            it (api/pixel-map), kept for 30 days (`jf_px`) — or the company's / pending sign-up's, which the page
+            names (components/meta-pixel-hint). Only that Pixel is initialised and every event is sent to it by id
+            (trackSingle): PageView here, Lead (lib/metaLead), CompleteRegistration and StartTrial (dashboard
+            layout) through lib/ads/pixelClient. No Conversions API. Every page of the live site only
+            (VERCEL_ENV=production: not preview, not local, not the QA Lab), no consent gate; a stand off Vercel may
+            turn it on with META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
+            The <noscript> image (no JavaScript, so no pick) is the default's. */}
         {pixelLive() ? (
           <>
             <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />

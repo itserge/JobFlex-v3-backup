@@ -66,6 +66,7 @@ import { phoneAccountOf } from "@/lib/phoneLogin";
 import { PHONE_NO_ACCOUNT } from "@/lib/phoneLoginShared";
 import { addressHolder } from "@/lib/emailProof";
 import { firstTouchCookie } from "@/lib/ads/acquisition";
+import { signupPixel } from "@/lib/ads/visitorPixel";
 
 export const OTP_MINUTES = 10;
 const CODE_TTL_MS = OTP_MINUTES * 60_000;
@@ -102,6 +103,9 @@ export interface OtpDraft {
   attribution?: { kind: "promo" | "ref"; code: string } | null;
   /** The ad's click id (`?fbclid=`), back on the register address the emailed button opens. */
   fbclid?: string;
+  /** The Meta Pixel the browser that started the sign-up is bound to (its `jf_px`, read off the request — never from
+   *  the form; lib/ads/visitorPixel). The pending sign-up takes it, so a code link opened in another browser keeps it. */
+  metaPixel?: string | null;
   analytics?: unknown;
   trialOffer?: TrialOffer;
   /** The salted hash of the live code; null once used, burned or replaced by nothing. A texted code is Twilio's to
@@ -345,6 +349,15 @@ export async function verifyCode(token: string, raw: string): Promise<OtpOutcome
   return finalize(token, d, "code");
 }
 
+/** The Meta Pixel of the sign-up an emailed button belongs to (its draft's — lib/ads/visitorPixel), read only, for the
+ *  page the button opens in another browser: that page loads the person's Pixel, not the default. Null when unknown. */
+export async function linkDraftPixel(secret: string | null | undefined): Promise<string | null> {
+  if (!secret || secret.length < 20 || secret.length > 200) return null;
+  const row = await db.syncState.findUnique({ where: { key: linkKey(hashToken(secret)) } }).catch(() => null);
+  const d = row ? await loadDraft(row.cursor) : null;
+  return d?.metaPixel ?? null;
+}
+
 /** The email's "Continue in browser" button, opened in any browser. */
 export async function verifyLink(secret: string): Promise<OtpOutcome & { query?: string }> {
   if (!secret || secret.length < 20 || secret.length > 200) return { ok: false, error: "That link is not valid." };
@@ -490,7 +503,7 @@ export async function nextForUser(userId: string): Promise<string> {
  * the one the landing was opened on, or none.
  */
 export async function writeVerifiedPending(
-  d: Pick<OtpDraft, "email" | "name" | "industry" | "tool" | "utm" | "attribution" | "analytics" | "trialOffer"> & Partial<Pick<OtpDraft, "channel" | "phone">>,
+  d: Pick<OtpDraft, "email" | "name" | "industry" | "tool" | "utm" | "attribution" | "analytics" | "trialOffer"> & Partial<Pick<OtpDraft, "channel" | "phone" | "metaPixel">>,
   opts: { viaGoogle: boolean; image: string | null; autoPlan?: boolean; unproven?: boolean },
 ): Promise<string> {
   const token = randomUUID();
@@ -520,6 +533,9 @@ export async function writeVerifiedPending(
     signupMode: "passwordless",
     // The first ad this browser came from (lib/ads/acquisition), read off the request — never from the draft.
     firstTouch: await firstTouchCookie(),
+    // The person's Meta Pixel: the draft's (the browser that started — a code link may be opened elsewhere), else this
+    // request's binding or landing (Google, the short sign-up: the same browser).
+    metaPixel: d.metaPixel ?? (await signupPixel({ industry: d.industry, tool: d.tool })),
     ...(opts.autoPlan ? { autoPlan: true } : {}),
   } as PendingRecord;
   await db.syncState.upsert({
@@ -562,6 +578,8 @@ export interface OtpRestore {
   now: number;
   burned: boolean;
   signupToken: string | null;
+  /** The Meta Pixel the draft's browser was bound to (the register page names it — components/meta-pixel-hint). */
+  metaPixel?: string | null;
 }
 export async function draftRestore(token: string | null, cookieToken: string | null): Promise<OtpRestore | null> {
   const t = token || cookieToken;
@@ -570,7 +588,7 @@ export async function draftRestore(token: string | null, cookieToken: string | n
   const own = cookieToken === t;
   if (d.verifiedAt) {
     if (!own || !d.signupToken) return null;
-    const at = { draft: t, name: d.name, email: d.email, phone: d.phone ?? "", resendAt: 0, expiresAt: 0, now: Date.now(), burned: true };
+    const at = { draft: t, name: d.name, email: d.email, phone: d.phone ?? "", resendAt: 0, expiresAt: 0, now: Date.now(), burned: true, metaPixel: d.metaPixel ?? null };
     const state = await pendingStateOf(d);
     if (state === "taken") return { ...at, stage: "taken", signupToken: null };
     if (state === "expired") {
@@ -579,7 +597,7 @@ export async function draftRestore(token: string | null, cookieToken: string | n
     }
     return { ...at, stage: "verified", signupToken: d.signupToken };
   }
-  return { draft: t, name: d.name, email: d.email, phone: d.phone ?? "", stage: "code", ...draftClock(d), now: Date.now(), burned: !d.code, signupToken: null };
+  return { draft: t, name: d.name, email: d.email, phone: d.phone ?? "", stage: "code", ...draftClock(d), now: Date.now(), burned: !d.code, signupToken: null, metaPixel: d.metaPixel ?? null };
 }
 
 /** How the pending signup a proven draft became stands: the address has an

@@ -39,6 +39,9 @@ import { clientIp } from "@/lib/rateLimit";
 import { SignupAppPreview } from "@/components/v3/auth-register-blueprint/app-preview";
 import { SignupViewBeacon } from "@/components/v3/auth-register-blueprint/signup-view-beacon";
 import { OTP_DRAFT_COOKIE, draftRestore } from "@/lib/signupOtp";
+import { pixelLive } from "@/lib/ads/pixelPick";
+import { keptPixel } from "@/lib/ads/visitorPixel";
+import { MetaPixelHint } from "@/components/meta-pixel-hint";
 import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "@/lib/disposableEmail";
 import { customPlanOffered } from "@/lib/customPlanFlag";
 import type { AutoPlanOffer } from "@/lib/signupAutoPlan";
@@ -273,8 +276,13 @@ export default async function RegisterPage({
   const visitor = identityFromCookie(jar.get(`ph_${process.env.NEXT_PUBLIC_POSTHOG_KEY}_posthog`)?.value, "")?.distinctId ?? `${await clientIp()}|${(await headers()).get("user-agent") ?? ""}`;
   const viewChoice = resolveSignupView(viewSetting.mode, sp.view, jar.get(SIGNUP_VIEW_COOKIE)?.value, signupViewCoin(visitor));
   const appView = viewChoice.view === "app";
+  /* THE SIGN-UP'S META PIXEL (2026-11-18, lib/ads/visitorPixel): a pending sign-up or a code draft names the Pixel its
+     person is bound to — the browser that opens it (another device, cleared cookies, the return from Stripe) loads
+     that Pixel and is bound to it. */
+  const signupPx = pixelLive() ? await keptPixel(pending?.metaPixel ?? otpRestore?.metaPixel ?? null, "sign-up") : null;
   return (
     <>
+      <MetaPixelHint pixel={signupPx} />
       <script dangerouslySetInnerHTML={{ __html: STEP1_PRELUDE }} />
       {appView ? <SignupAppPreview trade={industry ?? pending?.landingIndustry ?? null} name={google?.name ?? setup?.name ?? pending?.name ?? null} /> : null}
       <SignupViewBeacon view={viewChoice.view} source={viewChoice.source} />

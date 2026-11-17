@@ -50,6 +50,18 @@ export function trackTraffic(event: EventName, properties: Properties = {}) {
   deliver({ event, properties });
 }
 
+/* THE META PIXEL THE VISITOR IS BOUND TO (2026-11-18, lib/ads/pixelPick): `meta_pixel` on every event, read when it
+   goes out — the page's Pixel (window.__jfPixel), else the browser's binding (`jf_px`). The sign-up's step events
+   then say which ad account's Pixel the person's Lead and StartTrial go to. Nothing where there is no Pixel. */
+function metaPixelProp(): { meta_pixel?: string } {
+  try {
+    const px = (window as Window & { __jfPixel?: string }).__jfPixel ?? document.cookie.match(/(?:^|; )jf_px=(\d{10,20})(?:;|$)/)?.[1];
+    return px && /^\d{10,20}$/.test(px) ? { meta_pixel: px } : {};
+  } catch {
+    return {};
+  }
+}
+
 function deliver(item: Queued) {
   if (!process.env.NEXT_PUBLIC_POSTHOG_KEY || typeof window === "undefined") return;
   if (!available || !client) { if (queued.length < 30) queued.push(item); return; }
@@ -57,7 +69,7 @@ function deliver(item: Queued) {
   if (isQaVisitor()) return; // the QA Lab's own browsers (lib/qaEmail)
   try {
     if (item.event === "$exception" && item.error) { client.captureException(item.error, item.properties); return; }
-    client.capture(item.event, { ...item.properties, $pathname: window.location.pathname }, { transport: "sendBeacon", send_instantly: true });
+    client.capture(item.event, { ...metaPixelProp(), ...item.properties, $pathname: window.location.pathname }, { transport: "sendBeacon", send_instantly: true });
   } catch { /* Analytics must never interrupt signup or checkout. */ }
 }
 
@@ -103,7 +115,7 @@ function flushByBeacon() {
   const batch = queued.splice(0).map((q) => ({
     event: q.event,
     // No instance, so no parsed frames: type and message are what the beacon carries.
-    properties: { ...(q.error ? { $exception_list: [{ type: q.error.name, value: q.error.message, mechanism: { handled: true, synthetic: false } }], $exception_level: "error" } : {}), ...(signupView ? { signup_view: signupView } : {}), ...q.properties, $pathname: path, $current_url: window.location.href.split("#")[0], $lib: "web", $lib_version: "beacon", distinct_id: id, jf_hostname: window.location.hostname },
+    properties: { ...(q.error ? { $exception_list: [{ type: q.error.name, value: q.error.message, mechanism: { handled: true, synthetic: false } }], $exception_level: "error" } : {}), ...(signupView ? { signup_view: signupView } : {}), ...metaPixelProp(), ...q.properties, $pathname: path, $current_url: window.location.href.split("#")[0], $lib: "web", $lib_version: "beacon", distinct_id: id, jf_hostname: window.location.hostname },
     timestamp: now,
   }));
   try {

@@ -13,7 +13,7 @@ const FRESH_MS = 60 * 60 * 1000;
 export type MetaCompleteRegistrationEvent = {
   /** The once-per-company key the browser remembers. */
   organizationId: string;
-  /** The id the browser's and the server's copy share, so Meta counts one (lib/ads/capi, 2026-11-17). */
+  /** The event's id (`cr-<org>`): Meta counts one per company even if a second browser sends it. */
   eventId: string;
 };
 

@@ -166,11 +166,18 @@ export interface AdAccountRow {
   lastAttemptAt: string | null;
   lastError: string | null;
   campaignCount: number;
-  /** Meta's Conversions API: the server's own copy of the conversions to this Pixel (lib/ads/capi). */
-  capiEnabled: boolean;
-  capiLastAt: string | null;
-  capiLastEvent: string | null;
-  capiLastError: string | null;
+  /** ONE PIXEL PER LANDING (2026-11-18, lib/ads/pixelMap): its Pixel is loaded on its product's landings. */
+  pixelEnabled: boolean;
+  /** Marked as the default Pixel (every landing without its own). */
+  pixelDefault: boolean;
+  /** Its Pixel IS the default now (marked, or the Deck account when none is marked). */
+  isDefaultPixel: boolean;
+  /** Why its landings go to the default instead (off, no id, …); null when its Pixel is on. */
+  pixelFallback: string | null;
+  /** The landings its Pixel serves — each with the link that opens it as an ad would (the panel's "Open landing"). */
+  landings: Array<{ word: string; industry: string | null; href: string }>;
+  /** What the site sent to its Pixel in the last 7 days (api/pixel-beacon); null when that isn't kept here yet. */
+  pixel7: { visits: number; leads: number; trials: number; lastAt: string | null; lastEvent: string | null } | null;
   products: Array<{ id: string; key: string; name: string; color: string; primary: boolean }>;
   spend30Cents: number;
   campaigns: Array<{ id: string; externalId: string; name: string; status: string; effectiveStatus: string; productKey: string | null; spend30Cents: number; clicks30: number; impressions30: number }>;
@@ -194,6 +201,10 @@ export interface AdProductRow {
 
 export interface AdAccountsPage {
   products: AdProductRow[];
+  /** The default Pixel now (lib/ads/pixelMap). */
+  defaultPixel: string;
+  /** The industries a landing has (`?industry=` keys) — the product form's picker. */
+  industries: string[];
   accounts: AdAccountRow[];
   /** The deployment's META_AD_ACCOUNT_ID / token are set. */
   deploymentConnected: boolean;

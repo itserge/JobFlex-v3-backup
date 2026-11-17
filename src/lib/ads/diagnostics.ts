@@ -77,8 +77,8 @@ export async function diagnostics(): Promise<Diagnostics> {
     if (!a.pixelId) checks.push({ level: "warn", text: `${label(a)}: no Pixel set — its product's visitors get the Deck Pixel.`, fix: "Meta accounts → Edit → Pixel / dataset ID" });
     else if (a.pixelStatus === "ERROR") checks.push({ level: "bad", text: `${label(a)}: Pixel ${a.pixelId} can't be read${a.pixelDetail ? ` — ${a.pixelDetail}` : ""}.`, fix: "Share the Pixel with the system user, or check the number" });
     else if (a.pixelStatus === "QUIET") checks.push({ level: "warn", text: `${label(a)}: Pixel ${a.pixelId} has had no events for over 2 days.`, fix: "Check its ads send people to jobflex.app with the product's landing link" });
-    if (a.capiEnabled && a.capiLastError) checks.push({ level: "bad", text: `${label(a)}: the last server event (${a.capiLastEvent}) was refused — ${a.capiLastError}.`, fix: "Meta Events Manager → the dataset's diagnostics" });
-    if (!a.capiEnabled && a.pixelId) checks.push({ level: "ok", text: `${label(a)}: server events are off${a.externalId === dep ? " (as before — turn on when ready)" : ""}.` });
+    // No server events since 2026-11-18 (owner: Meta's Conversions API is not used) — nothing to check about them.
+    if (a.pixelId && !accounts.find((x) => x.id === a.id)?.pixelEnabled) checks.push({ level: "warn", text: `${label(a)}: its Pixel is switched off on the site — its landings use the default Pixel.`, fix: "Meta accounts → Switch the Pixel on on the site" });
     if (a.geoError) checks.push({ level: "warn", text: `${label(a)}: the map's geography didn't read — ${a.geoError}.` });
   }
   for (const p of products) {
@@ -119,7 +119,7 @@ export async function diagnostics(): Promise<Diagnostics> {
   if (metaWithoutIds) checks.push({ level: "warn", text: `${metaWithoutIds} sign-up${metaWithoutIds === 1 ? "" : "s"} from Meta ads came without Meta's campaign ids in the link — matched by campaign name only.`, fix: "Paste the new URL parameters from Traffic → Links for your ads → Meta into each ad" });
   const unmatched = [...unmatchedCount.entries()].map(([name, n]) => ({ name, signups: n })).sort((x, y) => y.signups - x.signups);
   if (unmatched.length) checks.push({ level: "warn", text: `${unmatched.length} campaign name${unmatched.length === 1 ? "" : "s"} on recent sign-ups match no campaign JobFlex reads (another ad account, or a renamed campaign).`, fix: "Connect that ad account in Meta accounts, or correct those companies' source" });
-  if (eligible && !(sent.CompleteRegistration ?? 0)) checks.push({ level: "warn", text: `${eligible} sign-up${eligible === 1 ? "" : "s"} went to Pixels with server events on, but no server CompleteRegistration was sent in 30 days.`, fix: "Check the visitors gave marketing consent; Vercel → Logs [capi]" });
+
   if (!checks.some((c) => c.level !== "ok")) checks.unshift({ level: "ok", text: "Nothing needs a look." });
   checks.sort((x, y) => ({ bad: 0, warn: 1, ok: 2 })[x.level] - ({ bad: 0, warn: 1, ok: 2 })[y.level]);
 

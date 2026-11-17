@@ -4912,13 +4912,18 @@ model AdAccount {
   lastAttemptAt    DateTime?
   lastError        String?
   campaignCount    Int       @default(0)
-  // Meta's Conversions API (part 3, 2026-11-17): the server's own copy of CompleteRegistration / StartTrial /
-  // Purchase to this account's Pixel, deduplicated with the browser's by event id (lib/ads/capi). Off until an admin
-  // turns it on for the first (Deck) account — its tracking stays as it was; on for accounts connected after.
+  // Meta's Conversions API (part 3, 2026-11-17) — NOT USED since 2026-11-18 (owner: no CAPI; lib/ads/capi removed).
+  // The columns stay for the history of what was sent; nothing reads them to send.
   capiEnabled      Boolean   @default(false)
   capiLastAt       DateTime?
   capiLastEvent    String?
   capiLastError    String?
+  // ONE PIXEL PER LANDING (2026-11-18, lib/ads/pixelMap): the account's Pixel is loaded on its product's landings only
+  // while this is on — off (or no id) sends those landings to the default Pixel and logs `[metaPixel] fallback`.
+  pixelEnabled     Boolean   @default(true)
+  // The Pixel for every landing without its own (the main page, Deck…). One account at most; none marked = the
+  // deployment's (Deck) account, else the Pixel the site has always loaded (lib/ads/shared EXISTING_PIXEL_ID).
+  pixelDefault     Boolean   @default(false)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -4988,6 +4993,21 @@ model AdDailyStat {
 
   @@unique([campaignId, date])
   @@index([accountId, date])
+}
+
+/// WHAT THE SITE SENT TO EACH PIXEL, BY DAY (2026-11-18, api/pixel-beacon — "our data" on Admin → Advertising → Meta
+/// accounts): landing visits (PageView on /), Lead and StartTrial, counted by the browser right after it sent them to
+/// that Pixel. A sign that the Pixel is alive, not a report: Meta's own counts are in Events Manager.
+model MetaPixelDay {
+  pixelId   String
+  day       String // YYYY-MM-DD, UTC
+  visits    Int      @default(0)
+  leads     Int      @default(0)
+  trials    Int      @default(0)
+  lastAt    DateTime @default(now())
+  lastEvent String   @default("")
+
+  @@id([pixelId, day])
 }
 
 /// Every read of an account: when, why, what came back, or the error.

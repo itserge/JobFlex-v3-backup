@@ -26,7 +26,6 @@ import { onSubscriptionDeleted, onSubscriptionUpdated } from "@/lib/subscription
 import { markFailuresRecovered, noteInvoiceFailure } from "@/lib/paymentFailures";
 import { textOwnerPaymentFailed } from "@/lib/billingProblemText";
 import { isSignupCardHoldObject } from "@/lib/signupCardHold";
-import { capiPurchaseForInvoice } from "@/lib/ads/capi";
 
 export const runtime = "nodejs";
 
@@ -146,11 +145,7 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       await alertInvoicePaid(invoice, event.livemode).catch((err) => console.warn("[adminAlerts] paid text:", err));
       // Its failed tries on record are won back (lib/paymentFailures, /admin/revenue/failed-payments).
       await markFailuresRecovered(invoice).catch((err) => console.warn("[payment-failure] recovered mark:", err));
-      // The company's first paid plan invoice → Meta's Purchase, server only, to its first ad's Pixel (lib/ads/capi,
-      // 2026-11-17). Live money only; once per company; never in the way of the webhook.
-      if (event.livemode) {
-        await capiPurchaseForInvoice({ id: invoice.id, amount_paid: invoice.amount_paid, currency: invoice.currency, subscriptionId: invoiceSubscriptionId(invoice) }).catch((err) => console.warn("[capi] purchase:", err));
-      }
+      // No Meta Purchase from the server: Meta's Conversions API is not used (owner, 2026-11-18).
       break;
     }
     // A lead paid through Checkout with a method that settles later (a Link

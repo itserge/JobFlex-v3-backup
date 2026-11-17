@@ -15,6 +15,8 @@ import {
   ACCOUNT_STATUSES, DEFAULT_PRODUCTS, EXISTING_PIXEL_ID, PIXEL_STATUSES, cleanAccountId, cleanColor, cleanPixelId, cleanProductKey, dayMinus, parseLandingKeys,
   type AccountStatus, type AdAccountRow, type AdAccountsPage, type AdProductRow, type PixelStatus,
 } from "@/lib/ads/shared";
+import { forgetPixelMap, landingsOfWords, readPixelSetup } from "@/lib/ads/pixelMap";
+import { VARIANT_KEYS } from "@/components/v3/landing-e/landing-variants";
 
 export const deploymentAccountId = (): string | null => cleanAccountId(process.env.META_AD_ACCOUNT_ID ?? "");
 const deploymentToken = (): string | null => process.env.META_ADS_ACCESS_TOKEN?.trim() || null;
@@ -70,7 +72,7 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
   try {
     await ensureAdDefaults();
   } catch {
-    return { products: [], accounts: [], deploymentConnected, canKeepOwnKeys, ready: false, firstAds: null };
+    return { products: [], accounts: [], deploymentConnected, canKeepOwnKeys, ready: false, firstAds: null, defaultPixel: EXISTING_PIXEL_ID, industries: [...VARIANT_KEYS] };
   }
   const since = dayMinus(new Date().toISOString().slice(0, 10), 29);
   const [products, accounts, spend, campaignSpend] = await Promise.all([
@@ -90,6 +92,39 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
   const firstAdRows = await db.acquisition.groupBy({ by: ["productKey"], _count: { _all: true }, _min: { registeredAt: true } }).catch(() => null);
   const firstAdBy = new Map((firstAdRows ?? []).map((r) => [r.productKey ?? "", r._count._all]));
   const firstSince = (firstAdRows ?? []).reduce<Date | null>((m, r) => (r._min.registeredAt && (!m || r._min.registeredAt < m) ? r._min.registeredAt : m), null);
+  // One Pixel per landing (2026-11-18): which Pixel is the default, and what the site sent to each in 7 days.
+  const setup = await readPixelSetup().catch(() => null);
+  const defaultPixel = setup?.map.d ?? EXISTING_PIXEL_ID;
+  const sinceDay = dayMinus(new Date().toISOString().slice(0, 10), 6);
+  const sentRows = await db.metaPixelDay.findMany({ where: { day: { gte: sinceDay } } }).catch(() => null);
+  const sentBy = new Map<string, { visits: number; leads: number; trials: number; lastAt: string | null; lastEvent: string | null }>();
+  for (const r of sentRows ?? []) {
+    const s = sentBy.get(r.pixelId) ?? { visits: 0, leads: 0, trials: 0, lastAt: null, lastEvent: null };
+    s.visits += r.visits;
+    s.leads += r.leads;
+    s.trials += r.trials;
+    if (!s.lastAt || r.lastAt.toISOString() > s.lastAt) Object.assign(s, { lastAt: r.lastAt.toISOString(), lastEvent: r.lastEvent || null });
+    sentBy.set(r.pixelId, s);
+  }
+  const productById = new Map(products.map((p) => [p.id, p]));
+  const check = (href: string) => `${href}${href.includes("?") ? "&" : "?"}utm_source=jobflex-admin&utm_medium=pixel-check`;
+  const landingsOf = (a: (typeof accounts)[number], isDefault: boolean) => {
+    const out: Array<{ word: string; industry: string | null; href: string }> = [];
+    if (isDefault) out.push({ word: "main page", industry: null, href: check("/") });
+    for (const ap of a.products) {
+      const p = productById.get(ap.productId);
+      if (!ap.primary || !p || p.archivedAt) continue;
+      const words = [p.key, ...parseLandingKeys(p.landingKeys)];
+      const seen = new Set(out.map((l) => l.industry).filter(Boolean));
+      for (const l of landingsOfWords(words)) {
+        if (!l.industry || seen.has(l.industry)) continue;
+        seen.add(l.industry);
+        out.push({ word: l.word, industry: l.industry, href: check(`/?industry=${l.industry}`) });
+      }
+      if (!landingsOfWords([p.key])[0]?.industry) out.push({ word: p.key, industry: null, href: check(`/?tool=${p.key}`) });
+    }
+    return out;
+  };
   const spendBy = new Map(spend.map((s) => [s.accountId, s._sum.spendCents ?? 0]));
   const campBy = new Map(campaignSpend.map((s) => [s.campaignId, s._sum]));
   const live = products.filter((p) => !p.archivedAt);
@@ -99,13 +134,22 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
     firstAdSignups: firstAdBy.get(p.key) ?? 0,
   }));
   const dep = deploymentAccountId();
-  const accountRows: AdAccountRow[] = accounts.map((a) => ({
+  const accountRows: AdAccountRow[] = accounts.map((a) => {
+    const isDefaultPixel = setup?.defaultAccountId === a.id;
+    const pixelFallback = !a.pixelId
+      ? "No Pixel id — its landings use the default Pixel."
+      : !a.pixelEnabled
+        ? "Switched off — its landings use the default Pixel."
+        : null;
+    return {
     id: a.id, platform: a.platform, externalId: a.externalId, name: a.name, currency: a.currency, timezone: a.timezone, pixelId: a.pixelId,
     tokenSource: a.tokenSource === "own" ? "own" : "env", ownKeySaved: !!a.tokenEnc, isDeploymentAccount: a.platform === "meta" && a.externalId === dep,
     syncEnabled: a.syncEnabled, status: asStatus(a.status), statusDetail: a.statusDetail, pixelStatus: asPixel(a.pixelStatus), pixelDetail: a.pixelDetail,
     pixelLastFiredAt: iso(a.pixelLastFiredAt), pixelCheckedAt: iso(a.pixelCheckedAt), lastSyncAt: iso(a.lastSyncAt), lastAttemptAt: iso(a.lastAttemptAt),
     lastError: a.lastError, campaignCount: a.campaignCount,
-    capiEnabled: a.capiEnabled, capiLastAt: iso(a.capiLastAt), capiLastEvent: a.capiLastEvent, capiLastError: a.capiLastError,
+    pixelEnabled: a.pixelEnabled, pixelDefault: a.pixelDefault, isDefaultPixel, pixelFallback,
+    landings: a.pixelId && a.pixelEnabled ? landingsOf(a, isDefaultPixel) : [],
+    pixel7: sentRows ? (a.pixelId ? sentBy.get(a.pixelId) ?? { visits: 0, leads: 0, trials: 0, lastAt: null, lastEvent: null } : null) : null,
     products: a.products
       .sort((x, y) => Number(y.primary) - Number(x.primary) || x.product.sortOrder - y.product.sortOrder)
       .map((ap) => ({ id: ap.product.id, key: ap.product.key, name: ap.product.name, color: ap.product.color, primary: ap.primary })),
@@ -114,11 +158,12 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
       .map((c) => ({ id: c.id, externalId: c.externalId, name: c.name, status: c.status, effectiveStatus: c.effectiveStatus, productKey: c.product?.key ?? null, spend30Cents: campBy.get(c.id)?.spendCents ?? 0, clicks30: campBy.get(c.id)?.clicks ?? 0, impressions30: campBy.get(c.id)?.impressions ?? 0 }))
       .sort((x, y) => y.spend30Cents - x.spend30Cents || x.name.localeCompare(y.name)),
     log: a.syncLogs.map((l) => ({ at: l.startedAt.toISOString(), trigger: l.trigger, ok: l.ok, campaigns: l.campaigns, rows: l.rows, days: l.days, error: l.error, ms: l.finishedAt ? l.finishedAt.getTime() - l.startedAt.getTime() : null })),
-  }));
+    };
+  });
   const firstAds = firstAdRows
     ? { noProduct: firstAdBy.get("") ?? 0, total: firstAdRows.reduce((n, r) => n + r._count._all, 0), since: firstSince ? firstSince.toISOString() : null }
     : null;
-  return { products: productRows, accounts: accountRows, deploymentConnected, canKeepOwnKeys, ready: true, firstAds };
+  return { products: productRows, accounts: accountRows, deploymentConnected, canKeepOwnKeys, ready: true, firstAds, defaultPixel, industries: [...VARIANT_KEYS] };
 }
 
 /* ── changes (actions/adAccounts calls these after requirePlatformAdmin) ─────────────────────────────── */
@@ -136,8 +181,8 @@ export interface AccountInput {
   tokenSource?: "env" | "own";
   ownKey?: string;
   syncEnabled?: boolean;
-  /** The server's own copy of the conversions (Conversions API). New accounts: on unless said otherwise. */
-  capiEnabled?: boolean;
+  /** Its Pixel is loaded on its landings (off: they use the default Pixel). */
+  pixelEnabled?: boolean;
 }
 
 async function productExists(id: string | undefined): Promise<boolean> {
@@ -176,12 +221,12 @@ export async function addAdAccount(input: AccountInput): Promise<Result<{ id: st
   const row = await db.adAccount.create({
     data: {
       platform: "meta", externalId: ext, pixelId: pixel, pixelStatus: pixel ? "CONFIGURED" : "NONE", tokenSource: source, tokenEnc, syncEnabled: input.syncEnabled !== false,
-      // Part 3 (2026-11-17): a newly connected account sends the server's copy of its conversions from the start.
-      capiEnabled: input.capiEnabled !== false,
+      pixelEnabled: input.pixelEnabled !== false,
       products: { create: [{ productId: input.productId as string, primary: true }, ...alsoOk.map((productId) => ({ productId, primary: false }))] },
     },
     select: { id: true },
   });
+  forgetPixelMap();
   return { ok: true, value: { id: row.id } };
 }
 
@@ -195,7 +240,7 @@ export async function updateAdAccount(id: string, input: AccountInput): Promise<
     if (pixel !== a.pixelId) Object.assign(data, { pixelId: pixel, pixelStatus: pixel ? "CONFIGURED" : "NONE", pixelDetail: null, pixelLastFiredAt: null, pixelCheckedAt: null });
   }
   if (input.syncEnabled !== undefined) data.syncEnabled = !!input.syncEnabled;
-  if (input.capiEnabled !== undefined) data.capiEnabled = !!input.capiEnabled;
+  if (input.pixelEnabled !== undefined) data.pixelEnabled = !!input.pixelEnabled;
   // The key changes only when the source does (or a new own key is pasted): saving the form for the Pixel or the
   // product must not reset an account's state — "Key expired" stays until a read says otherwise.
   if (input.tokenSource === "env" && a.tokenSource !== "env") {
@@ -219,6 +264,17 @@ export async function updateAdAccount(id: string, input: AccountInput): Promise<
     ]);
   }
   if (Object.keys(data).length) await db.adAccount.update({ where: { id }, data });
+  forgetPixelMap();
+  return { ok: true, value: null };
+}
+
+/** The default Pixel (every landing without its own): this account's, and no other's. */
+export async function markDefaultPixel(id: string): Promise<Result> {
+  const a = await db.adAccount.findUnique({ where: { id }, select: { pixelId: true, pixelEnabled: true } });
+  if (!a) return fail("That account is gone.");
+  if (!a.pixelId || !a.pixelEnabled) return fail("Give this account a Pixel id and switch it on first.");
+  await db.$transaction([db.adAccount.updateMany({ where: { pixelDefault: true }, data: { pixelDefault: false } }), db.adAccount.update({ where: { id }, data: { pixelDefault: true } })]);
+  forgetPixelMap();
   return { ok: true, value: null };
 }
 
@@ -229,6 +285,7 @@ export async function removeAdAccount(id: string): Promise<Result> {
   if (a.platform === "meta" && a.externalId === deploymentAccountId()) return fail("This is JobFlex's own Meta account (set on the deployment). Pause its reads instead.");
   if (a._count.stats || a._count.campaigns) return fail("This account has figures — they stay for the history. Pause its reads instead.");
   await db.adAccount.delete({ where: { id } });
+  forgetPixelMap();
   return { ok: true, value: null };
 }
 
@@ -247,6 +304,8 @@ export async function addAdProduct(input: ProductInput): Promise<Result<{ id: st
   if (!name) return fail("Give the product a name.");
   if (!key) return fail("The short key is 2–30 letters, digits or hyphens.");
   if (await db.adProduct.findUnique({ where: { key }, select: { id: true } })) return fail("A product with that key is already here.");
+  const clash = await landingClash(null, parseLandingKeys(input.landingKeys ?? key));
+  if (clash) return fail(clash);
   const last = await db.adProduct.aggregate({ _max: { sortOrder: true } });
   const row = await db.adProduct.create({
     data: { key, name, color: cleanColor(input.color) ?? "#5B6170", landingKeys: parseLandingKeys(input.landingKeys ?? key).join(","), sortOrder: (last._max.sortOrder ?? 0) + 10 },
@@ -267,9 +326,30 @@ export async function updateAdProduct(id: string, input: ProductInput): Promise<
     if (!c) return fail("A colour is #RRGGBB.");
     data.color = c;
   }
-  if (input.landingKeys !== undefined) data.landingKeys = parseLandingKeys(input.landingKeys).join(",");
+  if (input.landingKeys !== undefined) {
+    const words = parseLandingKeys(input.landingKeys);
+    const clash = await landingClash(id, words);
+    if (clash) return fail(clash);
+    data.landingKeys = words.join(",");
+  }
   if (input.archived !== undefined) data.archivedAt = input.archived ? new Date() : null;
   if (input.sortOrder !== undefined && Number.isFinite(input.sortOrder)) data.sortOrder = Math.round(input.sortOrder);
   await db.adProduct.update({ where: { id }, data });
+  forgetPixelMap();
   return { ok: true, value: null };
+}
+
+/** ONE LANDING, ONE PIXEL (owner, 2026-11-18): a landing (an industry, or a word) already another live product's →
+ *  the sentence that says so; null when none is. */
+async function landingClash(productId: string | null, words: string[]): Promise<string | null> {
+  const others = await db.adProduct.findMany({ where: { archivedAt: null, ...(productId ? { id: { not: productId } } : {}) }, select: { name: true, key: true, landingKeys: true } });
+  const mine = landingsOfWords(words);
+  for (const o of others) {
+    const theirs = landingsOfWords([o.key, ...parseLandingKeys(o.landingKeys)]);
+    for (const m of mine) {
+      const hit = theirs.find((t) => t.word === m.word || (m.industry && t.industry === m.industry));
+      if (hit) return `"${m.word}" opens the ${m.industry ?? m.word} landing, which is ${o.name}'s already — one landing, one Pixel. Take it off ${o.name} first.`;
+    }
+  }
+  return null;
 }

@@ -14,6 +14,7 @@ import { mintSigninTicket } from "@/lib/signinTicket";
 import { readSignupPlan, signupTrialMode } from "@/lib/trialPolicyServer";
 import { phoneAccountOf } from "@/lib/phoneLogin";
 import { addressHolder } from "@/lib/emailProof";
+import { signupPixel } from "@/lib/ads/visitorPixel";
 import { PHONE_INVALID, PHONE_NO_ACCOUNT, PHONE_TAKEN, usMobileE164 } from "@/lib/phoneLoginShared";
 import {
   GONE,
@@ -111,6 +112,8 @@ export async function startOtpSignup(raw: unknown): Promise<Sent | Refused> {
       utm: data.utm,
       attribution: data.attribution ?? null,
       fbclid: data.fbclid,
+      // The Meta Pixel this browser is bound to (lib/ads/visitorPixel) — read off the request, never from the form.
+      metaPixel: await signupPixel({ industry: data.industry, tool: data.tool }),
       analytics: data.analytics,
       trialOffer: offered,
       code: reuse && prev ? prev.code : null,
@@ -174,6 +177,7 @@ export async function startPhoneSignup(raw: unknown): Promise<Texted | TextRefus
       utm: data.utm,
       attribution: data.attribution ?? null,
       fbclid: data.fbclid,
+      metaPixel: await signupPixel({ industry: data.industry, tool: data.tool }),
       analytics: data.analytics,
       trialOffer: offered,
       code: reuse && prev ? prev.code : null,

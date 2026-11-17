@@ -1,7 +1,8 @@
-// One Pixel per browser (lib/ads/pixelPick, 2026-11-17 — multi-account plan part 3): pickPixel and the plain script
-// the layout runs (PIXEL_PICK_JS) agree on every case, and the snippet keeps Meta's loader and one init.
+// The person's one Pixel (lib/ads/pixelPick, 2026-11-18 — owner: every landing its own Pixel, every event of the person
+// to it alone): pickPixel and the plain script the layout runs (PIXEL_PICK_JS) agree on every case, and the snippet
+// keeps Meta's loader, one init and an addressed PageView.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/pixel-pick.check.ts
-import { PIXEL_PICK_JS, pickPixel, pixelSnippet } from "../../../src/lib/ads/pixelPick";
+import { PIXEL_PICK_JS, pickPixel, pixelSnippet, type PixelPick } from "../../../src/lib/ads/pixelPick";
 import type { PixelMap } from "../../../src/lib/ads/pixelMap";
 
 let bad = 0;
@@ -11,44 +12,65 @@ const check = (name: string, ok: boolean, detail: unknown = "") => {
 };
 
 const DECK = "1086396204114658";
-const HVAC = "2222222222222222";
-const ROOF = "3333333333333333";
-const OTHER = "4444444444444444";
-const M: PixelMap = { d: DECK, w: { hvac: HVAC, heating: HVAC, roof: ROOF, roofing: ROOF, deck: DECK }, c: { "220001": HVAC, "990001": OTHER } };
-const ft = (o: object) => encodeURIComponent(JSON.stringify({ v: 1, t: 1, path: "/", ref: null, utm: {}, ids: {}, word: null, clicks: [], fbclid: null, ...o }));
+const HVAC = "1479890520906247";
+const ROOF = "4531679817160985";
+const OFF = "9999999999999999"; // a Pixel switched off in the panel
+const F = DECK;
+const M: PixelMap = {
+  d: DECK,
+  w: { hvac: HVAC, heating: HVAC, roofing: ROOF, roof: ROOF, roofer: ROOF, "kitchen & bath": "1142611684804480", "kitchen-bath": "1142611684804480", remodeler: "1142611684804480" },
+  p: [DECK, HVAC, ROOF, "1142611684804480"],
+  c: {},
+};
 
-/** The layout's script, run with a stand-in document and location. */
-function runJs(map: PixelMap, cookie: string | null, search: string): string {
-  const fn = new Function("M", "document", "location", `${PIXEL_PICK_JS}; return px;`);
-  return fn(map, { cookie: cookie ? `a=1; jf_ft=${cookie}; b=2` : "a=1" }, { search });
+/** The layout's script function, run as the browser runs it. */
+function runJs(map: PixelMap | null, cookie: string | null, search: string, path: string, hint: string | null): PixelPick {
+  const fn = new Function("M", "C", "S", "P", "H", "F", `${PIXEL_PICK_JS}; return jfPick(M, C, S, P, H, F);`);
+  return fn(map, cookie, search, path, hint, F);
 }
 
-const cases: Array<[string, string | null, string, string]> = [
-  ["no first ad, no ad on the link → the Deck Pixel", null, "", DECK],
-  ["HVAC landing link → HVAC's", null, "?tool=hvac", HVAC],
-  ["…by its trade word too", null, "?industry=heating", HVAC],
-  ["Meta's campaign id beats the word", null, "?tool=roof&jf_c=220001", HVAC],
-  ["an unknown campaign falls back to the word", null, "?tool=roof&jf_c=123456", ROOF],
-  ["an unknown word → the Deck Pixel", null, "?tool=plumbing", DECK],
-  ["a product with no account of its own → the Deck Pixel", null, "?tool=fence", DECK],
-  ["first ad HVAC, now on a Deck ad → still HVAC's", ft({ word: "hvac", ids: { campaign: "220001" } }), "?tool=deck", HVAC],
-  ["first ad HVAC by word, a plain page later → HVAC's", ft({ word: "hvac" }), "", HVAC],
-  ["first ad with no product, now a Roof link → the Deck Pixel (the first ad decides)", ft({ utm: { utm_source: "fb" } }), "?tool=roof", DECK],
-  ["a broken first-ad cookie → read as no first ad (the link)", "%7Bbroken", "?tool=roof", ROOF],
-  ["upper-case word", null, "?tool=HVAC", HVAC],
-  ["a campaign of another account's Pixel", ft({ ids: { campaign: "990001" }, word: "deck" }), "", OTHER],
+type Case = [string, PixelMap | null, string | null, string, string, string | null, Partial<PixelPick>];
+const cases: Case[] = [
+  ["first visit, main page → default, bound", M, null, "", "/", null, { px: DECK, bind: DECK }],
+  ["first visit, roofing landing → roofing, bound", M, null, "?industry=roofing", "/", null, { px: ROOF, bind: ROOF }],
+  ["…by an alias", M, null, "?industry=Roofers".toLowerCase().replace("roofers", "roofer"), "/", null, { px: ROOF, bind: ROOF }],
+  ["…by ?trade=", M, null, "?trade=heating", "/", null, { px: HVAC, bind: HVAC }],
+  ["…by ?tool= (no industry)", M, null, "?tool=remodeler", "/", null, { px: "1142611684804480" }],
+  ["industry wins over tool", M, null, "?industry=hvac&tool=roof", "/", null, { px: HVAC }],
+  ["Kitchen & Bath spelt out", M, null, "?industry=Kitchen%20%26%20Bath", "/", null, { px: "1142611684804480" }],
+  ["a landing without its own Pixel → default", M, null, "?industry=plumbing", "/", null, { px: DECK, bind: DECK }],
+  ["bound roofing, main page, no ad → roofing kept", M, ROOF, "", "/", null, { px: ROOF, bind: null }],
+  ["bound roofing, HVAC landing, no ad → roofing kept", M, ROOF, "?industry=hvac", "/", null, { px: ROOF, bind: null }],
+  ["bound roofing, HVAC landing with fbclid → HVAC, rebound", M, ROOF, "?industry=hvac&fbclid=IwAR1", "/", null, { px: HVAC, bind: HVAC }],
+  ["bound roofing, HVAC landing with utm → HVAC, rebound", M, ROOF, "?industry=hvac&utm_source=fb", "/", null, { px: HVAC, bind: HVAC }],
+  ["bound roofing, Meta jf_c on HVAC → HVAC", M, ROOF, "?industry=hvac&jf_c=1202", "/", null, { px: HVAC, bind: HVAC }],
+  ["bound roofing, ad to the main page → default, rebound", M, ROOF, "?utm_source=fb", "/", null, { px: DECK, bind: DECK }],
+  ["bound roofing, utm on /pricing (not a landing) → roofing kept", M, ROOF, "?utm_source=newsletter", "/pricing", null, { px: ROOF, bind: null }],
+  ["bound roofing, register link with utm but no landing → kept", M, ROOF, "?utm_source=fb", "/auth/register", null, { px: ROOF, bind: null }],
+  ["an empty utm is no ad", M, ROOF, "?industry=hvac&utm_source=", "/", null, { px: ROOF, bind: null }],
+  ["bound Pixel switched off → default, binding kept", M, OFF, "", "/", null, { px: DECK, bind: null }],
+  ["the server's word (a company) wins", M, ROOF, "?industry=hvac&fbclid=x", "/dashboard", HVAC, { px: HVAC, bind: HVAC }],
+  ["the server's word off → default, still bound", M, null, "", "/dashboard", OFF, { px: DECK, bind: OFF }],
+  ["a broken cookie is no binding", M, "12ab", "?industry=roofing", "/", null, { px: ROOF, bind: ROOF }],
+  ["no map, bound → the bound Pixel, nothing written", null, ROOF, "?industry=hvac&fbclid=x", "/", null, { px: ROOF, bind: null }],
+  ["no map, nothing → the fallback, nothing written", null, null, "?industry=roofing", "/", null, { px: DECK, bind: null }],
+  ["no map, the server's word → it", null, null, "", "/dashboard", HVAC, { px: HVAC, bind: HVAC }],
 ];
-for (const [name, cookie, search, want] of cases) {
-  const ts = pickPixel(M, cookie, search);
-  const js = runJs(M, cookie, search);
-  check(name, ts === want && js === want, { ts, js, want });
+for (const [name, map, cookie, search, path, hint, want] of cases) {
+  const ts = pickPixel(map, { cookie, search, path, hint }, F);
+  const js = runJs(map, cookie, search, path, hint);
+  const okTs = Object.entries(want).every(([k, v]) => (ts as unknown as Record<string, unknown>)[k] === v);
+  const same = ts.px === js.px && ts.bind === js.bind && ts.why === js.why;
+  check(name, okTs && same, { ts, js, want });
 }
 
 const snip = pixelSnippet(DECK);
 check("snippet: Meta's loader, word for word", snip.includes("'https://connect.facebook.net/en_US/fbevents.js'") && snip.includes("n.callMethod.apply(n,arguments):n.queue.push(arguments)"));
-check("snippet: exactly one init and one PageView", (snip.match(/fbq\('init'/g) ?? []).length === 1 && (snip.match(/fbq\('track', 'PageView'\)/g) ?? []).length === 1);
-check("snippet: the default Pixel written in, a bad one refused", snip.includes(`d:'${DECK}'`) && pixelSnippet("x';alert(1);//").includes("d:''"));
-check("snippet: a browser with no first ad and no ad link needs no map (no fetch)", /if\(!need\|\|typeof fetch!=='function'\)\{go\(D\);return;\}/.test(snip));
+check("snippet: exactly one init, one PageView sent by id", (snip.match(/fbq\('init'/g) ?? []).length === 1 && (snip.match(/fbq\('trackSingle', px, 'PageView'\)/g) ?? []).length === 1 && !/fbq\('track',/.test(snip));
+check("snippet: the fallback written in, a bad one refused", snip.includes(`F='${DECK}'`) && pixelSnippet("x';alert(1);//").includes("F=''"));
+check("snippet: binds by the jf_px cookie for 30 days", snip.includes("'jf_px='+r.bind+'; path=/; max-age=2592000; samesite=lax'"));
+check("snippet: reads the server's <meta name=jf-pixel>", snip.includes(`meta[name="jf-pixel"]`));
+check("snippet: counts a landing visit only on /", snip.includes("if(location.pathname==='/'){try{navigator.sendBeacon('/api/pixel-beacon'"));
 
 console.log(bad ? `\n${bad} FAILED` : "\nall good");
 process.exit(bad ? 1 : 0);

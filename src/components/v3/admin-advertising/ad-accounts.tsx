@@ -9,7 +9,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
-  assignCampaignProduct, connectAdAccount, createAdProduct, deleteAdAccount, editAdAccount, editAdProduct, readAdAccountNow, readAllAdAccountsNow, recheckAdPixel,
+  assignCampaignProduct, connectAdAccount, createAdProduct, deleteAdAccount, editAdAccount, editAdProduct, makeDefaultPixel, readAdAccountNow, readAllAdAccountsNow, recheckAdPixel,
 } from "@/actions/adAccounts";
 import { ACCOUNT_STATUS_WORDS, PIXEL_STATUS_WORDS, type AdAccountRow, type AdAccountsPage, type AdProductRow } from "@/lib/ads/shared";
 import "./ad-accounts.css";
@@ -69,6 +69,9 @@ export function AdminAdAccountsContent({ data }: { data: AdAccountsPage }) {
       <p className="ads-lead">
         Each Meta ad account and the JobFlex product it advertises. Connect a new account here and its campaigns, spend and clicks start coming in on their own — read every hour. The product&apos;s landing words tie its ads to the landing page it already has.
       </p>
+      <p className="ads-lead" data-pixel-rule>
+        <b>One Pixel per landing.</b> A visitor&apos;s browser loads only the Pixel of the landing they came from — its account&apos;s, from this page — and every event (PageView, Lead, StartTrial) goes to that Pixel alone, by id. The person stays with it for 30 days, through sign-up and into the dashboard; only an ad link to another landing moves them. Landings without their own Pixel use the default{data.ready ? <> (<span className="ads-mono">{data.defaultPixel}</span>)</> : null}. A change here is live within a few minutes, no deploy. No server events (Conversions API) are sent.
+      </p>
       <Msg m={all.msg} />
 
       {!data.ready ? (
@@ -78,7 +81,7 @@ export function AdminAdAccountsContent({ data }: { data: AdAccountsPage }) {
           {!data.deploymentConnected ? (
             <p className="ads-warn">JobFlex&apos;s own Meta key isn&apos;t set on this deployment (META_ADS_ACCESS_TOKEN / META_AD_ACCOUNT_ID). Accounts can still be connected with their own access key.</p>
           ) : null}
-          <Products products={data.products} firstAds={data.firstAds} />
+          <Products products={data.products} firstAds={data.firstAds} industries={data.industries} />
           <section className="ads-step" data-accounts>
             <h2 className="ads-h">Accounts · {data.accounts.length}</h2>
             {data.accounts.length ? (
@@ -100,7 +103,7 @@ export function AdminAdAccountsContent({ data }: { data: AdAccountsPage }) {
 
 /* ── products ─────────────────────────────────────────────────────────────── */
 
-function Products({ products, firstAds }: { products: AdProductRow[]; firstAds: AdAccountsPage["firstAds"] }) {
+function Products({ products, firstAds, industries }: { products: AdProductRow[]; firstAds: AdAccountsPage["firstAds"]; industries: string[] }) {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   return (
@@ -114,7 +117,7 @@ function Products({ products, firstAds }: { products: AdProductRow[]; firstAds: 
           <tbody>
             {products.map((p) =>
               editing === p.id ? (
-                <tr key={p.id}><td colSpan={6}><ProductForm product={p} onDone={() => setEditing(null)} /></td></tr>
+                <tr key={p.id}><td colSpan={6}><ProductForm product={p} industries={industries} onDone={() => setEditing(null)} /></td></tr>
               ) : (
                 <tr key={p.id} data-product={p.key} className={p.archived ? "is-archived" : undefined}>
                   <td>{p.archived ? "Archived" : `Traffic ${p.trafficNumber}`}</td>
@@ -136,18 +139,20 @@ function Products({ products, firstAds }: { products: AdProductRow[]; firstAds: 
           {firstAds.noProduct ? ` ${firstAds.noProduct} signup${firstAds.noProduct === 1 ? "" : "s"} came with no product's ad (unknown or another source).` : ""}
         </p>
       ) : null}
-      <p className="ads-hint">A visitor whose landing link carries <span className="ads-mono">?tool=</span> or <span className="ads-mono">?industry=</span> with one of a product&apos;s landing words counts for that product.</p>
-      {adding ? <ProductForm onDone={() => setAdding(false)} /> : <div><button type="button" className="ads-btn ads-quiet" onClick={() => setAdding(true)} data-add-product>Add a product</button></div>}
+      <p className="ads-hint">A visitor whose landing link carries <span className="ads-mono">?tool=</span> or <span className="ads-mono">?industry=</span> with one of a product&apos;s landing words counts for that product — and loads its account&apos;s Pixel. One landing belongs to one product only.</p>
+      {adding ? <ProductForm industries={industries} onDone={() => setAdding(false)} /> : <div><button type="button" className="ads-btn ads-quiet" onClick={() => setAdding(true)} data-add-product>Add a product</button></div>}
     </section>
   );
 }
 
-function ProductForm({ product, onDone }: { product?: AdProductRow; onDone: () => void }) {
+function ProductForm({ product, industries, onDone }: { product?: AdProductRow; industries: string[]; onDone: () => void }) {
   const act = useAct();
   const [name, setName] = useState(product?.name ?? "");
   const [key, setKey] = useState(product?.key ?? "");
   const [color, setColor] = useState(product?.color ?? "#5B6170");
   const [words, setWords] = useState(product?.landingKeys.join(", ") ?? "");
+  const list = words.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
+  const toggle = (k: string) => setWords((list.includes(k) ? list.filter((w) => w !== k) : [...list, k]).join(", "));
   return (
     <form
       className="ads-form"
@@ -160,7 +165,13 @@ function ProductForm({ product, onDone }: { product?: AdProductRow; onDone: () =
       <label>Name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required placeholder="Siding Estimator" /></label>
       {product ? null : <label>Short key<input value={key} onChange={(e) => setKey(e.target.value)} maxLength={30} placeholder="siding" /></label>}
       <label>Colour<input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></label>
-      <label className="ads-wide">Landing words<input value={words} onChange={(e) => setWords(e.target.value)} maxLength={500} placeholder="siding, siding-estimator" /></label>
+      <fieldset className="ads-wide ads-also" data-industry-picker>
+        <legend>Landings (<span className="ads-mono">?industry=</span>) — its account&apos;s Pixel loads on these</legend>
+        {industries.map((k) => (
+          <label key={k} className="ads-radio"><input type="checkbox" checked={list.includes(k)} onChange={() => toggle(k)} /> {k}</label>
+        ))}
+      </fieldset>
+      <label className="ads-wide">Landing words — the landings above, plus ?tool= words and aliases<input value={words} onChange={(e) => setWords(e.target.value)} maxLength={500} placeholder="siding, siding-estimator" /></label>
       <div className="ads-acts">
         <button type="submit" className="ads-btn" disabled={act.pending}>{act.pending ? "Saving…" : product ? "Save" : "Add product"}</button>
         {product ? (
@@ -198,6 +209,8 @@ function AccountCard({ a, products, canKeepOwnKeys }: { a: AdAccountRow; product
             ))}
             {a.isDeploymentAccount ? <span className="ads-chip ads-chip-quiet">JobFlex&apos;s first account</span> : null}
             {!a.syncEnabled ? <span className="ads-chip ads-chip-quiet">Reads paused</span> : null}
+            {a.isDefaultPixel ? <span className="ads-chip" data-default-pixel>Default Pixel</span> : null}
+            {a.pixelId && !a.pixelEnabled ? <span className="ads-chip ads-chip-quiet" data-pixel-off>Pixel off on the site</span> : null}
           </div>
           <h3 className="ads-card-title">{a.name || `Ad account ${a.externalId}`}</h3>
         </div>
@@ -217,17 +230,37 @@ function AccountCard({ a, products, canKeepOwnKeys }: { a: AdAccountRow; product
         <div><dt>Campaigns</dt><dd>{a.campaignCount}</dd></div>
         <div><dt>Spend · 30 days</dt><dd>{money(a.spend30Cents, a.currency)}</dd></div>
         <div><dt>Access key</dt><dd>{a.tokenSource === "env" ? "JobFlex's Meta key" : a.ownKeySaved ? "Its own key (kept sealed)" : "Its own key — missing"}</dd></div>
-        <div data-capi>
-          <dt>Server events</dt>
+        <div data-pixel-on-site>
+          <dt>Pixel on the site</dt>
           <dd>
-            <span className={`ads-state is-${!a.capiEnabled ? "wait" : a.capiLastError ? "bad" : "ok"}`}>{a.capiEnabled ? "On" : "Off"}</span>
-            {a.capiLastAt ? <small>{a.capiLastError ? `Last try ${when(a.capiLastAt)}: ${a.capiLastEvent} failed` : `Last sent ${when(a.capiLastAt)}: ${a.capiLastEvent}`}</small> : a.capiEnabled ? <small>Nothing sent yet</small> : null}
+            <span className={`ads-state is-${a.pixelFallback ? "wait" : "ok"}`}>{a.pixelFallback ? "Off" : a.isDefaultPixel ? "On · the default" : "On"}</span>
+            {a.pixelFallback ? <small>{a.pixelFallback}</small> : null}
+          </dd>
+        </div>
+        <div data-pixel-7>
+          <dt>Sent · 7 days (our data)</dt>
+          <dd>
+            {a.pixel7 ? (
+              <>
+                <span>{a.pixel7.visits.toLocaleString("en-US")} landing visits · {a.pixel7.leads} Lead · {a.pixel7.trials} StartTrial</span>
+                <small>{a.pixel7.lastAt ? `Last event ${when(a.pixel7.lastAt)}${a.pixel7.lastEvent ? ` (${a.pixel7.lastEvent})` : ""}` : "Nothing sent yet"}</small>
+              </>
+            ) : "—"}
           </dd>
         </div>
       </dl>
+      {a.landings.length ? (
+        <div className="ads-chips" data-landings>
+          <span className="ads-hint">Landings on this Pixel:</span>
+          {a.landings.map((l) => (
+            <a key={l.href} className="ads-chip" href={l.href} target="_blank" rel="noopener" data-open-landing title="Open landing with this pixel — in a private window (the landing sends a signed-in member to the dashboard)">
+              Open landing with this pixel · {l.industry ?? l.word} ↗
+            </a>
+          ))}
+        </div>
+      ) : null}
       {a.lastError ? <p className="ads-error" data-sync-error>{a.lastError}</p> : null}
       {a.pixelStatus === "ERROR" && a.pixelDetail ? <p className="ads-error">{a.pixelDetail}</p> : null}
-      {a.capiEnabled && a.capiLastError ? <p className="ads-error" data-capi-error>Server event not sent: {a.capiLastError}</p> : null}
 
       <div className="ads-tabs" role="group" aria-label="Show">
         <button type="button" className="ads-link" aria-pressed={open === "campaigns"} onClick={() => setOpen(open === "campaigns" ? null : "campaigns")}>Campaigns ({a.campaigns.length})</button>
@@ -258,6 +291,14 @@ function AccountCard({ a, products, canKeepOwnKeys }: { a: AdAccountRow; product
 
       <footer className="ads-card-foot">
         <button type="button" className="ads-link" disabled={act.pending} onClick={() => act.run(() => editAdAccount(a.id, { syncEnabled: !a.syncEnabled }))}>{a.syncEnabled ? "Pause reads" : "Resume reads"}</button>
+        {a.pixelId ? (
+          <button type="button" className="ads-link" disabled={act.pending} onClick={() => act.run(() => editAdAccount(a.id, { pixelEnabled: !a.pixelEnabled }))} data-pixel-toggle>
+            {a.pixelEnabled ? "Switch the Pixel off on the site" : "Switch the Pixel on on the site"}
+          </button>
+        ) : null}
+        {a.pixelId && a.pixelEnabled && !a.isDefaultPixel ? (
+          <button type="button" className="ads-link" disabled={act.pending} onClick={() => act.run(() => makeDefaultPixel(a.id))} data-make-default>Make it the default Pixel</button>
+        ) : null}
         {canRemove ? (
           confirmRemove ? (
             <span className="ads-confirm">
@@ -330,13 +371,13 @@ function EditAccount({ a, products, canKeepOwnKeys, onDone }: { a: AdAccountRow;
   const [pixelId, setPixelId] = useState(a.pixelId ?? "");
   const [source, setSource] = useState<"env" | "own">(a.tokenSource);
   const [ownKey, setOwnKey] = useState("");
-  const [capi, setCapi] = useState(a.capiEnabled);
+  const [pixelOn, setPixelOn] = useState(a.pixelEnabled);
   return (
     <form
       className="ads-form"
       onSubmit={(e) => {
         e.preventDefault();
-        act.run(() => editAdAccount(a.id, { productId, alsoProductIds: also, pixelId, capiEnabled: capi, ...(a.isDeploymentAccount ? {} : { tokenSource: source, ownKey }) }), onDone);
+        act.run(() => editAdAccount(a.id, { productId, alsoProductIds: also, pixelId, pixelEnabled: pixelOn, ...(a.isDeploymentAccount ? {} : { tokenSource: source, ownKey }) }), onDone);
       }}
       data-edit-account
     >
@@ -348,8 +389,8 @@ function EditAccount({ a, products, canKeepOwnKeys, onDone }: { a: AdAccountRow;
           <label key={p.id} className="ads-radio"><input type="checkbox" checked={also.includes(p.id)} onChange={(e) => setAlso(e.target.checked ? [...also, p.id] : also.filter((x) => x !== p.id))} /> {p.name}</label>
         ))}
       </fieldset>
-      <label className="ads-radio ads-wide" data-capi-toggle>
-        <input type="checkbox" checked={capi} onChange={(e) => setCapi(e.target.checked)} /> Send server events to this Pixel (Conversions API) — sign-ups, trials and first payments of the customers its ads brought, matched to the browser&apos;s by event id so Meta counts each once
+      <label className="ads-radio ads-wide" data-pixel-enabled>
+        <input type="checkbox" checked={pixelOn} onChange={(e) => setPixelOn(e.target.checked)} /> Load this Pixel on its product&apos;s landings — off: they use the default Pixel (the log says <span className="ads-mono">[metaPixel] fallback</span>)
       </label>
       {a.isDeploymentAccount ? <p className="ads-hint ads-wide">This account reads with JobFlex&apos;s Meta key from the deployment.</p> : <KeyChoice source={source} setSource={setSource} ownKey={ownKey} setOwnKey={setOwnKey} canKeepOwnKeys={canKeepOwnKeys} deploymentConnected saved={a.ownKeySaved} />}
       <div className="ads-acts">

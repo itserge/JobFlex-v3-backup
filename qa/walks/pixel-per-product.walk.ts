@@ -1,11 +1,11 @@
-// WALK — one Pixel per browser (2026-11-17, multi-account plan part 3; owner's brief §3: "each product landing page
-// must initialize the appropriate Pixel … avoid firing unrelated product Pixels automatically").
+// WALK — one Pixel per landing (2026-11-18, owner: every landing its own Pixel from Admin → Advertising → Meta accounts;
+// one Pixel on the page; every event sent to it by id).
 //
-//   pick      a plain visit → the Deck Pixel, no map fetched; an HVAC ad link (Meta's campaign id) → HVAC's Pixel only;
-//             then a Deck ad and /pricing → still HVAC's (the first ad decides); a Roof link → Roof's; Fence (no
-//             account yet) → the Deck Pixel; exactly one init and one PageView on every page;
-//   map       api/pixel-map: words and campaigns to Pixels, cached a minute, no key or figure in it;
-//   admin     each card says Server events On/Off; Edit turns them on for the Deck account.
+//   pick      a plain visit → the default Pixel; an HVAC ad link → HVAC's only; a Deck ad after it → the binding moves
+//             (an ad link to another landing); /pricing → kept; a Roof landing, then the HVAC landing opened by hand →
+//             Roof's kept; Fence (no account yet) → the default; exactly one init and one addressed PageView per page;
+//   map       api/pixel-map: words to Pixels, the Pixels on, the default, cached a minute, no key or figure in it;
+//   admin     Switch the Pixel off on the site → its landing loads the default; on again → its own, no deploy.
 // Meta's script is stubbed (nothing reaches Meta): the calls stay in fbq.queue, where the walk reads them.
 //
 // Wants on the stand: META_PIXEL_STAND=1 (the layout loads the Pixel), QA_BASE_URL, QA_PASS_OWNER, a SQLite
@@ -54,61 +54,60 @@ async function calls(page: Page, path: string): Promise<string[][]> {
   });
 }
 const inits = (c: string[][]) => c.filter((x) => x[0] === "init").map((x) => x[1]);
-const pageViews = (c: string[][]) => c.filter((x) => x[0] === "track" && x[1] === "PageView").length;
+const pageViews = (c: string[][]) => c.filter((x) => x[0] === "trackSingle" && x[2] === "PageView").length;
+const unaddressed = (c: string[][]) => c.filter((x) => x[0] === "track" || x[0] === "trackCustom").length;
 
 async function main() {
   const browser = await chromium.launch();
+  const one = (c: string[][], px: string) => JSON.stringify(inits(c)) === JSON.stringify([px]) && pageViews(c) === 1 && unaddressed(c) === 0 && c.filter((x) => x[0] === "trackSingle").every((x) => x[1] === px);
 
   const a = await fresh(browser);
   const plain = await calls(a.page, "/");
-  check("a plain visit: the Deck Pixel, one init, one PageView", JSON.stringify(inits(plain)) === JSON.stringify([DECK]) && pageViews(plain) === 1, plain);
-  check("…and no map fetched (nothing to pick)", a.mapFetches() === 0, a.mapFetches());
+  check("a plain visit: the default Pixel, one init, one PageView sent to it", one(plain, DECK), plain);
   await a.ctx.close();
 
   const b = await fresh(browser);
   const hv = await calls(b.page, HVAC_AD);
-  check("an HVAC ad link: HVAC's Pixel only", JSON.stringify(inits(hv)) === JSON.stringify([HVAC]) && pageViews(hv) === 1, hv);
+  check("an HVAC ad link: HVAC's Pixel only", one(hv, HVAC), hv);
   const later = await calls(b.page, DECK_AD);
-  check("then a Deck ad: still HVAC's (the first ad decides)", JSON.stringify(inits(later)) === JSON.stringify([HVAC]), later);
+  check("then a Deck ad: the binding moves to the Deck landing's Pixel", one(later, DECK), later);
   const pricing = await calls(b.page, "/pricing");
-  check("…and on /pricing", JSON.stringify(inits(pricing)) === JSON.stringify([HVAC]), pricing);
+  check("…and stays on /pricing", one(pricing, DECK), pricing);
   await b.ctx.close();
 
   const c = await fresh(browser);
   const rf = await calls(c.page, "/?tool=roofing");
-  check("a Roof landing link: Roofing's Pixel", JSON.stringify(inits(rf)) === JSON.stringify([ROOF]), rf);
+  check("a Roof landing link: Roofing's Pixel", one(rf, ROOF), rf);
+  const byHand = await calls(c.page, "/?industry=hvac");
+  check("then the HVAC landing opened by hand (no ad): Roofing's kept", one(byHand, ROOF), byHand);
   await c.ctx.close();
 
   const d = await fresh(browser);
   const fe = await calls(d.page, "/?tool=fence");
-  check("Fence, with no account of its own yet: the Deck Pixel", JSON.stringify(inits(fe)) === JSON.stringify([DECK]), fe);
+  check("Fence, with no account of its own yet: the default Pixel", one(fe, DECK), fe);
   await d.ctx.close();
 
   // The map.
   const res = await fetch(`${BASE}/api/pixel-map`);
-  const map = (await res.json().catch(() => ({}))) as { d?: string; w?: Record<string, string>; c?: Record<string, string> };
-  check("api/pixel-map: default, words and campaigns", map.d === DECK && map.w?.hvac === HVAC && map.w?.roofing === ROOF && map.c?.["220001"] === HVAC && !map.w?.fence, map);
+  const map = (await res.json().catch(() => ({}))) as { d?: string; w?: Record<string, string>; p?: string[] };
+  check("api/pixel-map: default, words, the Pixels on", map.d === DECK && map.w?.hvac === HVAC && map.w?.roofing === ROOF && !map.w?.fence && !!map.p?.includes(HVAC), map);
   check("…cached a minute, nothing secret in it", /s-maxage=60/.test(res.headers.get("cache-control") ?? "") && !/key|token|spend/i.test(JSON.stringify(map)));
 
-  // Admin: the server-events switch.
+  // Admin: the Pixel switch.
   const r = await signInRole(browser, "owner");
   check("signed in as the QA owner", r.ok, r.note);
   const e = await fresh(browser, true);
   await e.page.goto(`${BASE}/admin/advertising/accounts`, { waitUntil: "domcontentloaded", timeout: 120_000 });
   await e.page.locator("[data-admin-ad-accounts]").waitFor({ timeout: 60_000 });
   await e.page.waitForTimeout(1500);
-  sql(`update AdAccount set capiEnabled=0 where externalId='111111111';`);
-  await e.page.reload({ waitUntil: "domcontentloaded" });
-  await e.page.locator("[data-admin-ad-accounts]").waitFor({ timeout: 60_000 });
-  await e.page.waitForTimeout(1500);
-  const deck = e.page.locator('[data-account="111111111"]');
-  check("each card says whether server events are on", (await e.page.locator("[data-capi]").count()) >= 2 && /Server events\s*Off/.test((await deck.locator("[data-capi]").textContent()) ?? ""));
-  await deck.getByRole("button", { name: "Edit" }).click();
-  await deck.locator("[data-capi-toggle] input").check();
-  await deck.locator("[data-edit-account]").getByRole("button", { name: "Save" }).click();
+  const hvac = e.page.locator('[data-account="222222222"]');
+  check("each card says whether its Pixel is on the site", (await e.page.locator("[data-pixel-on-site]").count()) >= 2 && /Pixel on the site\s*On/.test((await hvac.locator("[data-pixel-on-site]").textContent()) ?? ""));
+  await hvac.locator("[data-pixel-toggle]").click();
   await e.page.waitForTimeout(2500);
-  check("Edit turns them on for the Deck account", sql(`select capiEnabled from AdAccount where externalId='111111111';`) === "1");
-  sql(`update AdAccount set capiEnabled=0 where externalId='111111111';`);
+  check("Switch off writes it", sql(`select pixelEnabled from AdAccount where externalId='222222222';`) === "0");
+  const offMap = (await (await fetch(`${BASE}/api/pixel-map?${Date.now()}`)).json()) as { w?: Record<string, string> };
+  check("…and the HVAC landing goes to the default", !offMap.w?.hvac, offMap);
+  sql(`update AdAccount set pixelEnabled=1 where externalId='222222222';`);
   await e.ctx.close();
 
   check("no page errors", errors.length === 0, errors.slice(0, 4));
