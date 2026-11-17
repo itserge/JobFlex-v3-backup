@@ -26,8 +26,10 @@ import {
   visitSchedule,
   type Billing,
   type PlanPhase,
+  planAgreement,
 } from "@/lib/servicePlans";
-import { SERVICE_DESK_PATH } from "@/lib/serviceDesk";
+import { SERVICE_DESK_PATH, localDay } from "@/lib/serviceDesk";
+import { TRAIL_KINDS } from "@/lib/activityLog";
 import { lawnSlots } from "@/lib/lawn/calendar";
 import { readLawnSchedule } from "@/lib/lawn/planStore";
 
@@ -107,7 +109,7 @@ function invoiceDoc(org: OrgRow, plan: { name: string; billing: string; priceCen
  * notes), the first bill is written, and the client gets a welcome. A plan
  * already active or canceled is left alone.
  */
-export async function activatePlan(planId: string, opts: { acceptedName?: string | null; startsAt?: Date; actorId?: string | null } = {}): Promise<{ ok: boolean; visits: number }> {
+export async function activatePlan(planId: string, opts: { acceptedName?: string | null; startsAt?: Date; actorId?: string | null; /** The client's own accept: the address it came from, kept with the record of what was agreed. */ acceptedFrom?: string | null } = {}): Promise<{ ok: boolean; visits: number }> {
   const plan = await db.servicePlan.findUnique({ where: { id: planId }, include: { client: true, organization: { select: ORG_SELECT }, visits: { select: { seq: true } } } });
   if (!plan || plan.status === "ACTIVE" || plan.status === "CANCELED") return { ok: false, visits: 0 };
   const startsAt = opts.startsAt ?? new Date();
@@ -133,7 +135,11 @@ export async function activatePlan(planId: string, opts: { acceptedName?: string
     }
     const inv = await createPlanInvoice(tx, plan, startsAt);
     invoiceNumber = inv.number;
-    await notice(tx, plan.organizationId, "PLAN_ACTIVATED", `${plan.client.name} joined the ${plan.name} — ${slots.length} visit${slots.length === 1 ? "" : "s"} on the calendar, invoice ${inv.number} written`, { planId: plan.id }, plan.clientId, opts.actorId);
+    await notice(tx, plan.organizationId, "PLAN_ACTIVATED", `${plan.client.name} joined the ${plan.name} — ${slots.length} visit${slots.length === 1 ? "" : "s"} on the calendar, invoice ${inv.number} written`, {
+      planId: plan.id,
+      // The record of the agreement (2026-11-17): who accepted, from where, and the terms as they read that day.
+      ...(opts.acceptedName ? { acceptedName: opts.acceptedName, acceptedFrom: opts.acceptedFrom ?? null, terms: planAgreement({ ...plan, autoRenew: plan.autoRenew }, { org: plan.organization.name ?? "", startsAt, endsAt }).map((l) => `${l.label}: ${l.text}`) } : {}),
+    }, plan.clientId, opts.actorId);
   });
   const first = slots[0];
   await emailClient(plan.organization, plan.client.email, {
@@ -144,8 +150,17 @@ export async function activatePlan(planId: string, opts: { acceptedName?: string
       `Thank you, ${plan.client.name.split(" ")[0]}. Your plan with ${plan.organization.name ?? "us"} runs ${fmtDay(startsAt)} – ${fmtDay(endsAt)}.`,
       first ? `Your first visit, the ${first.label.toLowerCase()}, is set for ${fmtDay(first.dueAt)} — we will confirm the time a couple of weeks before.` : "We will be in touch to set your first visit.",
     ],
-    box: [{ type: "field", label: "Plan", value: planTermsLine(plan) }, ...parseBenefits(plan.benefitsJson).map((b) => ({ type: "field" as const, label: "Includes", value: b })), { type: "item", name: `Invoice ${invoiceNumber}`, amount: money(plan.priceCents) }],
-    after: [plan.trade === "lawn" ? "Every visit of the season is on our calendar; anything extra is quoted before we do it." : "Repairs and services are billed at your member discount for as long as the plan runs."],
+    // The client's copy of what they agreed to (2026-11-17): the same plain lines the accept page showed beside the
+    // signature, with the dates now known, and the page where they turn renewal off or ask to cancel.
+    box: [
+      { type: "field", label: "Plan", value: planTermsLine(plan) },
+      ...parseBenefits(plan.benefitsJson).map((b) => ({ type: "field" as const, label: "Includes", value: b })),
+      ...planAgreement({ ...plan, autoRenew: plan.autoRenew }, { org: plan.organization.name ?? "us", email: plan.organization.billingEmail, startsAt, endsAt }).map((l) => ({ type: "field" as const, label: l.label, value: l.text })),
+      ...(opts.acceptedName ? [{ type: "field" as const, label: "Accepted by", value: `${opts.acceptedName} · ${fmtDay(new Date())}` }] : []),
+      { type: "item", name: `Invoice ${invoiceNumber}`, amount: money(plan.priceCents) },
+    ],
+    cta: { label: "Your plan page", href: `${appUrl}/plan/${plan.acceptToken}` },
+    after: ["Keep this email — it is your copy of the plan. On your plan page you can turn renewal off or ask to cancel at any time."],
   });
   return { ok: true, visits: slots.length };
 }
@@ -163,7 +178,7 @@ export async function sendPlan(planId: string, actorId?: string | null): Promise
     prose: [plan.description ?? `A maintenance plan for your home from ${plan.organization.name ?? "us"}.`, planTermsLine(plan)],
     box: parseBenefits(plan.benefitsJson).map((b) => ({ type: "field" as const, label: "Includes", value: b })),
     cta: { label: "Accept the plan", href },
-    after: ["Accepting starts the plan today: the visits go on our calendar and the first bill follows by email."],
+    after: ["The page shows the full terms in plain words — what you pay, renewal, what is covered and how to cancel. Accepting starts the plan today: the visits go on our calendar and the first bill follows by email."],
   });
   await notice(db, plan.organizationId, "PLAN_SENT", `${plan.name} sent to ${plan.client.name}${emailed ? "" : " (no email on file — share the link)"}`, { planId: plan.id, acceptHref: href }, plan.clientId, actorId);
   return { ok: true, emailed, href };
@@ -216,6 +231,63 @@ export async function cancelPlan(planId: string, actorId?: string | null): Promi
     }
     await tx.invoice.updateMany({ where: { servicePlanId: plan.id, status: "PENDING" }, data: { status: "VOID" } });
     await notice(tx, plan.organizationId, "PLAN_CANCELED", `${plan.client.name}'s ${plan.name} canceled — ${ahead.length} visit${ahead.length === 1 ? "" : "s"} taken off the calendar`, { planId: plan.id }, plan.clientId, actorId);
+  });
+  // The client hears it in writing (2026-11-17): a cancellation with no confirmation leaves them guessing about bills.
+  const full = await db.servicePlan.findUnique({ where: { id: plan.id }, include: { client: { select: { name: true, email: true } }, organization: { select: ORG_SELECT } } });
+  if (full) {
+    await emailClient(full.organization, full.client.email, {
+      subject: `Your ${full.name} is canceled`,
+      kicker: { text: "Service plan" },
+      headline: `Canceled on ${fmtDay(now)}`,
+      prose: [`Hi ${full.client.name.split(" ")[0]}, your ${full.name} with ${full.organization.name ?? "us"} is canceled. No more plan bills will go out, and the visits that were still ahead are off our calendar.`],
+      after: ["If this was a mistake, reply to this email and we will set it up again."],
+    });
+  }
+  return { ok: true };
+}
+
+/**
+ * THE CLIENT TURNS RENEWAL OFF on their plan page (2026-11-17): at once, no call needed — the plan runs to its end
+ * and stops. The office hears (bell), the client gets it in writing. A plan not active, or already off, is left alone.
+ */
+export async function stopRenewalByClient(planId: string): Promise<{ ok: boolean }> {
+  const plan = await db.servicePlan.findUnique({ where: { id: planId }, include: { client: { select: { name: true, email: true } }, organization: { select: ORG_SELECT } } });
+  if (!plan || plan.status !== "ACTIVE" || !plan.autoRenew) return { ok: false };
+  await db.servicePlan.update({ where: { id: plan.id }, data: { autoRenew: false } });
+  await notice(db, plan.organizationId, "PLAN_RENEWAL_OFF", `${plan.client.name} turned off renewal of the ${plan.name}${plan.endsAt ? ` — it ends ${fmtDay(plan.endsAt)}` : ""}; a call may keep them`, { planId: plan.id }, plan.clientId);
+  await emailClient(plan.organization, plan.client.email, {
+    subject: `Renewal is off for your ${plan.name}`,
+    kicker: { text: "Service plan" },
+    headline: plan.endsAt ? `Ends ${fmtDay(plan.endsAt)}` : "Renewal is off",
+    prose: [`Hi ${plan.client.name.split(" ")[0]}, renewal is turned off for your ${plan.name} with ${plan.organization.name ?? "us"}. ${plan.endsAt ? `It runs to ${fmtDay(plan.endsAt)} and then ends on its own` : "It will not renew"} — your visits and your member discount stay until then.`],
+    after: ["Changed your mind? Reply to this email and we will turn it back on."],
+  });
+  return { ok: true };
+}
+
+/**
+ * THE CLIENT ASKS TO CANCEL on their plan page (2026-11-17). The office decides how to close it out (a visit already
+ * done, a bill still open), so this does not cancel — it puts the request where the office works: the bell, and a
+ * service reminder due today on the HVAC services desk ("Needs you") that stays until someone marks it done. Once a
+ * day per plan at most. The client gets an acknowledgement.
+ */
+export async function askCancelByClient(planId: string, now = new Date()): Promise<{ ok: boolean }> {
+  const plan = await db.servicePlan.findUnique({ where: { id: planId }, include: { client: { select: { name: true, email: true, phone: true } }, organization: { select: ORG_SELECT } } });
+  if (!plan || plan.status !== "ACTIVE") return { ok: false };
+  const asked = await db.activityEvent.findFirst({ where: { organizationId: plan.organizationId, kind: "PLAN_CANCEL_ASKED", clientId: plan.clientId, createdAt: { gte: new Date(now.getTime() - DAY) }, meta: { contains: plan.id } }, select: { id: true } });
+  if (asked) return { ok: true };
+  const dueOn = localDay(now, plan.organization.timezone || "America/New_York");
+  const note = `${plan.client.name} asked to cancel the ${plan.name}${plan.client.phone ? ` — call ${plan.client.phone}` : ""}, then cancel it on the Clients tab`;
+  await db.$transaction([
+    db.activityEvent.create({ data: { organizationId: plan.organizationId, kind: "PLAN_CANCEL_ASKED", clientId: plan.clientId, summary: `${plan.client.name} asked to cancel the ${plan.name} — confirm with them, then cancel it`, meta: JSON.stringify({ href: SERVICE_DESK_PATH, planId: plan.id }) } }),
+    db.activityEvent.create({ data: { organizationId: plan.organizationId, kind: TRAIL_KINDS.SERVICE_REMINDER, clientId: plan.clientId, summary: `Service reminder for ${dueOn}: ${note}`.slice(0, 500), meta: JSON.stringify({ dueOn, note: note.slice(0, 400), planId: plan.id, href: SERVICE_DESK_PATH }) } }),
+  ]);
+  await emailClient(plan.organization, plan.client.email, {
+    subject: `We got your request to cancel the ${plan.name}`,
+    kicker: { text: "Service plan" },
+    headline: "Your request to cancel",
+    prose: [`Hi ${plan.client.name.split(" ")[0]}, ${plan.organization.name ?? "we"} got your request to cancel the ${plan.name}. We will confirm it with you shortly; once it is canceled no more plan bills go out.`],
+    after: ["Nothing else to do. If you did not ask for this, reply to this email."],
   });
   return { ok: true };
 }
@@ -328,8 +400,11 @@ export async function runServicePlans(now = new Date()): Promise<PlanRunReport> 
           subject: `Your ${plan.name} ${plan.autoRenew ? "renews" : "ends"} on ${fmtDay(plan.endsAt!)}`,
           kicker: { text: "Service plan" },
           headline: plan.autoRenew ? `Renewing on ${fmtDay(plan.endsAt!)}` : `Ending on ${fmtDay(plan.endsAt!)}`,
-          prose: [plan.autoRenew ? `Your ${plan.name} with ${plan.organization.name ?? "us"} renews for another ${plan.termMonths} months on ${fmtDay(plan.endsAt!)}; nothing to do. Reply to this email if you want to change or stop it.` : `Your ${plan.name} with ${plan.organization.name ?? "us"} ends on ${fmtDay(plan.endsAt!)}. Reply to this email or call us to keep the visits and your ${plan.discountPct}% discount going.`],
+          // The renewal notice says what renews, for how long, at what price, and how to stop it without a call
+          // (2026-11-17) — the plan page's "Turn off renewal" works at once.
+          prose: [plan.autoRenew ? `Your ${plan.name} with ${plan.organization.name ?? "us"} renews for another ${plan.termMonths} months on ${fmtDay(plan.endsAt!)} at the same price — ${plan.billing === "YEARLY" ? `${money(plan.priceCents)} a year` : `${money(plan.priceCents)} a month`}. Nothing to do if you want to keep it. To stop it, turn renewal off on your plan page or reply to this email before that day.` : `Your ${plan.name} with ${plan.organization.name ?? "us"} ends on ${fmtDay(plan.endsAt!)}. Reply to this email or call us to keep the visits and your ${plan.discountPct}% discount going.`],
           box: [{ type: "field", label: "Plan", value: planTermsLine(plan) }],
+          ...(plan.autoRenew ? { cta: { label: "Your plan page — turn renewal off", href: `${await appBaseUrl()}/plan/${plan.acceptToken}` } } : {}),
         });
         report.expiringNoticed++;
       }
