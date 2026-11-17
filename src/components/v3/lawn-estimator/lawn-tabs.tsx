@@ -3,6 +3,7 @@
 // estimator"): New estimate · My clients (how many are on a running plan) · Schedule, and the EN / ES switch.
 import * as React from "react";
 import Link from "next/link";
+import type { Route } from "next";
 import { CalendarDays, Sprout, Users } from "lucide-react";
 import s from "./lawn.module.css";
 import { lawnTabCounts } from "@/actions/lawnEstimator";
@@ -28,7 +29,7 @@ export function LawnTabs({ active, w, lang, setLang, onCounts, paying: known }: 
       live = false;
     };
   }, []);
-  const tab = (id: LawnTab, href: string, label: React.ReactNode) => (
+  const tab = (id: LawnTab, href: Route, label: React.ReactNode) => (
     <Link href={href} className={`${s.tab} ${active === id ? s.tabOn : ""}`} aria-current={active === id ? "page" : undefined} data-lawn-tab={id}>
       {label}
     </Link>

@@ -1,6 +1,6 @@
 /* THE FIRST SCREEN'S DEMO FILMS (2026-10-19). One per estimator the ads
-   sell — HVAC, roof, fence, lawn & landscape, and the Deck Studio's — each recorded from the real app
-   (advertisement/hvac, advertisement/roof, advertisement/fence, advertisement/landscape), silent,
+   sell — HVAC, roof, fence, lawn & landscape, the Remodeler, and the Deck Studio's — each recorded from the real app
+   (advertisement/hvac, advertisement/roof, advertisement/fence, advertisement/landscape, advertisement/remodel), silent,
    "Real product demo · address to proposal in under a minute" (the three
    estimator films run 40–44 s). Two cuts per
    film: 16:9 for a desk (≥ 640 px, inside the app frame) and 4:5 for a
@@ -14,7 +14,7 @@
    function does not carry public/, so a check would say "no film" in
    production while the files sit on the CDN. */
 
-export type DemoFilmKey = "hvac" | "roof" | "fence" | "landscape" | "deck";
+export type DemoFilmKey = "hvac" | "roof" | "fence" | "landscape" | "remodel" | "deck";
 
 /** `mp4Type` / `webmType`: the <source> types with their codecs, so a browser
  *  skips a file it cannot decode instead of choosing it and stalling. */
@@ -74,6 +74,16 @@ export const DEMO_FILMS: Record<DemoFilmKey, DemoFilm> = {
     path: "www.jobflex.app/dashboard/lawn-estimator",
     body: "#f2f0eb",
     label: "JobFlex lawn and landscape estimator: an address becomes the yard on the aerial photo, the lawn, a bed and ground to clear traced, a priced job and a proposal",
+  },
+  /* The Remodeler's walk (advertisement/remodel, 2026-11-17): Projects → Remodeler, a new remodel, the kitchen
+     template, the cabinets' allowance and the client's pick, the proposal, the client's signature, the change order
+     for the overage and her approval — 44 s on a desk, 40 s on a phone, the estimator films' caps and codecs. */
+  remodel: {
+    ...cuts("remodel"),
+    path: "www.jobflex.app/dashboard/projects",
+    body: "#f2f0eb",
+    label: "JobFlex Remodeler: a new kitchen remodel laid out from a template, a pick against its allowance, a proposal the client signs and a change order she approves",
+    caption: "Real product demo · new remodel to signed change order",
   },
   /* The Deck Studio's 87-second walk-through (advertisement/deck-demo-90),
      in the hero since 2026-10-19. Re-encoded for the first screen: two-pass
