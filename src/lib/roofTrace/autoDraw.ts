@@ -18,6 +18,7 @@
 import { z } from "zod";
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import { compact, connect, mergePoints, nearestLine, nearestPoint, splitLine, type EditPoint, type EditState } from "./edit";
+import { gutterCover, solveCorners, type Gutter } from "./photoRules";
 
 /** What the AI may call a line (the engine's BREAK — a pitch change — is left to a person). */
 export const AI_LINE_TYPES = ["EAVE", "RAKE", "RIDGE", "HIP", "VALLEY", "STEP", "WALL"] as const;
@@ -165,48 +166,21 @@ export function snapLine(img: GrayImage, a: EditPoint, b: EditPoint, type: Facet
 }
 
 /**
- * Every line onto its crease, then every corner solved again: a point where two or more moved lines meet goes to the
- * place nearest all of them (least squares); the end of one line slides onto it. A corner that would move more than
- * `maxMoveM` stays (a crossing of two near-parallel lines is no corner).
+ * Every line onto its crease, then every corner solved again (photoRules solveCorners): a point where two or more
+ * moved lines meet goes to the place nearest all of them; the end of one line slides onto it. A corner that would move
+ * more than `maxMoveM` stays (a crossing of two near-parallel lines is no corner). Lines in `locked` stay where they
+ * are (set on a gutter already).
  */
-export function snapDrawing(st: EditState, img: GrayImage, o: SnapOptions = SNAP_DEFAULTS, maxMoveM = 0.7): { st: EditState; moved: number; meanShiftM: number } {
-  const fitted = st.lines.map((l) => {
+export function snapDrawing(st: EditState, img: GrayImage, o: SnapOptions = SNAP_DEFAULTS, maxMoveM = 0.7, locked: Set<number> = new Set()): { st: EditState; moved: number; meanShiftM: number } {
+  const fitted = st.lines.map((l, i) => {
     const a = st.pts[l.a], b = st.pts[l.b];
-    const s = snapLine(img, a, b, l.type, o);
+    const s = locked.has(i) ? null : snapLine(img, a, b, l.type, o);
     if (s) return { ...s, moved: true };
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     return { c: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, u: { x: (b.x - a.x) / len, y: (b.y - a.y) / len }, shift: 0, gain: 0, moved: false };
   });
   const moved = fitted.filter((f) => f.moved);
-  const at = new Map<number, number[]>();
-  st.lines.forEach((l, i) => { for (const k of [l.a, l.b]) at.set(k, [...(at.get(k) ?? []), i]); });
-  const pts = st.pts.map((p, k) => {
-    const ids = at.get(k) ?? [];
-    if (!ids.length || !ids.some((i) => fitted[i].moved)) return p;
-    // minimise the squared distances to the lines through this point: Σ(I − uuᵀ) x = Σ(I − uuᵀ) c
-    let a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
-    for (const i of ids) {
-      const { c, u } = fitted[i];
-      const m11 = 1 - u.x * u.x, m12 = -u.x * u.y, m22 = 1 - u.y * u.y;
-      a11 += m11; a12 += m12; a22 += m22;
-      b1 += m11 * c.x + m12 * c.y; b2 += m12 * c.x + m22 * c.y;
-    }
-    const det = a11 * a22 - a12 * a12;
-    let q: EditPoint;
-    if (ids.length >= 2 && det > 0.05 * ids.length) q = { x: (a22 * b1 - a12 * b2) / det, y: (a11 * b2 - a12 * b1) / det };
-    else {
-      // one line (or lines running the same way): the point slides square onto the moved line(s)
-      let sx = 0, sy = 0;
-      for (const i of ids) {
-        const { c, u } = fitted[i];
-        const t = (p.x - c.x) * u.x + (p.y - c.y) * u.y;
-        sx += c.x + u.x * t; sy += c.y + u.y * t;
-      }
-      q = { x: sx / ids.length, y: sy / ids.length };
-    }
-    return Math.hypot(q.x - p.x, q.y - p.y) <= maxMoveM ? q : p;
-  });
-  return { st: { pts, lines: st.lines }, moved: moved.length, meanShiftM: moved.length ? moved.reduce((s, f) => s + f.shift, 0) / moved.length : 0 };
+  return { st: solveCorners(st, fitted, maxMoveM), moved: moved.length, meanShiftM: moved.length ? moved.reduce((s, f) => s + f.shift, 0) / moved.length : 0 };
 }
 
 // ── 3. Tidy ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -280,13 +254,14 @@ export interface HeightMap {
  *  · roof on both sides, meeting: both falling away is a top line — a ridge when level, a hip when it climbs — and
  *    both rising away a valley (a flashing line with no step under it is one of these);
  *  · roof on one side only (the roof's edge): an eave where the roof beside it rises away from the edge and the edge
- *    stays level, a rake where it climbs along the edge — and with the ground on the other side, a line called
- *    flashing or a valley is this edge too (flashing needs the wall of something higher beside it).
+ *    stays level, a rake where it climbs along the edge (and where the climb does not say, a gutter along it makes
+ *    it an eave) — and with the ground on the other side, a line called flashing or a valley is this edge too
+ *    (flashing needs the wall of something higher beside it).
  * A change between near kinds (eave and rake, ridge and hip, step and wall flashing) is made only on a line long
  * enough to read the climb (1.5 m) and only when the climb is clearly one or the other, so a line read again — the
  * next round, a few centimetres moved — keeps its kind. Anything the heights leave unclear keeps its kind.
  */
-export function retype(st: EditState, hm: HeightMap): { st: EditState; changed: number; levels: number } {
+export function retype(st: EditState, hm: HeightMap, gutters: Gutter[] = []): { st: EditState; changed: number; levels: number } {
   let changed = 0, levels = 0;
   const ROOF = 2.2, NEAR = 0.45, FAR = 1.1, LEVEL = 0.9, CREASE = 0.12, FAMILY_LEN = 1.5;
   const GROUND = 1.0;
@@ -353,7 +328,8 @@ export function retype(st: EditState, hm: HeightMap): { st: EditState; changed: 
       if (l.type === "EAVE" || l.type === "RAKE" || l.type === "RIDGE" || l.type === "HIP" || onGround) {
         const E = S.filter((q) => q[roof].roof);
         const along = climb(E, (q) => q[roof].near), across = Math.abs(median(E.map((q) => q[roof].g)));
-        const clear: FacetEdgeType | null = along < 0.1 ? "EAVE" : along > 0.2 && along > across ? "RAKE" : null;
+        // where the climb does not say, a gutter does: gutters hang on eaves (owner, 2026-11-16)
+        const clear: FacetEdgeType | null = along < 0.1 ? "EAVE" : along > 0.2 && along > across ? "RAKE" : gutterCover(a, b, gutters) >= 0.6 ? "EAVE" : null;
         if (l.type === "EAVE" || l.type === "RAKE") type = clear && family ? clear : l.type;
         else type = clear ?? (along < 0.15 ? "EAVE" : "RAKE");
       }
@@ -429,13 +405,27 @@ Rules:
 4. Lower and higher roofs are not one surface. A house often has a lower roof (a porch, the first floor, a garage) beside a higher one. Where a lower roof runs into the wall under a higher roof, that line is STEP (running up the slope) or WALL (level) — never a hip, valley or ridge — and the lower roof's lines stop there: never join a lower roof's hip, valley or ridge to the higher roof's. The heights picture shows it: brighter is higher, and a sharp change of brightness inside the roof is such a meeting.
 5. The edge of the roof can jog in and out — follow it. A round roof's edge is drawn as several short straight lines along the curve.
 6. Keep lines from the draft that are right with the same coordinates; move, retype or delete the wrong ones; add the missing ones.
-7. Coordinates are the picture's pixels: x from the left, y from the top. Return the complete drawing, every line, not only the changes.`;
+7. Coordinates are the picture's pixels: x from the left, y from the top. Return the complete drawing, every line, not only the changes.
+8. Gutters are eaves. A gutter is a thin line along the roof — white, grey, or any colour the shingles are not. Every gutter hangs on an EAVE. The roof's edge runs along the gutter, never out into the shadow beyond it. A gutter inside the house outline is a higher roof's eave above a lower roof: draw that line, and draw the lower roof as its own roof (rule 4). An outer edge with no gutter is usually a RAKE.
+9. Corners are square. Walls meet at right angles (a bay can be at 45°). Never cut across a corner with a slanted line where the photo shows the edge stepping in and out: follow the gutters around the step.
+10. A dark area inside the house outline that is low (an entry, a courtyard, the shade beside a wall) is not roof: draw the edge around it, along its gutters.
+11. Trees and their shadows never make a notch: where a tree hangs over the roof, the eave runs straight under it.
+12. Chimneys, skylights and vents are not roof faces: draw no lines around them; the roof face goes on around them.`;
 
 /** The words of one round: the size of the pictures, what each one is, and the drawing so far. */
-export function roundPrompt(input: { width: number; height: number; round: number; rounds: number; lines: ReturnType<typeof editToAiLines>; pitch: string | null; photoFrom: "eagleview" | "google"; slopeMap: boolean }): string {
+/** What the photo and the heights show that the drawing has not got right yet, in the AI's picture pixels. */
+export interface RoundClues {
+  gutters: Array<{ x1: number; y1: number; x2: number; y2: number; inside: boolean }>;
+  recesses: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+  chimneys: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+}
+
+export function roundPrompt(input: { width: number; height: number; round: number; rounds: number; lines: ReturnType<typeof editToAiLines>; pitch: string | null; photoFrom: "eagleview" | "google"; slopeMap: boolean; clues?: RoundClues }): string {
+  const c = input.clues;
+  const marked = c && (c.gutters.length || c.recesses.length || c.chimneys.length);
   const pics = [
     `Picture 1: the aerial photo (${input.photoFrom === "eagleview" ? "EagleView" : "Google"}), ${input.width} × ${input.height} pixels.`,
-    `Picture 2: the same photo with the ${input.round === 1 ? "draft" : "current"} lines drawn on it — blue eaves, green rakes, red ridges, gold hips, purple valleys, black dashes step flashing, grey dots wall flashing.`,
+    `Picture 2: the same photo with the ${input.round === 1 ? "draft" : "current"} lines drawn on it — blue eaves, green rakes, red ridges, gold hips, purple valleys, black dashes step flashing, grey dots wall flashing.${marked ? " Marked over it: cyan dashes = gutters no line runs along yet, red crossed boxes = dark low areas inside the drawing (not roof), orange boxes = chimneys." : ""}`,
     input.slopeMap ? "Picture 3: the direction each slope faces, read off the roof's height map (same frame): red faces north, yellow east, cyan south, purple west, blends in between; grey is not roof. Two areas of different colour meet at a ridge, hip or valley." : null,
     input.slopeMap ? "Picture 4: the roof's heights (same frame): the brighter, the higher; dark grey is the ground. A lower roof (first floor, porch, garage) is darker than the roof above it, with a sharp step where the two meet." : null,
   ].filter(Boolean);
@@ -446,6 +436,9 @@ export function roundPrompt(input: { width: number; height: number; round: numbe
     input.pitch ? `The roof's main pitch is ${input.pitch}.` : "",
     `The ${input.round === 1 ? "draft" : "current"} lines (kind x1,y1 x2,y2), ${input.lines.length} of them:`,
     draft || "(none)",
+    c?.gutters.length ? `Gutters on the photo that no line runs along yet (x1,y1 x2,y2) — each is an eave (rule 8); an inside one is a higher roof's eave above a lower roof:\n${c.gutters.map((g) => `${g.x1},${g.y1} ${g.x2},${g.y2}${g.inside ? " (inside: above a lower roof)" : ""}`).join("\n")}` : "",
+    c?.recesses.length ? `Dark low areas inside the drawing (box x1,y1 x2,y2) — not roof, draw the edge around them (rule 10):\n${c.recesses.map((r) => `${r.x1},${r.y1} ${r.x2},${r.y2}`).join("\n")}` : "",
+    c?.chimneys.length ? `Chimneys found in the heights (box x1,y1 x2,y2) — no lines around them (rule 12):\n${c.chimneys.map((r) => `${r.x1},${r.y1} ${r.x2},${r.y2}`).join("\n")}` : "",
     "Answer with the complete drawing in the schema.",
   ].filter(Boolean).join("\n");
 }

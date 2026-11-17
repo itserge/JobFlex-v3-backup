@@ -57,6 +57,8 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
   const [hover, setHover] = useState<EditPoint | null>(null);
   const [busy, setBusy] = useState<null | "save" | "clear" | "auto">(null);
   const [auto, setAuto] = useState<AutoDraft | null>(null);
+  // what the automatic drawing left for a person to look at (gutters with no line, dark low areas, chimneys), on the photo
+  const [showClues, setShowClues] = useState(true);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [confirm, setConfirm] = useState<null | "engine" | "clear" | "auto">(null);
   const [pxW, setPxW] = useState(800);
@@ -325,7 +327,16 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
       `${r.snapped} line${r.snapped === 1 ? "" : "s"} set on the photo's creases`,
     ];
     if (r.levels) parts.push(`${r.levels} line${r.levels === 1 ? "" : "s"} made flashing where a lower roof meets a higher one`);
-    return { head: `Automatic drawing, ${Number.isNaN(when.getTime()) ? "" : when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: ${r.lines} lines`, parts, notRoof: r.notRoof, notes: r.notes };
+    // the owner's rules of 2026-11-16 (lib/roofTrace/photoRules); older drafts have none of these
+    const n = (v: number | undefined, one: string, many: string) => (v ? `${v} ${v === 1 ? one : many}` : null);
+    const rules = [
+      r.gutters != null ? `${r.onGutters ?? 0} edge${r.onGutters === 1 ? "" : "s"} set on gutters (${r.gutters} gutter${r.gutters === 1 ? "" : "s"} found)` : null,
+      n(r.squared, "slanted corner made square", "slanted corners made square"),
+      n(r.notches, "notch under a tree straightened", "notches under trees straightened"),
+      r.chimneys ? `${r.chimneys} chimney${r.chimneys === 1 ? "" : "s"} found${r.chimneyLines ? `, ${r.chimneyLines} line${r.chimneyLines === 1 ? "" : "s"} round ${r.chimneys === 1 ? "it" : "them"} taken out` : ""}` : null,
+    ].filter((x): x is string => !!x);
+    const left = [n(r.missingGutters, "gutter with no line", "gutters with no line"), n(r.recesses, "dark low area inside the drawing (not roof?)", "dark low areas inside the drawing (not roof?)")].filter((x): x is string => !!x);
+    return { rules, left, head: `Automatic drawing, ${Number.isNaN(when.getTime()) ? "" : when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: ${r.lines} lines`, parts, notRoof: r.notRoof, notes: r.notes };
   })();
   // how the automatic drawing compares with the drawing a person saved (the answer key while the AI is tested)
   const score = auto && saved && saved.source !== "auto" ? matchScore(editFromTrace(auto.body, win), editFromTrace(saved, win)) : null;
@@ -409,6 +420,32 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
             const a = st.pts[l.a], b = st.pts[l.b];
             return <line key={`l${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={EDGE_COLOR[l.type]} strokeWidth={3.2} strokeLinecap="round" strokeDasharray={EDGE_DASH[l.type]} vectorEffect="non-scaling-stroke" pointerEvents="none" data-roof-trace-line={l.type} />;
           })}
+          {auto?.clues && showClues ? (
+            <g pointerEvents="none" data-roof-trace-clues>
+              {auto.clues.missingGutters.map((g, i) => {
+                const a = { x: g.a.e - win.e0, y: win.n0 - g.a.n }, b = { x: g.b.e - win.e0, y: win.n0 - g.b.n };
+                return (
+                  <g key={`cg${i}`} data-roof-trace-clue="gutter">
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#000000" strokeOpacity={0.6} strokeWidth={6} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#00e5ff" strokeWidth={3} strokeDasharray="7 5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                  </g>
+                );
+              })}
+              {auto.clues.recesses.map((q, i) => {
+                const x0 = q.e0 - win.e0, x1 = q.e1 - win.e0, y0 = win.n0 - q.n1, y1 = win.n0 - q.n0;
+                return (
+                  <g key={`cr${i}`} data-roof-trace-clue="recess">
+                    <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill="#ff1744" fillOpacity={0.12} stroke="#ff1744" strokeWidth={2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+                    <line x1={x0} y1={y0} x2={x1} y2={y1} stroke="#ff1744" strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+                    <line x1={x1} y1={y0} x2={x0} y2={y1} stroke="#ff1744" strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+                  </g>
+                );
+              })}
+              {auto.clues.chimneys.map((q, i) => (
+                <rect key={`cc${i}`} x={q.e0 - win.e0} y={win.n0 - q.n1} width={q.e1 - q.e0} height={q.n1 - q.n0} fill="none" stroke="#ff9100" strokeWidth={2.4} vectorEffect="non-scaling-stroke" data-roof-trace-clue="chimney" />
+              ))}
+            </g>
+          ) : null}
           {from && to && tool === "draw" ? (
             <line x1={from.x} y1={from.y} x2={to.x} y2={to.y} stroke={EDGE_COLOR[kind]} strokeWidth={2.4} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none" />
           ) : null}
@@ -488,6 +525,17 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
           {score ? (
             <p className={r.autoParts} data-roof-trace-score>
               Against the saved drawing: covers {Math.round(score.refCovered * 100)}% of its lines · {Math.round(score.autoOnRef * 100)}% of the automatic lines lie on it · {Math.round(score.sameKind * 100)}% the same kind
+            </p>
+          ) : null}
+          {autoWords.rules.length ? <p className={r.autoParts} data-roof-trace-auto-rules>{autoWords.rules.join(" · ")}</p> : null}
+          {autoWords.left.length ? (
+            <p className={r.autoParts} data-roof-trace-auto-left>
+              Still to look at: {autoWords.left.join(" · ")}.{" "}
+              {auto?.clues ? (
+                <button type="button" className="btn btn-ghost btn--sm" onClick={() => setShowClues((v) => !v)} aria-pressed={showClues} data-roof-trace-clues-toggle>
+                  {showClues ? "Hide them on the photo" : "Show them on the photo"}
+                </button>
+              ) : null}
             </p>
           ) : null}
           {autoWords.notRoof.length ? <p className={r.autoParts}>Left out as not roof: {autoWords.notRoof.join("; ")}</p> : null}

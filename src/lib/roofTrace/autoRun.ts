@@ -9,8 +9,9 @@
 
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import { editFromTrace, traceFromEdit, type EditState } from "./edit";
-import { ROOF_DRAW_SYSTEM, aiToEdit, editToAiLines, grayFrom, retype, roundPrompt, snapDrawing, tidy, type AiDrawing, type HeightMap } from "./autoDraw";
-import { drawLines, heightPicture, pngDataUrl, resizeRgb, slopePicture } from "./autoImages";
+import { ROOF_DRAW_SYSTEM, aiToEdit, editToAiLines, grayFrom, retype, roundPrompt, snapDrawing, tidy, type AiDrawing, type HeightMap, type RoundClues } from "./autoDraw";
+import { drawClues, drawLines, heightPicture, pngDataUrl, resizeRgb, slopePicture } from "./autoImages";
+import { chimneysOnRoof, dropChimneyLines, findChimneys, findGutters, findRecesses, fitToGutters, mainAxis, missingGutters, squareCorners, straightenTreeNotches, type Chimney, type Gutter, type Recess } from "./photoRules";
 import { traceFromEngine, type RoofTraceBody } from "./trace";
 
 export interface RoofAiRound {
@@ -63,16 +64,38 @@ export interface AutoDrawReport {
   /** loose ends joined */
   joined: number;
   lines: number;
+  // the owner's rules of 2026-11-16 (lib/roofTrace/photoRules); absent on drafts made before them
+  /** gutters found on the photo (where the heights show an edge) */
+  gutters?: number;
+  /** edge lines set on a gutter, in the last round */
+  onGutters?: number;
+  /** slanted corner cuts made square, over all rounds */
+  squared?: number;
+  /** notches a tree made, straightened, over all rounds */
+  notches?: number;
+  /** chimneys found in the heights, and lines drawn round them taken out */
+  chimneys?: number;
+  chimneyLines?: number;
+  /** at the end: gutters still with no line, and dark low areas still inside the drawing */
+  missingGutters?: number;
+  recesses?: number;
   /** what the AI said is not roof (a deck, a patio cover…) */
   notRoof: string[];
   notes: string[];
   photoFrom: "eagleview" | "google";
   at: string;
 }
+/** What is left for a person to look at, UTM metres (shown over the photo in the tracing tool). */
+export interface AutoDraftClues {
+  missingGutters: Array<{ a: { e: number; n: number }; b: { e: number; n: number }; inside: boolean }>;
+  recesses: Array<{ e0: number; n0: number; e1: number; n1: number; areaM2: number }>;
+  chimneys: Array<{ e0: number; n0: number; e1: number; n1: number }>;
+}
 export interface AutoDraft {
   v: 1;
   body: RoofTraceBody;
   report: AutoDrawReport;
+  clues?: AutoDraftClues;
 }
 
 /** The long side of the pictures the AI is shown, pixels. */
@@ -101,7 +124,23 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
   const rounds = Math.min(3, Math.max(1, opts.rounds));
   let st: EditState = editFromTrace(traceFromEngine(input.model), win);
   const pitch = input.model.totals.predominantPitch;
-  const stats = { snapped: 0, retyped: 0, levels: 0, joined: 0, tokensIn: 0, tokensOut: 0, done: 0 };
+  const stats = { snapped: 0, retyped: 0, levels: 0, joined: 0, tokensIn: 0, tokensOut: 0, done: 0, onGutters: 0, squared: 0, notches: 0, chimneyLines: 0 };
+  // what the photo and the heights say (the owner's rules, photoRules): the house's direction from the engine's lines,
+  // the gutters and chimneys once; what the drawing still lacks, each round
+  const color = { width: photo.width, height: photo.height, rgb: photo.rgb, mPerPx: photo.mPerPx };
+  const axis = mainAxis(st);
+  const gutters: Gutter[] = findGutters(color, heights, axis);
+  // chimneys stand on the roof: kept inside the engine's outline (a bush in the yard can stand up like one)
+  const chimneys: Chimney[] = chimneysOnRoof(st, findChimneys(heights, win.widthM, win.heightM, color), win.widthM, win.heightM);
+  const leftOver = (d: EditState) => ({ gutters: missingGutters(d, gutters), recesses: findRecesses(d, gray, heights, win.widthM, win.heightM) });
+  const toAi = (d: { gutters: Gutter[]; recesses: Recess[] }): RoundClues => {
+    const p = (v: number) => Math.round(v / mPerAiPx);
+    return {
+      gutters: d.gutters.slice(0, 20).map((g) => ({ x1: p(g.a.x), y1: p(g.a.y), x2: p(g.b.x), y2: p(g.b.y), inside: g.inside })),
+      recesses: d.recesses.slice(0, 10).map((r) => ({ x1: p(r.x0), y1: p(r.y0), x2: p(r.x1), y2: p(r.y1) })),
+      chimneys: chimneys.slice(0, 10).map((c) => ({ x1: p(c.x0), y1: p(c.y0), x2: p(c.x1), y2: p(c.y1) })),
+    };
+  };
   const notRoof = new Set<string>();
   const notes: string[] = [];
   let lastMs = 0;
@@ -109,10 +148,12 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     const left = budget - (Date.now() - t0);
     if (round > 1 && left < lastMs * 1.15) { notes.push(`stopped after ${round - 1} round${round - 1 === 1 ? "" : "s"} to stay inside the time limit`); break; }
     const asked = Date.now();
-    const prompt = roundPrompt({ width: W, height: H, round, rounds, lines: editToAiLines(st, mPerAiPx), pitch, photoFrom: photo.from, slopeMap: true });
+    const lacking = leftOver(st);
+    const prompt = roundPrompt({ width: W, height: H, round, rounds, lines: editToAiLines(st, mPerAiPx), pitch, photoFrom: photo.from, slopeMap: true, clues: toAi(lacking) });
+    const withLines = drawClues(drawLines(photoAi, st, mPerAiPx), { gutters: lacking.gutters.slice(0, 20), recesses: lacking.recesses.slice(0, 10), chimneys }, mPerAiPx);
     let answer: RoofAiAnswer;
     try {
-      answer = await ai.ask({ system: ROOF_DRAW_SYSTEM, prompt, images: [photoUrl, pngDataUrl(drawLines(photoAi, st, mPerAiPx)), ...fixed], timeoutMs: Math.max(5_000, left) });
+      answer = await ai.ask({ system: ROOF_DRAW_SYSTEM, prompt, images: [photoUrl, pngDataUrl(withLines), ...fixed], timeoutMs: Math.max(5_000, left) });
     } catch (err) {
       if (round === 1) return { ok: false, reason: `The AI did not answer (${err instanceof Error ? err.message.slice(0, 160) : "unknown error"}). Try again in a minute.` };
       notes.push(`round ${round} failed, so the drawing is round ${round - 1}'s`);
@@ -128,17 +169,28 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     }
     for (const s of answer.drawing.notRoof) if (s.trim()) notRoof.add(s.trim().slice(0, 120));
     if (answer.drawing.notes.trim()) notes.push(answer.drawing.notes.trim().slice(0, 300));
+    // joined up; a tree's notch straightened; slanted corner cuts squared; edges set on their gutters; the rest on the
+    // photo's creases; tidied; lines round a chimney out; kinds checked against the heights (and gutters)
     const t1 = tidy(aiToEdit(answer.drawing, frame));
-    const sn = snapDrawing(t1.st, gray);
+    const nt = straightenTreeNotches(t1.st, heights, color, gray);
+    const sq = squareCorners(nt.st, axis, gutters, gray, heights);
+    const gf = fitToGutters(sq.st, gutters);
+    const sn = snapDrawing(gf.st, gray, undefined, undefined, gf.locked);
     const t2 = tidy(sn.st);
-    const rt = retype(t2.st, heights);
+    const ch = dropChimneyLines(t2.st, chimneys);
+    const rt = retype(ch.st, heights, gutters);
     st = rt.st;
-    stats.snapped += sn.moved;
+    stats.notches += nt.straightened;
+    stats.squared += sq.squared;
+    stats.onGutters = gf.onGutter;
+    stats.chimneyLines += ch.dropped;
+    stats.snapped += sn.moved + gf.moved;
     stats.retyped += rt.changed;
     stats.levels += rt.levels;
     stats.joined += t1.joined + t2.joined;
     stats.done = round;
   }
+  const last = leftOver(st);
   const body = traceFromEdit(st, win, "auto");
   if (!body.lines.length) return { ok: false, reason: "The automatic drawing came out empty. Draw this roof by hand." };
   const report: AutoDrawReport = {
@@ -154,10 +206,25 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     levels: stats.levels,
     joined: stats.joined,
     lines: body.lines.length,
+    gutters: gutters.length,
+    onGutters: stats.onGutters,
+    squared: stats.squared,
+    notches: stats.notches,
+    chimneys: chimneys.length,
+    chimneyLines: stats.chimneyLines,
+    missingGutters: last.gutters.length,
+    recesses: last.recesses.length,
     notRoof: [...notRoof].slice(0, 8),
     notes: notes.slice(-3),
     photoFrom: photo.from,
     at: new Date().toISOString(),
   };
-  return { ok: true, draft: { v: 1, body, report } };
+  const utm = (p: { x: number; y: number }) => ({ e: win.e0 + p.x, n: win.n0 - p.y });
+  const boxUtm = (b: { x0: number; y0: number; x1: number; y1: number }) => ({ e0: win.e0 + b.x0, n0: win.n0 - b.y1, e1: win.e0 + b.x1, n1: win.n0 - b.y0 });
+  const clues = {
+    missingGutters: last.gutters.slice(0, 40).map((g) => ({ a: utm(g.a), b: utm(g.b), inside: g.inside })),
+    recesses: last.recesses.slice(0, 20).map((r) => ({ ...boxUtm(r), areaM2: r.areaM2 })),
+    chimneys: chimneys.slice(0, 20).map(boxUtm),
+  };
+  return { ok: true, draft: { v: 1, body, report, clues } };
 }
