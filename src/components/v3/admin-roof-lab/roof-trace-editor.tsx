@@ -334,8 +334,18 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
       n(r.squared, "slanted corner made square", "slanted corners made square"),
       n(r.notches, "notch under a tree straightened", "notches under trees straightened"),
       r.chimneys ? `${r.chimneys} chimney${r.chimneys === 1 ? "" : "s"} found${r.chimneyLines ? `, ${r.chimneyLines} line${r.chimneyLines === 1 ? "" : "s"} round ${r.chimneys === 1 ? "it" : "them"} taken out` : ""}` : null,
+      n(r.gapsCut, "gap between wings cut out of the edge", "gaps between wings cut out of the edge"),
+      (r.steppedAdded ?? 0) + (r.steppedRetyped ?? 0) ? `stepped eaves: ${[n(r.steppedAdded, "hip or valley added", "hips or valleys added"), n(r.steppedRetyped, "line made hip or valley", "lines made hip or valley")].filter(Boolean).join(", ")}` : null,
+      n(r.eavesOverFlashing, "eave over flashing (both counted)", "eaves over flashing (both counted)"),
+      // what spoils accuracy (2026-11-17)
+      r.shiftM && Math.hypot(r.shiftM.dx, r.shiftM.dy) >= 0.1 ? `photo and height map lined up (moved ${Math.round(Math.hypot(r.shiftM.dx, r.shiftM.dy) * 39.37)} in)` : null,
+      r.lean ? `the photo leans: higher roofs moved ${Math.round(Math.hypot(r.lean.lx, r.lean.ly) * 3.048 * 39.37)} in per 10 ft of height` : null,
+      r.shadowsFall ? `shadows fall ${r.shadowsFall} (lines that way not pulled onto them)` : null,
+      r.panels ? `${r.panels} solar panel area${r.panels === 1 ? "" : "s"}${r.panelLines ? `, ${r.panelLines} line${r.panelLines === 1 ? "" : "s"} round ${r.panels === 1 ? "it" : "them"} taken out` : ""}` : null,
+      r.lowSlopeSqFt ? `low-slope roof about ${r.lowSlopeSqFt} sq ft${r.flatLines ? `, ${r.flatLines} hip/valley/ridge line${r.flatLines === 1 ? "" : "s"} taken off it` : ""}` : null,
+      n(r.offHouse, "line on another house taken out", "lines on another house taken out"),
     ].filter((x): x is string => !!x);
-    const left = [n(r.missingGutters, "gutter with no line", "gutters with no line"), n(r.recesses, "dark low area inside the drawing (not roof?)", "dark low areas inside the drawing (not roof?)")].filter((x): x is string => !!x);
+    const left = [n(r.missingGutters, "gutter with no line", "gutters with no line"), n(r.recesses, "dark low area inside the drawing (not roof?)", "dark low areas inside the drawing (not roof?)"), n(r.steppedMissing, "stepped eave lacking its hip or valley", "stepped eaves lacking their hip or valley"), r.sharedFt ? `${r.sharedFt} ft shared with the house next door (no drip edge or gutter there)` : null, n(r.mismatches, "place the heights show roof but the photo does not", "places the heights show roof but the photo does not"), r.yearsApart != null && r.yearsApart >= 2 ? `the photo and the height map are ${Math.round(r.yearsApart)} years apart` : null].filter((x): x is string => !!x);
     return { rules, left, head: `Automatic drawing, ${Number.isNaN(when.getTime()) ? "" : when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: ${r.lines} lines`, parts, notRoof: r.notRoof, notes: r.notes };
   })();
   // how the automatic drawing compares with the drawing a person saved (the answer key while the AI is tested)
@@ -414,7 +424,8 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
           <image href={photoUrl} x={0} y={0} width={win.widthM} height={win.heightM} preserveAspectRatio="none" />
           {st.lines.map((l, i) => {
             const a = st.pts[l.a], b = st.pts[l.b];
-            return <line key={`u${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={sel === i ? "#ffd60a" : "#ffffff"} strokeOpacity={0.92} strokeWidth={sel === i ? 9 : 6} strokeLinecap="round" vectorEffect="non-scaling-stroke" pointerEvents="none" />;
+            // flashing under a higher roof's eave: the eave's blue under the flashing's dashes
+            return <line key={`u${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={sel === i ? "#ffd60a" : l.eave ? EDGE_COLOR.EAVE : "#ffffff"} strokeOpacity={0.92} strokeWidth={sel === i ? 9 : l.eave ? 8 : 6} strokeLinecap="round" vectorEffect="non-scaling-stroke" pointerEvents="none" data-roof-trace-eave={l.eave ? "" : undefined} />;
           })}
           {st.lines.map((l, i) => {
             const a = st.pts[l.a], b = st.pts[l.b];
@@ -441,6 +452,28 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
                   </g>
                 );
               })}
+              {(auto.clues.stepped ?? []).map((e, i) => {
+                const a = { x: e.a.e - win.e0, y: win.n0 - e.a.n }, b = { x: e.b.e - win.e0, y: win.n0 - e.b.n };
+                return (
+                  <g key={`cs${i}`} data-roof-trace-clue="stepped">
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#000000" strokeOpacity={0.6} strokeWidth={6} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#ffc400" strokeWidth={3} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                    <circle cx={a.x} cy={a.y} r={4 * mPerPx} fill="#ffc400" stroke="#000000" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  </g>
+                );
+              })}
+              {[...(auto.clues.panels ?? []).map((q) => ({ q, c: "#2979ff", x: false, k: "panel" })), ...(auto.clues.flats ?? []).map((q) => ({ q, c: "#00bfa5", x: false, k: "flat" })), ...(auto.clues.mismatches ?? []).map((q) => ({ q, c: "#d500f9", x: true, k: "mismatch" }))].map(({ q, c, x, k }, i) => {
+                const x0 = q.e0 - win.e0, x1 = q.e1 - win.e0, y0 = win.n0 - q.n1, y1 = win.n0 - q.n0;
+                return (
+                  <g key={`cb${i}`} data-roof-trace-clue={k}>
+                    <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} fill={c} fillOpacity={0.1} stroke={c} strokeWidth={2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+                    {x ? <line x1={x0} y1={y0} x2={x1} y2={y1} stroke={c} strokeWidth={1.4} vectorEffect="non-scaling-stroke" /> : null}
+                  </g>
+                );
+              })}
+              {(auto.clues.shared ?? []).map((e, i) => (
+                <line key={`csh${i}`} x1={e.a.e - win.e0} y1={win.n0 - e.a.n} x2={e.b.e - win.e0} y2={win.n0 - e.b.n} stroke="#d500f9" strokeWidth={3} strokeDasharray="7 5" vectorEffect="non-scaling-stroke" data-roof-trace-clue="shared" />
+              ))}
               {auto.clues.chimneys.map((q, i) => (
                 <rect key={`cc${i}`} x={q.e0 - win.e0} y={win.n0 - q.n1} width={q.e1 - q.e0} height={q.n1 - q.n0} fill="none" stroke="#ff9100" strokeWidth={2.4} vectorEffect="non-scaling-stroke" data-roof-trace-clue="chimney" />
               ))}

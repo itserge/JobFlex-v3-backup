@@ -58,7 +58,8 @@ export interface PlanDrawing {
   width: number;
   height: number;
   facets: Array<{ letter: string; rings: PlanPoint[][]; label: PlanPoint; roomy: boolean; areaSqft: number; pitchLabel: string; pitch12: number }>;
-  edges: Array<{ a: PlanPoint; b: PlanPoint; type: FacetEdgeType; lengthFt: number }>;
+  /** `eave`: a higher roof's eave runs along this flashing line (drawn as an eave under the flashing) */
+  edges: Array<{ a: PlanPoint; b: PlanPoint; type: FacetEdgeType; lengthFt: number; eave?: boolean }>;
 }
 
 export interface WasteRow {
@@ -93,7 +94,7 @@ export interface RoofReportData {
   facetsTable: Array<{ letter: string; part: string; pitch: string; facing: string; areaSqft: number }>;
   plan: PlanDrawing;
   /** the aerial picture's frame, and the outline drawn on it, in the picture's own metres (x right, y down) */
-  photo: { widthM: number; heightM: number; outline: PlanPoint[][]; date: string | null; lines: Array<{ a: PlanPoint; b: PlanPoint; type: FacetEdgeType }> | null };
+  photo: { widthM: number; heightM: number; outline: PlanPoint[][]; date: string | null; lines: Array<{ a: PlanPoint; b: PlanPoint; type: FacetEdgeType; eave?: boolean }> | null };
   /** true when the lines are the hand-traced drawing (lib/roofTrace), not the facet engine's */
   traced: boolean;
   waste: WasteRow[];
@@ -202,7 +203,7 @@ export function planDrawing(model: FacetModel, trace?: { points: TracePoint[]; l
         const lp = labelPoint(rings);
         return { letter: f.letter, rings, label: lp.at, roomy: lp.room >= 3.2, areaSqft: f.areaSqft, pitchLabel: f.pitchLabel, pitch12: f.pitch12 };
       }),
-      edges: trace.lines.map((l, i) => ({ a: tpts[l.a], b: tpts[l.b], type: l.type, lengthFt: trace.lengthsFt[i] })),
+      edges: trace.lines.map((l, i) => ({ a: tpts[l.a], b: tpts[l.b], type: l.type, lengthFt: trace.lengthsFt[i], ...(l.eave ? { eave: true } : {}) })),
     };
   }
   return {
@@ -266,7 +267,7 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   const plan = planDrawing(model, trace && traced ? { points: trace.points, lines: trace.lines, lengthsFt: traced.lengthsFt } : null);
   const w = input.window;
   const photoOutline = model.facets.map((f) => f.outer.map((i) => ({ x: model.vertices[i].e - w.e0, y: w.n0 - model.vertices[i].n })));
-  const photoLines = trace ? trace.lines.map((l) => ({ a: { x: trace.points[l.a].e - w.e0, y: w.n0 - trace.points[l.a].n }, b: { x: trace.points[l.b].e - w.e0, y: w.n0 - trace.points[l.b].n }, type: l.type })) : null;
+  const photoLines = trace ? trace.lines.map((l) => ({ a: { x: trace.points[l.a].e - w.e0, y: w.n0 - trace.points[l.a].n }, b: { x: trace.points[l.b].e - w.e0, y: w.n0 - trace.points[l.b].n }, type: l.type, ...(l.eave ? { eave: true } : {}) })) : null;
   const stepPieces = traced && trace ? trace.lines.reduce((n, l, i) => (l.type === "STEP" ? n + Math.ceil((traced.lengthsFt[i] * 12) / 5 - 1e-9) + 2 : n), 0) : stepPiecesFor(model);
 
   const facts: Array<{ label: string; value: string }> = [];
