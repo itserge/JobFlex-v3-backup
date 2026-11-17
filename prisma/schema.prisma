@@ -4912,8 +4912,10 @@ model AdAccount {
   lastAttemptAt    DateTime?
   lastError        String?
   campaignCount    Int       @default(0)
-  // Meta's Conversions API (part 3, 2026-11-17) — NOT USED since 2026-11-18 (owner: no CAPI; lib/ads/capi removed).
-  // The columns stay for the history of what was sent; nothing reads them to send.
+  // Meta's Conversions API (part 3, 2026-11-17): the server's own copy of CompleteRegistration / StartTrial /
+  // Purchase to this account's Pixel, deduplicated with the browser's by event id (lib/ads/capi). Off until an admin
+  // turns it on for the first (Deck) account — its tracking stays as it was; on for accounts connected after. Since
+  // 2026-11-18 a company's server events go to the Pixel it is bound to (metaPixel:<orgId>), with that account's key.
   capiEnabled      Boolean   @default(false)
   capiLastAt       DateTime?
   capiLastEvent    String?

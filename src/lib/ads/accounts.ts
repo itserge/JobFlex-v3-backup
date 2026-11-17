@@ -147,6 +147,7 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
     syncEnabled: a.syncEnabled, status: asStatus(a.status), statusDetail: a.statusDetail, pixelStatus: asPixel(a.pixelStatus), pixelDetail: a.pixelDetail,
     pixelLastFiredAt: iso(a.pixelLastFiredAt), pixelCheckedAt: iso(a.pixelCheckedAt), lastSyncAt: iso(a.lastSyncAt), lastAttemptAt: iso(a.lastAttemptAt),
     lastError: a.lastError, campaignCount: a.campaignCount,
+    capiEnabled: a.capiEnabled, capiLastAt: iso(a.capiLastAt), capiLastEvent: a.capiLastEvent, capiLastError: a.capiLastError,
     pixelEnabled: a.pixelEnabled, pixelDefault: a.pixelDefault, isDefaultPixel, pixelFallback,
     landings: a.pixelId && a.pixelEnabled ? landingsOf(a, isDefaultPixel) : [],
     pixel7: sentRows ? (a.pixelId ? sentBy.get(a.pixelId) ?? { visits: 0, leads: 0, trials: 0, lastAt: null, lastEvent: null } : null) : null,
@@ -181,6 +182,8 @@ export interface AccountInput {
   tokenSource?: "env" | "own";
   ownKey?: string;
   syncEnabled?: boolean;
+  /** The server's own copy of the conversions (Conversions API). New accounts: on unless said otherwise. */
+  capiEnabled?: boolean;
   /** Its Pixel is loaded on its landings (off: they use the default Pixel). */
   pixelEnabled?: boolean;
 }
@@ -221,6 +224,8 @@ export async function addAdAccount(input: AccountInput): Promise<Result<{ id: st
   const row = await db.adAccount.create({
     data: {
       platform: "meta", externalId: ext, pixelId: pixel, pixelStatus: pixel ? "CONFIGURED" : "NONE", tokenSource: source, tokenEnc, syncEnabled: input.syncEnabled !== false,
+      // Part 3 (2026-11-17): a newly connected account sends the server's copy of its conversions from the start.
+      capiEnabled: input.capiEnabled !== false,
       pixelEnabled: input.pixelEnabled !== false,
       products: { create: [{ productId: input.productId as string, primary: true }, ...alsoOk.map((productId) => ({ productId, primary: false }))] },
     },
@@ -240,6 +245,7 @@ export async function updateAdAccount(id: string, input: AccountInput): Promise<
     if (pixel !== a.pixelId) Object.assign(data, { pixelId: pixel, pixelStatus: pixel ? "CONFIGURED" : "NONE", pixelDetail: null, pixelLastFiredAt: null, pixelCheckedAt: null });
   }
   if (input.syncEnabled !== undefined) data.syncEnabled = !!input.syncEnabled;
+  if (input.capiEnabled !== undefined) data.capiEnabled = !!input.capiEnabled;
   if (input.pixelEnabled !== undefined) data.pixelEnabled = !!input.pixelEnabled;
   // The key changes only when the source does (or a new own key is pasted): saving the form for the Pixel or the
   // product must not reset an account's state — "Key expired" stays until a read says otherwise.

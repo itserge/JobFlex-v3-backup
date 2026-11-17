@@ -1,7 +1,8 @@
 // META StartTrial (ad owner, 2026-10-22): the pixel's StartTrial, sent from the browser on the first dashboard
 // render after the card went in on Stripe's page — the password sign-up and the Google one alike, both create the
 // subscription in signupCheckout. This is the server half: whether the event is due and what it carries; the
-// browser half (components/dashboard/MetaStartTrial) sends it once per company. No Conversions API copy.
+// browser half (components/dashboard/MetaStartTrial) sends it once per company; the server's copy
+// (lib/ads/capi, the dashboard layout's after()) goes with the same event id to the same Pixel.
 //
 // DUE only on the live site (VERCEL_ENV=production, where layout.tsx loads the pixel), for a Stripe subscription
 // (not a grant or a manual one) that is TRIALING and whose CARD WENT IN within the hour — so a deploy never fires it
@@ -30,7 +31,7 @@ export type MetaStartTrialEvent = {
   predictedLtv: number | null;
   /** The plan's slug ("professional", "tools-professional"). */
   contentName: string;
-  /** The event's id (`st-<org>`): Meta counts one StartTrial per company even if a second browser sends it. */
+  /** The id the browser's and the server's copy share (`st-<org>`), so Meta counts one (lib/ads/capi). */
   eventId: string;
 };
 

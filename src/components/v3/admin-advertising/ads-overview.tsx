@@ -239,7 +239,7 @@ export function TrackingChecks({ d }: { d: Diagnostics }) {
         <h2 className="ads-h">Accounts · {d.accounts.length}</h2>
         <div className="ads-table-wrap">
           <table className="ads-table">
-            <thead><tr><th>Account</th><th>Meta</th><th>Last read</th><th>Failed (24 h)</th><th>Pixel</th><th>Server events (not used)</th><th>Map geography</th></tr></thead>
+            <thead><tr><th>Account</th><th>Meta</th><th>Last read</th><th>Failed (24 h)</th><th>Pixel</th><th>Server events</th><th>Map geography</th></tr></thead>
             <tbody>
               {d.accounts.map((a) => (
                 <tr key={a.id}>
@@ -248,7 +248,7 @@ export function TrackingChecks({ d }: { d: Diagnostics }) {
                   <td>{when(a.lastSyncAt)}{a.lastError ? <small className="ads-bad">{a.lastError}</small> : null}</td>
                   <td>{a.failedLastDay || ""}</td>
                   <td>{a.pixelId ?? "—"}<small>{a.pixelStatus.toLowerCase()}{a.pixelLastFiredAt ? ` · last event ${when(a.pixelLastFiredAt)}` : ""}</small></td>
-                  <td>none sent<small>{a.capiLastAt ? `last before 2026-11-18: ${a.capiLastEvent} ${when(a.capiLastAt)}${a.capiLastError ? ` — ${a.capiLastError}` : ""}` : ""}</small></td>
+                  <td>{a.capiEnabled ? "on" : "off"}<small>{a.capiLastAt ? `${a.capiLastEvent} ${when(a.capiLastAt)}${a.capiLastError ? ` — ${a.capiLastError}` : ""}` : ""}</small></td>
                   <td>{a.geoReadAt ? when(a.geoReadAt) : "not yet"}{a.geoError ? <small className="ads-bad">{a.geoError}</small> : null}</td>
                 </tr>
               ))}
@@ -278,8 +278,9 @@ export function TrackingChecks({ d }: { d: Diagnostics }) {
         <h2 className="ads-h">Server events sent · last {d.events.days} days</h2>
         <div className="pt-tiles">
           {["CompleteRegistration", "StartTrial", "Purchase"].map((e) => <Tile key={e} label={e} value={n(d.events.sent[e] ?? 0)} from="JobFlex" />)}
+          <Tile label="Sign-ups whose Pixel has them on" value={n(d.events.eligibleSignups)} sub="the most CompleteRegistration can be" from="JobFlex" />
         </div>
-        <p className="ads-hint">Meta&apos;s Conversions API is not used (owner, 2026-11-18): nothing is sent from the server any more — these are the ones sent before. Every event goes from the browser, by id, to the one Pixel of the landing the person came from (Meta accounts shows each Pixel&apos;s last 7 days); Events Manager shows Meta&apos;s own counts.</p>
+        <p className="ads-hint">Sent only with the visitor&apos;s marketing consent, once per company, with the browser&apos;s event id so Meta counts each once. Browser events (PageView, Lead) are Meta&apos;s to count — Events Manager shows them per Pixel.</p>
       </section>
     </div>
   );

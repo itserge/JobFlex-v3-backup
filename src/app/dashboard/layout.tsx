@@ -59,6 +59,8 @@ import { metaStartTrialEvent, type MetaStartTrialEvent } from "@/lib/metaStartTr
 import { MetaStartTrial } from "@/components/dashboard/MetaStartTrial";
 import { metaCompleteRegistrationEvent, type MetaCompleteRegistrationEvent } from "@/lib/metaCompleteRegistration";
 import { MetaPixelOnce } from "@/components/dashboard/MetaPixelOnce";
+import { after } from "next/server";
+import { capiVisitor, sendCapiEvent } from "@/lib/ads/capi";
 import { pixelLive } from "@/lib/ads/pixelPick";
 import { metaSentBefore, orgPixel } from "@/lib/ads/visitorPixel";
 import { MetaPixelHint } from "@/components/meta-pixel-hint";
@@ -216,12 +218,30 @@ export default async function DashboardBlueprintLayout({
     plan = planRow === undefined ? null : (planRow?.plan ?? "FREE");
     paymentFailed = ["PAST_DUE", "UNPAID"].includes(planRow?.status ?? "");
     if (planRow?.status === "TRIALING") startTrial = await metaStartTrialEvent(ctx.organizationId);
-    // No server copy of any of them: Meta's Conversions API is not used (owner, 2026-11-18).
     if (pixelLive()) {
       pixel = await orgPixel(ctx.organizationId);
       // Once per company, whichever browser sent it (lib/ads/visitorPixel metaSentBefore).
       if (startTrial && (await metaSentBefore("StartTrial", ctx.organizationId))) startTrial = null;
       if (registered && (await metaSentBefore("CompleteRegistration", ctx.organizationId))) registered = null;
+    }
+    // The server's own copies (Conversions API, lib/ads/capi — 2026-11-17): the same events with the same ids as the
+    // browser's (`cr-<org>`, `st-<org>`), at the same moment, to the same Pixel — the company's (2026-11-18); sent after
+    // the response, once per company, only where that Pixel's account has server events on.
+    if (registered || startTrial) {
+      const visitor = await capiVisitor("/dashboard");
+      const capiOrg = ctx.organizationId;
+      const capiEmail = ctx.user.email;
+      const reg = registered;
+      const st = startTrial;
+      after(async () => {
+        if (reg) await sendCapiEvent({ event: "CompleteRegistration", eventId: reg.eventId, organizationId: capiOrg, email: capiEmail, visitor });
+        if (st) {
+          await sendCapiEvent({
+            event: "StartTrial", eventId: st.eventId, organizationId: capiOrg, email: capiEmail, visitor,
+            custom: st.value === null ? { content_name: st.contentName } : { value: st.value, currency: st.currency, predicted_ltv: st.predictedLtv, content_name: st.contentName },
+          });
+        }
+      });
     }
     // The tour waits for the company screen: one thing at a time.
     tour = phoneSetup ? null : await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);

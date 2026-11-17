@@ -21,6 +21,7 @@ import { completeFromCheckoutSession, completeFromPaymentIntent } from "@/lib/le
 import { completeFromPackSession } from "@/lib/aiDesk/packs";
 import { cancelReplacedSubscription } from "@/lib/checkoutReturn";
 import { invoiceSubscriptionId, refId } from "@/lib/stripeCompat";
+import { capiPurchaseForInvoice, capiTestMoneyAllowed } from "@/lib/ads/capi";
 import { alertDisputeClosed, alertDisputeOpened, alertInvoiceFailed, alertInvoicePaid, alertOneTimeCharge } from "@/lib/adminAlertsPayments";
 import { onSubscriptionDeleted, onSubscriptionUpdated } from "@/lib/subscriptionEvents";
 import { markFailuresRecovered, noteInvoiceFailure } from "@/lib/paymentFailures";
@@ -145,7 +146,13 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       await alertInvoicePaid(invoice, event.livemode).catch((err) => console.warn("[adminAlerts] paid text:", err));
       // Its failed tries on record are won back (lib/paymentFailures, /admin/revenue/failed-payments).
       await markFailuresRecovered(invoice).catch((err) => console.warn("[payment-failure] recovered mark:", err));
-      // No Meta Purchase from the server: Meta's Conversions API is not used (owner, 2026-11-18).
+      // The company's first paid plan invoice → Meta's Purchase, server only, to the company's Pixel (lib/ads/capi,
+      // 2026-11-17; the company's bound Pixel since 2026-11-18). Live money only (a local stand may count test money);
+      // once per company; never in the way of the webhook. The sign-up's $1 card check is a PaymentIntent, not an
+      // invoice — it never comes here.
+      if (event.livemode || capiTestMoneyAllowed()) {
+        await capiPurchaseForInvoice({ id: invoice.id, amount_paid: invoice.amount_paid, currency: invoice.currency, subscriptionId: invoiceSubscriptionId(invoice) }).catch((err) => console.warn("[capi] purchase:", err instanceof Error ? err.message.slice(0, 200) : err));
+      }
       break;
     }
     // A lead paid through Checkout with a method that settles later (a Link

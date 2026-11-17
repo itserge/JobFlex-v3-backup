@@ -65,7 +65,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             it (api/pixel-map), kept for 30 days (`jf_px`) — or the company's / pending sign-up's, which the page
             names (components/meta-pixel-hint). Only that Pixel is initialised and every event is sent to it by id
             (trackSingle): PageView here, Lead (lib/metaLead), CompleteRegistration and StartTrial (dashboard
-            layout) through lib/ads/pixelClient. No Conversions API. Every page of the live site only
+            layout) through lib/ads/pixelClient; the server's copies (lib/ads/capi) carry the same event ids. Every page of the live site only
             (VERCEL_ENV=production: not preview, not local, not the QA Lab), no consent gate; a stand off Vercel may
             turn it on with META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
             The <noscript> image (no JavaScript, so no pick) is the default's. */}

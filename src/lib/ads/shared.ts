@@ -166,6 +166,11 @@ export interface AdAccountRow {
   lastAttemptAt: string | null;
   lastError: string | null;
   campaignCount: number;
+  /** Meta's Conversions API: the server's own copy of the conversions to this Pixel (lib/ads/capi), per account. */
+  capiEnabled: boolean;
+  capiLastAt: string | null;
+  capiLastEvent: string | null;
+  capiLastError: string | null;
   /** ONE PIXEL PER LANDING (2026-11-18, lib/ads/pixelMap): its Pixel is loaded on its product's landings. */
   pixelEnabled: boolean;
   /** Marked as the default Pixel (every landing without its own). */

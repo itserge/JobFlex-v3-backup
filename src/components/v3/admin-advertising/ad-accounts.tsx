@@ -70,7 +70,7 @@ export function AdminAdAccountsContent({ data }: { data: AdAccountsPage }) {
         Each Meta ad account and the JobFlex product it advertises. Connect a new account here and its campaigns, spend and clicks start coming in on their own — read every hour. The product&apos;s landing words tie its ads to the landing page it already has.
       </p>
       <p className="ads-lead" data-pixel-rule>
-        <b>One Pixel per landing.</b> A visitor&apos;s browser loads only the Pixel of the landing they came from — its account&apos;s, from this page — and every event (PageView, Lead, StartTrial) goes to that Pixel alone, by id. The person stays with it for 30 days, through sign-up and into the dashboard; only an ad link to another landing moves them. Landings without their own Pixel use the default{data.ready ? <> (<span className="ads-mono">{data.defaultPixel}</span>)</> : null}. A change here is live within a few minutes, no deploy. No server events (Conversions API) are sent.
+        <b>One Pixel per landing.</b> A visitor&apos;s browser loads only the Pixel of the landing they came from — its account&apos;s, from this page — and every event (PageView, Lead, StartTrial) goes to that Pixel alone, by id. The person stays with it for 30 days, through sign-up and into the dashboard; only an ad link to another landing moves them. Landings without their own Pixel use the default{data.ready ? <> (<span className="ads-mono">{data.defaultPixel}</span>)</> : null}. Server events (Conversions API: CompleteRegistration, StartTrial with the browser&apos;s event id, and the first payment&apos;s Purchase) go to the company&apos;s Pixel with its account&apos;s key, where that account has them on. A change here is live within a few minutes, no deploy.
       </p>
       <Msg m={all.msg} />
 
@@ -230,6 +230,13 @@ function AccountCard({ a, products, canKeepOwnKeys }: { a: AdAccountRow; product
         <div><dt>Campaigns</dt><dd>{a.campaignCount}</dd></div>
         <div><dt>Spend · 30 days</dt><dd>{money(a.spend30Cents, a.currency)}</dd></div>
         <div><dt>Access key</dt><dd>{a.tokenSource === "env" ? "JobFlex's Meta key" : a.ownKeySaved ? "Its own key (kept sealed)" : "Its own key — missing"}</dd></div>
+        <div data-capi>
+          <dt>Server events</dt>
+          <dd>
+            <span className={`ads-state is-${!a.capiEnabled ? "wait" : a.capiLastError ? "bad" : "ok"}`}>{a.capiEnabled ? "On" : "Off"}</span>
+            {a.capiLastAt ? <small>{a.capiLastError ? `Last try ${when(a.capiLastAt)}: ${a.capiLastEvent} failed` : `Last sent ${when(a.capiLastAt)}: ${a.capiLastEvent}`}</small> : a.capiEnabled ? <small>Nothing sent yet</small> : null}
+          </dd>
+        </div>
         <div data-pixel-on-site>
           <dt>Pixel on the site</dt>
           <dd>
@@ -261,6 +268,7 @@ function AccountCard({ a, products, canKeepOwnKeys }: { a: AdAccountRow; product
       ) : null}
       {a.lastError ? <p className="ads-error" data-sync-error>{a.lastError}</p> : null}
       {a.pixelStatus === "ERROR" && a.pixelDetail ? <p className="ads-error">{a.pixelDetail}</p> : null}
+      {a.capiEnabled && a.capiLastError ? <p className="ads-error" data-capi-error>Server event not sent: {a.capiLastError}</p> : null}
 
       <div className="ads-tabs" role="group" aria-label="Show">
         <button type="button" className="ads-link" aria-pressed={open === "campaigns"} onClick={() => setOpen(open === "campaigns" ? null : "campaigns")}>Campaigns ({a.campaigns.length})</button>
@@ -371,13 +379,14 @@ function EditAccount({ a, products, canKeepOwnKeys, onDone }: { a: AdAccountRow;
   const [pixelId, setPixelId] = useState(a.pixelId ?? "");
   const [source, setSource] = useState<"env" | "own">(a.tokenSource);
   const [ownKey, setOwnKey] = useState("");
+  const [capi, setCapi] = useState(a.capiEnabled);
   const [pixelOn, setPixelOn] = useState(a.pixelEnabled);
   return (
     <form
       className="ads-form"
       onSubmit={(e) => {
         e.preventDefault();
-        act.run(() => editAdAccount(a.id, { productId, alsoProductIds: also, pixelId, pixelEnabled: pixelOn, ...(a.isDeploymentAccount ? {} : { tokenSource: source, ownKey }) }), onDone);
+        act.run(() => editAdAccount(a.id, { productId, alsoProductIds: also, pixelId, capiEnabled: capi, pixelEnabled: pixelOn, ...(a.isDeploymentAccount ? {} : { tokenSource: source, ownKey }) }), onDone);
       }}
       data-edit-account
     >
@@ -389,6 +398,9 @@ function EditAccount({ a, products, canKeepOwnKeys, onDone }: { a: AdAccountRow;
           <label key={p.id} className="ads-radio"><input type="checkbox" checked={also.includes(p.id)} onChange={(e) => setAlso(e.target.checked ? [...also, p.id] : also.filter((x) => x !== p.id))} /> {p.name}</label>
         ))}
       </fieldset>
+      <label className="ads-radio ads-wide" data-capi-toggle>
+        <input type="checkbox" checked={capi} onChange={(e) => setCapi(e.target.checked)} /> Send server events to this Pixel (Conversions API) — sign-ups, trials and first payments of the companies bound to it, matched to the browser&apos;s by event id so Meta counts each once
+      </label>
       <label className="ads-radio ads-wide" data-pixel-enabled>
         <input type="checkbox" checked={pixelOn} onChange={(e) => setPixelOn(e.target.checked)} /> Load this Pixel on its product&apos;s landings — off: they use the default Pixel (the log says <span className="ads-mono">[metaPixel] fallback</span>)
       </label>

@@ -30,6 +30,7 @@ const AccountIn = z.object({
   tokenSource: z.enum(["env", "own"]).optional(),
   ownKey: z.string().max(700).optional(),
   syncEnabled: z.boolean().optional(),
+  capiEnabled: z.boolean().optional(),
   pixelEnabled: z.boolean().optional(),
 });
 const ProductIn = z.object({

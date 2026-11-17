@@ -168,7 +168,7 @@ export function ProductDashboard({ data, productKey, live = null, scope = null }
               <div key={a.id} className="pt-account">
                 <b>{a.name || `act_${a.externalId}`}</b>
                 <span className="ads-mono">act_{a.externalId} · Pixel {a.pixelId ?? "—"}</span>
-                <span>{a.status === "CONNECTED" ? "Connected" : a.status.toLowerCase().replace(/_/g, " ")} · Pixel {a.pixelStatus.toLowerCase()} · last read {a.lastSyncAt ? day(a.lastSyncAt) : "never"}</span>
+                <span>{a.status === "CONNECTED" ? "Connected" : a.status.toLowerCase().replace(/_/g, " ")} · Pixel {a.pixelStatus.toLowerCase()} · server events {a.capiEnabled ? "on" : "off"} · last read {a.lastSyncAt ? day(a.lastSyncAt) : "never"}</span>
               </div>
             ))}
           </div>
