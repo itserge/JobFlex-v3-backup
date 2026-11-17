@@ -14,7 +14,7 @@ import { SHAPE_STYLE } from "./shape-style";
 import { areaAt, type DrawMapProps } from "./lawn-draw-map";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
-const ORDER = { lawn: 0, cut: 1, bed: 2 } as const;
+const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3 } as const;
 
 type View = { k: number; x: number; y: number };
 
@@ -207,13 +207,13 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
         {labels.map((l) => (
           <div
             key={l.sh.id}
-            className={`${s.mapLabel} ${l.sh.kind === "bed" ? s.mapLabelBed : l.sh.kind === "cut" ? s.mapLabelCut : ""} ${l.sh.id === selected ? s.mapLabelOn : ""}`}
+            className={`${s.mapLabel} ${l.sh.kind === "bed" ? s.mapLabelBed : l.sh.kind === "cut" ? s.mapLabelCut : l.sh.kind === "clear" ? s.mapLabelClear : ""} ${l.sh.id === selected ? s.mapLabelOn : ""}`}
             style={{ transform: `translate(${l.at.x}px, ${l.at.y}px) translate(-50%, -50%)`, pointerEvents: "none" }}
           >
             {l.text}
           </div>
         ))}
-        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} />
+        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} words={props.words} />
         <div className={s.zoomBtns} data-pencil-skip>
           <button type="button" aria-label="Zoom in" onClick={() => zoomAt(1.4)} data-lawn-zoom-in>
             +

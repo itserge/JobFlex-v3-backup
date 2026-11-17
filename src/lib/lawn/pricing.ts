@@ -137,7 +137,9 @@ export type ServiceId =
   | "irrigationStart"
   | "irrigationBlowout"
   | "gutters"
-  | "snow";
+  | "snow"
+  | "clearing";
+export const SERVICE_IDS: ServiceId[] = ["mow", "fert", "aerate", "overseed", "dethatch", "springCleanup", "fallCleanup", "mulch", "bedWeeding", "shrubs", "hedges", "irrigationStart", "irrigationBlowout", "gutters", "snow", "clearing"];
 
 /** Units the proposal speaks. */
 export type LawnUnit = "visit" | "application" | "sqft" | "cu yd" | "ea" | "ln ft" | "lot" | "push";
@@ -157,8 +159,29 @@ export type PricedService = {
   hours: number;
   /** What the market charges for the same, when the research has a number. */
   market?: { low: number; high: number; basis: string };
+  /** The estimator's own price, when the contractor typed theirs over it (lib/lawn/job). */
+  suggested?: number;
   /** Maintenance (a service), install (an improvement) or materials — sales tax treats them apart in some states. */
   taxClass: "service" | "install";
+};
+
+/** One visit and one payment, or a regular service billed by the month (2026-11-17 — owner: "if it's just a one-time
+ *  job, they should understand this. Or if they want to offer the plan"). */
+export type JobType = "once" | "plan";
+export type PriceMap = Partial<Record<ServiceId, number>>;
+
+/** LAND CLEARING (2026-11-17 — owner: "add option for clearing the land. Either it's brushes, small trees, they can
+ *  take a look on the map and send the estimate, measure the area"). Priced like the rest, by the crew's time: a
+ *  brush mower through tall grass and weeds about 5,000 sq ft a person-hour, thick brush and blackberries cut and
+ *  raked about 1,500, brush with small trees (trunks under 6 in — chainsaw, limb, drag) about 600; a trailer load of
+ *  debris for every 6,000 sq ft of brush or 3,000 of small trees, three quarters of a person-hour to load each. The
+ *  market check is LawnLove's 2026 guide by the acre — brush removal $330–630, lightly wooded $580–2,100, heavily
+ *  wooded $3,300–5,600 — shown from a quarter acre up: a smaller patch is a crew's half day, not a slice of an acre. */
+export type ClearLevel = "grass" | "brush" | "trees";
+export const CLEARING: Record<ClearLevel, { sqftPerHr: number; loadSqft: number; market: [number, number]; word: string; basis: string }> = {
+  grass: { sqftPerHr: 5000, loadSqft: 0, market: [330, 630], word: "tall grass and weeds", basis: "LawnLove 2026, brush removal $330–630 an acre" },
+  brush: { sqftPerHr: 1500, loadSqft: 6000, market: [580, 2100], word: "thick brush and blackberries", basis: "LawnLove 2026, lightly wooded $580–2,100 an acre" },
+  trees: { sqftPerHr: 600, loadSqft: 3000, market: [2100, 5600], word: "brush with small trees (trunks under 6 in)", basis: "LawnLove 2026, $2,100–5,600 an acre, between lightly and heavily wooded" },
 };
 
 export type ServiceOptions = {
@@ -173,9 +196,15 @@ export type ServiceOptions = {
   stories: number;
   /** Snow: pushes a season (a contract) — 0 for none. */
   snowPushes: number;
+  /** One visit, or a regular service. */
+  jobType: JobType;
+  /** The contractor's own prices, typed over the estimator's — kept apart for a one-time job and for a plan. */
+  prices: Record<JobType, PriceMap>;
+  /** What stands on the ground to clear, and whether the debris is hauled off. */
+  clearing: { level: ClearLevel; haul: boolean };
 };
 
-export const DEFAULT_OPTIONS: ServiceOptions = { frequency: "weekly", fertRounds: 5, mulchDepthIn: 2, shrubs: { small: 0, medium: 0, large: 0 }, hedgeFaceSqft: 0, irrigationZones: 0, stories: 1, snowPushes: 0 };
+export const DEFAULT_OPTIONS: ServiceOptions = { frequency: "weekly", fertRounds: 5, mulchDepthIn: 2, shrubs: { small: 0, medium: 0, large: 0 }, hedgeFaceSqft: 0, irrigationZones: 0, stories: 1, snowPushes: 0, jobType: "plan", prices: { once: {}, plan: {} }, clearing: { level: "brush", haul: true } };
 
 export type PricingContext = {
   measures: YardMeasures;
@@ -381,6 +410,27 @@ export function priceYard(ctx: PricingContext): LawnQuote {
     const per = Math.max(45 * lf, round5((35 + area * 0.03) * lf));
     push({ id: "snow", name: "Snow clearing", desc: `Driveway and walks (about ${area.toLocaleString("en-US")} sq ft) cleared after each snowfall of 2" or more; salt billed apart`, unitPrice: per, unit: "push", qty: o.snowPushes, labor: 0.85, hours: area / 3000 + 0.2, market: { low: money(45 * lf), high: money(160 * lf), basis: "LawnStarter 2025, per visit" }, taxClass: "service" });
   }
+  // Land clearing: the ground drawn to clear, by what stands on it. A one-time job, never a plan's visit.
+  const clearSqft = m.clearSqft ?? 0;
+  if (clearSqft > 0) {
+    const c = CLEARING[o.clearing.level];
+    const loads = o.clearing.haul && c.loadSqft ? Math.ceil(clearSqft / c.loadSqft) : 0;
+    const hours = clearSqft / c.sqftPerHr + loads * 0.75 + stopHrs;
+    const price = Math.max(s.minimumStop * 2, round5(hours * rate + (o.clearing.level === "grass" ? 0 : s.equipmentFee) + loads * s.haulFee));
+    const acres = clearSqft / 43560;
+    push({
+      id: "clearing",
+      name: "Land clearing",
+      desc: `Clear ${clearSqft.toLocaleString("en-US")} sq ft of ${c.word}: cut to the ground, ${loads ? `loaded and hauled away (${loads} trailer load${loads === 1 ? "" : "s"})` : o.clearing.level === "grass" ? "mulched where it falls" : "piled on site"}; stumps cut low, not ground out`,
+      unitPrice: price,
+      unit: "lot",
+      qty: 1,
+      labor: 0.8,
+      hours: Math.round(hours * 100) / 100,
+      ...(clearSqft >= 10890 ? { market: { low: money(acres * c.market[0] * lf), high: money(acres * c.market[1] * lf), basis: c.basis } } : {}),
+      taxClass: "service",
+    });
+  }
   return { mower, difficulty: diff, climate, visits, services: out, rate };
 }
 
@@ -423,5 +473,22 @@ export function cleanOptions(raw: unknown): ServiceOptions {
     irrigationZones: Math.round(clampNum(o.irrigationZones, 0, 60, 0)),
     stories: Math.round(clampNum(o.stories, 1, 4, d.stories)),
     snowPushes: Math.round(clampNum(o.snowPushes, 0, 60, 0)),
+    jobType: o.jobType === "once" ? "once" : "plan",
+    prices: { once: cleanPrices((o.prices as Record<string, unknown> | undefined)?.once), plan: cleanPrices((o.prices as Record<string, unknown> | undefined)?.plan) },
+    clearing: (() => {
+      const c = (o.clearing && typeof o.clearing === "object" ? o.clearing : {}) as Record<string, unknown>;
+      return { level: c.level === "grass" || c.level === "trees" ? c.level : "brush", haul: c.haul !== false };
+    })(),
   };
+}
+
+/** The contractor's own prices off the wire: known services only, a price a job could carry. */
+function cleanPrices(raw: unknown): PriceMap {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const out: PriceMap = {};
+  for (const id of SERVICE_IDS) {
+    const n = typeof o[id] === "number" ? (o[id] as number) : NaN;
+    if (Number.isFinite(n) && n >= 0 && n <= 1_000_000) out[id] = Math.round(n * 100) / 100;
+  }
+  return out;
 }

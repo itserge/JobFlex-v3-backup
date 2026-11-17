@@ -23,7 +23,7 @@ import { loadMapsLibrary, isMapsBrowserEnabled } from "@/lib/googleMaps";
 import type { LatLng, Pt } from "@/lib/lawn/geo";
 import { labelPoint, ringSqft, type LawnShape } from "@/lib/lawn/shapes";
 import { hostZoom, localPoint, usePencil, type PencilMode, type Projection } from "./use-pencil";
-import { PencilOverlay } from "./pencil-overlay";
+import { PencilOverlay, type OverlayWords } from "./pencil-overlay";
 import { SHAPE_STYLE } from "./shape-style";
 
 export { SHAPE_STYLE } from "./shape-style";
@@ -32,8 +32,8 @@ export { SHAPE_STYLE } from "./shape-style";
 type GMaps = any;
 export type Bounds = { south: number; west: number; north: number; east: number };
 
-const Z = { lot: 5, lawn: 10, cut: 12, bed: 14, selected: 20 };
-const ORDER = { lawn: 0, cut: 1, bed: 2 } as const;
+const Z = { lot: 5, lawn: 10, cut: 12, bed: 14, clear: 15, selected: 20 };
+const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3 } as const;
 
 export type DrawMapProps = {
   center: LatLng;
@@ -61,6 +61,8 @@ export type DrawMapProps = {
   onPutDown: () => void;
   /** The map couldn't load (no key, blocked, refused): the host shows the USDA photo instead. */
   onUnavailable: () => void;
+  /** The drawing bar's words, when the host isn't in English. */
+  words?: OverlayWords;
 };
 
 /** Inside a polygon (screen pixels). */
@@ -330,7 +332,7 @@ export function LawnDrawMap(props: DrawMapProps) {
     host.textContent = "";
     labels.current = shapes.map((sh) => {
       const el = document.createElement("div");
-      el.className = `${s.mapLabel} ${sh.kind === "bed" ? s.mapLabelBed : sh.kind === "cut" ? s.mapLabelCut : ""} ${sh.id === selected ? s.mapLabelOn : ""}`;
+      el.className = `${s.mapLabel} ${sh.kind === "bed" ? s.mapLabelBed : sh.kind === "cut" ? s.mapLabelCut : sh.kind === "clear" ? s.mapLabelClear : ""} ${sh.id === selected ? s.mapLabelOn : ""}`;
       el.textContent = `${sh.name} · ${fmt(sqftOf[sh.id] ?? ringSqft(sh.ring))} sq ft`;
       host.appendChild(el);
       // A lawn's label keeps clear of the beds and cut-outs drawn in it.
@@ -396,7 +398,7 @@ export function LawnDrawMap(props: DrawMapProps) {
     <div className={s.drawWrap} data-lawn-draw-map data-lawn-map-kind="google">
       <div ref={stageRef} className={s.drawStage} style={{ touchAction: pencil ? "none" : undefined }} data-pencil={pencil ?? "none"}>
         <div ref={mountRef} className={s.drawMap} />
-        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} />
+        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} words={props.words} />
       </div>
       {!ready ? <div className={s.mapAttr} style={{ left: 6, right: "auto", top: 6, bottom: "auto" }}>Loading the satellite photo…</div> : null}
       {imagery === "usda" ? <div className={s.mapAttr}>USDA NAIP aerial over Google</div> : null}

@@ -9,6 +9,8 @@
 //   convertLawnToProposal — the priced yard → a draft proposal (trade "lawn"), the yard riding along as an activity.
 //   createLawnPlan — the season's calendar → a service plan for the client (trade "lawn", billed monthly), its visits
 //     kept beside it for the plan engine to book; sent to the client to accept when asked.
+//   loadLawnBoard / lawnTabCounts / setLawnPlanPrice — the lawn clients (2026-11-17): who is active and paying, who hasn't said yes, who
+//     owes, the one-time jobs — the estimator's "My clients".
 //   loadRouteWeek / balanceMowingDays / rainDelay — the route days: a week's lawn visits in driving order, the yards
 //     given a mowing weekday by where they are, a rained-out day pushed to the next.
 import { cleanShapes } from "@/lib/lawn/shapes";
@@ -30,6 +32,7 @@ import { cleanLawnSettings, cleanOptions, DEFAULT_LAWN_SETTINGS, type LawnSettin
 import { toSchedule, type PlanVisit } from "@/lib/lawn/calendar";
 import { readLawnSchedule, writeLawnSchedule } from "@/lib/lawn/planStore";
 import { balanceDays, driveMinutes, nextWorkday, onWeekday, orderStops } from "@/lib/lawn/routes";
+import { lawnClientState, type LawnClientState } from "@/lib/lawn/job";
 import { atLocalHour } from "@/lib/servicePlans";
 import { geocodePlace } from "@/lib/maps";
 import { censusGeocode } from "@/lib/hvac/publicGeo";
@@ -319,6 +322,169 @@ export async function createLawnPlan(raw: unknown): Promise<{ ok: true; planId: 
   }
 }
 
+/* ── My clients ──────────────────────────────────────────────────────────────────────────────────────────────── */
+
+// THE LAWN CLIENTS (2026-11-17 — owner: "fully adjustable client base, how many clients they have … make verbiage very
+// understandable which client is active and paying"). Each lawn plan is one client in one plain state:
+//   paying  — the plan is running and nothing is past due;
+//   late    — the plan is running and a bill is past its due date;
+//   waiting — sent, the client hasn't said yes;
+//   unsent  — made, never sent;
+//   stopped — canceled or run out.
+// And the one-time jobs: the lawn estimates (proposals), by where they stand.
+export type LawnClientRow = {
+  planId: string;
+  clientId: string;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  state: LawnClientState;
+  /** Dollars a month. */
+  monthly: number;
+  /** Bills sent and not paid: their sum, how many, the oldest one (to mark paid) and when it was due. */
+  owed: number;
+  /** Of that, what is past its due date. */
+  lateOwed: number;
+  owedCount: number;
+  oldestInvoiceId: string | null;
+  oldestDue: string | null;
+  nextBill: string | null;
+  nextVisit: { label: string; at: string } | null;
+  visitsDone: number;
+  visitsTotal: number;
+  sentAt: string | null;
+  startedAt: string | null;
+  stoppedAt: string | null;
+  /** The page where the client says yes (a plan that is waiting or unsent). */
+  acceptHref: string | null;
+};
+export type LawnJobState = "unsent" | "sent" | "seen" | "won" | "done" | "paid" | "lost";
+export type LawnJobRow = { id: string; title: string; client: string | null; address: string | null; total: number; state: LawnJobState; at: string };
+export type LawnBoard = {
+  clients: LawnClientRow[];
+  jobs: LawnJobRow[];
+  /** `owed` is what is past due; `billed` is what was billed and isn't due yet. */
+  stats: { paying: number; monthly: number; late: number; owed: number; billed: number; waiting: number; unsent: number; stopped: number; jobsOpen: number; jobsWon: number };
+  timeZone: string;
+};
+
+const JOB_STATE: Record<string, LawnJobState> = { DRAFT: "unsent", SENT: "sent", VIEWED: "seen", ACCEPTED: "won", COMPLETED: "done", PAID: "paid", DECLINED: "lost", EXPIRED: "lost" };
+
+export async function loadLawnBoard(): Promise<{ ok: true; board: LawnBoard } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    const [org, plans, proposals] = await Promise.all([
+      db.organization.findUnique({ where: { id: g.organizationId }, select: { timezone: true } }),
+      db.servicePlan.findMany({
+        where: { organizationId: g.organizationId, trade: "lawn" },
+        orderBy: { createdAt: "desc" },
+        take: 400,
+        select: {
+          id: true, status: true, priceCents: true, billing: true, propertyAddress: true, acceptToken: true, sentAt: true, startsAt: true, canceledAt: true, endsAt: true, nextBillingAt: true,
+          client: { select: { id: true, name: true, phone: true, email: true } },
+          invoices: { where: { status: "PENDING" }, orderBy: { dueDate: "asc" }, select: { id: true, amount: true, dueDate: true } },
+          visits: { select: { status: true, label: true, dueAt: true, appointment: { select: { startsAt: true } } } },
+        },
+      }),
+      db.proposal.findMany({ where: { organizationId: g.organizationId, trade: "lawn", status: { not: "ARCHIVED" } }, orderBy: { updatedAt: "desc" }, take: 80, select: { id: true, title: true, address: true, total: true, status: true, updatedAt: true, client: { select: { name: true } } } }),
+    ]);
+    const clients: LawnClientRow[] = [];
+    for (const p of plans) {
+      const state = lawnClientState(p.status, p.invoices.map((i) => i.dueDate), now);
+      const ahead = p.visits.filter((v) => v.status === "SCHEDULED" && (v.appointment?.startsAt ?? v.dueAt).getTime() >= now.getTime() - 86400000).sort((a, b) => (a.appointment?.startsAt ?? a.dueAt).getTime() - (b.appointment?.startsAt ?? b.dueAt).getTime())[0];
+      clients.push({
+        planId: p.id,
+        clientId: p.client.id,
+        name: p.client.name,
+        phone: p.client.phone,
+        email: p.client.email,
+        address: p.propertyAddress,
+        state,
+        monthly: Math.round(p.billing === "YEARLY" ? p.priceCents / 12 : p.priceCents) / 100,
+        owed: Math.round(p.invoices.reduce((a, i) => a + i.amount, 0) * 100) / 100,
+        lateOwed: Math.round(p.invoices.reduce((a, i) => a + (i.dueDate && i.dueDate.getTime() < now.getTime() ? i.amount : 0), 0) * 100) / 100,
+        owedCount: p.invoices.length,
+        oldestInvoiceId: p.invoices[0]?.id ?? null,
+        oldestDue: p.invoices[0]?.dueDate?.toISOString() ?? null,
+        nextBill: state === "paying" || state === "late" ? (p.nextBillingAt?.toISOString() ?? null) : null,
+        nextVisit: ahead && (state === "paying" || state === "late") ? { label: ahead.label, at: (ahead.appointment?.startsAt ?? ahead.dueAt).toISOString() } : null,
+        visitsDone: p.visits.filter((v) => v.status === "DONE").length,
+        visitsTotal: p.visits.filter((v) => v.status !== "SKIPPED").length,
+        sentAt: p.sentAt?.toISOString() ?? null,
+        startedAt: p.startsAt?.toISOString() ?? null,
+        stoppedAt: (p.canceledAt ?? (p.status === "EXPIRED" ? p.endsAt : null))?.toISOString() ?? null,
+        acceptHref: state === "waiting" || state === "unsent" ? `/plan/${p.acceptToken}` : null,
+      });
+    }
+    const order: Record<LawnClientState, number> = { late: 0, paying: 1, waiting: 2, unsent: 3, stopped: 4 };
+    clients.sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+    const jobs: LawnJobRow[] = proposals.map((p) => ({ id: p.id, title: p.title, client: p.client?.name ?? null, address: p.address, total: p.total, state: JOB_STATE[p.status] ?? "unsent", at: p.updatedAt.toISOString() }));
+    const running = clients.filter((c) => c.state === "paying" || c.state === "late");
+    return {
+      ok: true,
+      board: {
+        clients,
+        jobs,
+        stats: {
+          paying: running.length,
+          monthly: Math.round(running.reduce((a, c) => a + c.monthly, 0) * 100) / 100,
+          late: clients.filter((c) => c.state === "late").length,
+          owed: Math.round(running.reduce((a, c) => a + c.lateOwed, 0) * 100) / 100,
+          billed: Math.round(running.reduce((a, c) => a + c.owed - c.lateOwed, 0) * 100) / 100,
+          waiting: clients.filter((c) => c.state === "waiting").length,
+          unsent: clients.filter((c) => c.state === "unsent").length,
+          stopped: clients.filter((c) => c.state === "stopped").length,
+          jobsOpen: jobs.filter((j) => j.state === "unsent" || j.state === "sent" || j.state === "seen").length,
+          jobsWon: jobs.filter((j) => j.state === "won" || j.state === "done" || j.state === "paid").length,
+        },
+        timeZone: org?.timezone || "America/New_York",
+      },
+    };
+  } catch (err) {
+    logServerError("lawn-board", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "Your lawn clients couldn't be listed right now." };
+  }
+}
+
+/** A lawn client's monthly price, changed on their row ("fully adjustable client base"): the plan's price from the next
+ *  bill on — bills already sent keep their amount; a plan not yet accepted is accepted at the new price. */
+export async function setLawnPlanPrice(input: { planId: string; monthly: number }): Promise<{ ok: true; monthly: number } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const monthly = Math.round(Number(input.monthly) * 100) / 100;
+  if (!Number.isFinite(monthly) || monthly <= 0 || monthly > 100_000) return { ok: false, error: "Type the new price a month, in dollars." };
+  try {
+    const plan = await db.servicePlan.findFirst({ where: { id: String(input.planId), organizationId: g.organizationId, trade: "lawn" }, select: { id: true, status: true, billing: true, priceCents: true, clientId: true, client: { select: { name: true } } } });
+    if (!plan) return { ok: false, error: "That plan was not found." };
+    if (plan.status === "CANCELED" || plan.status === "EXPIRED") return { ok: false, error: "That plan is stopped — start a new one from the estimator." };
+    const priceCents = Math.round(monthly * 100) * (plan.billing === "YEARLY" ? 12 : 1);
+    await db.servicePlan.update({ where: { id: plan.id }, data: { priceCents } });
+    const was = Math.round(plan.billing === "YEARLY" ? plan.priceCents / 12 : plan.priceCents) / 100;
+    await logActivity({ organizationId: g.organizationId, actorId: g.userId, kind: TRAIL_KINDS.ESTIMATE, clientId: plan.clientId, summary: `Changed ${plan.client.name}'s lawn plan from $${was.toLocaleString("en-US")} to $${monthly.toLocaleString("en-US")} a month`, meta: { trade: "lawn", planId: plan.id } }).catch(() => {});
+    revalidatePath("/dashboard/service-plans");
+    return { ok: true, monthly };
+  } catch (err) {
+    logServerError("lawn-plan-price", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The price could not be changed right now." };
+  }
+}
+
+/** The numbers on the estimator's tabs: clients on a running plan, and those who haven't answered. */
+export async function lawnTabCounts(): Promise<{ ok: true; paying: number; waiting: number; monthly: number } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const rows = await db.servicePlan.findMany({ where: { organizationId: g.organizationId, trade: "lawn", status: { in: ["ACTIVE", "SENT"] } }, select: { status: true, priceCents: true, billing: true }, take: 1000 });
+    const active = rows.filter((r) => r.status === "ACTIVE");
+    return { ok: true, paying: active.length, waiting: rows.length - active.length, monthly: Math.round(active.reduce((a, r) => a + (r.billing === "YEARLY" ? r.priceCents / 12 : r.priceCents), 0)) / 100 };
+  } catch {
+    return { ok: true, paying: 0, waiting: 0, monthly: 0 };
+  }
+}
+
 /* ── Route days ──────────────────────────────────────────────────────────────────────────────────────────────── */
 
 const DAY_MS = 86400000;
@@ -356,7 +522,7 @@ async function lawnPlans(organizationId: string) {
 }
 
 /** The week's lawn visits, day by day, each day in driving order from the shop. */
-export async function loadRouteWeek(input: { weekStart: string }): Promise<{ ok: true; days: RouteDay[]; plans: number; unlocated: number; shop: boolean; timeZone: string } | { ok: false; error: string }> {
+export async function loadRouteWeek(input: { weekStart: string }): Promise<{ ok: true; days: RouteDay[]; plans: number; unlocated: number; shop: boolean; timeZone: string; /** The day of the next lawn visit from now (YYYY-MM-DD in the company's zone), for a week with nothing in it. */ next: string | null } | { ok: false; error: string }> {
   const g = await gate();
   if (!g.ok) return g;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.weekStart)) return { ok: false, error: "That week couldn't be read." };
@@ -401,7 +567,10 @@ export async function loadRouteWeek(input: { weekStart: string }): Promise<{ ok:
         }),
       });
     }
-    return { ok: true, days, plans: plans.length, unlocated: [...places.values()].filter((x) => !x).length, shop: !!shop, timeZone: tz };
+    const coming = plans.length
+      ? await db.servicePlanVisit.findFirst({ where: { planId: { in: plans.map((p) => p.id) }, status: "SCHEDULED", appointment: { startsAt: { gte: new Date() }, status: { not: "CANCELED" } } }, orderBy: { dueAt: "asc" }, select: { appointment: { select: { startsAt: true } } } })
+      : null;
+    return { ok: true, days, plans: plans.length, unlocated: [...places.values()].filter((x) => !x).length, shop: !!shop, timeZone: tz, next: coming?.appointment ? localDay(coming.appointment.startsAt, tz) : null };
   } catch (err) {
     logServerError("lawn-routes", err, { kind: "action", organizationId: g.organizationId });
     return { ok: false, error: "The route days couldn't be read right now." };

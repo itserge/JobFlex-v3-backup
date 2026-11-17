@@ -13,7 +13,9 @@ import { zoneFrame, type YardMeasures, type Zone } from "./measure";
 import { decodeLabels, gridOf, lotMaskOf, measureSite, type LawnSite } from "./site";
 import { yardArea } from "./yard";
 
-export type ShapeKind = "lawn" | "bed" | "cut";
+/** "clear" (2026-11-17 — owner: "add option for clearing the land … brushes, small trees … measure the area"): ground
+ *  to be cleared — its own area, never mowed, priced as a one-time job. */
+export type ShapeKind = "lawn" | "bed" | "cut" | "clear";
 export type LawnShape = {
   id: string;
   kind: ShapeKind;
@@ -22,7 +24,8 @@ export type LawnShape = {
   ring: LatLng[];
 };
 
-export const KIND_WORD: Record<ShapeKind, string> = { lawn: "Lawn", bed: "Bed", cut: "Not mowed" };
+export const KIND_WORD: Record<ShapeKind, string> = { lawn: "Lawn", bed: "Bed", cut: "Not mowed", clear: "Clearing" };
+export const SHAPE_KINDS: ShapeKind[] = ["lawn", "bed", "cut", "clear"];
 export const MAX_SHAPES = 120;
 export const MAX_POINTS = 600;
 
@@ -119,6 +122,8 @@ export type ShapeAreas = {
   /** Lawn to mow: the lawn shapes, less whatever beds and cut-outs lie in them and any overlap between lawns. */
   lawnSqft: number;
   bedSqft: number;
+  /** Ground to clear: the clearing shapes, an overlap between two counted once. */
+  clearSqft: number;
   /** Each shape as drawn — its area, its edge length — and, for a lawn, what's left to mow once the beds and cut-outs
    *  in it come off (`net`). */
   each: Record<string, { sqft: number; ft: number; net: number }>;
@@ -176,7 +181,7 @@ export function shapeAreas(site: LawnSite, shapes: LawnShape[]): ShapeAreas {
   const sqftPx = (g.gsdM * M_TO_FT) ** 2;
   const live = shapes.filter((x) => x.ring.length >= 3);
   const each: ShapeAreas["each"] = {};
-  if (!live.length) return { lawnSqft: 0, bedSqft: 0, each };
+  if (!live.length) return { lawnSqft: 0, bedSqft: 0, clearSqft: 0, each };
   const o = live[0].ring[0];
   const ft = live.map((x) => feetAbout(o, x.ring));
   const area = live.map((x) => ringSqft(x.ring));
@@ -207,6 +212,7 @@ export function shapeAreas(site: LawnSite, shapes: LawnShape[]): ShapeAreas {
   };
   let lawn = 0;
   let bed = 0;
+  let clear = 0;
   live.forEach((x, i) => {
     let net = area[i];
     if (x.kind === "lawn") {
@@ -221,10 +227,14 @@ export function shapeAreas(site: LawnSite, shapes: LawnShape[]): ShapeAreas {
       for (let j = 0; j < i; j++) if (live[j].kind === "bed") net -= overlap(i, j);
       net = Math.max(0, net);
       bed += net;
+    } else if (x.kind === "clear") {
+      for (let j = 0; j < i; j++) if (live[j].kind === "clear") net -= overlap(i, j);
+      net = Math.max(0, net);
+      clear += net;
     }
     each[x.id] = { sqft: area[i], ft: pathFt(x.ring), net };
   });
-  return { lawnSqft: Math.round(lawn), bedSqft: Math.round(bed), each };
+  return { lawnSqft: Math.round(lawn), bedSqft: Math.round(bed), clearSqft: Math.round(clear), each };
 }
 
 /** The grid's classes as the shapes say: what isn't drawn as lawn or bed isn't serviced; lawn painted where drawn
@@ -270,6 +280,7 @@ export function measureShapes(site: LawnSite, base: Uint8Array, shapes: LawnShap
     bedPerimeterFt: Math.round(beds.reduce((t, s) => t + (a.each[s.id]?.ft ?? 0), 0)),
     yardSqft: a.lawnSqft + a.bedSqft,
     naturalSqft: undefined,
+    clearSqft: a.clearSqft,
   };
   return { measures, areas: a };
 }
@@ -322,7 +333,7 @@ export function zoneOfShape(site: LawnSite, ring: LatLng[], labels: Uint8Array):
 
 /** A name for a new shape: "Front lawn", "Back bed", "Not mowed" — numbered when the name is taken. */
 export function nameFor(kind: ShapeKind, zone: Zone, taken: string[]): string {
-  const base = kind === "cut" ? "Not mowed" : `${zone[0].toUpperCase()}${zone.slice(1)} ${kind}`;
+  const base = kind === "cut" ? "Not mowed" : kind === "clear" ? "Clearing" : `${zone[0].toUpperCase()}${zone.slice(1)} ${kind}`;
   if (!taken.includes(base)) return base;
   for (let n = 2; ; n++) if (!taken.includes(`${base} ${n}`)) return `${base} ${n}`;
 }
@@ -461,7 +472,7 @@ export function cleanShapes(raw: unknown): LawnShape[] | undefined {
   const out: LawnShape[] = [];
   for (const r of raw.slice(0, MAX_SHAPES)) {
     const o = r && typeof r === "object" ? (r as Record<string, unknown>) : null;
-    if (!o || (o.kind !== "lawn" && o.kind !== "bed" && o.kind !== "cut") || !Array.isArray(o.ring)) continue;
+    if (!o || (o.kind !== "lawn" && o.kind !== "bed" && o.kind !== "cut" && o.kind !== "clear") || !Array.isArray(o.ring)) continue;
     const ring = (o.ring as unknown[])
       .slice(0, MAX_POINTS)
       .map((p) => (p && typeof p === "object" ? (p as Record<string, unknown>) : {}))

@@ -36,6 +36,8 @@ export const lawnConvertSchema = z.object({
   draftId: z.string().max(64).nullable().optional(),
   site: z.unknown().optional(),
   measures: z.unknown().optional(),
+  /** A one-time job is paid when it is done; a season is an agreement (2026-11-17). */
+  jobType: z.enum(["once", "plan"]).optional(),
 });
 
 const UNIT_TYPE: Record<z.infer<typeof lawnLineSchema>["unit"], string> = { visit: "UNIT", application: "UNIT", "cu yd": "UNIT", ea: "UNIT", push: "UNIT", sqft: "SQFT", "ln ft": "LINEAR_FT", lot: "LUMP_SUM" };
@@ -86,7 +88,7 @@ export async function writeLawnProposal(ctx: { organizationId: string; userId: s
       laborMarkupPct: 0,
       validUntil: new Date(Date.now() + 1000 * 60 * 60 * 24 * 30),
       lineItems: { create: lines },
-      installments: { create: [{ label: "Season agreement", amount: 100, isPercent: true, position: 0 }] },
+      installments: { create: [{ label: data.jobType === "once" ? "When the job is done" : "Season agreement", amount: 100, isPercent: true, position: 0 }] },
     },
   });
   await applyMemberDiscount(proposal.id).catch(() => {});

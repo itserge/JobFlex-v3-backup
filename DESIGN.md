@@ -478,6 +478,59 @@ monthly" is one 12px line (weight 600) under the price.
   reach the map, and on Google's map they go through its overlay pane's
   measured place — never Google's "container" pixels, which are off under
   that zoom (a locked area landed up and to the left of the line).
+- The lawn estimator in colour (owner, 2026-11-17 — "lots of black and white …
+  add some design, some interactivity … show the important buttons, not hide
+  them in the scroll … as simple as possible, they don't want to think";
+  [lawn.module.css](src/components/v3/lawn-estimator/lawn.module.css)). Still
+  the Blueprint sheet — ink frames, 2px corners, hard shadows, no gradients —
+  with the yard's own colours filled in solid, set on `.studio`: `--lawn`
+  green (grass, money coming in, the primary action on paper), `--bark`
+  amber (a one-time job), `--sun` yellow (the step in hand, waiting for a
+  yes), `--clearc` red (ground to clear, money owed late), `--lime` on ink
+  (the bar that sends). Top to bottom: **tabs** in one ink frame on a hard
+  shadow — a green brand block, New estimate · My clients (a lime count of
+  clients on a running plan) · Schedule, the tab in hand filled ink, and an
+  EN / ES plate at the right (every word of these screens in both languages,
+  [words.ts](src/components/v3/lawn-estimator/words.ts); what the client
+  reads stays English). The **start** is one green block: the address in a
+  56px field with a 56px yellow Measure button, and the four steps numbered
+  in yellow squares. On the yard, a **four-step strip** (Draw · Pick the job
+  · Check the price · Send): done steps green with a check, the step in hand
+  yellow. **What is the job?** is two cards side by side, both always
+  showing their price — One-time job (amber 8px top, the total) and Regular
+  service (green 8px top, a month and a visit); the picked one fills with
+  its soft colour on a hard shadow of its colour with an ink check square.
+  Neither is picked on a new estimate: the panel and the bar say "Pick the
+  job". **Services** are rows in a 1.5px ink frame: a 24px square tick
+  (green when on), a 34px colour tile with the service's icon, its name over
+  one plain line, and the price as `− [ $45 ] +` (the box takes a typed
+  price; the steps are $5 / $25 / $50); a row that is off is dimmed with a
+  hair frame. Under a row that is on: a blue "Your price" stamp with "Back to
+  $45", and the market as a stamp — green in range, amber below or above.
+  Ground to clear gets a red-soft box: three choices of what stands on it
+  (the picked one filled red) and a Haul it away tick. The **sum** is a
+  framed block in the job's soft colour with the figure at 30px/900.
+  **The bar that sends** is `position: sticky; bottom: 0` at the foot of the
+  page, ink with white type: the job and its figure in lime (26px/900), the
+  client box (its list opens upward), then Save and "Make it, don't send" as
+  white-framed ghosts and Send as a 48px lime button. Send asks in the bar
+  itself ("Send $245 to Maria Lopez?" — Not now / Yes, send it) and answers
+  there in a lime-framed line with the link to open what was made — never a
+  browser dialog. Numbers that change run to their new value in a third of a
+  second (at once under reduced motion). What just happened on the map (an
+  area locked, an edge redrawn) is said ON the map, a soft-green framed note
+  between the tools and the tally that the pencil draws through and that
+  leaves by itself — never above the map, where a longer sentence would push
+  the photo down under the pencil. **My clients**: four tiles (Active &
+  paying — green, with what comes in every month; Waiting for a yes — yellow
+  when there are any; Owe you — red when someone is late, late money only;
+  One-time jobs) that filter the list; each client a white row with an 8px
+  left rule and one stamp in the state's colour — ACTIVE · PAYING (green),
+  ACTIVE · LATE (red), WAITING FOR A YES (yellow), NOT SENT YET (white),
+  STOPPED (grey) — the money a month at 18px/900, then only the buttons that
+  state needs; a button that changes something asks "Sure? …" on itself.
+  **Schedule**: the week's days as cards, today on a green hard shadow with a
+  TODAY stamp, stops numbered in green squares.
 
 ## Mobile and motion
 
