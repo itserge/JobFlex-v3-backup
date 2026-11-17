@@ -4858,3 +4858,140 @@ model AssistantAction {
   @@index([userId, status])
   @@index([status, executeAfter])
 }
+
+// ─────────────────────────────────────────────
+// ADVERTISING ACCOUNTS (2026-11-16, multi-account plan part 1 — owner's brief: "independent Meta advertising
+// accounts for different JobFlex products, one consolidated analytics system"). Admin → Advertising → Meta accounts
+// (lib/ads). Every connected ad account reads its own campaigns and daily figures; one failing never stops the others,
+// and a failed read never replaces figures already kept. The deployment's own account (META_AD_ACCOUNT_ID) is the
+// first one, Deck Studio; lib/metaAdSpend still writes SyncState adSpend / metaInsights from it exactly as before
+// (the investor link reads those — untouched).
+// ─────────────────────────────────────────────
+
+/// A JobFlex product an ad can sell. The first five are made on first use (lib/ads/products DEFAULT_PRODUCTS); an
+/// admin adds more. `landingKeys` = the `?tool=` / `?industry=` values on a landing link that mean this product.
+model AdProduct {
+  id          String    @id @default(cuid())
+  key         String    @unique // "deck", "hvac", "fence", "roof", "landscaping", or an admin's own
+  name        String
+  color       String    @default("#2D6CDF") // "#RRGGBB" — its colour on the map and the charts
+  landingKeys String    @default("") // comma list, lower case
+  sortOrder   Int       @default(0)
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  accounts  AdAccountProduct[]
+  campaigns AdCampaign[]
+}
+
+/// One advertising account on an ad platform (Meta today). The access key is the deployment's META_ADS_ACCESS_TOKEN
+/// (`tokenSource` "env") or the account's own, sealed with lib/crypto/secretBox (`tokenSource` "own", `tokenEnc`) —
+/// never sent to a page.
+model AdAccount {
+  id               String    @id @default(cuid())
+  platform         String    @default("meta")
+  externalId       String // digits only, no "act_"
+  name             String    @default("")
+  currency         String?
+  timezone         String?
+  pixelId          String? // the Pixel / dataset its product's landing loads (part 3)
+  tokenSource      String    @default("env") // env | own
+  tokenEnc         String?
+  syncEnabled      Boolean   @default(true)
+  status           String    @default("NEW") // NEW | CONNECTED | ERROR | RECONNECT | NO_ACCESS | RATE_LIMITED
+  statusDetail     String?
+  pixelStatus      String    @default("NONE") // NONE | CONFIGURED | ACTIVE | QUIET | ERROR
+  pixelDetail      String?
+  pixelLastFiredAt DateTime?
+  pixelCheckedAt   DateTime?
+  lastSyncAt       DateTime? // the last read that worked
+  lastAttemptAt    DateTime?
+  lastError        String?
+  campaignCount    Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  products  AdAccountProduct[]
+  campaigns AdCampaign[]
+  stats     AdDailyStat[]
+  syncLogs  AdSyncLog[]
+
+  @@unique([platform, externalId])
+}
+
+/// Which products an account advertises. One is its primary — the product its campaigns count for unless a campaign
+/// says otherwise (AdCampaign.productId).
+model AdAccountProduct {
+  accountId String
+  productId String
+  primary   Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  product AdProduct @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([accountId, productId])
+  @@index([productId])
+}
+
+/// A campaign as the ad platform lists it — every status, kept after it stops or is archived.
+model AdCampaign {
+  id              String    @id @default(cuid())
+  accountId       String
+  externalId      String
+  name            String    @default("")
+  status          String    @default("") // ACTIVE | PAUSED | ARCHIVED | DELETED (the platform's word)
+  effectiveStatus String    @default("") // what is really running (CAMPAIGN_PAUSED, ADSET_PAUSED, IN_PROCESS…)
+  objective       String?
+  productId       String? // only when this campaign sells another product than its account's primary one
+  startAt         DateTime?
+  stopAt          DateTime?
+  firstSeenAt     DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  account AdAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  product AdProduct?    @relation(fields: [productId], references: [id], onDelete: SetNull)
+  stats   AdDailyStat[]
+
+  @@unique([accountId, externalId])
+}
+
+/// One campaign's figures for one day (the account's own time zone), as the platform reported them. Re-read days
+/// replace their row; days the platform did not list stay as they were.
+model AdDailyStat {
+  id          String   @id @default(cuid())
+  accountId   String
+  campaignId  String
+  date        String // YYYY-MM-DD
+  spendCents  Int      @default(0)
+  impressions Int      @default(0)
+  clicks      Int      @default(0)
+  linkClicks  Int      @default(0)
+  reach       Int      @default(0) // the campaign's reach that day — not additive across campaigns
+  updatedAt   DateTime @updatedAt
+
+  account  AdAccount  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  campaign AdCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, date])
+  @@index([accountId, date])
+}
+
+/// Every read of an account: when, why, what came back, or the error.
+model AdSyncLog {
+  id         String    @id @default(cuid())
+  accountId  String
+  trigger    String // cron | admin | page
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  ok         Boolean   @default(false)
+  campaigns  Int       @default(0)
+  rows       Int       @default(0)
+  days       Int       @default(0)
+  error      String?
+
+  account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, startedAt])
+}

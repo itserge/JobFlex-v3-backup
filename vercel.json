@@ -21,6 +21,7 @@
     { "path": "/api/cron/home-plans", "schedule": "0 16 * * *" },
     { "path": "/api/cron/traffic-digest", "schedule": "0 15,16,17 * * *" },
     { "path": "/api/cron/meta-ad-spend", "schedule": "20 7 * * *" },
+    { "path": "/api/cron/ad-accounts", "schedule": "35 * * * *" },
     { "path": "/api/cron/meta-leads", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/desk-lead-calls", "schedule": "2-59/5 * * * *" },
     { "path": "/api/cron/lead-setup-reminders", "schedule": "0 16 * * *" },
