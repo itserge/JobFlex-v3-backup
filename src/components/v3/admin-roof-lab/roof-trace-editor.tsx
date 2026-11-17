@@ -41,7 +41,7 @@ const savedWords = (t: RoofTrace) => {
   return `Saved ${when}${t.savedBy ? ` by ${t.savedBy}` : ""}`;
 };
 
-export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabDrawing }) {
+export function RoofTraceEditor({ id, drawing, preferAuto = false }: { id: string; drawing: RoofLabDrawing; /** open on the last automatic drawing when there is no saved one, or it is newer (the diagram card's "Correct the lines") */ preferAuto?: boolean }) {
   const win = drawing.window;
   const full: Box = useMemo(() => ({ x: 0, y: 0, w: win.widthM, h: win.heightM }), [win.widthM, win.heightM]);
   const [box, setBox] = useState<Box>(full);
@@ -80,13 +80,17 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
       .then((res) => {
         if (!on) return;
         if (!res.ok) { setPhase("error"); setMsg({ ok: false, text: res.error }); return; }
-        if (res.trace) { setSt(editFromTrace(res.trace, win)); setSaved(res.trace); }
+        // the diagram card's "Correct the lines": the automatic drawing when it is the newer one (or the only one)
+        const autoNewer = preferAuto && !!res.auto && (!res.trace || Date.parse(res.auto.report.at) > Date.parse(res.trace.savedAt));
+        if (res.trace) setSaved(res.trace);
+        if (autoNewer && res.auto) { setSt(editFromTrace(res.auto.body, win)); setDirty(true); setTool("move"); setMsg({ ok: true, text: res.trace ? "The newer automatic drawing is in. Fix what is off, then Save — the drawing saved before is kept until then." : "The automatic drawing is in. Fix what is off, then Save." }); }
+        else if (res.trace) setSt(editFromTrace(res.trace, win));
         if (res.auto) setAuto(res.auto);
         setPhase("ready");
       })
       .catch(() => { if (on) { setPhase("error"); setMsg({ ok: false, text: "The saved drawing could not be read just now. Open the roof again to retry." }); } });
     return () => { on = false; };
-  }, [id, win]);
+  }, [id, win, preferAuto]);
 
   // the SVG's width on screen, for turning "10 pixels" into metres at the present zoom
   useEffect(() => {
@@ -345,6 +349,7 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
       r.lowSlopeSqFt ? `low-slope roof about ${r.lowSlopeSqFt} sq ft${r.flatLines ? `, ${r.flatLines} hip/valley/ridge line${r.flatLines === 1 ? "" : "s"} taken off it` : ""}` : null,
       n(r.offHouse, "line on another house taken out", "lines on another house taken out"),
       r.closeUps ? `${r.closeUps} close-up${r.closeUps === 1 ? "" : "s"} checked part by part${r.closeUpsUsed != null && r.closeUpsUsed < r.closeUps ? ` (${r.closeUpsUsed} used)` : ""}` : null,
+      r.lineChecks ? `${r.lineChecks} line${r.lineChecks === 1 ? "" : "s"} run one by one${r.linesMoved || r.linesDropped || r.linesRetyped ? ` (${[n(r.linesMoved, "moved", "moved"), n(r.linesDropped, "taken out", "taken out"), n(r.linesRetyped, "renamed", "renamed")].filter(Boolean).join(", ")})` : ""}` : null,
     ].filter((x): x is string => !!x);
     const left = [n(r.missingGutters, "gutter with no line", "gutters with no line"), n(r.recesses, "dark low area inside the drawing (not roof?)", "dark low areas inside the drawing (not roof?)"), n(r.steppedMissing, "stepped eave lacking its hip or valley", "stepped eaves lacking their hip or valley"), r.sharedFt ? `${r.sharedFt} ft shared with the house next door (no drip edge or gutter there)` : null, n(r.mismatches, "place the heights show roof but the photo does not", "places the heights show roof but the photo does not"), r.yearsApart != null && r.yearsApart >= 2 ? `the photo and the height map are ${Math.round(r.yearsApart)} years apart` : null].filter((x): x is string => !!x);
     return { rules, left, head: `Automatic drawing, ${Number.isNaN(when.getTime()) ? "" : when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: ${r.lines} lines`, parts, notRoof: r.notRoof, notes: r.notes };
@@ -504,13 +509,13 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
         <div className={r.traceActions}>
           {confirm === "auto" ? (
             <>
-              <span className={r.caption}>Draw this roof automatically? About 2 minutes and roughly 30–80¢ of AI (the whole roof, then close-ups part by part). Your saved drawing is not touched.</span>
+              <span className={r.caption}>Draw this roof automatically? About 3–5 minutes and roughly 50¢–$1 of AI (the whole roof, then close-ups part by part, then each line on its own). Your saved drawing is not touched.</span>
               <button type="button" className="btn btn-primary btn--sm" onClick={drawAuto} data-roof-trace-auto-yes>Draw</button>
               <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm(null)}>Not now</button>
             </>
           ) : (
             <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm("auto")} disabled={phase !== "ready" || busy !== null || !drawing.photo} title={drawing.photo ? undefined : "The automatic drawing needs the aerial photo"} data-roof-trace-auto>
-              {busy === "auto" ? "Drawing… about 2 minutes" : "Draw automatically"}
+              {busy === "auto" ? "Drawing… 3 to 5 minutes" : "Draw automatically"}
             </button>
           )}
           {auto && confirm !== "auto" && busy !== "auto" ? (

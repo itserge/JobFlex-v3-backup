@@ -563,6 +563,21 @@ monthly" is one 12px line (weight 600) under the price.
   finder's suggestions (the same finder sits under the start's address box,
   where picking a suggestion measures it at once).
 
+- A job that draws for minutes (the roof diagram card, owner 2026-11-17 —
+  "you say waiting for the diagram, preparing the diagram";
+  [roof-lab.module.css](src/components/v3/admin-roof-lab/roof-lab.module.css)
+  `.diagWait`). The page's own figures never wait for it: the job gets its own
+  card, and while it runs the card opens with a box in a 1.5px dashed
+  `--blueprint` line on `--chart-fill` — a mono caption "Preparing the
+  diagram" with the clock (m:ss, tabular) on its right, the step in 16px 700
+  ink ("Zooming in, part by part — 3 of 6…"), an 8px bar in a 1.5px ink frame
+  filled `--blueprint` that only moves forward, and one muted sentence saying
+  how long it takes and that the page may be left. Under it the thing being
+  worked on, dimmed to 55%. Done, the box goes and the result takes its
+  place with one mono line of what was made and when; failed, the reason in
+  `--danger` and a "Try again" button. Nothing is started twice: a result on
+  file is shown at once.
+
 ## Mobile and motion
 
 Use the existing viewport switch at **≤768px** and its dynamically imported
