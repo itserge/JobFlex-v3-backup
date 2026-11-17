@@ -171,7 +171,8 @@ export function HvacCatalogContent({ initial }: { initial: CatalogPage }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [sure, setSure] = useState<string | null>(null);
-  const [replaceCat, setReplaceCat] = useState(true);
+  // Off to start (2026-11-17): a CSV import ADDS to the catalog unless the shop asks for its whole catalog to be replaced.
+  const [replaceCat, setReplaceCat] = useState(false);
   const [stateDraft, setStateDraft] = useState(initial.state);
   const fileRef = useRef<HTMLInputElement>(null);
   const items = data.items;
@@ -252,7 +253,8 @@ export function HvacCatalogContent({ initial }: { initial: CatalogPage }) {
   });
   const allOn = () => start(async () => { const r = await setHvacCatalogAllOn(); if (!r.ok) { fail(r.error); return; } withItems(r.items); okNote(`${r.changed} row${r.changed === 1 ? "" : "s"} back on the pick list.`); });
   const loadUs = () => start(async () => {
-    const r = await loadUsCatalog({ replace: replaceCat });
+    // "Replace on import" is the CSV's choice only: taking the US list never deletes the shop's rows.
+    const r = await loadUsCatalog({ replace: false });
     if (!r.ok) { fail(r.error); return; }
     await refresh();
     okNote(`${r.imported} rows of the US list loaded (ratings as published ${r.verifiedOn}). Add your costs to price from them.`);
@@ -284,7 +286,7 @@ export function HvacCatalogContent({ initial }: { initial: CatalogPage }) {
         </div>
         <div className={cx("page-actions")}>
           <Link className={cx("btn", "btn-primary")} href={"/dashboard/hvac-estimator" as Route}>Price a system</Link>
-          <Link className={cx("btn", "btn-ghost")} href={"/dashboard/hvac-services" as Route}>Service menu</Link>
+          <Link className={cx("btn", "btn-ghost")} href={"/dashboard/hvac-estimator/inventory?tab=services" as Route}>Service menu</Link>
         </div>
       </div>
 
@@ -332,7 +334,7 @@ export function HvacCatalogContent({ initial }: { initial: CatalogPage }) {
             {!data.own && <button type="button" className={cx("btn", "btn-ghost", "btn--sm")} onClick={loadUs} disabled={pending}>Make the US list mine</button>}
             {data.own && data.missingUs > 0 && <button type="button" className={cx("btn", "btn-ghost", "btn--sm")} onClick={updateUs} disabled={pending}>Add {data.missingUs} new US rows</button>}
             <label className={cx("btn", "btn-ghost", "btn--sm")} htmlFor="cat-csv">Import CSV<input id="cat-csv" ref={fileRef} type="file" accept=".csv,text/csv" className={cx("file-in")} onChange={(e) => importCsv(e.target.files?.[0])} /></label>
-            <label className={cx("chk")} htmlFor="cat-replace"><input id="cat-replace" type="checkbox" checked={replaceCat} onChange={(e) => setReplaceCat(e.target.checked)} /><span>Replace on import</span></label>
+            <label className={cx("chk")} htmlFor="cat-replace"><input id="cat-replace" type="checkbox" checked={replaceCat} onChange={(e) => setReplaceCat(e.target.checked)} /><span>Replace my whole catalog with this file</span></label>
             <button type="button" className={cx("btn", "btn-ghost", "btn--sm")} onClick={download}>Download CSV</button>
             {data.own && (sure === "clear"
               ? <span className={cx("sure")}>Clear every row and go back to the US list? <button type="button" className={cx("link", "link-danger")} onClick={clear} disabled={pending}>Yes, clear</button> <button type="button" className={cx("link")} onClick={() => setSure(null)}>No</button></span>

@@ -16,6 +16,7 @@ import { runEngine } from "../../../src/lib/hvac/engine";
 import { buildLedger, DEFAULT_RATE_CARD, STARTER_CATALOG } from "../../../src/lib/hvac/ledger";
 import { decodeModelNumber, decodeSerialYear } from "../../../src/lib/hvac/nameplate";
 import { efficiencyFloor, incentivesFor, refrigerantRule } from "../../../src/lib/hvac/data/rules";
+import { hotDesignFactor } from "../../../src/lib/hvac/select";
 import type { BuildingModel, CatalogItem, DesignConditions } from "../../../src/lib/hvac/types";
 
 let failures = 0;
@@ -325,7 +326,13 @@ const hp = (tons: number, over: Partial<CatalogItem> = {}): CatalogItem => ({ id
 
 // ── the 2026-10-08 fixes: the Southwest EER2 floor, a missing EER2, one derate table, the fan switch ──
 {
-  ok("Southwest, 48,000 BTU/h, high-SEER2 unit: the EER2 floor is 9.5 (was 9.8)", efficiencyFloor("AZ", "air-conditioner", 48000).eer2IfHighSeer === 9.5 && efficiencyFloor("AZ", "air-conditioner", 36000).eer2IfHighSeer === 9.8);
+  // 2026-11-17: DOE's table reads 11.7 / 9.8 and 11.2 / 9.8 — the high-SEER2 floor is 9.8 in both size classes (the 2026-10-08 "9.5" was wrong).
+  ok("Southwest, high-SEER2 unit: the EER2 floor is 9.8 in both size classes (DOE: 11.7/9.8 and 11.2/9.8)", efficiencyFloor("AZ", "air-conditioner", 48000).eer2IfHighSeer === 9.8 && efficiencyFloor("AZ", "air-conditioner", 36000).eer2IfHighSeer === 9.8 && efficiencyFloor("AZ", "air-conditioner", 48000).eer2 === 11.2 && efficiencyFloor("AZ", "air-conditioner", 36000).eer2 === 11.7);
+  const bigAz = (eer2: number) => evaluateItem(hp(4, { kind: "air-conditioner", seer2: 16, eer2 }), { ...load, coolingTotalBtuh: 46000 }, dallas, house({ state: "AZ", county: "Maricopa" }));
+  ok("…a 4-ton 16 SEER2 unit at 9.6 EER2 is under the floor in Arizona; at 9.8 it passes", /9\.8 EER2 minimum/.test(bigAz(9.6).disqualified ?? "") && !bigAz(9.8).disqualified, `${bigAz(9.6).disqualified} | ${bigAz(9.8).disqualified}`);
+  // 2026-11-17: the states with their own refrigerant cap — the engine now agrees with the catalog page.
+  ok("R-410A: barred in Washington, California and New York; still 'confirm the date' elsewhere", refrigerantRule("WA", "R-410A").allowed === false && refrigerantRule("CA", "R-410A").allowed === false && refrigerantRule("NY", "R-410A").allowed === false && refrigerantRule("TX", "R-410A").allowed === true && refrigerantRule("TX", "R-410A").status === "verify" && refrigerantRule("WA", "R-454B").allowed === true);
+  ok("…and the engine rules an R-410A unit out in Seattle", !!evaluateItem(hp(3, { refrigerant: "R-410A" }), load, dallas, house({ state: "WA", county: "King" })).disqualified && !evaluateItem(hp(3, { refrigerant: "R-454B" }), load, dallas, house({ state: "WA", county: "King" })).disqualified?.includes("750 GWP"));
   const az = house({ state: "AZ", county: "Maricopa" });
   const noEer = evaluateItem(hp(3.5, { kind: "air-conditioner", eer2: undefined }), load, dallas, az);
   ok("a Southwest row with no EER2 is marked, not passed in silence", !noEer.disqualified && noEer.reasons.some((r) => /EER2 not on the catalog row/.test(r)), noEer.reasons.join(" | "));
@@ -342,6 +349,74 @@ const hp = (tons: number, over: Partial<CatalogItem> = {}): CatalogItem => ({ id
   ok("a tight 2020 house carries the ventilation term by the era rule", withFan.components.some((c) => /Ventilation/.test(c.name)));
   ok("'no whole-house fan' takes it off and says so", !noFan.components.some((c) => /Ventilation/.test(c.name)) && noFan.heatingBtuh < withFan.heatingBtuh && noFan.assumptions.some((a) => /No whole-house ventilation fan/.test(a)), `${withFan.heatingBtuh} → ${noFan.heatingBtuh}`);
   ok("'yes' on a leaky 1975 house adds it", leakyFan.components.some((c) => /Ventilation/.test(c.name)));
+}
+
+// ── 2026-11-17: the load never throws or goes blank on a house the tables cannot read ──
+{
+  const good = computeBlockLoad(house(), dallas);
+  const odd = { ...house(), windowType: "double-pane", foundation: "pier", tightness: "medium", wallInsulation: "r15", ceilingInsulation: "r60", roofColor: "tan", shading: "lots" } as unknown as BuildingModel;
+  let threw = "";
+  let l: ReturnType<typeof computeBlockLoad> | null = null;
+  try { l = computeBlockLoad(odd, dallas); } catch (e) { threw = String(e); }
+  ok("words the tables do not carry: a load comes back, not an exception", !threw && !!l && Number.isFinite(l.coolingTotalBtuh) && Number.isFinite(l.heatingBtuh) && l.coolingTotalBtuh > 0, threw || `${l?.coolingTotalBtuh} / ${l?.heatingBtuh}`);
+  ok("…and each stand-in is said", !!l && ["Window type", "Foundation", "Air tightness", "Wall insulation", "Attic insulation", "Roof color", "Shading"].every((w) => l!.assumptions.some((a) => a.startsWith(w) && /not a value the load tables carry/.test(a))), l?.assumptions.filter((a) => /tables carry/.test(a)).join(" | "));
+  const nan = computeBlockLoad({ ...house(), conditionedSqft: Number.NaN, ceilingHeightFt: Number.NaN, occupants: Number.NaN, windowToFloor: Number.NaN }, dallas);
+  ok("figures that are not numbers: still a finite load", Number.isFinite(nan.coolingTotalBtuh) && Number.isFinite(nan.heatingBtuh) && Number.isFinite(nan.coolingCfm), `${nan.coolingTotalBtuh} / ${nan.heatingBtuh}`);
+  ok("a house the tables read is untouched by the guard", JSON.stringify(computeBlockLoad(house(), dallas)) === JSON.stringify(good) && !good.assumptions.some((a) => /tables carry|walls can hold/.test(a)));
+  const glassy = computeBlockLoad({ ...house(), windowSqft: 5000 }, dallas);
+  const typed = computeBlockLoad({ ...house(), windowSqft: 400 }, dallas);
+  ok("5,000 sq ft of glass typed for this house is capped at what its walls hold, and said", glassy.assumptions.some((a) => /more than this house's walls can hold/.test(a)) && glassy.coolingTotalBtuh < computeBlockLoad({ ...house(), windowSqft: 5000, perimeterFt: 2000 }, dallas).coolingTotalBtuh, glassy.assumptions.find((a) => /walls can hold/.test(a)));
+  ok("…400 sq ft is taken as typed", !typed.assumptions.some((a) => /walls can hold/.test(a)) && typed.components.some((c) => /Windows · 400 sq ft/.test(c.name)));
+}
+
+// ── 2026-11-17: what the estimator now says (and does not change) — heat, altitude, wall heads, the smallest unit ──
+{
+  const phoenix: DesignConditions = { ...dallas, state: "AZ", county: "Maricopa", coolingF: 108, heatingF: 37, humidity: "dry", grainsDiff: 0, elevationFt: 1100 };
+  const seattle: DesignConditions = { ...dallas, state: "WA", county: "King", coolingF: 85, heatingF: 27, humidity: "dry", grainsDiff: 0, elevationFt: 300 };
+  ok("hotDesignFactor: 1 at 95 °F and under, about 6% off at 108 °F, never below 85%", hotDesignFactor(85) === 1 && hotDesignFactor(95) === 1 && Math.abs(hotDesignFactor(108) - 0.935) < 1e-9 && hotDesignFactor(140) === 0.85);
+  const l33 = { ...load, coolingTotalBtuh: 33000, coolingTons: 2.75 };
+  const az = house({ state: "AZ", county: "Maricopa" });
+  const small = evaluateItem(hp(2.5, { kind: "air-conditioner", eer2: 12.5 }), l33, phoenix, az);
+  const big = evaluateItem(hp(3, { kind: "air-conditioner", eer2: 12.5 }), l33, phoenix, az);
+  ok("Phoenix, 108 °F: the 2.5-ton at 91% of the load is told it makes about 85% on the design afternoon", !small.disqualified && small.reasons.some((r) => /at the 108 °F design it makes about 85% of the load — under Manual S's 90%/.test(r)), small.reasons.join(" | "));
+  ok("…the 3-ton is told its figure too, without the warning", big.reasons.some((r) => /at the 108 °F design it makes about 102% of the load — confirm/.test(r)), big.reasons.join(" | "));
+  ok("…and the ranking is the shop's own rule, unchanged (lean small still leads)", small.score > big.score, `${small.score} vs ${big.score}`);
+  ok("Seattle, 85 °F: no hot-climate line at all", !evaluateItem(hp(2.5, { kind: "air-conditioner" }), l33, seattle, house({ state: "WA", county: "King" })).reasons.some((r) => /Rated at 95/.test(r)));
+  ok("Dallas, 100 °F: said only on a size that slips under 90%", evaluateItem(hp(2.5, { kind: "air-conditioner" }), l33, dallas, house()).reasons.some((r) => /under Manual S's 90%/.test(r)) && !evaluateItem(hp(3, { kind: "air-conditioner" }), l33, dallas, house()).reasons.some((r) => /Rated at 95/.test(r)));
+
+  // A wall head's heat is checked and said.
+  const zone = { ...computeBlockLoad({ ...house({ state: "MN", county: "Hennepin" }), conditionedSqft: 400 }, { ...dallas, state: "MN", county: "Hennepin", coolingF: 88, heatingF: -11, humidity: "humid" }, { zone: true }) };
+  const mnC: DesignConditions = { ...dallas, state: "MN", county: "Hennepin", coolingF: 88, heatingF: -11 };
+  const head = (over: Partial<CatalogItem> = {}): CatalogItem => ({ id: "dl", kind: "ductless", brand: "Acme", model: "DL12", refrigerant: "R-32", staging: "variable", tons: 1, coolingBtuh: 12000, heat47Btuh: 13000, seer2: 20, hspf2: 10, source: "shop", ...over });
+  const cap = Math.round(zone.coolingTotalBtuh);
+  const fitHead = evaluateItem(head({ tons: cap / 12000, coolingBtuh: cap, heat47Btuh: cap }), zone, mnC, house({ state: "MN", county: "Hennepin" }));
+  ok("ductless in Minneapolis: the head's heat at −11 °F is on the card, against the zone's heating load", fitHead.heatAtDesignBtuh !== undefined && fitHead.reasons.some((r) => /^Heating: about \d+% of the zone's .* at -11 °F .*keep the room's other heat/.test(r) || /^Heats the zone too/.test(r)), fitHead.reasons.join(" | "));
+  ok("…a row with no low-temperature rating says its figure is a typical one", fitHead.reasons.some((r) => /typical cold-weather output/.test(r)), fitHead.reasons.find((r) => /Heat/.test(r)));
+  const rated = evaluateItem(head({ tons: cap / 12000, coolingBtuh: cap, heat47Btuh: cap * 1.2, heat17Btuh: cap * 1.2, heat5Btuh: cap * 1.2 }), zone, mnC, house({ state: "MN", county: "Hennepin" }));
+  ok("…a cold-climate head with its own 17 °F / 5 °F ratings is read from them", !rated.reasons.some((r) => /typical cold-weather output/.test(r)) && (rated.heatAtDesignBtuh ?? 0) > (fitHead.heatAtDesignBtuh ?? 0), `${rated.heatAtDesignBtuh} vs ${fitHead.heatAtDesignBtuh}`);
+  ok("…and the score is the cooling fit's, as before", rated.score === fitHead.score, `${rated.score} vs ${fitHead.score}`);
+
+  // The smallest unit made, when a smaller row the house cannot take stands in the catalog.
+  const tiny = { ...load, coolingTotalBtuh: 12000, coolingSensibleBtuh: 9500, coolingLatentBtuh: 2500, heatingBtuh: 14000, coolingTons: 1 };
+  const ny = house({ state: "NY", county: "Albany", gas: { available: false }, existing: { kind: "split-heat-pump", fuel: "electric" } });
+  const pickNy = selectSystem([hp(1.5, { id: "old410", refrigerant: "R-410A" }), hp(2, { id: "new454" })], tiny, dallas, ny, { kinds: ["heat-pump"] });
+  ok("a 1-ton load, a barred 1.5-ton and a 2-ton: the 2-ton is taken as the smallest the house can have, and said", pickNy.chosen?.item.id === "new454" && /smallest unit made/.test(pickNy.chosen.reasons[0] ?? ""), pickNy.chosen ? pickNy.chosen.reasons[0] : "no pick");
+  const pickBoth = selectSystem([hp(1.5, { id: "a15" }), hp(2, { id: "a20" })], tiny, dallas, ny, { kinds: ["heat-pump"] });
+  ok("…with a 1.5-ton the house CAN have, that one is the smallest", pickBoth.chosen?.item.id === "a15", pickBoth.chosen?.item.id ?? "no pick");
+
+  // Gas heat at altitude, and a furnace that is the catalog's biggest and still short.
+  const denver = house({ state: "CO", county: "Denver", elevationFt: 5280 });
+  const eD = runEngine(denver, { catalog: STARTER_CATALOG, job: "replace-furnace" });
+  const alt = eD.checks.find((x) => x.title === "Gas heat at altitude");
+  ok("Denver, a furnace job: a verify check names the altitude, the code's 4% a thousand feet and the heat left", !!alt && alt.status === "verify" && /5,280 ft/.test(alt.detail) && /4% off for every 1,000 ft/.test(alt.detail) && /BTU\/h here against the/.test(alt.detail), alt?.detail);
+  const eDs = runEngine(denver, { catalog: STARTER_CATALOG, job: "replace-system" });
+  ok("…and on a full system the furnace the AC brings is checked the same way", eDs.selection.chosen?.item.kind !== "air-conditioner" || eDs.checks.some((x) => x.title === "Gas heat at altitude"), eDs.checks.map((x) => x.title).join(" | "));
+  ok("At sea level there is no altitude check", !runEngine(house(), { catalog: STARTER_CATALOG, job: "replace-furnace" }).checks.some((x) => x.title === "Gas heat at altitude"));
+  const coldBig = house({ state: "MN", county: "Hennepin", conditionedSqft: 5200, yearBuilt: 1950 });
+  const oneFurnace = STARTER_CATALOG.filter((x) => x.kind !== "furnace" || (x.btuInput ?? 0) <= 60000);
+  const eS = runEngine(coldBig, { catalog: oneFurnace, job: "replace-system", outdoorKind: "air-conditioner" });
+  const shortFit = eS.checks.find((x) => x.title === "Furnace fit" && x.status === "fix");
+  ok("the catalog's biggest furnace under the heating load: a 'fix' says so (it used to go on the estimate in silence)", eS.selection.chosen?.item.kind !== "air-conditioner" || eS.selection.systems > 1 || !!shortFit, `${eS.selection.chosen?.item.model} ×${eS.selection.systems} · heat ${eS.load.heatingBtuh} · ${eS.checks.filter((x) => x.status === "fix").map((x) => x.title).join(" | ")}`);
 }
 
 console.log(`\n${passes} passed, ${failures} failed`);

@@ -364,7 +364,7 @@ ok("A v2 card round-trips", JSON.stringify(normalizeRateCard(DEFAULT_RATE_CARD))
   const noPkgRows = US_CATALOG.filter((c) => c.kind !== "package");
   const rNoPkg = runEngine(pkg, { catalog: noPkgRows, job: "replace-system" });
   const lNoPkg = buildLedger(rNoPkg, pkg, DEFAULT_RATE_CARD, noPkgRows, { job: "replace-system", input: {} });
-  ok("A catalog with no package rows still prices the package house from the rate card and says so", !rNoPkg.selection.chosen && /gas\/electric package unit \(no catalog row/.test(lNoPkg.materials[0].name) && lNoPkg.materials[0].unitPrice === Math.round(rNoPkg.selection.targetTons * DEFAULT_RATE_CARD.equipmentDefaults.packagePerTon * (1 + DEFAULT_RATE_CARD.equipmentMarkupPct / 100) * 100) / 100, `${lNoPkg.materials[0].name} $${lNoPkg.materials[0].unitPrice}`);
+  ok("A catalog with no package rows still prices the package house from the rate card and says so", !rNoPkg.selection.chosen && /gas\/electric package unit$/.test(lNoPkg.materials[0].name) && /No package unit in your catalog/.test(lNoPkg.materials[0].note ?? "") && lNoPkg.materials[0].unitPrice === Math.round(rNoPkg.selection.targetTons * DEFAULT_RATE_CARD.equipmentDefaults.packagePerTon * (1 + DEFAULT_RATE_CARD.equipmentMarkupPct / 100) * 100) / 100, `${lNoPkg.materials[0].name} $${lNoPkg.materials[0].unitPrice}`);
   const hp454 = US_CATALOG.find((c) => c.kind === "heat-pump" && c.brand === "Bosch" && c.refrigerant === "R-454B" && c.tons === 4);
   const elec = house({ gas: { available: false }, existing: { kind: "split-heat-pump", tons: 4, fuel: "electric", refrigerant: "R-410A" }, conditionedSqft: 2600 });
   const rB = runEngine(elec, { catalog: US_CATALOG, job: "replace-system", pick: hp454?.id });

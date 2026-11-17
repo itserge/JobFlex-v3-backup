@@ -15,7 +15,7 @@ export function HvacEstimatorContent({ aiEnabled, initialAddress, leads, webHvac
     <>
       <div className={s["page-head"]}>
         <div>
-          <div className={s.kicker}>Automation · Replacement</div>
+          <div className={s.kicker}>Estimators · HVAC</div>
           <h1 className={s["page-title"]}>HVAC estimator</h1>
         </div>
       </div>

@@ -38,6 +38,28 @@ export function refrigerantRule(state: string, refrigerant: Refrigerant | undefi
         source: "NY state law codifying the 2026-01-01 deadline; NAHB summary of EPA's 2026 final rule",
       };
     }
+    // The states with their own cap (2026-11-17): the federal sell-through for pre-2025 stock does not override a
+    // state rule. Washington's took effect 2026-01-01 (WAC 173-443 — newly installed residential air conditioning
+    // under 750 GWP); California's HFC regulation carries the same 750 GWP cap for new equipment. The catalog page
+    // (lib/hvac/catalogView stateFit) already said so; the engine let the same unit through as "verify".
+    if (st === "WA") {
+      return {
+        refrigerant,
+        allowed: false,
+        status: "fix",
+        text: "Washington bars newly installed residential air conditioning over 750 GWP since 2026-01-01 — R-410A is over it, and the federal allowance for pre-2025 stock does not override the state rule. Choose R-454B or R-32 equipment.",
+        source: "WAC 173-443 (Ecology HFC rule); ACHR News, 2026 — Washington's rule still applies after EPA's R-410A extension",
+      };
+    }
+    if (st === "CA") {
+      return {
+        refrigerant,
+        allowed: false,
+        status: "fix",
+        text: "California caps new air-conditioning equipment at 750 GWP — R-410A is over it. Choose R-454B or R-32 equipment; confirm with the Air Resources Board before installing old stock.",
+        source: "California HFC regulation, 17 CCR § 95374 (CARB)",
+      };
+    }
     return {
       refrigerant,
       allowed: true,
@@ -187,10 +209,11 @@ export function efficiencyFloor(state: string, kind: "air-conditioner" | "heat-p
   return {
     seer2: big ? 13.8 : 14.3,
     eer2: big ? 11.2 : 11.7,
-    // DOE 2023: the lower floor for a high-SEER2 unit is 9.8 under 45,000
-    // BTU/h and 9.5 from 45,000 up (fixed 2026-10-08; both classes read 9.8).
-    eer2IfHighSeer: big ? 9.5 : 9.8,
-    text: big ? "Southwest, 45,000 BTU/h and up: 13.8 SEER2 and 11.2 EER2 (9.5 EER2 if the unit is certified at 15.2 SEER2 or higher)." : "Southwest: 14.3 SEER2 and 11.7 EER2 (9.8 EER2 if the unit is certified at 15.2 SEER2 or higher).",
+    // DOE 2023 (10 CFR 430.32(c), DOE's own FAQ table): 11.7 / 9.8 under 45,000 BTU/h and 11.2 / 9.8 from 45,000
+    // up — the lower floor for a unit certified at 15.2 SEER2 or better is 9.8 in BOTH classes. (2026-10-08 moved
+    // the big class to 9.5, which let a 9.5–9.7 EER2 unit through; put back 2026-11-17 against the DOE table.)
+    eer2IfHighSeer: 9.8,
+    text: big ? "Southwest, 45,000 BTU/h and up: 13.8 SEER2 and 11.2 EER2 (9.8 EER2 if the unit is certified at 15.2 SEER2 or higher)." : "Southwest: 14.3 SEER2 and 11.7 EER2 (9.8 EER2 if the unit is certified at 15.2 SEER2 or higher).",
     source,
   };
 }
@@ -220,7 +243,7 @@ export function incentivesFor(state: string): IncentiveRow[] {
       program: "Federal 25C Energy Efficient Home Improvement Credit",
       scope: "federal",
       status: "expired",
-      text: "Ended for property placed in service after 2025-12-31 (Public Law 119-21). A 2026 install earns no federal credit.",
+      text: "Ended for property placed in service after 2025-12-31 (Public Law 119-21). An install made today earns no federal credit.",
       source: "IRS 25C guidance; P.L. 119-21",
       verifiedOn: RULES_VERIFIED_ON,
     },

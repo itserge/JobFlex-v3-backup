@@ -49,15 +49,15 @@ export function ductChecks(load: LoadResult, m: BuildingModel, chosen: Selection
     const how = scaled
       ? `${measured.toFixed(2)} in. w.c. measured on the ${m.existing.tons}-ton; the same ducts at the ${cfmWords} CFM a ${tons}-ton moves read about ${tesp.toFixed(2)}`
       : `Measured ${tesp.toFixed(2)} in. w.c.`;
-    if (tesp <= rated) out.push({ id: "static", title: "Static pressure", status: "pass", detail: `${how}, within the ${rated.toFixed(2)} in. w.c. the equipment is rated for.`, rule: "TESP vs rated static" });
-    else if (tesp <= rated * 1.3) out.push({ id: "static", title: "Static pressure", status: "verify", detail: `${how}, above the ${rated.toFixed(2)} rating: check the filter and the return before the new blower is asked to push it.`, rule: "TESP vs rated static" });
-    else out.push({ id: "static", title: "Static pressure", status: "fix", detail: `${how}, far above the ${rated.toFixed(2)} rating: the ducts will not carry the ${chosen ? "new system's" : "system's"} airflow without a return and trunk fix.`, rule: "TESP vs rated static" });
+    if (tesp <= rated) out.push({ id: "static", title: "Static pressure", status: "pass", detail: `${how}, within the ${rated.toFixed(2)} in. w.c. the equipment is rated for.`, rule: "total static vs the unit's rating" });
+    else if (tesp <= rated * 1.3) out.push({ id: "static", title: "Static pressure", status: "verify", detail: `${how}, above the ${rated.toFixed(2)} rating: check the filter and the return before the new blower is asked to push it.`, rule: "total static vs the unit's rating" });
+    else out.push({ id: "static", title: "Static pressure", status: "fix", detail: `${how}, far above the ${rated.toFixed(2)} rating: the ducts will not carry the ${chosen ? "new system's" : "system's"} airflow without a return and trunk fix.`, rule: "total static vs the unit's rating" });
   } else if (ducts) {
-    out.push({ id: "static", title: "Static pressure", status: "verify", detail: `Not measured; the duct sizes say the ducts carry about ${ducts.capacityCfm.toLocaleString("en-US")} CFM — confirm with a static reading at start-up.`, rule: "TESP vs rated static" });
+    out.push({ id: "static", title: "Static pressure", status: "verify", detail: `Not measured; the duct sizes say the ducts carry about ${ducts.capacityCfm.toLocaleString("en-US")} CFM — confirm with a static reading at start-up.`, rule: "total static vs the unit's rating" });
   } else {
     // Nothing measured on the ducts: said once, plainly, and carried onto the
     // design card and the proposal (2026-10-08).
-    out.push({ id: "static", title: "Airflow not verified", status: "verify", detail: `Nothing measured on the ducts yet. A ${tons}-ton moves ${cfmWords} CFM and the ducts in this house have to carry it: measure total external static on the existing system, or the supply trunk and return duct sizes, before the install is sold.`, rule: "TESP vs rated static · Manual D" });
+    out.push({ id: "static", title: "Airflow not verified", status: "verify", detail: `Nothing measured on the ducts yet. A ${tons}-ton moves ${cfmWords} CFM and the ducts in this house have to carry it: measure total external static on the existing system, or the supply trunk and return duct sizes, before the install is sold.`, rule: "total static vs the unit's rating · Manual D" });
   }
   // The ducts as measured against the airflow (lib/hvac/ductCalc, 2026-10-08).
   if (ducts) {
@@ -167,7 +167,7 @@ export function gasCheck(m: BuildingModel, chosen: CatalogItem | null, opts: { a
   const gasWord = propane ? "propane" : "gas";
   if (!m.gas.available) return { id: "gas", title: "Gas supply", status: "fix", detail: `No gas at the property: ${who} needs a gas service, or the job goes electric.`, rule: "" };
   const input = chosen.btuInput ?? 0;
-  if (!input) return { id: "gas", title: "Gas supply", status: "verify", detail: `The gas input of ${who} is not on the catalog row — read it off the submittal and confirm the pipe size and run can carry it${opts.otherLoadBtuh ? ` plus ${Math.round(opts.otherLoadBtuh / 1000)} kBTU/h for the other appliances` : ""}.`, rule: `NFPA 54 pipe sizing (${gasWord})` };
+  if (!input) return { id: "gas", title: "Gas supply", status: "verify", detail: `The gas input of ${who} is not on the catalog row — read it off the spec sheet and confirm the pipe size and run can carry it${opts.otherLoadBtuh ? ` plus ${Math.round(opts.otherLoadBtuh / 1000)} kBTU/h for the other appliances` : ""}.`, rule: `NFPA 54 pipe sizing (${gasWord})` };
   const other = opts.otherLoadBtuh ?? (who === "the furnace" || who === "the package unit" ? 40_000 : 0);
   const totalK = Math.round((input + other) / 1000);
   const size = typeof m.gas.pipeIn === "number" ? String(m.gas.pipeIn) : null;
