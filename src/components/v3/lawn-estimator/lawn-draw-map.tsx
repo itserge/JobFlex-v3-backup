@@ -11,6 +11,12 @@
 // Taps are hit-tested here, not by Google: the dashboard shell scales the page with CSS `zoom`, and Google's own click
 // position is then short of the pointer by the zoom (see use-pencil / FenceDrawMap) — so a tap is measured in the map's
 // own pixels and turned into a position through the overlay's projection.
+// And never through Google's "container" pixels (owner, 2026-11-17, browser zoom not 100%: "when I circle it and it
+// finishes, it shows that part somewhere in the bushes"): Google measures its box with getBoundingClientRect — the
+// scaled size — and centres the map on that, so its container pixels sit half the difference in from the map's corner
+// (at a 1.25 zoom on a 900 × 600 map, 141 px left and 94 px up on the screen). The line followed the pointer, the area
+// landed up and to the left. Every position goes through the overlay pane instead — where it really sits on the stage,
+// measured — and Google's own div pixels, which are the ones it draws the areas in.
 import * as React from "react";
 import s from "./lawn.module.css";
 import { loadMapsLibrary, isMapsBrowserEnabled } from "@/lib/googleMaps";
@@ -74,13 +80,45 @@ export function areaAt(p: Pt, shapes: LawnShape[], selected: string | null, toPx
   return hit ? hit.id : null;
 }
 
-type Api = { overlay: GMaps; LatLng: GMaps; Point: GMaps } | null;
-/** A point's place on the screen, through the map's projection (null before the map has drawn). */
-function pxOf(a: Api, ll: LatLng): { x: number; y: number } | null {
-  const p = a?.overlay.getProjection?.();
-  if (!a || !p) return null;
-  const q = p.fromLatLngToContainerPixel(new a.LatLng(ll.lat, ll.lng));
-  return q ? { x: q.x, y: q.y } : null;
+type Api = { overlay: GMaps; LatLng: GMaps; Point: GMaps; labelHost: HTMLDivElement | null } | null;
+
+/** A map position's place on the stage and back, in the stage's own pixels (the pencil's and the taps'): Google's div
+ *  pixels plus where its overlay pane sits on the stage. The pane's place is measured once per run of the code (it
+ *  only moves between frames), so a long line costs one measurement. Null before the map has drawn. */
+export function placer(getApi: () => Api, getStage: () => HTMLElement | null): Projection {
+  let memo: Pt | null = null;
+  const pane = (): Pt | null => {
+    if (memo) return memo;
+    const host = getApi()?.labelHost;
+    const st = getStage();
+    if (!host || !st || !host.isConnected) return null;
+    const s = st.getBoundingClientRect();
+    const h = host.getBoundingClientRect();
+    const z = hostZoom(st);
+    memo = { x: (h.left - s.left) / z, y: (h.top - s.top) / z };
+    queueMicrotask(() => {
+      memo = null;
+    });
+    return memo;
+  };
+  return {
+    toPx: (ll) => {
+      const a = getApi();
+      const pr = a?.overlay.getProjection?.();
+      const o = pane();
+      if (!a || !pr || !o) return null;
+      const q = pr.fromLatLngToDivPixel(new a.LatLng(ll.lat, ll.lng));
+      return q ? { x: q.x + o.x, y: q.y + o.y } : null;
+    },
+    toLL: (p) => {
+      const a = getApi();
+      const pr = a?.overlay.getProjection?.();
+      const o = pane();
+      if (!a || !pr || !o) return null;
+      const q = pr.fromDivPixelToLatLng(new a.Point(p.x - o.x, p.y - o.y));
+      return q ? { lat: q.lat(), lng: q.lng() } : null;
+    },
+  };
 }
 
 type Label = { id: string; at: LatLng; el: HTMLDivElement; sqft: number };
@@ -199,15 +237,7 @@ export function LawnDrawMap(props: DrawMapProps) {
           overlay.getPanes()?.floatPane?.appendChild(host);
           if (api.current) api.current.labelHost = host;
           setLabelPane(true);
-          setProj({
-            toPx: (ll) => pxOf(api.current, ll),
-            toLL: (p) => {
-              const a = api.current;
-              const pr = a?.overlay.getProjection?.();
-              const q = a && pr ? pr.fromContainerPixelToLatLng(new a.Point(p.x, p.y)) : null;
-              return q ? { lat: q.lat(), lng: q.lng() } : null;
-            },
-          });
+          setProj(placer(() => api.current, () => stageRef.current));
           overlay.draw();
         };
         overlay.draw = () => {
@@ -265,6 +295,7 @@ export function LawnDrawMap(props: DrawMapProps) {
     const el = stageRef.current;
     if (!el) return;
     let downAt: { x: number; y: number } | null = null;
+    const where = placer(() => api.current, () => el);
     const down = (e: PointerEvent) => {
       downAt = e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
     };
@@ -274,17 +305,14 @@ export function LawnDrawMap(props: DrawMapProps) {
       const L = live.current;
       if (!d || L.pencil || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
       if ((e.target as Element | null)?.closest?.("[data-pencil-skip]")) return;
-      const a = api.current;
-      if (!a) return;
+      if (!api.current) return;
       const p = localPoint(el, e, hostZoom(el));
-      const toPx = (ll: LatLng) => pxOf(a, ll);
       if (L.wand) {
-        const pr = a.overlay.getProjection?.();
-        const q = pr ? pr.fromContainerPixelToLatLng(new a.Point(p.x, p.y)) : null;
-        if (q) L.onWand({ lat: q.lat(), lng: q.lng() });
+        const at = where.toLL(p);
+        if (at) L.onWand(at);
         return;
       }
-      L.onSelect(areaAt(p, L.shapes, L.selected, toPx));
+      L.onSelect(areaAt(p, L.shapes, L.selected, where.toPx));
     };
     el.addEventListener("pointerdown", down, true);
     el.addEventListener("pointerup", up, true);
