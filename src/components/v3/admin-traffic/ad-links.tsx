@@ -18,8 +18,11 @@ type Kind = "meta" | "tiktok" | "google" | "x" | "organic";
 const PRESETS: Record<Kind, { label: string; params: (campaign: string, platform: string) => string; note: string; fills: boolean }> = {
   meta: {
     label: "Facebook & Instagram ads (Meta)",
-    params: () => "utm_source={{site_source_name}}&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}",
-    note: "In Ads Manager, paste the parameters into the ad's \"URL parameters\" field and use the plain address as the website. Meta fills in fb or ig, so Facebook and Instagram are counted apart, with each campaign and ad by name.",
+    // jf_c / jf_as / jf_ad (2026-11-17, multi-account plan part 2): Meta's own campaign, ad set and ad ids, so a
+    // visit is tied to the exact campaign in whichever ad account it runs (lib/ads/touch), even when two accounts
+    // name a campaign alike.
+    params: () => "utm_source={{site_source_name}}&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}&jf_c={{campaign.id}}&jf_as={{adset.id}}&jf_ad={{ad.id}}",
+    note: "In Ads Manager, paste the parameters into the ad's \"URL parameters\" field and use the plain address as the website. Meta fills in fb or ig, so Facebook and Instagram are counted apart, with each campaign and ad by name — and by Meta's own campaign, ad set and ad numbers, so a sign-up is tied to the exact campaign in whichever ad account runs it.",
     fills: true,
   },
   tiktok: {

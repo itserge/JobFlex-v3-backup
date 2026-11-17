@@ -5,6 +5,7 @@ import Script from "next/script";
 import "./globals.css";
 import { ToastHostLazy } from "@/components/ui/toast-host-lazy";
 import { AttributionCapture } from "@/components/attribution-capture";
+import { FirstTouchCapture } from "@/components/first-touch-capture";
 import { PostHogCapture } from "@/components/providers/posthog-capture";
 import { CookieBanner } from "@/components/consent/cookie-banner";
 
@@ -100,6 +101,10 @@ fbq('track', 'PageView');
             ?promo/?ref capture must live here to cover them all. Renders null. */}
         <Suspense fallback={null}>
           <AttributionCapture />
+        </Suspense>
+        {/* The first ad this browser came from, written once (lib/ads/touch, 2026-11-17). Renders null. */}
+        <Suspense fallback={null}>
+          <FirstTouchCapture />
         </Suspense>
         {/* Sends the $pageview events that /admin/traffic reads back. Renders
             null and no-ops entirely when NEXT_PUBLIC_POSTHOG_KEY is unset. */}

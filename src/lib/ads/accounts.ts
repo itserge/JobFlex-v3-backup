@@ -70,7 +70,7 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
   try {
     await ensureAdDefaults();
   } catch {
-    return { products: [], accounts: [], deploymentConnected, canKeepOwnKeys, ready: false };
+    return { products: [], accounts: [], deploymentConnected, canKeepOwnKeys, ready: false, firstAds: null };
   }
   const since = dayMinus(new Date().toISOString().slice(0, 10), 29);
   const [products, accounts, spend, campaignSpend] = await Promise.all([
@@ -86,12 +86,17 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
     db.adDailyStat.groupBy({ by: ["accountId"], where: { date: { gte: since } }, _sum: { spendCents: true } }),
     db.adDailyStat.groupBy({ by: ["campaignId"], where: { date: { gte: since } }, _sum: { spendCents: true, clicks: true, impressions: true } }),
   ]);
+  // First ads (part 2) — a database without the Acquisition table yet reads as none kept.
+  const firstAdRows = await db.acquisition.groupBy({ by: ["productKey"], _count: { _all: true }, _min: { registeredAt: true } }).catch(() => null);
+  const firstAdBy = new Map((firstAdRows ?? []).map((r) => [r.productKey ?? "", r._count._all]));
+  const firstSince = (firstAdRows ?? []).reduce<Date | null>((m, r) => (r._min.registeredAt && (!m || r._min.registeredAt < m) ? r._min.registeredAt : m), null);
   const spendBy = new Map(spend.map((s) => [s.accountId, s._sum.spendCents ?? 0]));
   const campBy = new Map(campaignSpend.map((s) => [s.campaignId, s._sum]));
   const live = products.filter((p) => !p.archivedAt);
   const productRows: AdProductRow[] = products.map((p) => ({
     id: p.id, key: p.key, name: p.name, color: p.color, landingKeys: parseLandingKeys(p.landingKeys), sortOrder: p.sortOrder,
     archived: !!p.archivedAt, accounts: p._count.accounts, trafficNumber: p.archivedAt ? 0 : live.findIndex((x) => x.id === p.id) + 1,
+    firstAdSignups: firstAdBy.get(p.key) ?? 0,
   }));
   const dep = deploymentAccountId();
   const accountRows: AdAccountRow[] = accounts.map((a) => ({
@@ -109,7 +114,10 @@ export async function adAccountsPage(): Promise<AdAccountsPage> {
       .sort((x, y) => y.spend30Cents - x.spend30Cents || x.name.localeCompare(y.name)),
     log: a.syncLogs.map((l) => ({ at: l.startedAt.toISOString(), trigger: l.trigger, ok: l.ok, campaigns: l.campaigns, rows: l.rows, days: l.days, error: l.error, ms: l.finishedAt ? l.finishedAt.getTime() - l.startedAt.getTime() : null })),
   }));
-  return { products: productRows, accounts: accountRows, deploymentConnected, canKeepOwnKeys, ready: true };
+  const firstAds = firstAdRows
+    ? { noProduct: firstAdBy.get("") ?? 0, total: firstAdRows.reduce((n, r) => n + r._count._all, 0), since: firstSince ? firstSince.toISOString() : null }
+    : null;
+  return { products: productRows, accounts: accountRows, deploymentConnected, canKeepOwnKeys, ready: true, firstAds };
 }
 
 /* ── changes (actions/adAccounts calls these after requirePlatformAdmin) ─────────────────────────────── */

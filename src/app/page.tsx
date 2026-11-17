@@ -23,6 +23,7 @@ import { detectInAppBrowser } from "@/lib/inAppBrowser";
 import { LandingE } from "@/components/v3/landing-e/landing-e-page";
 import { readLandingVariant } from "@/components/v3/landing-e/landing-variant-server";
 import { SPOTLIGHT_COOKIE, SPOTLIGHT_VISIT_COOKIE } from "@/lib/planSpotlight";
+import { noteMemberAdVisit } from "@/lib/ads/acquisition";
 
 export const dynamic = "force-dynamic";
 
@@ -71,7 +72,12 @@ export default async function HomePage({
 }) {
   // Signed-in users have no use for the marketing landing — send them to work.
   const session = await auth();
-  if (session?.user?.id) redirect("/dashboard");
+  if (session?.user?.id) {
+    // A member who came in through an ad: kept as a later ad on their company (lib/ads/acquisition, 2026-11-17) —
+    // this redirect would otherwise drop the link before the browser's first-ad capture sees it. Never throws.
+    await noteMemberAdVisit(session.user.id, await searchParams);
+    redirect("/dashboard");
+  }
   const landing = readLandingVariant(await searchParams);
   /* Instagram / Facebook / LINE / TikTok webview, read from the request (the
      page is dynamic already): the hero's buttons are on screen from the first

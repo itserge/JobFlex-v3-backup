@@ -5,7 +5,7 @@
 // A PRODUCT is a JobFlex tool an ad sells (Deck Studio, HVAC…). Its `landingKeys` are the words its EXISTING
 // landing link carries — `?tool=hvac`, `?industry=roofing` — so a visit, a signup and a campaign can be tied to it
 // without a new landing page (owner, 2026-11-16: "do not create or rebuild any existing landing pages"). The first
-// five are made on first use; an admin adds more in Admin → Advertising → Meta accounts, with no code change.
+// six are made on first use; an admin adds more in Admin → Advertising → Meta accounts, with no code change.
 
 export interface DefaultProduct {
   key: string;
@@ -14,7 +14,7 @@ export interface DefaultProduct {
   landingKeys: string[];
 }
 
-/** The five the owner's brief starts with, in the Traffic 1–5 order. The landing words are the ones the landing
+/** The six the owner asked for, in the Traffic 1–6 order (five in the brief, Remodeler added 2026-11-17). The landing words are the ones the landing
  *  already reads (lib/planSpotlight SPOTLIGHT aliases + trades); landscaping has no landing of its own yet. */
 export const DEFAULT_PRODUCTS: readonly DefaultProduct[] = [
   { key: "deck", name: "Deck Studio", color: "#B5651D", landingKeys: ["deck", "decking", "deck-studio", "decks"] },
@@ -22,6 +22,10 @@ export const DEFAULT_PRODUCTS: readonly DefaultProduct[] = [
   { key: "fence", name: "Fence Studio", color: "#2E8B57", landingKeys: ["fence", "fencing", "fence-estimator"] },
   { key: "roof", name: "Roofing Estimator", color: "#C0392B", landingKeys: ["roof", "roofing", "roof-estimator", "roofer"] },
   { key: "landscaping", name: "Landscaping Estimator", color: "#7A9A01", landingKeys: ["landscaping", "lawn"] },
+  // Owner, 2026-11-17: "add one more — remodelers … we will create a Meta account for that one as well". The Remodeler
+  // tool's ad link (`?tool=remodeler`, lib/planSpotlight TOOLS_AD) and the landing's remodel hero (`?industry=
+  // kitchen-bath`, alias `remodel`).
+  { key: "remodeler", name: "Remodeler", color: "#7B4FA0", landingKeys: ["remodeler", "remodel", "remodeling", "kitchen-bath", "kitchen", "bath"] },
 ];
 
 /** The Pixel the live site has loaded on every page since 2026-10-17 (src/app/layout.tsx) — the Deck account's. */
@@ -179,6 +183,8 @@ export interface AdProductRow {
   accounts: number;
   /** Traffic N — its place among the products (1-based), the dashboards' numbering. */
   trafficNumber: number;
+  /** Companies whose FIRST ad was this product's (lib/ads/acquisition) — each company once. */
+  firstAdSignups: number;
 }
 
 export interface AdAccountsPage {
@@ -190,4 +196,13 @@ export interface AdAccountsPage {
   canKeepOwnKeys: boolean;
   /** The tables are in this database (prisma/sql/prod-2026-11-16-ad-accounts.sql). */
   ready: boolean;
+  /** First-ad records (part 2): signups whose first ad named no product, and since when they are kept; null when the
+   *  Acquisition table is not in this database yet. */
+  firstAds: { noProduct: number; total: number; since: string | null } | null;
+}
+
+/** A trade as the signup keeps it ("Kitchen & Bath", "HVAC") → a landing word ("kitchen-bath", "hvac"). */
+export function landingWordOf(raw: string | null | undefined): string | null {
+  const v = (raw ?? "").trim().toLowerCase().replace(/\s*&\s*/g, "-").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return v ? v.slice(0, 40) : null;
 }

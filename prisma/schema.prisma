@@ -174,6 +174,9 @@ model Organization {
   dataImports            DataImport[]
   clientHistory          ClientHistory[]
   importRequests         ImportRequest[]
+  // The ad that first brought the company, and its later ad visits (2026-11-17, multi-account plan part 2).
+  acquisition            Acquisition?
+  adInteractions         AdInteraction[]
   visitReports           VisitReport[]
   bookings               Booking[]
   // Why a plan was cancelled, and asks for more trial days (2026-10-20).
@@ -4994,4 +4997,87 @@ model AdSyncLog {
   account AdAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@index([accountId, startedAt])
+}
+
+// ─────────────────────────────────────────────
+// FIRST AD, KEPT FOR GOOD (2026-11-17, multi-account plan part 2 — owner's brief §4: "the original advertising
+// acquisition source must remain permanently associated with the JobFlex customer"). lib/ads/acquisition.
+// ─────────────────────────────────────────────
+
+/// What first brought a company to JobFlex: the first ad visit this browser made (the `jf_ft` cookie, written once
+/// and never replaced), copied onto the company when it signs up. Never changed by using other tools, changing plans
+/// or clicking other ads — those are AdInteraction rows. Only an admin's correction changes it, with an
+/// AcquisitionCorrection row for each field. A company made before this existed has no row; the reports then read its
+/// signup tags (Organization.utm*, landingIndustry) and call them so.
+model Acquisition {
+  id                  String    @id @default(cuid())
+  organizationId      String    @unique
+  userId              String? // the person who signed up
+  visitorId           String? // the browser's own id (jf_vid) at the first visit
+  source              String // first-touch | signup-tags | unknown
+  productKey          String? // AdProduct.key (deck, hvac…) — a key, so a renamed or archived product keeps its history
+  adAccountExternalId String? // Meta ad account (digits) when the campaign is known
+  campaignExternalId  String?
+  adsetExternalId     String?
+  adExternalId        String?
+  pixelId             String? // the product's Pixel when the company signed up
+  platform            String? // facebook | instagram | messenger | audience-network | google | tiktok | … | direct | referral
+  utmSource           String?
+  utmMedium           String?
+  utmCampaign         String?
+  utmContent          String?
+  utmTerm             String?
+  fbclid              String? // only with marketing consent
+  landingPath         String? // the first page, with only the ad's own parameters kept
+  referrerHost        String?
+  firstVisitAt        DateTime?
+  registeredAt        DateTime  @default(now())
+  correctedAt         DateTime?
+  createdAt           DateTime  @default(now())
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  corrections  AcquisitionCorrection[]
+
+  @@index([productKey, registeredAt])
+  @@index([campaignExternalId])
+}
+
+/// An admin's correction of one field of an Acquisition: who, when, from what to what, and why.
+model AcquisitionCorrection {
+  id            String   @id @default(cuid())
+  acquisitionId String
+  byUserId      String
+  field         String
+  before        String?
+  after         String?
+  reason        String
+  at            DateTime @default(now())
+
+  acquisition Acquisition @relation(fields: [acquisitionId], references: [id], onDelete: Cascade)
+
+  @@index([acquisitionId, at])
+}
+
+/// A later ad visit by a company that already has its first one — the second, third… ad a signed-in member came in
+/// through, and the last ad before signup when it differs from the first. Kept apart; never moves the first.
+model AdInteraction {
+  id                 String   @id @default(cuid())
+  organizationId     String
+  userId             String?
+  at                 DateTime @default(now())
+  kind               String // before-signup | signed-in
+  productKey         String?
+  campaignExternalId String?
+  adsetExternalId    String?
+  adExternalId       String?
+  platform           String?
+  utmSource          String?
+  utmMedium          String?
+  utmCampaign        String?
+  utmContent         String?
+  landingPath        String?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, at])
 }

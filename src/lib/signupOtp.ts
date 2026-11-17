@@ -65,6 +65,7 @@ import { checkVerifyCode, sendVerifyCode, type VerifySend } from "@/lib/sms/veri
 import { phoneAccountOf } from "@/lib/phoneLogin";
 import { PHONE_NO_ACCOUNT } from "@/lib/phoneLoginShared";
 import { addressHolder } from "@/lib/emailProof";
+import { firstTouchCookie } from "@/lib/ads/acquisition";
 
 export const OTP_MINUTES = 10;
 const CODE_TTL_MS = OTP_MINUTES * 60_000;
@@ -517,6 +518,8 @@ export async function writeVerifiedPending(
     ...(byText ? { phone: d.phone, phoneVerifiedAt: Date.now() } : opts.unproven ? { quick: true } : { emailVerifiedAt: Date.now() }),
     nameUnset: true,
     signupMode: "passwordless",
+    // The first ad this browser came from (lib/ads/acquisition), read off the request — never from the draft.
+    firstTouch: await firstTouchCookie(),
     ...(opts.autoPlan ? { autoPlan: true } : {}),
   } as PendingRecord;
   await db.syncState.upsert({
