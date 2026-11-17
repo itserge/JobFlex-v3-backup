@@ -70,6 +70,28 @@ function stroke(img: Rgb, x1: number, y1: number, x2: number, y2: number, w: num
   }
 }
 
+/**
+ * What the photo and the heights show that the drawing has not got right yet (photoRules), marked over Picture 2:
+ * gutters no line runs along — cyan dashes on black; dark low areas inside the drawing (not roof) — red boxes, crossed;
+ * chimneys — orange boxes.
+ */
+export function drawClues(base: Rgb, clues: { gutters: Array<{ a: { x: number; y: number }; b: { x: number; y: number } }>; recesses: Array<{ x0: number; y0: number; x1: number; y1: number }>; chimneys: Array<{ x0: number; y0: number; x1: number; y1: number }> }, mPerPx: number): Rgb {
+  const img: Rgb = { width: base.width, height: base.height, data: Uint8Array.from(base.data) };
+  const px = (v: number) => v / mPerPx;
+  const box = (b: { x0: number; y0: number; x1: number; y1: number }, rgb: [number, number, number], crossed: boolean) => {
+    const [x0, y0, x1, y1] = [px(b.x0), px(b.y0), px(b.x1), px(b.y1)];
+    for (const [a1, b1, a2, b2] of [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]]) stroke(img, a1, b1, a2, b2, 3, rgb);
+    if (crossed) { stroke(img, x0, y0, x1, y1, 2, rgb); stroke(img, x1, y0, x0, y1, 2, rgb); }
+  };
+  for (const g of clues.gutters) {
+    stroke(img, px(g.a.x), px(g.a.y), px(g.b.x), px(g.b.y), 6, [0, 0, 0]);
+    stroke(img, px(g.a.x), px(g.a.y), px(g.b.x), px(g.b.y), 3, [0, 229, 255], [8, 5]);
+  }
+  for (const r of clues.recesses) box(r, [255, 23, 68], true);
+  for (const c of clues.chimneys) box(c, [255, 145, 0], false);
+  return img;
+}
+
 /** The picture with the drawing's lines on it (each on a white edge), `mPerPx` metres a pixel. */
 export function drawLines(base: Rgb, st: EditState, mPerPx: number): Rgb {
   const img: Rgb = { width: base.width, height: base.height, data: new Uint8Array(base.data) };
