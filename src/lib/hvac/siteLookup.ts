@@ -69,7 +69,7 @@ export async function lookupSiteFacts(input: SiteLookupInput, organizationId: st
   if (rec) {
     if (rec.bldgSqft && rec.bldgSqft >= 300 && rec.bldgSqft <= 20_000) { facts.livingSqft = rec.bldgSqft; facts.sources.living = RECORD; }
     if (rec.yearBuilt) { facts.yearBuilt = rec.yearBuilt; facts.sources.yearBuilt = RECORD; }
-    if (rec.storeys) { facts.storeys = rec.storeys; facts.sources.storeys = `${RECORD}: ${rec.storeys} storeys`; }
+    if (rec.storeys) { facts.storeys = rec.storeys; facts.sources.storeys = `${RECORD}: ${rec.storeys} stories`; }
     if (rec.landUseClass) facts.landUse = rec.landUseClass;
     if (!facts.county && rec.countyName) { facts.county = rec.countyName; facts.sources.county = RECORD; }
     if (!facts.state && rec.stateAbbr) facts.state = rec.stateAbbr;
@@ -83,7 +83,7 @@ export async function lookupSiteFacts(input: SiteLookupInput, organizationId: st
     if (ca) {
       if (!facts.livingSqft && ca.livingSqft) { facts.livingSqft = ca.livingSqft; facts.sources.living = ca.source; }
       if (!facts.yearBuilt && ca.yearBuilt) { facts.yearBuilt = ca.yearBuilt; facts.sources.yearBuilt = ca.source; }
-      if (!facts.storeys && ca.storeys) { facts.storeys = ca.storeys; facts.sources.storeys = `${ca.source}: ${ca.storeys} storeys`; }
+      if (!facts.storeys && ca.storeys) { facts.storeys = ca.storeys; facts.sources.storeys = `${ca.source}: ${ca.storeys} stories`; }
       if (!facts.landUse && ca.landUse) facts.landUse = ca.landUse;
     }
   }
@@ -99,7 +99,7 @@ export async function lookupSiteFacts(input: SiteLookupInput, organizationId: st
       const RG = "Regrid parcel record";
       if (!facts.livingSqft && rg.livingSqft) { facts.livingSqft = rg.livingSqft; facts.sources.living = `${RG} (${rg.areaField === "recrdareno" ? "assessor's recorded area" : "total building area"})`; }
       if (!facts.yearBuilt && rg.yearBuilt) { facts.yearBuilt = rg.yearBuilt; facts.sources.yearBuilt = RG; }
-      if (!facts.storeys && rg.storeys) { facts.storeys = rg.storeys; facts.sources.storeys = `${RG}: ${rg.storeys} storeys`; }
+      if (!facts.storeys && rg.storeys) { facts.storeys = rg.storeys; facts.sources.storeys = `${RG}: ${rg.storeys} stories`; }
       if (!facts.landUse && rg.useDesc) facts.landUse = rg.useDesc;
       if (rec) {
         db.parcelCache.update({ where: { robustId: rec.robustId }, data: { ...(rec.bldgSqft ? {} : { bldgSqft: rg.livingSqft ?? null }), ...(rec.yearBuilt ? {} : { yearBuilt: rg.yearBuilt ?? null }), ...(rec.storeys ? {} : { storeys: rg.storeys ?? null }) } }).catch(() => undefined);
@@ -107,8 +107,8 @@ export async function lookupSiteFacts(input: SiteLookupInput, organizationId: st
     }
   }
   if (rec) {
-    const missing = [!facts.livingSqft && "living area", !facts.yearBuilt && "year built", !facts.storeys && "storeys"].filter(Boolean);
-    if (rec.enriched && missing.length) warnings.push(`The county record here doesn't carry the ${missing.join(", ")} — ${isRegridEnabled() ? "" : "a Regrid key on the server would fill them for most counties; until then "}say ${missing.length === 1 ? "it" : "them"} on the walk or type ${missing.length === 1 ? "it" : "them"}.`);
+    const missing = [!facts.livingSqft && "living area", !facts.yearBuilt && "year built", !facts.storeys && "stories"].filter(Boolean);
+    if (rec.enriched && missing.length) warnings.push(`The county record here doesn't carry the ${missing.join(", ")} — say ${missing.length === 1 ? "it" : "them"} on the walk or type ${missing.length === 1 ? "it" : "them"}.`);
   }
 
   // 3 · the footprint the pin is in — the assessor's polygons when the record

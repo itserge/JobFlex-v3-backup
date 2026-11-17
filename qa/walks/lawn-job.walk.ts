@@ -11,8 +11,15 @@
 //         FOR A YES, "They said yes" (asked twice) makes them ACTIVE · PAYING and the tab counts one; Change the
 //         price moves their month; the Schedule
 //         marks today; Spanish puts every word of the screen in Spanish; Save and reopen keeps the job and the price.
+//         THE SCHEDULE, PLAIN AND SMART (2026-11-17): it says how it works; what is coming after the week; a stop
+//         moves to another day and is marked done; a one-time estimate is put on a day from "Not on the schedule
+//         yet"; a plan waiting for a yes is started there and the page says which day it got. MY CLIENTS lists every
+//         client the company has — one with no plan opens the estimator with their address. THE QUICK ESTIMATE (no
+//         map): a size tapped prices the yard, ground to clear typed in joins the job, "They already said yes"
+//         starts the plan at once.
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — a platform admin there), a client named by
-// LAWN_CLIENT (default "Maria Lopez", with an email) and one by LAWN_CLIENT_NO_EMAIL (default "Tom Becker", without), LAWN_ADDRESS (a real address; the county, USDA and USGS reads
+// LAWN_CLIENT (default "Maria Lopez", with an email) one by LAWN_CLIENT_NO_EMAIL (default "Tom Becker", without), one by LAWN_CLIENT_OTHER (default "Luis Ortega")
+// and one with an address and no plan by LAWN_CLIENT_NEW (default "Ana Ruiz"), LAWN_ADDRESS (a real address; the county, USDA and USGS reads
 // are public), QA_WALK_SHOTS for pictures. The map is the USDA photo surface on the stand (its Google key is a
 // placeholder) — the same pencil; LAWN_MAP=google walks Google's own map, keyless, as lawn-pencil.walk does.
 import path from "node:path";
@@ -35,6 +42,8 @@ const SHOTS = process.env.QA_WALK_SHOTS || "";
 const ADDRESS = process.env.LAWN_ADDRESS || "";
 const CLIENT = process.env.LAWN_CLIENT || "Maria Lopez";
 const NO_EMAIL = process.env.LAWN_CLIENT_NO_EMAIL || "Tom Becker";
+const OTHER = process.env.LAWN_CLIENT_OTHER || "Luis Ortega";
+const NEW = process.env.LAWN_CLIENT_NEW || "Ana Ruiz";
 const WIDTH = Number(process.env.WALK_WIDTH || 1440);
 const shot = async (page: Page, name: string, fullPage = false) => {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${WIDTH}-${name}.png`), fullPage });
@@ -216,7 +225,7 @@ async function main() {
   await page.locator("[data-lawn-send]").click();
   check("Send without a client asks for the client", (await page.locator("[data-lawn-cta-warn]").count()) === 1 && (await page.locator("[data-lawn-cta-ask]").count()) === 0);
   const pickClient = async (name: string) => {
-    await page.locator("[data-lawn-client]").fill(name.split(" ")[0]);
+    await page.locator("[data-lawn-client]").fill(name);
     await page.locator("[data-lawn-client-option]", { hasText: name }).first().click({ timeout: 15_000 });
   };
   await pickClient(NO_EMAIL);
@@ -295,6 +304,8 @@ async function main() {
   // 12. The schedule.
   await page.locator('[data-lawn-tab="schedule"]').click();
   await page.locator("[data-lawn-route-day]").first().waitFor({ timeout: 60_000 });
+  check("the Schedule says how it works, in three lines", (await page.locator("[data-lawn-how] li").count()) === 3);
+  check("what is coming after the week is listed, the client's name on it", new RegExp(CLIENT).test((await page.locator("[data-lawn-coming]").textContent()) ?? ""));
   check("the Schedule shows the week, today marked", (await page.locator("[data-lawn-route-day]").count()) >= 6 && (await page.locator('[data-lawn-today="1"]').count()) === 1);
   check("a week with nothing in it says when the next visit is, with the way there", (await page.locator("[data-lawn-next-visit]").count()) === 1);
   await shot(page, "13-schedule", true);
@@ -302,6 +313,90 @@ async function main() {
   await page.waitForFunction(() => document.querySelectorAll("[data-lawn-route-day] [class*=stopN]").length > 0, null, { timeout: 60_000 });
   check("… and that week has the visit, the client's name on it", new RegExp(CLIENT).test((await page.locator("[data-lawn-routes]").textContent()) ?? ""));
   await shot(page, "14-schedule-next", true);
+  const stop = page.locator("[data-lawn-stop]").first();
+  const dayOf = (l: typeof stop) => l.locator("xpath=ancestor::section[@data-lawn-route-day]").getAttribute("data-lawn-route-day");
+  const was = await dayOf(stop);
+  const stopId = await stop.getAttribute("data-lawn-stop-id");
+  check("a stop has Map, Done and Move", (await stop.locator("[data-lawn-stop-map]").count()) === 1 && (await stop.locator("[data-lawn-stop-done]").count()) === 1 && (await stop.locator("[data-lawn-stop-move]").count()) === 1);
+  await stop.locator("[data-lawn-stop-move]").selectOption({ index: 2 });
+  await page.locator("[data-lawn-schedule-msg]", { hasText: /Moved to/ }).waitFor({ timeout: 60_000 });
+  // The week is read again after the word is said: wait for the stop to be under another day.
+  await page.waitForFunction(([id, day]) => (document.querySelector(`[data-lawn-stop-id="${id}"]`)?.closest("[data-lawn-route-day]")?.getAttribute("data-lawn-route-day") ?? day) !== day, [stopId, was] as const, { timeout: 60_000 }).catch(() => {});
+  const now2 = await dayOf(page.locator(`[data-lawn-stop-id="${stopId}"]`));
+  check("Move puts the stop on the day picked", !!now2 && now2 !== was, { was, now2 });
+  const before = await page.locator("[data-lawn-stop]").count();
+  await page.locator("[data-lawn-stop]").first().locator("[data-lawn-stop-done]").click();
+  check("Done asks Sure? on itself", /sure\?/i.test((await page.locator("[data-lawn-stop]").first().locator("[data-lawn-stop-done]").textContent()) ?? ""));
+  await page.locator("[data-lawn-stop]").first().locator("[data-lawn-stop-done]").click();
+  await page.waitForFunction((n) => document.querySelectorAll("[data-lawn-stop]").length === n - 1, before, { timeout: 60_000 });
+  check("Done takes the stop off the day", (await page.locator("[data-lawn-stop]").count()) === before - 1);
+  // A one-time estimate, sent earlier, has no day yet: it is put on today.
+  const job = page.locator("[data-lawn-wait-job]").first();
+  check("an estimate with no day waits under Not on the schedule yet", (await job.count()) === 1);
+  await job.locator("[data-lawn-job-put]").click();
+  await page.locator('[data-lawn-stop="job"]').first().waitFor({ timeout: 60_000 });
+  check("Put on that day: the job is a stop of that day, and the page says so", (await page.locator('[data-lawn-today="1"] [data-lawn-stop="job"]').count()) === 1 && / is on /.test((await page.locator("[data-lawn-schedule-msg]").textContent()) ?? ""));
+  await shot(page, "15-schedule-job", true);
+
+  // 13. The quick estimate: no map.
+  await page.goto(`${BASE}/dashboard/lawn-estimator`, NAV);
+  await page.locator("[data-lawn-start]").waitFor({ timeout: 60_000 });
+  // A picture hides the caret with a style on the box; taken before the page has hydrated, React reports the box as
+  // not matching. The tab's count comes from the page's own first read: once it shows, the page is alive.
+  await page.locator("[data-lawn-tab-count]").waitFor({ timeout: 60_000 });
+  check("the address box leaves the suggestions to the address finder", (await page.locator("[data-lawn-address]").getAttribute("autocomplete")) === "off");
+  await shot(page, "16-start-quick");
+  await page.locator("[data-lawn-quick-go]").click();
+  await page.locator("[data-lawn-quick]").waitFor({ timeout: 60_000 });
+  check("the quick estimate opens with no map, nothing priced yet", (await page.locator("[data-lawn-draw-map]").count()) === 0 && (await page.locator("[data-lawn-guide]").getAttribute("data-lawn-guide")) === "0" && (await page.locator("[data-lawn-send]").isDisabled()));
+  await page.locator('[data-lawn-quick-size="lawn:5000"]').click();
+  await settle();
+  check("a size tapped prices the yard both ways", (await money('[data-lawn-job-price="once"]')) > 0 && (await money('[data-lawn-job-price="plan"]')) > 0 && (await page.locator("[data-lawn-guide]").getAttribute("data-lawn-guide")) === "1");
+  await page.locator('[data-lawn-job="plan"]').click();
+  await settle();
+  const qMonth = await money("[data-lawn-monthly]");
+  await page.locator('[data-lawn-quick-input="clear"]').fill("2000");
+  await settle();
+  check("ground to clear typed in joins the job, billed apart from the month", (await page.locator('[data-lawn-service="clearing"]').getAttribute("data-lawn-service-on")) === "1" && (await money("[data-lawn-apart]")) > 0 && (await money("[data-lawn-monthly]")) === qMonth, { qMonth });
+  check("no Save on a quick estimate (its proposal is the record)", (await page.locator("[data-lawn-save]").count()) === 0);
+  await shot(page, "17-quick");
+  await pickClient(OTHER);
+  await page.locator("[data-lawn-send]").click();
+  await page.locator("[data-lawn-send-yes]").click();
+  await page.locator('[data-lawn-sent="plan"]').waitFor({ timeout: 60_000 });
+  check("the quick estimate's plan goes out like the map's", true);
+  await page.locator("[data-lawn-client-picked] button").click();
+  await pickClient(NO_EMAIL);
+  await page.locator("[data-lawn-send]").click();
+  check("Send offers to start at once when they already said yes", (await page.locator("[data-lawn-start-now]").count()) === 1);
+  await page.locator("[data-lawn-start-now]").click();
+  await page.locator('[data-lawn-sent="started"]').waitFor({ timeout: 90_000 });
+  check("started at once: on the schedule, with its day said", new RegExp(`${NO_EMAIL} is on the schedule`).test((await page.locator("[data-lawn-made]").textContent()) ?? ""), ((await page.locator("[data-lawn-made]").textContent()) ?? "").slice(0, 140));
+  await shot(page, "18-quick-started");
+
+  // 14. The schedule again: the plan that is waiting is started there, and gets its day.
+  await page.locator('[data-lawn-tab="schedule"]').click();
+  const wait = page.locator("[data-lawn-wait-plan]", { hasText: OTHER }).first();
+  await wait.waitFor({ timeout: 60_000 });
+  await wait.locator("[data-lawn-wait-yes]").click();
+  await wait.locator("[data-lawn-wait-yes]").click();
+  await page.locator("[data-lawn-schedule-msg]", { hasText: /is on the schedule/ }).waitFor({ timeout: 90_000 });
+  await page.waitForFunction((name) => ![...document.querySelectorAll("[data-lawn-wait-plan]")].some((r) => (r.textContent ?? "").includes(name)), OTHER, { timeout: 60_000 }).catch(() => {});
+  check("They said yes, on the schedule: started, and the page says which day", new RegExp(`${OTHER} is on the schedule: every `).test((await page.locator("[data-lawn-schedule-msg]").textContent()) ?? "") && (await page.locator("[data-lawn-wait-plan]", { hasText: OTHER }).count()) === 0, ((await page.locator("[data-lawn-schedule-msg]").textContent()) ?? "").slice(0, 140));
+  await shot(page, "19-schedule-placed", true);
+
+  // 15. My clients: everyone the company has.
+  await page.locator('[data-lawn-tab="clients"]').click();
+  await page.locator("[data-lawn-client-list]").waitFor({ timeout: 60_000 });
+  const total = Number(await page.locator("[data-lawn-tab-count]").textContent());
+  check("My clients lists the clients with no plan too, and the tab counts every client", (await page.locator("[data-lawn-other-row]").count()) >= 1 && total >= 4 && total === Number(((await page.locator('[data-lawn-filter="all"] b').textContent()) ?? "").trim()), { total });
+  await page.locator("[data-lawn-client-search]").fill(NEW.split(" ")[0]);
+  check("the search finds one by name", (await page.locator("[data-lawn-other-row]").count()) === 1 && new RegExp(NEW).test((await page.locator("[data-lawn-other-row]").textContent()) ?? "") && /no plan yet/i.test((await page.locator("[data-lawn-other-row]").textContent()) ?? ""));
+  await shot(page, "20-clients-all");
+  await page.locator("[data-lawn-other-estimate]").click();
+  await page.locator("[data-lawn-start]").waitFor({ timeout: 60_000 });
+  await page.waitForFunction(() => ((document.querySelector("[data-lawn-address]") as HTMLInputElement | null)?.value ?? "").length > 5, null, { timeout: 30_000 });
+  check("New estimate from a client opens the estimator with their address in the box", /Alder Way/.test(await page.locator("[data-lawn-address]").inputValue()));
 
   check("no page errors", consoleErrors.length === 0, consoleErrors.slice(0, 6));
   await ctx.close();

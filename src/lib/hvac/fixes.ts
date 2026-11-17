@@ -70,7 +70,7 @@ function enginesPick(ctx: PlanContext): SelectionCandidate | undefined {
 const pickOf = (c: SelectionCandidate | undefined, why: string): FixAction[] => (c ? [{ kind: "pick", candidateId: c.item.id, label: `Pick the ${tonsOf(c.item)}-ton ${name(c.item)} — ${why}` }] : []);
 
 const WORDS: Record<string, string> = {
-  conditionedSqft: "square footage", storeys: "storeys", yearBuilt: "year built", ceilingHeightFt: "ceiling height", occupants: "occupants",
+  conditionedSqft: "square footage", storeys: "stories", yearBuilt: "year built", ceilingHeightFt: "ceiling height", occupants: "occupants",
   "electrical.mainAmps": "main breaker", "existing.tons": "tons", "existing.btuInput": "furnace input",
 };
 const word = (path: string) => WORDS[path] ?? path.replace(/^existing\./, "").replace(/([A-Z])/g, " $1").toLowerCase();
@@ -110,7 +110,7 @@ export function planFor(c: CheckResult, ctx: PlanContext): CheckPlan {
     case "service": {
       if (c.status !== "fix") return { group: "measure", lead: "Photograph the panel or type what it says:", actions: [field("electrical.mainAmps", "Type the main breaker"), field("electrical.freeSlots", "Type the free slots")] };
       const lower = unitWithLowerMca(ctx);
-      return { group: "fix", lead: "The panel is short for this unit:", actions: [...(lower ? [{ kind: "pick" as const, candidateId: lower.item.id, label: `Pick the ${name(lower.item)} — MCA ${lower.item.mcaAmps} A` }] : []), note("Or quote the service upgrade separately — it is not in these lines"), field("electrical.mainAmps", "Re-check the main breaker")] };
+      return { group: "fix", lead: "The panel is short for this unit:", actions: [...(lower ? [{ kind: "pick" as const, candidateId: lower.item.id, label: `Pick the ${name(lower.item)} — needs a ${lower.item.mcaAmps} A circuit (MCA)` }] : []), note("Or quote the service upgrade separately — it is not in these lines"), field("electrical.mainAmps", "Re-check the main breaker")] };
     }
     case "gas":
       return c.status === "fix"
@@ -120,7 +120,7 @@ export function planFor(c: CheckResult, ctx: PlanContext): CheckPlan {
       if (c.status === "fix") {
         const back = enginesPick(ctx);
         const alt = back ?? fits(ctx).filter((x) => cools(x.item) && x.item.id !== chosenId(ctx))[0];
-        return { group: "fix", lead: "A unit that meets the floor:", actions: alt ? [{ kind: "pick", candidateId: back ? null : alt.item.id, label: back ? `Back to the engine's pick — ${name(back.item)}` : `Pick the ${name(alt.item)} (${alt.item.seer2 ?? "?"} SEER2)` }] : [note("Import a unit that meets the regional floor")] };
+        return { group: "fix", lead: "A unit that meets the floor:", actions: alt ? [{ kind: "pick", candidateId: back ? null : alt.item.id, label: back ? `Back to the recommended unit — ${name(back.item)}` : `Pick the ${name(alt.item)} (${alt.item.seer2 ?? "?"} SEER2)` }] : [note("Import a unit that meets the regional floor")] };
       }
       return code("The rating is not on the row — confirm it before ordering:", note("Read SEER2 / EER2 / HSPF2 off the AHRI certificate and add them to the catalog row"));
     }
@@ -140,8 +140,8 @@ export function planFor(c: CheckResult, ctx: PlanContext): CheckPlan {
       return { group: "measure", lead: "Before matching the old size, rule out the usual causes:", actions: [note("Confirm the charge and the coil were not the trouble"), field("ducts.condition", "Say what the ducts looked like")] };
     }
     case "code": {
-      if (c.title === "Unit chosen by hand") { const back = sel.runnerUp; return { group: "fix", lead: "The engine's pick passes:", actions: [{ kind: "pick", candidateId: null, label: back ? `Back to the engine's pick — ${name(back.item)}` : "Back to the engine's pick" }] }; }
-      if (c.title === "Unit typed in") return code("Before ordering:", note("Confirm the model number and the ratings against the submittal, and add the cost so the price is not a rate-card default"));
+      if (c.title === "Unit chosen by hand") { const back = sel.runnerUp; return { group: "fix", lead: "The recommended unit passes:", actions: [{ kind: "pick", candidateId: null, label: back ? `Back to the recommended unit — ${name(back.item)}` : "Back to the recommended unit" }] }; }
+      if (c.title === "Unit typed in") return code("Before ordering:", note("Confirm the model number and the ratings against the spec sheet, and add your cost so the price is not a typical figure"));
       if (c.title === "Already has cooling") return { group: "fix", lead: "Price it as the job it is:", actions: [{ kind: "job", job: "replace-outdoor", label: "Replace the outdoor unit" }, { kind: "job", job: "replace-system", label: "Replace the whole system" }] };
       if (c.title === "Record vs walk") return { group: "measure", lead: "Type the right figure and the question goes away:", actions: (ctx.model.conflicts ?? []).map((k) => field(k.path, `Type the ${word(k.path)} (record ${k.kept}, walk ${k.walk})`)) };
       if (c.title === "Furnace fit") return code("Said so the inspector hears it from you first:", note(c.detail));

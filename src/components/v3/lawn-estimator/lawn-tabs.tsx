@@ -11,9 +11,11 @@ import type { Lang, Words } from "./words";
 
 export type LawnTab = "estimate" | "clients" | "schedule";
 
-export function LawnTabs({ active, w, lang, setLang, onCounts, paying: known }: { active: LawnTab; w: Words; lang: Lang; setLang: (l: Lang) => void; onCounts?: (c: { paying: number; waiting: number; monthly: number }) => void; /** The count when the page already has it (My clients, after a row changed). */ paying?: number }) {
-  const [read, setPaying] = React.useState<number | null>(null);
-  const paying = known ?? read;
+export function LawnTabs({ active, w, lang, setLang, onCounts, count: known }: { active: LawnTab; w: Words; lang: Lang; setLang: (l: Lang) => void; onCounts?: (c: { clients: number; paying: number; waiting: number; monthly: number }) => void; /** The count when the page already has it (My clients). */ count?: number }) {
+  // How many clients the company has (2026-11-17 — owner: "it says 0 when I have clients"): every client, not only
+  // those on a running lawn plan.
+  const [read, setRead] = React.useState<number | null>(null);
+  const count = known ?? read;
   const told = React.useRef(onCounts);
   React.useEffect(() => {
     told.current = onCounts;
@@ -22,8 +24,8 @@ export function LawnTabs({ active, w, lang, setLang, onCounts, paying: known }: 
     let live = true;
     lawnTabCounts().then((r) => {
       if (!live || !r.ok) return;
-      setPaying(r.paying);
-      told.current?.({ paying: r.paying, waiting: r.waiting, monthly: r.monthly });
+      setRead(r.clients);
+      told.current?.({ clients: r.clients, paying: r.paying, waiting: r.waiting, monthly: r.monthly });
     });
     return () => {
       live = false;
@@ -46,9 +48,9 @@ export function LawnTabs({ active, w, lang, setLang, onCounts, paying: known }: 
         "/dashboard/lawn-estimator/clients",
         <>
           <Users size={15} aria-hidden="true" /> {w.tabClients}
-          {paying != null ? (
+          {count != null ? (
             <b className={s.tabCount} data-lawn-tab-count>
-              {paying}
+              {count}
             </b>
           ) : null}
         </>,

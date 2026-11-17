@@ -63,7 +63,7 @@ export function closeUpTiles(st: EditState, win: { widthM: number; heightM: numb
 }
 
 /** A part of the photo (`photo` in the window's frame, `photoMPerPx` metres a pixel), enlarged to the part's picture. */
-export function tilePhoto(photo: Rgb, photoMPerPx: number, t: CloseUpTile): Rgb {
+export function tilePhoto(photo: Rgb, photoMPerPx: number, t: Pick<CloseUpTile, "x0" | "y0" | "w" | "h" | "px" | "py">): Rgb {
   const cx = Math.max(0, Math.floor(t.x0 / photoMPerPx)), cy = Math.max(0, Math.floor(t.y0 / photoMPerPx));
   const cw = Math.max(2, Math.min(photo.width - cx, Math.ceil(t.w / photoMPerPx))), ch = Math.max(2, Math.min(photo.height - cy, Math.ceil(t.h / photoMPerPx)));
   const data = new Uint8Array(cw * ch * 3);

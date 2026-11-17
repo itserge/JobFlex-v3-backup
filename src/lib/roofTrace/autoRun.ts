@@ -3,17 +3,21 @@
 // lines as the first draft, then up to three rounds of the AI looking at four pictures (the photo; the photo with the
 // lines so far; the way each slope faces; the heights) and answering with the whole corrected drawing, each answer put
 // through ./autoDraw — joined up, set on the photo's creases, tidied, its kinds checked against the heights (a lower
-// roof against a higher one is a flashing line, never a hip or valley). No database and no network of its own: the
+// roof against a higher one is a flashing line, never a hip or valley). Then the close-ups of each part (./closeUps),
+// then every inside line on a picture of its own (./lineChecks — owner, 2026-11-17: "draw like with the pencil each
+// valley, each hip … carefully zoom in and running each line"). Each step is told to `onStep`, for the page that
+// waits ("Preparing the diagram…"). No database and no network of its own: the
 // AI is handed in (./autoServer hands in OpenAI; a check hands in a stand-in), so the whole run can be tried on a
 // made-up roof.
 
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import { editFromTrace, traceFromEdit, type EditState } from "./edit";
 import { ROOF_DRAW_SYSTEM, aiToEdit, editToAiLines, grayFrom, retype, roundPrompt, snapDrawing, tidy, type AiDrawing, type HeightMap, type RoundClues } from "./autoDraw";
-import { drawClues, drawLines, heightPicture, pngDataUrl, resizeRgb, slopePicture } from "./autoImages";
+import { drawClues, drawFocus, drawLines, heightPicture, pngDataUrl, resizeRgb, slopePicture } from "./autoImages";
 import { chimneysOnRoof, cutEdgeGaps, dropChimneyLines, dropFlatCreases, dropPanelLines, eavesOverFlashing, findChimneys, findFlatAreas, findPanels, heightsVsPhoto, houseArea, keepToHouse, sharedEdges, steppedEaves, yearsApart, findGutters, findRecesses, fitToGutters, mainAxis, missingGutters, squareCorners, straightenTreeNotches, type Chimney, type Gutter, type Recess, type SteppedEave } from "./photoRules";
 import { alignToPhoto, applyShift, compassWord, leanDrawing, leanHeights, measureLean, shadowDirection } from "./photoFit";
 import { closeUpPrompt, closeUpTiles, mergeCloseUps, tilePhoto, tileWithLines } from "./closeUps";
+import { applyLineChecks, checkDrawing, lineCheckPrompt, lineChecks, LINE_CHECK_DEFAULTS } from "./lineChecks";
 import { traceFromEngine, type RoofTraceBody } from "./trace";
 
 export interface RoofAiRound {
@@ -23,6 +27,8 @@ export interface RoofAiRound {
   images: string[];
   /** the answer must come within this, or the question is given up (the run's time is the page's to keep) */
   timeoutMs: number;
+  /** how hard to think, when the question is a small one (one line); absent = the AI's own setting */
+  effort?: "low" | "medium" | "high";
 }
 export interface RoofAiAnswer {
   drawing: AiDrawing | null;
@@ -113,6 +119,12 @@ export interface AutoDrawReport {
   /** close-ups asked (parts of the house shown sharp), and how many of their answers were used */
   closeUps?: number;
   closeUpsUsed?: number;
+  /** inside lines looked at one by one (owner, 2026-11-17: "running each line"): asked, answers read, lines moved, taken out, renamed */
+  lineChecks?: number;
+  lineChecksUsed?: number;
+  linesMoved?: number;
+  linesDropped?: number;
+  linesRetyped?: number;
   yearsApart?: number | null;
   /** what the AI said is not roof (a deck, a patio cover…) */
   notRoof: string[];
@@ -140,6 +152,28 @@ export interface AutoDraft {
   clues?: AutoDraftClues;
 }
 
+/** Where the run is, for the page that waits (lib/roofTrace/jobState says it in words). */
+export type AutoStep =
+  | { key: "round"; round: number; rounds: number }
+  | { key: "closeups"; done: number; of: number }
+  | { key: "lines"; done: number; of: number }
+  | { key: "finishing" };
+
+/** `fn` over `items`, at most `limit` at once, the answers in the items' order. */
+async function pool<T, R>(items: T[], limit: number, fn: (item: T, i: number) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
+}
+
 /** The long side of the pictures the AI is shown, pixels. */
 export const AI_LONG_PX = 1280;
 /**
@@ -148,8 +182,9 @@ export const AI_LONG_PX = 1280;
  */
 const TIME_BUDGET_MS = 230_000;
 
-export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { rounds: number; longPx?: number; timeBudgetMs?: number; closeUps?: number } = { rounds: 2 }): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
+export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { rounds: number; longPx?: number; timeBudgetMs?: number; closeUps?: number; /** inside lines looked at one by one, at most (0 = none) */ lineChecks?: number; onStep?: (step: AutoStep) => void } = { rounds: 2 }): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
   const t0 = Date.now();
+  const tell = (step: AutoStep) => { try { opts.onStep?.(step); } catch { /* the page's own trouble */ } };
   const win = input.window, photo = input.photo;
   const budget = opts.timeBudgetMs ?? TIME_BUDGET_MS;
   const gray = grayFrom(photo.rgb, photo.width, photo.height, photo.mPerPx);
@@ -250,9 +285,16 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
   const notRoof = new Set<string>();
   const notes: string[] = [];
   let lastMs = 0;
+  const maxTiles = opts.closeUps ?? 6;
+  const maxLines = opts.lineChecks ?? LINE_CHECK_DEFAULTS.max;
+  // the time kept for zooming in: a second whole-roof round never takes it (the owner asked for the zoom and the
+  // line-by-line look by name)
+  const LINES_MS = 30_000;
+  const zoomReserve = (maxTiles > 0 ? 45_000 : 0) + (maxLines > 0 ? LINES_MS : 0);
   for (let round = 1; round <= rounds; round++) {
     const left = budget - (Date.now() - t0);
-    if (round > 1 && left < lastMs * 1.15) { notes.push(`stopped after ${round - 1} round${round - 1 === 1 ? "" : "s"} to stay inside the time limit`); break; }
+    if (round > 1 && left - lastMs * 1.15 < zoomReserve) { notes.push(`stopped after ${round - 1} round${round - 1 === 1 ? "" : "s"} to ${zoomReserve ? "keep time for the close-ups and the line-by-line look" : "stay inside the time limit"}`); break; }
+    tell({ key: "round", round, rounds });
     const asked = Date.now();
     const lacking = leftOver(st);
     const prompt = roundPrompt({ width: W, height: H, round, rounds, lines: editToAiLines(st, mPerAiPx), pitch, photoFrom: photo.from, slopeMap: true, clues: toAi(lacking) });
@@ -280,17 +322,19 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
   }
   // close-ups (owner, 2026-11-17: "zoom … per smaller parts … teach model in production to do the same"): the house in a
   // few overlapping parts, each shown sharp with its lines, asked all at once; the answers joined and refined like a round
-  const maxTiles = opts.closeUps ?? 6;
   let closeUpsAsked = 0, closeUpsUsed = 0;
+  const base = { width: photo.width, height: photo.height, data: photo.rgb };
   if (maxTiles > 0 && stats.done > 0) {
-    const left = budget - (Date.now() - t0);
-    if (left < Math.max(20_000, lastMs * 1.1)) notes.push("no close-ups: not enough time left");
+    const left = budget - (Date.now() - t0) - (maxLines > 0 ? LINES_MS : 0);
+    // a part is a smaller question than the whole roof: it fits when 60% of a round's time is left
+    if (left < Math.max(20_000, lastMs * 0.6)) notes.push("no close-ups: not enough time left");
     else {
       const tiles = closeUpTiles(st, win, photo.mPerPx, { maxTiles, tileM: 12, overlapM: 2, marginM: 1.5, longPx: 1024 });
-      const base = { width: photo.width, height: photo.height, data: photo.rgb };
+      let got = 0;
+      tell({ key: "closeups", done: 0, of: tiles.length });
       const answers = await Promise.all(tiles.map((t, i) => {
         const pic = tilePhoto(base, photo.mPerPx, t);
-        return ai.ask({ system: ROOF_DRAW_SYSTEM, prompt: closeUpPrompt({ k: i + 1, n: tiles.length, t, st, pitch }), images: [pngDataUrl(pic), pngDataUrl(tileWithLines(pic, st, t))], timeoutMs: Math.max(5_000, left) }).catch(() => null);
+        return ai.ask({ system: ROOF_DRAW_SYSTEM, prompt: closeUpPrompt({ k: i + 1, n: tiles.length, t, st, pitch }), images: [pngDataUrl(pic), pngDataUrl(tileWithLines(pic, st, t))], timeoutMs: Math.max(5_000, left) }).catch(() => null).then((a) => { tell({ key: "closeups", done: ++got, of: tiles.length }); return a; });
       }));
       closeUpsAsked = tiles.length;
       for (const a of answers) {
@@ -305,6 +349,46 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
       if (merged.used < tiles.length) notes.push(`${tiles.length - merged.used} of ${tiles.length} close-ups not used (no answer, or too little in it)`);
     }
   }
+  // line by line (owner, 2026-11-17: "draw like with the pencil each valley, each hip … carefully zoom in and running
+  // each line"): every inside line on a picture of its own, a dozen asked at a time; the answers put back, then the
+  // drawing through the same steps as a round
+  const lineStats = { asked: 0, used: 0, moved: 0, dropped: 0, retyped: 0 };
+  if (maxLines > 0 && stats.done > 0) {
+    const left = budget - (Date.now() - t0);
+    if (left < 20_000) notes.push("the lines were not looked at one by one: not enough time left");
+    else {
+      const checks = lineChecks(st, win, photo.mPerPx, { ...LINE_CHECK_DEFAULTS, max: maxLines });
+      const deadline = Date.now() + left - 4_000;
+      let got = 0;
+      tell({ key: "lines", done: 0, of: checks.length });
+      const answers = await pool(checks, 12, async (c, i) => {
+        const ms = deadline - Date.now();
+        let a: RoofAiAnswer | null = null;
+        if (ms > 3_000) {
+          const pic = tilePhoto(base, photo.mPerPx, c);
+          const local = checkDrawing(st, c);
+          a = await ai.ask({ system: ROOF_DRAW_SYSTEM, prompt: lineCheckPrompt({ k: i + 1, n: checks.length, c, st, pitch }), images: [pngDataUrl(pic), pngDataUrl(drawFocus(pic, local.st, c.mPerPx, local.focus))], timeoutMs: ms, effort: "low" }).catch(() => null);
+        }
+        tell({ key: "lines", done: ++got, of: checks.length });
+        return a;
+      });
+      lineStats.asked = checks.length;
+      for (const a of answers) {
+        if (!a) continue;
+        stats.tokensIn += a.tokensIn;
+        stats.tokensOut += a.tokensOut;
+      }
+      const put = applyLineChecks(st, checks, answers.map((a) => a?.drawing ?? null));
+      lineStats.used = put.used;
+      lineStats.moved = put.moved;
+      lineStats.dropped = put.dropped;
+      lineStats.retyped = put.retyped;
+      if (put.moved || put.dropped || put.retyped) st = refine(put.st);
+      const unanswered = answers.filter((a) => !a).length;
+      if (unanswered) notes.push(`${unanswered} of ${checks.length} lines had no answer in time`);
+    }
+  }
+  tell({ key: "finishing" });
   const last = leftOver(st);
   const body = traceFromEdit(st, win, "auto");
   if (!body.lines.length) return { ok: false, reason: "The automatic drawing came out empty. Draw this roof by hand." };
@@ -346,9 +430,14 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     mismatches: mismatches.length,
     closeUps: closeUpsAsked,
     closeUpsUsed,
+    lineChecks: lineStats.asked,
+    lineChecksUsed: lineStats.used,
+    linesMoved: lineStats.moved,
+    linesDropped: lineStats.dropped,
+    linesRetyped: lineStats.retyped,
     yearsApart: apart == null ? null : Math.round(apart * 10) / 10,
     notRoof: [...notRoof].slice(0, 8),
-    notes: notes.slice(-3),
+    notes: notes.slice(-4),
     photoFrom: photo.from,
     at: new Date().toISOString(),
   };

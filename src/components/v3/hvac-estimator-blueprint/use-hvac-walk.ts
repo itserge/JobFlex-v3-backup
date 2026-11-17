@@ -117,7 +117,7 @@ export function useHvacWalk(aiEnabled: boolean) {
       if (pickSeq.current !== token) return;
       // A refusal for want of a gesture alone is not an error: the stills come from the Read tap.
       if (out.length === 0 && pullNeedsTap(report)) setFramesDeferred(true);
-      else if (out.length === 0) setError(`Couldn't pull any frames — ${frameFailureReason(report)}. Add it again, or export the clip as MP4 (1080p) and add that.`);
+      else if (out.length === 0) setError(`Couldn't get any pictures out of the video — ${frameFailureReason(report)}. Add it again, or save the video as MP4 (1080p) and add that.`);
       setFrames(out);
     } catch (err) {
       if (pickSeq.current !== token) return;
@@ -141,9 +141,9 @@ export function useHvacWalk(aiEnabled: boolean) {
     async (address: string): Promise<WalkthroughAnalysis | null> => {
       if (!canRead || !file || !probe) return null;
       if (!aiEnabled) {
-        const msg = "Video reading needs OPENAI_API_KEY — type the facts below instead.";
+        const msg = "Photo and video reading isn't turned on for this account yet — type the details in instead, or contact support.";
         setError(msg);
-        toast.error("Estimator not configured", msg);
+        toast.error("Video reading is off", msg);
         return null;
       }
       // Stills deferred to this tap (iOS reads a clip from a gesture only): the
@@ -172,9 +172,10 @@ export function useHvacWalk(aiEnabled: boolean) {
             const pulled = await deferredClip.frames((d, t) => setStageNote(`${d} / ${t}`));
             stills = pulled.frames;
             if (!stills.length) {
+              // The phone refused to play the video even from a tap (iOS in Low Power Mode does) — said in the contractor's words, not the browser's error name.
               const msg = pullNeedsTap(pulled.report)
-                ? "Couldn't pull any frames — the browser refused to play this clip even from a tap (NotAllowedError). Export it as MP4 (1080p) and add that."
-                : `Couldn't pull any frames — ${frameFailureReason(pulled.report)}. Add it again, or export the clip as MP4 (1080p) and add that.`;
+                ? "This phone wouldn't play the video, so we couldn't take pictures from it. Turn off Low Power Mode and tap Read the walk again, or save the video as MP4 (1080p) and add that."
+                : `Couldn't get any pictures out of the video — ${frameFailureReason(pulled.report)}. Add it again, or save the video as MP4 (1080p) and add that.`;
               setError(msg);
               toast.error("Can't read the video", msg);
               return null;
@@ -191,7 +192,7 @@ export function useHvacWalk(aiEnabled: boolean) {
         let transcript = "";
         let audio: "ok" | "none" | "failed" = "none";
         let partial = false;
-        const chunks = await extractAudioChunks(file, (d, t) => setStageNote(`decoding ${d} / ${t}`));
+        const chunks = await extractAudioChunks(file, (d, t) => setStageNote(`${d} / ${t}`));
         if (chunks) {
           try {
             const { segments, failed } = await transcribeChunks(chunks, (d, t) => setStageNote(`${d} / ${t}`));
@@ -242,7 +243,7 @@ export function useHvacWalk(aiEnabled: boolean) {
   );
 
   const stageText = stage
-    ? `${stage === "frames" ? "Pulling stills" : stage === "audio" ? "Transcribing the audio" : "Reading the walk"}${stageNote ? ` · ${stageNote}` : ""}`
+    ? `${stage === "frames" ? "Taking pictures from the video" : stage === "audio" ? "Listening to the sound" : "Reading the walk"}${stageNote ? ` · ${stageNote}` : ""}`
     : "";
   const stagePct = stage === "frames" ? 20 : stage === "audio" ? 55 : stage === "read" ? 85 : 0;
 

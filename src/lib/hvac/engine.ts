@@ -6,7 +6,7 @@ import type { BuildingModel, CatalogItem, CheckResult, DesignConditions, EngineR
 import { DEFAULT_JOB, jobDef, type JobInput, type JobKind, type OutdoorKind } from "./jobs";
 import { waterHeaterChecks, waterHeaterPlan } from "./waterHeater";
 import { fuelChecks, resolveUlnCheck } from "./checks";
-import { companionFurnace, keepsGas } from "./ledger";
+import { companionFurnace, furnaceCoilTons, keepsGas } from "./ledger";
 import { computeBlockLoad, ENGINE_VERSION, loadLevers } from "./load";
 import { ratedCoolingBtuh, selectSystem } from "./select";
 import { allChecks, defaultedFields, gasCheck, sizingCheck } from "./checks";
@@ -37,7 +37,7 @@ export interface RunEngineOptions {
 
 const FIELD_WORDS: Record<string, string> = {
   conditionedSqft: "conditioned area",
-  storeys: "storeys",
+  storeys: "stories",
   ceilingHeightFt: "ceiling height",
   yearBuilt: "year built",
   windowToFloor: "window area",
@@ -47,7 +47,7 @@ const FIELD_WORDS: Record<string, string> = {
   ceilingInsulation: "attic insulation",
   foundation: "foundation",
   tightness: "air tightness",
-  roofColor: "roof colour",
+  roofColor: "roof color",
   shading: "shading",
   occupants: "occupants",
   ventilationFan: "ventilation fan",
@@ -63,6 +63,26 @@ function serviceRefrigerantCheck(model: BuildingModel): CheckResult[] {
   if (r === "R-22") return [{ id: "refrigerant", title: "Refrigerant · R-22", status: "verify", detail: "R-22 production and import ended in 2020; a recharge uses reclaimed R-22 by an EPA 608 technician at today's reclaimed price — offer a replacement quote alongside the repair.", rule: "EPA HCFC phase-out (2020) · 40 CFR 82" }];
   if (r === "R-454B" || r === "R-32") return [{ id: "refrigerant", title: `Refrigerant · ${r}`, status: "pass", detail: `${r} is an A2L (mildly flammable) refrigerant: A2L-rated recovery and charging tools, no ignition source near the charge.`, rule: "UL 60335-2-40" }];
   return [{ id: "refrigerant", title: `Refrigerant · ${r}`, status: "pass", detail: `${r} is available for service; recharging an existing system carries no restriction.`, rule: "EPA 608" }];
+}
+
+/**
+ * Gas heat at altitude (2026-11-17). The load already thins with the air; the furnace did not. The fuel-gas code
+ * derates a gas appliance's input about 4% for every 1,000 ft where the house sits above 2,000 ft, unless the
+ * maker's instructions give their own figure (many give less) — so it is a question for the contractor, with the
+ * numbers, not a size the engine changes on its own.
+ */
+function altitudeCheck(row: CatalogItem, heatBtuh: number, elevationFt: number): CheckResult | null {
+  if (!(elevationFt >= 2000) || !row.btuInput || !(heatBtuh > 0)) return null;
+  const sea = row.btuInput * (row.afue ?? 0.8);
+  const here = Math.round((sea * Math.max(0.5, 1 - 0.04 * (elevationFt / 1000))) / 500) * 500;
+  const short = here < heatBtuh;
+  return {
+    id: "code",
+    title: "Gas heat at altitude",
+    status: "verify",
+    detail: `At ${Math.round(elevationFt).toLocaleString("en-US")} ft a gas furnace makes less heat than its plate says: the fuel-gas code takes about 4% off for every 1,000 ft unless the maker's instructions give their own figure. This ${Math.round(row.btuInput / 1000)}k unit is roughly ${here.toLocaleString("en-US")} BTU/h here against the ${heatBtuh.toLocaleString("en-US")} BTU/h heating load${short ? " — short by that rule. Check the maker's high-altitude rating, or price the next size." : " — it still carries the load."} Order the high-altitude orifice or pressure-switch kit if the maker calls for one.`,
+    rule: "NFPA 54 (National Fuel Gas Code) · the maker's installation instructions",
+  };
 }
 
 export function runEngine(model: BuildingModel, opts: RunEngineOptions): EngineResult {
@@ -129,7 +149,14 @@ export function runEngine(model: BuildingModel, opts: RunEngineOptions): EngineR
     if (p && p !== selection.chosen) {
       // A unit the engine ruled out still goes on the estimate when the
       // contractor says so; the reason travels with it as a check.
-      const byHand: SelectionCandidate = p.disqualified ? { ...p, disqualified: undefined, overridden: p.disqualified } : p;
+      // …except the compromise the engine made itself (2026-11-17): where its own furnace runs over Manual S's
+      // 140% because nothing smaller carries the coil, another grade of that cabinet is the same answer, not a
+      // rule broken by hand — the "Furnace fit" check below says so for it too.
+      const coilNeed = furnaceCoilTons(job.id, model);
+      const sameCompromise = !!p.disqualified && /140%/.test(p.disqualified) && p.item.kind === "furnace" && selection.chosen?.item.kind === "furnace" && (selection.chosen.outputRatio ?? 0) > 1.4 && coilNeed > 0 && (p.item.maxTons ?? 0) >= coilNeed && (p.outputRatio ?? 0) >= 1;
+      const byHand: SelectionCandidate = !p.disqualified ? p
+        : sameCompromise ? { ...p, disqualified: undefined, score: 60, reasons: [`Output ${Math.round((p.outputRatio ?? 0) * 100)}% of the heating load — over Manual S's 140%, but a cabinet whose blower carries the ${coilNeed}-ton coil; step the coil down to stay inside 140%.`, ...p.reasons.filter((r) => !/^Output /.test(r))] }
+        : { ...p, disqualified: undefined, overridden: p.disqualified };
       selection = { ...selection, chosen: byHand, runnerUp: selection.chosen ?? selection.runnerUp };
     }
   }
@@ -211,12 +238,21 @@ export function runEngine(model: BuildingModel, opts: RunEngineOptions): EngineR
     const uln = checks.find((c) => c.id === "ca-uln-furnace");
     if (uln) resolveUlnCheck(uln, model, fRow);
     const out = (fRow.btuInput ?? 0) * (fRow.afue ?? 0.8);
+    // The catalog's biggest furnace and still short (2026-11-17): the ledger put it on the estimate without a word.
+    if (heat > 0 && out > 0 && out < heat && fRow.id !== "synthetic-furnace") checks.push({ id: "code", title: "Furnace fit", status: "fix", detail: `The ${Math.round((fRow.btuInput ?? 0) / 1000)}k furnace on this estimate puts out about ${Math.round(out).toLocaleString("en-US")} BTU/h — under the ${heat.toLocaleString("en-US")} BTU/h heating load, and the catalog has nothing bigger that fits. Add a larger furnace to the catalog, or split the house into two systems.`, rule: "ACCA Manual S" });
+    const alt = altitudeCheck(fRow, heat, conditions.elevationFt ?? 0);
+    if (alt) checks.push(alt);
     if (heat > 0 && out / heat > 1.4) checks.push({ id: "code", title: "Furnace fit", status: "verify", detail: `The ${Math.round((fRow.btuInput ?? 0) / 1000)}k furnace is the smallest cabinet whose blower carries the ${tonsForFurnace}-t coil — ${Math.round((out / heat) * 100)}% of the heating load, over Manual S's 140%. Confirm with the inspector or step the coil down.`, rule: "ACCA Manual S" });
+  }
+  // A furnace job's own furnace, or a gas pack's heat section, at altitude.
+  if (chosenItem && (chosenItem.kind === "furnace" || gasPackage) && chosenItem.btuInput) {
+    const alt = altitudeCheck(chosenItem, selection.perSystem?.heatingBtuh ?? load.heatingBtuh, conditions.elevationFt ?? 0);
+    if (alt) checks.push(alt);
   }
   // The furnace job's cabinet chosen for its blower, over Manual S's 140%.
   if (job.id === "replace-furnace" && selection.chosen && !selection.chosen.overridden && (selection.chosen.outputRatio ?? 0) > 1.4 && coilTons) {
     const it = selection.chosen.item;
-    checks.push({ id: "code", title: "Furnace fit", status: "verify", detail: `${it.brand} ${it.model} puts out ${Math.round((selection.chosen.outputRatio ?? 0) * 100)}% of the heating load — over Manual S's 140% — because it is the smallest cabinet whose blower carries the ${coilTons}-t coil. Confirm with the inspector, or step the coil down with the furnace.`, rule: "ACCA Manual S" });
+    checks.push({ id: "code", title: "Furnace fit", status: "verify", detail: `${it.brand} ${it.model} puts out ${Math.round((selection.chosen.outputRatio ?? 0) * 100)}% of the heating load — over Manual S's 140% — because nothing smaller in its line has a blower that carries the ${coilTons}-t coil. Confirm with the inspector, or step the coil down with the furnace.`, rule: "ACCA Manual S" });
   }
   if (selection.chosen?.overridden) {
     const it = selection.chosen.item;
@@ -224,7 +260,7 @@ export function runEngine(model: BuildingModel, opts: RunEngineOptions): EngineR
   }
   if (selection.chosen?.item.typed) {
     const it = selection.chosen.item;
-    checks.push({ id: "code", title: "Unit typed in", status: "verify", detail: `${it.brand} ${it.model} was typed in, not read from the catalog. Confirm the model number, the capacity and the ratings against the submittal before ordering${it.cost ? "" : ", and add the cost so the price is not a rate-card default"}.`, rule: "AHRI certified reference" });
+    checks.push({ id: "code", title: "Unit typed in", status: "verify", detail: `${it.brand} ${it.model} was typed in, not read from the catalog. Confirm the model number, the capacity and the ratings against the submittal before ordering${it.cost ? "" : ", and add the cost so the price is yours and not a typical figure"}.`, rule: "AHRI certified reference" });
   }
   if (job.id === "add-ac" && (model.existing.kind === "split-ac-furnace" || model.existing.kind === "split-heat-pump" || model.existing.kind === "package-unit")) {
     checks.push({ id: "code", title: "Already has cooling", status: "fix", detail: `The record says this house already has cooling (${model.existing.kind.replace(/-/g, " ")}). Adding a second system doubles the circuit and pad and skips the removal — price it as an Outdoor unit or Full system replacement unless a second system is the plan.` });
@@ -233,7 +269,7 @@ export function runEngine(model: BuildingModel, opts: RunEngineOptions): EngineR
   // A service call runs no load: the era table and the load's own notes stay off the card.
   if (job.needs.load) for (const a of load.assumptions) notes.push({ kind: "assumption", text: a });
   if (zoneSqft) notes.push({ kind: "assumption", text: `Zone load: ${zoneSqft.toLocaleString("en-US")} sq ft, ${zoneOccupants} occupant${zoneOccupants === 1 ? "" : "s"}, no duct loss.` });
-  if (heads > 1) notes.push({ kind: "assumption", text: `Multi-zone: ${heads} heads on one outdoor unit sized to the zone (${selection.targetTons} t). The catalog's single-zone rows set the rating; the outdoor unit is priced from the rate card's multi-zone default until multi-zone rows are imported.` });
+  if (heads > 1) notes.push({ kind: "assumption", text: `Multi-zone: ${heads} heads on one outdoor unit sized to the zone (${selection.targetTons} t). The catalog's single-zone rows set the rating; the outdoor unit is priced from your typical multi-zone price until multi-zone units are in your catalog.` });
   // A counted glass area answers the window-area default.
   const defaulted = job.needs.load ? defaultedFields(model).filter((f) => !(f === "windowToFloor" && typeof model.windowSqft === "number" && model.windowSqft > 0)).map((f) => FIELD_WORDS[f] ?? f) : [];
   if (defaulted.length) {

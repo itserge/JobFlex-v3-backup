@@ -26,7 +26,7 @@ import { lookupPropertyBoundary } from "@/lib/fence/boundaryLookup";
 import { applyStated, applyStatedNested, modelFromSite, type SiteFacts } from "@/lib/hvac/intake";
 import { designConditionsFor } from "@/lib/hvac/designConditions";
 import { runEngine } from "@/lib/hvac/engine";
-import { buildLedger, STARTER_CATALOG, tiersFor, type LedgerLine } from "@/lib/hvac/ledger";
+import { betterBase, buildLedger, STARTER_CATALOG, tiersFor, type LedgerLine } from "@/lib/hvac/ledger";
 import type { JobInput } from "@/lib/hvac/jobs";
 import { TIER_LABEL } from "@/lib/hvac/catalogView";
 import { hvacBook } from "@/lib/webEstimatorTrades";
@@ -215,9 +215,14 @@ const buildHvac: WriteTool<HvacArgs, HvacArgs & { address: string }> = {
     const engine = run();
     if (p.job !== "water-heater" && !engine.selection.chosen) throw new Error("Your HVAC catalog has no unit that fits this load. Add one on the HVAC catalog page, or load the US catalog there.");
     const tiers = tiersFor(engine, model, card, catalog, { job: p.job, input }, (id) => run(id));
-    const want = HVAC_TIER_ID[p.tier ?? "better"];
-    const tier = tiers.find((t) => t.tier === want) ?? tiers.find((t) => t.tier === "mid") ?? tiers[0] ?? null;
-    const chosen = tier ? run(tier.candidate.item.id) : engine;
+    // The tier they said; else the unit the HVAC page itself opens on (lib/hvac/ledger betterBase, 2026-11-17):
+    // Better when it is the engine's pick in another grade, and the engine's own pick when Better would be another
+    // size or would undo a cold-climate choice. "Better unless they said" used to take whatever the middle tier was.
+    const said = p.tier ? tiers.find((t) => t.tier === HVAC_TIER_ID[p.tier ?? "better"]) : undefined;
+    const ownId = engine.selection.chosen?.item.id;
+    const pickId = said?.candidate.item.id ?? betterBase(engine, model)?.item.id ?? ownId;
+    const tier = tiers.find((t) => t.candidate.item.id === pickId) ?? null;
+    const chosen = pickId && pickId !== ownId ? run(pickId) : engine;
     const ledger = buildLedger(chosen, model, card, catalog, { job: p.job, input, pick: tier?.candidate.item.id });
     await report?.("Priced");
     // The estimate row, as the HVAC page saves before it converts — a new estimate on the plan's HVAC meter.

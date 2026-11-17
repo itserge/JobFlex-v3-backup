@@ -43,7 +43,8 @@ export function openAiRoof(): RoofAi {
       // one deadline for the question, the "high" retry included; no quiet retries past it
       const deadline = Date.now() + round.timeoutMs;
       const m = await model();
-      const effort = (process.env.OPENAI_ROOF_EFFORT?.trim() as "low" | "medium" | "high" | undefined) || "medium";
+      // a small question (one line, lib/roofTrace/lineChecks) says how hard to think; the rest use the server's setting
+      const effort = round.effort ?? ((process.env.OPENAI_ROOF_EFFORT?.trim() as "low" | "medium" | "high" | undefined) || "medium");
       const run = (detail: "original" | "high") =>
         getOpenAI().responses.parse({
           model: m,
