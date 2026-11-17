@@ -26,7 +26,15 @@ export interface TraceLine {
   a: number;
   b: number;
   type: FacetEdgeType;
+  /**
+   * On a flashing line (STEP or WALL) only: a higher roof's eave, with its gutter, runs along it — the lower roof meets
+   * the wall under that eave. Counted as eave too (drip edge, gutter) besides the flashing (owner, 2026-11-17).
+   */
+  eave?: true;
 }
+
+/** Whether a line of this kind can carry the eave of a higher roof along it (flashing under an eave). */
+export const takesEave = (type: FacetEdgeType) => type === "STEP" || type === "WALL";
 /** Who drew it: an admin by hand, the automatic drawing (part 2), or the facet engine's lines taken as a start. */
 export type TraceSource = "hand" | "auto" | "engine";
 
@@ -68,7 +76,7 @@ export function cleanTrace(input: unknown): { ok: true; body: RoofTraceBody } | 
   const lines: TraceLine[] = [];
   const seen = new Set<string>();
   for (const l of raw.lines) {
-    const q = l as { a?: unknown; b?: unknown; type?: unknown } | null;
+    const q = l as { a?: unknown; b?: unknown; type?: unknown; eave?: unknown } | null;
     if (!q || !Number.isInteger(q.a) || !Number.isInteger(q.b)) return { ok: false, reason: "A line of the drawing does not join two points." };
     const a = q.a as number, b = q.b as number;
     if (a < 0 || b < 0 || a >= points.length || b >= points.length) return { ok: false, reason: "A line of the drawing points at a point that is not there." };
@@ -77,13 +85,14 @@ export function cleanTrace(input: unknown): { ok: true; body: RoofTraceBody } | 
     const key = a < b ? `${a}-${b}` : `${b}-${a}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    lines.push({ a, b, type: q.type as FacetEdgeType });
+    const type = q.type as FacetEdgeType;
+    lines.push(q.eave === true && takesEave(type) ? { a, b, type, eave: true } : { a, b, type });
   }
   // keep only the points the lines use, renumbered in the order first met
   const map = new Map<number, number>();
   const kept: TracePoint[] = [];
   for (const l of lines) for (const k of [l.a, l.b]) if (!map.has(k)) { map.set(k, kept.length); kept.push(points[k]); }
-  const out = lines.map((l) => ({ a: map.get(l.a)!, b: map.get(l.b)!, type: l.type }));
+  const out = lines.map((l) => ({ ...l, a: map.get(l.a)!, b: map.get(l.b)! }));
   if (kept.length) {
     let minE = Infinity, minN = Infinity, maxE = -Infinity, maxN = -Infinity;
     for (const p of kept) { minE = Math.min(minE, p.e); maxE = Math.max(maxE, p.e); minN = Math.min(minN, p.n); maxN = Math.max(maxN, p.n); }
@@ -129,6 +138,13 @@ export function traceTotals(trace: Pick<RoofTraceBody, "points" | "lines">, rise
   const count = Object.fromEntries(TRACE_TYPES.map((t) => [t, 0])) as Record<FacetEdgeType, number>;
   const lengths = traceLengthsFt(trace, rise);
   trace.lines.forEach((l, i) => { feet[l.type] += lengths[i]; count[l.type] += 1; });
+  // flashing under a higher roof's eave: the eave (level, as seen from above) counted too
+  trace.lines.forEach((l) => {
+    if (!l.eave) return;
+    const a = trace.points[l.a], b = trace.points[l.b];
+    feet.EAVE += Math.hypot(a.e - b.e, a.n - b.n) * FT_PER_M;
+    count.EAVE += 1;
+  });
   // each place where two same-kind lines carry straight on joins two runs into one
   const at = new Map<number, number[]>();
   trace.lines.forEach((l, i) => { for (const k of [l.a, l.b]) at.set(k, [...(at.get(k) ?? []), i]); });

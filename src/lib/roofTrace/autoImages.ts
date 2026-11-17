@@ -73,9 +73,11 @@ function stroke(img: Rgb, x1: number, y1: number, x2: number, y2: number, w: num
 /**
  * What the photo and the heights show that the drawing has not got right yet (photoRules), marked over Picture 2:
  * gutters no line runs along — cyan dashes on black; dark low areas inside the drawing (not roof) — red boxes, crossed;
- * chimneys — orange boxes.
+ * chimneys — orange boxes; a stepped eave's missing hip or valley — a gold arrow from the corner; solar panels — blue
+ * boxes; low-slope roof — teal boxes; heights-but-not-photo — magenta boxes, crossed; edges shared with the next house
+ * — magenta dashes.
  */
-export function drawClues(base: Rgb, clues: { gutters: Array<{ a: { x: number; y: number }; b: { x: number; y: number } }>; recesses: Array<{ x0: number; y0: number; x1: number; y1: number }>; chimneys: Array<{ x0: number; y0: number; x1: number; y1: number }> }, mPerPx: number): Rgb {
+export function drawClues(base: Rgb, clues: { gutters: Array<{ a: { x: number; y: number }; b: { x: number; y: number } }>; recesses: Array<{ x0: number; y0: number; x1: number; y1: number }>; chimneys: Array<{ x0: number; y0: number; x1: number; y1: number }>; stepped?: Array<{ a: { x: number; y: number }; b: { x: number; y: number } }>; panels?: Array<{ x0: number; y0: number; x1: number; y1: number }>; flats?: Array<{ x0: number; y0: number; x1: number; y1: number }>; mismatches?: Array<{ x0: number; y0: number; x1: number; y1: number }>; shared?: Array<{ a: { x: number; y: number }; b: { x: number; y: number } }> }, mPerPx: number): Rgb {
   const img: Rgb = { width: base.width, height: base.height, data: Uint8Array.from(base.data) };
   const px = (v: number) => v / mPerPx;
   const box = (b: { x0: number; y0: number; x1: number; y1: number }, rgb: [number, number, number], crossed: boolean) => {
@@ -89,6 +91,21 @@ export function drawClues(base: Rgb, clues: { gutters: Array<{ a: { x: number; y
   }
   for (const r of clues.recesses) box(r, [255, 23, 68], true);
   for (const c of clues.chimneys) box(c, [255, 145, 0], false);
+  for (const c of clues.panels ?? []) box(c, [41, 121, 255], false);
+  for (const c of clues.flats ?? []) box(c, [0, 191, 165], false);
+  for (const c of clues.mismatches ?? []) box(c, [213, 0, 249], true);
+  for (const e of clues.shared ?? []) {
+    stroke(img, px(e.a.x), px(e.a.y), px(e.b.x), px(e.b.y), 6, [0, 0, 0]);
+    stroke(img, px(e.a.x), px(e.a.y), px(e.b.x), px(e.b.y), 3, [213, 0, 249], [8, 5]);
+  }
+  for (const e of clues.stepped ?? []) {
+    const [x1, y1, x2, y2] = [px(e.a.x), px(e.a.y), px(e.b.x), px(e.b.y)];
+    stroke(img, x1, y1, x2, y2, 6, [0, 0, 0]);
+    stroke(img, x1, y1, x2, y2, 3, [255, 196, 0]);
+    // the arrow's head
+    const L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L;
+    for (const s of [1, -1]) stroke(img, x2, y2, x2 - ux * 8 + s * uy * 5, y2 - uy * 8 - s * ux * 5, 3, [255, 196, 0]);
+  }
   return img;
 }
 

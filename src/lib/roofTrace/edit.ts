@@ -5,7 +5,7 @@
 // Pure, and safe to import from a client component.
 
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
-import { cleanTrace, fromWindow, toWindow, type RoofTraceBody, type TraceSource, type TraceWindow } from "./trace";
+import { cleanTrace, fromWindow, takesEave, toWindow, type RoofTraceBody, type TraceSource, type TraceWindow } from "./trace";
 
 export interface EditPoint {
   x: number;
@@ -15,6 +15,8 @@ export interface EditLine {
   a: number;
   b: number;
   type: FacetEdgeType;
+  /** a higher roof's eave runs along this flashing line (lib/roofTrace/trace TraceLine.eave) */
+  eave?: true;
 }
 export interface EditState {
   pts: EditPoint[];
@@ -66,7 +68,7 @@ export function splitLine(st: EditState, i: number, p: EditPoint): [EditState, n
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2));
   const [s2, k] = addPoint(st, { x: a.x + t * dx, y: a.y + t * dy });
   const lines = [...s2.lines];
-  lines.splice(i, 1, { a: l.a, b: k, type: l.type }, { a: k, b: l.b, type: l.type });
+  lines.splice(i, 1, { ...l, b: k }, { ...l, a: k });
   return [{ pts: s2.pts, lines }, k];
 }
 
@@ -95,7 +97,7 @@ export function mergePoints(st: EditState, from: number, into: number): EditStat
     const key = a < b ? `${a}-${b}` : `${b}-${a}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    lines.push({ a, b, type: l.type });
+    lines.push({ ...l, a, b });
   }
   return { pts: st.pts, lines };
 }
@@ -108,7 +110,9 @@ export function deleteLine(st: EditState, i: number): EditState {
 export function setType(st: EditState, i: number, type: FacetEdgeType): EditState {
   if (!st.lines[i] || st.lines[i].type === type) return st;
   const lines = [...st.lines];
-  lines[i] = { ...lines[i], type };
+  const { eave: _eave, ...rest } = lines[i];
+  void _eave;
+  lines[i] = takesEave(type) ? { ...lines[i], type } : { ...rest, type };
   return { pts: st.pts, lines };
 }
 
@@ -117,7 +121,7 @@ export function compact(st: EditState): EditState {
   const map = new Map<number, number>();
   const pts: EditPoint[] = [];
   for (const l of st.lines) for (const k of [l.a, l.b]) if (!map.has(k)) { map.set(k, pts.length); pts.push(st.pts[k]); }
-  return { pts, lines: st.lines.map((l) => ({ a: map.get(l.a)!, b: map.get(l.b)!, type: l.type })) };
+  return { pts, lines: st.lines.map((l) => ({ ...l, a: map.get(l.a)!, b: map.get(l.b)! })) };
 }
 
 /** How many line ends touch nothing: an end no other line meets (a loose end is usually a line not yet joined). */
@@ -130,7 +134,7 @@ export function looseEnds(st: EditState): number {
 }
 
 export function editFromTrace(body: Pick<RoofTraceBody, "points" | "lines">, w: TraceWindow): EditState {
-  return { pts: body.points.map((p) => toWindow(p, w)), lines: body.lines.map((l) => ({ a: l.a, b: l.b, type: l.type })) };
+  return { pts: body.points.map((p) => toWindow(p, w)), lines: body.lines.map((l) => (l.eave ? { a: l.a, b: l.b, type: l.type, eave: true } : { a: l.a, b: l.b, type: l.type })) };
 }
 
 export function traceFromEdit(st: EditState, w: TraceWindow, source: TraceSource): RoofTraceBody {

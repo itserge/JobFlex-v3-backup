@@ -717,3 +717,538 @@ function hullDistance(hull: EditPoint[], q: EditPoint): number {
   }
   return inside ? 0 : best;
 }
+
+// ── F. A stepped eave: a hip and a valley side by side (owner, 2026-11-17: "there is like missing some valleys") ────
+//
+// Where an eave steps out, a hip runs up from the outer corner of the step and a valley from its inside corner, in the
+// same direction, a narrow roof face between them (on the photo an even band). Google's height map blurs that narrow
+// face into what looks like a step up, so the engine drew one line, as flashing.
+
+/** How clearly the photo shows a crease or an edge across direction u at p (grey levels): a change from one side to
+ * the other, or a line darker or lighter than both. */
+function creaseAt(gray: GrayImage, p: EditPoint, u: EditPoint): number {
+  const n = { x: -u.y, y: u.x }, s = Math.max(gray.mPerPx * 2, 0.1);
+  const c = grayAt(gray, p.x, p.y), l = grayAt(gray, p.x + n.x * s, p.y + n.y * s), r = grayAt(gray, p.x - n.x * s, p.y - n.y * s);
+  if ([c, l, r].some(Number.isNaN)) return 0;
+  return Math.max(Math.abs(l - r), Math.abs(c - (l + r) / 2));
+}
+
+export interface SteppedEave {
+  /** the corner, and which way the missing line runs into the roof */
+  at: EditPoint;
+  dir: EditPoint;
+  kind: "HIP" | "VALLEY";
+}
+
+/**
+ * Every step in the drawing's eaves (a short jog, 0.3–2.5 m, between two eaves running the same way): at its outer
+ * corner a hip, at its inside corner a valley, each along the corner's bisector into the roof. A line already there
+ * that runs that way (within 15°) is made that kind (flashing, a ridge, the other one of the two); a missing one is
+ * followed along the crease the photo shows — steered onto it step by step, ended where either side of it changes —
+ * and joined to what it reaches. A corner whose line the photo does not show is returned (`missing`) for the AI and
+ * the report.
+ */
+export function steppedEaves(input: EditState, hm: HeightMap, gray: GrayImage): { st: EditState; retyped: number; added: number; missing: SteppedEave[] } {
+  let st = input;
+  let retyped = 0, added = 0;
+  const missing: SteppedEave[] = [];
+  // each corner by its point and the far ends of its two edges (points are only added, so these stay right)
+  const corners: Array<{ k: number; far: [number, number] }> = [];
+  // the steps: a short line between two parallel eaves, square to them
+  st.lines.forEach((J, j) => {
+    const LJ = len(st.pts[J.a], st.pts[J.b]);
+    if (LJ < 0.3 || LJ > 2.5) return;
+    const uJ = unit(st.pts[J.a], st.pts[J.b]);
+    const edgeAt = (k: number) => st.lines.findIndex((l, i) => i !== j && (l.a === k || l.b === k) && OUTER.has(l.type) && len(st.pts[l.a], st.pts[l.b]) >= 1 && Math.abs(dot(unit(st.pts[l.a], st.pts[l.b]), uJ)) <= Math.cos((60 * Math.PI) / 180));
+    const iA = edgeAt(J.a), iB = edgeAt(J.b);
+    if (iA < 0 || iB < 0 || st.lines[iA].type !== "EAVE" || st.lines[iB].type !== "EAVE") return;
+    if (Math.abs(dot(unit(st.pts[st.lines[iA].a], st.pts[st.lines[iA].b]), unit(st.pts[st.lines[iB].a], st.pts[st.lines[iB].b]))) < Math.cos((10 * Math.PI) / 180)) return;
+    const farOf = (i: number, k: number) => (st.lines[i].a === k ? st.lines[i].b : st.lines[i].a);
+    corners.push({ k: J.a, far: [farOf(iA, J.a), J.b] }, { k: J.b, far: [J.a, farOf(iB, J.b)] });
+  });
+  for (const { k, far } of corners) {
+    const c = st.pts[k];
+    const isEdge = (l: EditState["lines"][number]) => (l.a === k && far.includes(l.b)) || (l.b === k && far.includes(l.a));
+    const d1 = unit(c, st.pts[far[0]]), d2 = unit(c, st.pts[far[1]]);
+    const bl = Math.hypot(d1.x + d2.x, d1.y + d2.y);
+    if (bl < 0.2) continue;
+    const b = { x: (d1.x + d2.x) / bl, y: (d1.y + d2.y) / bl };
+    // outer corner: the roof lies between its two edges (a hip goes in there); inside corner: round the other way
+    const probe = hm.at(c.x + b.x * 0.7, c.y + b.y * 0.7), probe2 = hm.at(c.x - b.x * 0.7, c.y - b.y * 0.7);
+    if (probe == null || probe2 == null) continue;
+    const outer = probe - hm.ground > ROOF && !(probe2 - hm.ground > ROOF);
+    const inner = probe2 - hm.ground > ROOF && !(probe - hm.ground > ROOF);
+    if (!outer && !inner) continue;
+    const kind: "HIP" | "VALLEY" = outer ? "HIP" : "VALLEY";
+    const dir = outer ? { x: b.x, y: b.y } : { x: -b.x, y: -b.y };
+    // a line already there, running that way
+    const there = st.lines.findIndex((l) => !isEdge(l) && (l.a === k || l.b === k) && dot(unit(c, st.pts[l.a === k ? l.b : l.a]), dir) >= Math.cos((15 * Math.PI) / 180));
+    if (there >= 0) {
+      const l = st.lines[there];
+      if (l.type !== kind && l.type !== "EAVE" && l.type !== "RAKE") {
+        const lines = [...st.lines];
+        lines[there] = { a: l.a, b: l.b, type: kind };
+        st = { pts: st.pts, lines };
+        retyped++;
+      }
+      continue;
+    }
+    // follow the photo's crease from the corner, while it lasts
+    // real corners are seldom quite square: the way the photo's crease runs, within 10° of the bisector, over its
+    // first 3 m (measured from half a metre in: at the corner the gutter outshines any crease)
+    const along = (d: EditPoint) => { let sum = 0, n = 0; for (let t = 0.5; t <= 3; t += 0.2) { sum += creaseAt(gray, { x: c.x + d.x * t, y: c.y + d.y * t }, d); n++; } return sum / n; };
+    const ang0 = Math.atan2(dir.y, dir.x);
+    let bestDir = dir, bestScore = along(dir);
+    for (let dd = -10; dd <= 10; dd += 1) {
+      if (!dd) continue;
+      const a = ang0 + (dd * Math.PI) / 180, d = { x: Math.cos(a), y: Math.sin(a) }, sc = along(d);
+      if (sc > bestScore * 1.08) { bestScore = sc; bestDir = d; }
+    }
+    dir.x = bestDir.x; dir.y = bestDir.y;
+    // follow it: each step looks up to 25 cm to either side, moves onto the crease and aims again from the corner, so a
+    // line a degree or two off does not wander off a narrow crease; it ends where the crease does
+    const step = 0.2, maxLen = 15, t0 = 0.5;
+    const base = median(Array.from({ length: 6 }, (_, i) => creaseAt(gray, { x: c.x + dir.x * (t0 + i * step), y: c.y + dir.y * (t0 + i * step) }, dir)));
+    if (!(base >= 8)) { missing.push({ at: c, dir, kind }); continue; }
+    // the crease's two sides as it starts (the narrow face's tone on one, the next face's on the other): where either
+    // side turns into something else — past the point where two such lines meet — the crease has ended
+    const sides = (at: EditPoint, d: EditPoint) => { const nn = { x: -d.y, y: d.x }, o = 0.18; return [grayAt(gray, at.x + nn.x * o, at.y + nn.y * o), grayAt(gray, at.x - nn.x * o, at.y - nn.y * o)]; };
+    const start = Array.from({ length: 6 }, (_, i) => sides({ x: c.x + dir.x * (t0 + i * step), y: c.y + dir.y * (t0 + i * step) }, dir));
+    const side0 = [median(start.map((x) => x[0])), median(start.map((x) => x[1]))];
+    let p = { x: c.x + dir.x * t0, y: c.y + dir.y * t0 }, lastP = p, weak = 0;
+    for (let walked = t0; walked < maxLen; walked += step) {
+      const nn = { x: -dir.y, y: dir.x }, q = { x: p.x + dir.x * step, y: p.y + dir.y * step };
+      let bestO = 0, bestS = -1;
+      for (let o = -0.25; o <= 0.2501; o += 0.05) { const sc = creaseAt(gray, { x: q.x + nn.x * o, y: q.y + nn.y * o }, dir); if (sc > bestS) { bestS = sc; bestO = o; } }
+      const sd = sides({ x: q.x + nn.x * bestO, y: q.y + nn.y * bestO }, dir);
+      // a side counts as the same while it stays within half the crease's own contrast (12 grey levels at least)
+      const tol = Math.max(12, 0.5 * Math.abs(side0[0] - side0[1]));
+      const same = Math.abs(sd[0] - side0[0]) < tol && Math.abs(sd[1] - side0[1]) < tol;
+      if (bestS >= Math.max(6, 0.4 * base) && same) {
+        p = { x: q.x + nn.x * bestO * 0.5, y: q.y + nn.y * bestO * 0.5 };
+        lastP = p;
+        weak = 0;
+        const dl = len(c, p);
+        if (dl > 1) { dir.x = (p.x - c.x) / dl; dir.y = (p.y - c.y) / dl; }
+      } else {
+        p = q;
+        if (++weak >= 3) break;
+      }
+    }
+    const L = len(c, lastP);
+    const end = { x: c.x + dir.x * L, y: c.y + dir.y * L };
+    // where it ends: on the first line it crosses (up to 0.6 m past the crease's end), else on a point within half a
+    // metre that keeps its direction (5°), else loose — the AI is told of it
+    let target = -1;
+    let cross: { i: number; t: number; at: EditPoint } | null = null;
+    st.lines.forEach((l, i) => {
+      if (l.a === k || l.b === k) return;
+      const a = st.pts[l.a], q = st.pts[l.b], e = { x: q.x - a.x, y: q.y - a.y };
+      const det = dir.x * e.y - dir.y * e.x;
+      if (Math.abs(det) < 1e-6) return;
+      const t = ((a.x - c.x) * e.y - (a.y - c.y) * e.x) / det, w = ((a.x - c.x) * dir.y - (a.y - c.y) * dir.x) / det;
+      if (t < 1 || t > L + 0.6 || w < -0.02 || w > 1.02) return;
+      if (!cross || t < cross.t) cross = { i, t, at: { x: c.x + dir.x * t, y: c.y + dir.y * t } };
+    });
+    const hit = cross as { i: number; t: number; at: EditPoint } | null;
+    if (hit) {
+      const l = st.lines[hit.i], a = st.pts[l.a], q = st.pts[l.b];
+      if (len(hit.at, a) < 0.1) target = l.a;
+      else if (len(hit.at, q) < 0.1) target = l.b;
+      else {
+        const pts = [...st.pts, hit.at], nk = pts.length - 1;
+        const lines = [...st.lines];
+        lines.splice(hit.i, 1, { ...l, b: nk }, { ...l, a: nk });
+        st = { pts, lines };
+        target = nk;
+      }
+    } else {
+      let bd = 0.5;
+      st.pts.forEach((p, i) => {
+        if (i === k || !st.lines.some((l) => l.a === i || l.b === i)) return;
+        const d = len(p, end);
+        if (d < bd && dot(unit(c, p), dir) >= Math.cos((5 * Math.PI) / 180)) { bd = d; target = i; }
+      });
+      // nothing there: the line ends loose where the crease does (the AI sees the drawing; tidy joins a near end)
+      if (target < 0) {
+        st = { pts: [...st.pts, end], lines: st.lines };
+        target = st.pts.length - 1;
+      }
+    }
+    st = connect(st, k, target, kind);
+    added++;
+  }
+  return { st: added || retyped ? compact(st) : st, retyped, added, missing };
+}
+
+// ── G. A dark, low gap at the drawing's edge is cut out ─────────────────────────────────────────────────────────────
+
+/**
+ * An outer edge (an eave or rake on the drawing's border, running the house's way) with a strip along its inside that is dark in the photo and
+ * low in the heights — the gap between two wings the edge was drawn straight across (owner, 2026-11-17) — is moved in
+ * to the strip's far side for that stretch (1 m or longer, 0.4–3.5 m deep): the edge steps in and out round it. Lines
+ * wholly inside the strip go; a line ending in it now ends on the new edge.
+ */
+export function cutEdgeGaps(input: EditState, gray: GrayImage, hm: HeightMap, widthM: number, heightM: number, axis: number | null = null): { st: EditState; cut: number } {
+  let st = input, cut = 0;
+  for (let pass = 0; pass < 6; pass++) {
+    const g = 0.2, nx = Math.ceil(widthM / g), ny = Math.ceil(heightM / g);
+    const { blocked, outside } = enclosed(st, widthM, heightM, g);
+    const cell = (x: number, y: number) => { const i = Math.floor(x / g), j = Math.floor(y / g); return i >= 0 && j >= 0 && i < nx && j < ny ? j * nx + i : -1; };
+    // the roof's usual tone, inside the drawing where the heights say roof
+    const tones: number[] = [];
+    for (let k = 0; k < nx * ny; k += 3) {
+      if (outside[k] || blocked[k]) continue;
+      const x = ((k % nx) + 0.5) * g, y = (((k / nx) | 0) + 0.5) * g;
+      if (roofAt(hm, x, y)) { const t = grayAt(gray, x, y); if (!Number.isNaN(t)) tones.push(t); }
+    }
+    if (tones.length < 50) break;
+    const dark = 0.55 * quantile(tones, 0.5);
+    const gapAt = (p: EditPoint) => { const k = cell(p.x, p.y); if (k < 0 || outside[k]) return false; const t = grayAt(gray, p.x, p.y), h = hm.at(p.x, p.y); return !Number.isNaN(t) && t < dark && (h == null || h - hm.ground < 1.8); };
+    let changed = false;
+    for (let li = 0; li < st.lines.length && !changed; li++) {
+      const l = st.lines[li];
+      if (!OUTER.has(l.type)) continue;
+      const A = st.pts[l.a], B = st.pts[l.b], L = len(A, B);
+      if (L < 1.5) continue;
+      const u = unit(A, B), n0 = { x: -u.y, y: u.x };
+      // only an edge running the house's way (a slanted one over a recess is squareCorners' to fix)
+      if (axis != null) {
+        const off = ((((Math.atan2(u.y, u.x) - axis) * 180) / Math.PI) % 90 + 90) % 90;
+        if (Math.min(off, 90 - off) > 10) continue;
+      }
+      const mid = { x: (A.x + B.x) / 2, y: (A.y + B.y) / 2 };
+      const kin = cell(mid.x + n0.x * 0.4, mid.y + n0.y * 0.4), kout = cell(mid.x - n0.x * 0.4, mid.y - n0.y * 0.4);
+      const inSide = kin >= 0 && !outside[kin] ? 1 : kout >= 0 && !outside[kout] ? -1 : 0;
+      if (!inSide) continue;
+      const nIn = { x: n0.x * inSide, y: n0.y * inSide };
+      // how deep the gap reaches in, every 20 cm along the edge
+      const depth: number[] = [];
+      for (let s = 0; s <= L; s += 0.2) {
+        const p = { x: A.x + u.x * s, y: A.y + u.y * s };
+        let d = 0;
+        if (gapAt({ x: p.x + nIn.x * 0.25, y: p.y + nIn.y * 0.25 })) { d = 0.25; while (d < 4 && gapAt({ x: p.x + nIn.x * (d + 0.1), y: p.y + nIn.y * (d + 0.1) })) d += 0.1; }
+        depth.push(d);
+      }
+      let best: [number, number] | null = null;
+      for (let i = 0; i < depth.length; i++) {
+        if (depth[i] < 0.4) continue;
+        let j = i;
+        while (j + 1 < depth.length && depth[j + 1] >= 0.4) j++;
+        if (!best || j - i > best[1] - best[0]) best = [i, j];
+        i = j;
+      }
+      if (!best || (best[1] - best[0]) * 0.2 < 1) continue;
+      const D = quantile(depth.slice(best[0], best[1] + 1), 0.5);
+      if (D < 0.4 || D > 3.5) continue;
+      const s0 = best[0] * 0.2 < 0.3 ? 0 : best[0] * 0.2, s1 = best[1] * 0.2 > L - 0.3 ? L : best[1] * 0.2;
+      const P0 = { x: A.x + u.x * s0, y: A.y + u.y * s0 }, P3 = { x: A.x + u.x * s1, y: A.y + u.y * s1 };
+      const P1 = { x: P0.x + nIn.x * D, y: P0.y + nIn.y * D }, P2 = { x: P3.x + nIn.x * D, y: P3.y + nIn.y * D };
+      // the strip cut out: lines wholly in it go; an end in it moves onto the new edge
+      const inStrip = (p: EditPoint) => { const v = { x: p.x - A.x, y: p.y - A.y }, s = dot(v, u), d = dot(v, nIn); return s > s0 - 0.05 && s < s1 + 0.05 && d > 0.05 && d < D - 0.05; };
+      const onEdge = (p: EditPoint) => { const s = Math.max(s0, Math.min(s1, dot({ x: p.x - A.x, y: p.y - A.y }, u))); return { x: A.x + u.x * s + nIn.x * D, y: A.y + u.y * s + nIn.y * D }; };
+      let pts = [...st.pts];
+      let lines = st.lines.filter((m, i) => i !== li && !(inStrip(pts[m.a]) && inStrip(pts[m.b])));
+      pts = pts.map((p, i) => (i !== l.a && i !== l.b && inStrip(p) ? onEdge(p) : p));
+      const add = (p: EditPoint) => { pts.push(p); return pts.length - 1; };
+      const k0 = s0 === 0 ? l.a : add(P0), k3 = s1 === L ? l.b : add(P3), k1 = add(P1), k2 = add(P2);
+      if (k0 !== l.a) lines.push({ a: l.a, b: k0, type: l.type });
+      lines.push({ a: k0, b: k1, type: l.type }, { a: k1, b: k2, type: l.type }, { a: k2, b: k3, type: l.type });
+      if (k3 !== l.b) lines.push({ a: k3, b: l.b, type: l.type });
+      lines = lines.filter((m) => len(pts[m.a], pts[m.b]) > 0.05);
+      st = compact({ pts, lines });
+      cut++;
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  return { st, cut };
+}
+
+// ── H. A gutter between two levels: the higher roof's eave over the lower roof's flashing ─────────────────────────
+
+/**
+ * Flashing lines (step or wall) with an inside gutter along them — roof on both sides, one higher: the higher roof's
+ * eave runs there over the wall the lower roof meets — marked `eave`, so the eave (drip edge, gutter) is counted with
+ * the flashing (owner, 2026-11-17). A mark no gutter supports any more goes.
+ */
+export function eavesOverFlashing(st: EditState, gutters: Gutter[]): { st: EditState; marked: number } {
+  const inside = gutters.filter((g) => g.inside);
+  let marked = 0;
+  const lines = st.lines.map((l) => {
+    if (l.type !== "STEP" && l.type !== "WALL") return l.eave ? { a: l.a, b: l.b, type: l.type } : l;
+    const on = gutterCover(st.pts[l.a], st.pts[l.b], inside, 0.45, 8) >= 0.5;
+    if (on) marked++;
+    if (on && !l.eave) return { ...l, eave: true as const };
+    if (!on && l.eave) return { a: l.a, b: l.b, type: l.type };
+    return l;
+  });
+  return { st: { pts: st.pts, lines }, marked };
+}
+
+// ── I. Solar panels (owner, 2026-11-17: "all" — things on the roof) ────────────────────────────────────────────────
+
+/** A spread of solar panels on the roof, window metres: the roof goes on under it. */
+export interface PanelArray {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  areaM2: number;
+}
+
+/**
+ * Solar panels: on the roof (high in the heights, inside the drawing), much darker than the roof, blue-black rather
+ * than the shingles' own colour, in a block (2 m² or more, filling most of its box) crossed by the light seams between
+ * panels at a panel's spacing (0.9–2 m) along one of the house's directions. A shadow on the roof is dark too, but
+ * keeps the shingles' colour and has no seams.
+ */
+export function findPanels(st: EditState, img: ColorImage, gray: GrayImage, hm: HeightMap, widthM: number, heightM: number, axis: number): PanelArray[] {
+  const g = 0.2, nx = Math.ceil(widthM / g), ny = Math.ceil(heightM / g);
+  const { blocked, outside } = enclosed(st, widthM, heightM, g);
+  const tones: number[] = [];
+  for (let k = 0; k < nx * ny; k += 2) {
+    if (outside[k] || blocked[k]) continue;
+    const x = ((k % nx) + 0.5) * g, y = (((k / nx) | 0) + 0.5) * g;
+    if (roofAt(hm, x, y)) { const t = grayAt(gray, x, y); if (!Number.isNaN(t)) tones.push(t); }
+  }
+  if (tones.length < 50) return [];
+  const roofTone = quantile(tones, 0.5);
+  const hit = new Uint8Array(nx * ny);
+  for (let k = 0; k < nx * ny; k++) {
+    if (outside[k]) continue;
+    const x = ((k % nx) + 0.5) * g, y = (((k / nx) | 0) + 0.5) * g;
+    if (!roofAt(hm, x, y)) continue;
+    const c = rgbAt(img, x, y), t = grayAt(gray, x, y);
+    if (!c || Number.isNaN(t)) continue;
+    if (t < 0.6 * roofTone && c[2] >= c[0] + 4) hit[k] = 1;
+  }
+  const out: PanelArray[] = [], seen = new Uint8Array(nx * ny);
+  const e1 = { x: Math.cos(axis), y: Math.sin(axis) }, e2 = { x: -e1.y, y: e1.x };
+  for (let s = 0; s < nx * ny; s++) {
+    if (!hit[s] || seen[s]) continue;
+    const stack = [s], cells: number[] = [];
+    seen[s] = 1;
+    while (stack.length) {
+      const c = stack.pop()!, ci = c % nx, cj = (c / nx) | 0;
+      cells.push(c);
+      // seams between panels are lighter: let the block reach over a cell or two of them
+      for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) {
+        const ii = ci + di, jj = cj + dj, k = jj * nx + ii;
+        if (ii >= 0 && jj >= 0 && ii < nx && jj < ny && hit[k] && !seen[k]) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    const area = cells.length * g * g;
+    if (area < 2) continue;
+    // its extent along the house's directions, and how much of that box it fills
+    const us = cells.map((c) => dot({ x: ((c % nx) + 0.5) * g, y: (((c / nx) | 0) + 0.5) * g }, e1)), vs = cells.map((c) => dot({ x: ((c % nx) + 0.5) * g, y: (((c / nx) | 0) + 0.5) * g }, e2));
+    const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+    if (area < 0.45 * (u1 - u0 + g) * (v1 - v0 + g)) continue;
+    // the seams: brightness across the block, along each direction, repeating at a panel's spacing
+    const seams = (along: EditPoint, across: EditPoint, a0: number, a1: number, b0: number, b1: number) => {
+      const prof: number[] = [];
+      for (let a = a0; a <= a1; a += 0.1) {
+        let sum = 0, k = 0;
+        for (let b = b0 + 0.2; b <= b1 - 0.2; b += 0.2) { const p = { x: along.x * a + across.x * b, y: along.y * a + across.y * b }; const t = grayAt(gray, p.x, p.y); if (!Number.isNaN(t)) { sum += t; k++; } }
+        prof.push(k ? sum / k : NaN);
+      }
+      const v = prof.filter((x) => !Number.isNaN(x));
+      if (v.length < 20) return 0;
+      const m = v.reduce((p, q) => p + q, 0) / v.length;
+      const d = v.map((x) => x - m), d0 = d.reduce((p, q) => p + q * q, 0);
+      if (d0 < 1e-6) return 0;
+      let best = 0;
+      for (let lag = 9; lag <= 20 && lag < d.length - 5; lag++) { let s2 = 0; for (let i = 0; i + lag < d.length; i++) s2 += d[i] * d[i + lag]; best = Math.max(best, s2 / d0); }
+      return best;
+    };
+    if (Math.max(seams(e1, e2, u0, u1, v0, v1), seams(e2, e1, v0, v1, u0, u1)) < 0.25) continue;
+    const corners = [[u0, v0], [u1, v0], [u0, v1], [u1, v1]].map(([a, b]) => ({ x: e1.x * a + e2.x * b, y: e1.y * a + e2.y * b }));
+    out.push({ x0: Math.min(...corners.map((p) => p.x)), y0: Math.min(...corners.map((p) => p.y)), x1: Math.max(...corners.map((p) => p.x)), y1: Math.max(...corners.map((p) => p.y)), areaM2: Math.round(area * 10) / 10 });
+  }
+  return out;
+}
+
+/** Lines drawn round solar panels (both ends within 0.3 m of the panels' box) taken out: the roof goes on under them. */
+export function dropPanelLines(st: EditState, panels: PanelArray[]): { st: EditState; dropped: number } {
+  return dropChimneyLines(st, panels, 0.3);
+}
+
+// ── J. Low-slope (flat) roofs ───────────────────────────────────────────────────────────────────────────────────────
+
+/** A low-slope area of the roof (under 2/12), window metres. */
+export interface FlatArea {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  areaM2: number;
+}
+
+/** Where the roof, inside the drawing, is under 2/12 for 6 m² or more: another material (membrane, roll roofing). */
+export function findFlatAreas(st: EditState, hm: HeightMap, widthM: number, heightM: number): FlatArea[] {
+  const g = 0.25, nx = Math.ceil(widthM / g), ny = Math.ceil(heightM / g);
+  const { blocked, outside } = enclosed(st, widthM, heightM, g);
+  const flat = new Uint8Array(nx * ny);
+  for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const k = j * nx + i;
+    if (outside[k]) continue;
+    const x = (i + 0.5) * g, y = (j + 0.5) * g;
+    const h = hm.at(x, y), hx1 = hm.at(x + 0.5, y), hx0 = hm.at(x - 0.5, y), hy1 = hm.at(x, y + 0.5), hy0 = hm.at(x, y - 0.5);
+    if (h == null || hx1 == null || hx0 == null || hy1 == null || hy0 == null || h - hm.ground <= ROOF) continue;
+    // only where all four neighbours are roof too (an eave's drop is no slope)
+    if ([hx1, hx0, hy1, hy0].some((v) => v - hm.ground <= ROOF)) continue;
+    if (Math.hypot((hx1 - hx0) / 1, (hy1 - hy0) / 1) < 2 / 12) flat[k] = 1;
+  }
+  void blocked;
+  const out: FlatArea[] = [], seen = new Uint8Array(nx * ny);
+  for (let s = 0; s < nx * ny; s++) {
+    if (!flat[s] || seen[s]) continue;
+    const stack = [s], cells: number[] = [];
+    seen[s] = 1;
+    while (stack.length) {
+      const c = stack.pop()!, ci = c % nx, cj = (c / nx) | 0;
+      cells.push(c);
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const ii = ci + di, jj = cj + dj, k = jj * nx + ii;
+        if (ii >= 0 && jj >= 0 && ii < nx && jj < ny && flat[k] && !seen[k]) { seen[k] = 1; stack.push(k); }
+      }
+    }
+    const area = cells.length * g * g;
+    if (area < 6) continue;
+    const is = cells.map((c) => c % nx), js = cells.map((c) => (c / nx) | 0);
+    out.push({ x0: Math.min(...is) * g, y0: Math.min(...js) * g, x1: (Math.max(...is) + 1) * g, y1: (Math.max(...js) + 1) * g, areaM2: Math.round(area * 10) / 10 });
+  }
+  return out;
+}
+
+/**
+ * Hips, valleys and ridges drawn across a low-slope area (80% of the line in it) that the photo does not show (no
+ * crease along them): taken out — a flat roof has none of them.
+ */
+export function dropFlatCreases(st: EditState, flats: FlatArea[], hm: HeightMap, gray: GrayImage): { st: EditState; dropped: number } {
+  if (!flats.length) return { st, dropped: 0 };
+  const inFlat = (p: EditPoint) => flats.some((f) => p.x >= f.x0 && p.x <= f.x1 && p.y >= f.y0 && p.y <= f.y1) && (() => {
+    const h = hm.at(p.x, p.y), a = hm.at(p.x + 0.5, p.y), b = hm.at(p.x - 0.5, p.y), c = hm.at(p.x, p.y + 0.5), d = hm.at(p.x, p.y - 0.5);
+    return h != null && a != null && b != null && c != null && d != null && Math.hypot(a - b, c - d) < 2 / 12;
+  })();
+  const lines = st.lines.filter((l) => {
+    if (l.type !== "HIP" && l.type !== "VALLEY" && l.type !== "RIDGE") return true;
+    const a = st.pts[l.a], b = st.pts[l.b], L = len(a, b);
+    if (L < 0.5) return true;
+    const u = unit(a, b);
+    let inside = 0, k = 0, crease = 0;
+    for (let t = 0.1; t <= 0.9; t += 0.1) {
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      k++;
+      if (inFlat(p)) inside++;
+      crease += creaseAt(gray, p, u);
+    }
+    return !(inside >= 0.8 * k && crease / k < 10);
+  });
+  const dropped = st.lines.length - lines.length;
+  return { st: dropped ? compact({ pts: st.pts, lines }) : st, dropped };
+}
+
+// ── K. This house only ──────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The house as measured (the engine's outline, from the heights inside EagleView's outline), grown by `padM`: lines
+ * the AI draws wholly outside it are another house's (a neighbour, the other half of a duplex) and go.
+ */
+export function houseArea(engine: EditState, widthM: number, heightM: number, padM = 1): (p: EditPoint) => boolean {
+  const g = 0.2, nx = Math.ceil(widthM / g), ny = Math.ceil(heightM / g);
+  const { outside } = enclosed(engine, widthM, heightM, g);
+  const r = Math.ceil(padM / g), near = new Uint8Array(nx * ny);
+  let any = false;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    if (outside[j * nx + i]) continue;
+    any = true;
+    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) { const ii = i + di, jj = j + dj; if (ii >= 0 && jj >= 0 && ii < nx && jj < ny) near[jj * nx + ii] = 1; }
+  }
+  if (!any) return () => true;
+  return (p) => { const i = Math.floor(p.x / g), j = Math.floor(p.y / g); return i >= 0 && j >= 0 && i < nx && j < ny && near[j * nx + i] === 1; };
+}
+
+export function keepToHouse(st: EditState, inHouse: (p: EditPoint) => boolean): { st: EditState; dropped: number } {
+  const lines = st.lines.filter((l) => { const a = st.pts[l.a], b = st.pts[l.b]; return inHouse(a) || inHouse(b) || inHouse({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); });
+  const dropped = st.lines.length - lines.length;
+  return { st: dropped ? compact({ pts: st.pts, lines }) : st, dropped };
+}
+
+/**
+ * Edges of the drawing shared with the house next door (a townhouse, a duplex): roof on the far side too, at about the
+ * same height, going on for metres and looking like roof (a tree's crown beside an eave does neither), along most of
+ * the edge — no drip edge or gutter there. Window metres, with their length.
+ */
+export function sharedEdges(st: EditState, hm: HeightMap, img: ColorImage | null = null): Array<{ a: EditPoint; b: EditPoint; lengthM: number }> {
+  const out: Array<{ a: EditPoint; b: EditPoint; lengthM: number }> = [];
+  for (const l of st.lines) {
+    if (!OUTER.has(l.type)) continue;
+    const a = st.pts[l.a], b = st.pts[l.b], L = len(a, b);
+    if (L < 2) continue;
+    const u = unit(a, b), n = { x: -u.y, y: u.x };
+    let k = 0, shared = 0;
+    for (let t = 0.15; t <= 0.85; t += 0.1) {
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      const hs = [0.6, 1.1, -0.6, -1.1].map((o) => hm.at(p.x + n.x * o, p.y + n.y * o));
+      if (hs.some((h) => h == null)) continue;
+      k++;
+      const [p1, p2, m1, m2] = hs as number[];
+      if (!([p1, p2, m1, m2].every((h) => h - hm.ground > ROOF) && Math.abs((p1 + p2) / 2 - (m1 + m2) / 2) < 0.6)) continue;
+      // the house next door's roof goes on for metres (a tree's crown beside an eave stands as high, but not far)
+      const far = [2, 3].flatMap((o) => [hm.at(p.x + n.x * o, p.y + n.y * o), hm.at(p.x - n.x * o, p.y - n.y * o)]);
+      if (far.some((h) => h == null || h - hm.ground <= ROOF)) continue;
+      // and looks like roof on both sides, not leaves
+      if (img) {
+        const leafy = (o: number) => { const c = rgbAt(img, p.x + n.x * o, p.y + n.y * o); return !!c && c[1] > c[0] + 8 && c[1] > c[2] + 3; };
+        if ([0.8, 1.5, -0.8, -1.5].some(leafy)) continue;
+      }
+      shared++;
+    }
+    if (k >= 4 && shared >= 0.7 * k) out.push({ a, b, lengthM: L });
+  }
+  return out;
+}
+
+// ── L. Old pictures ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Where the heights show roof (inside the engine's outline) but the photo shows lawn or leaves (green) for 3 m² or more
+ * at a time: the photo and the heights disagree there — a part built or taken down between them, or a tree. Window
+ * metres.
+ */
+export function heightsVsPhoto(engine: EditState, img: ColorImage, hm: HeightMap, widthM: number, heightM: number): Recess[] {
+  const g = 0.25, nx = Math.ceil(widthM / g), ny = Math.ceil(heightM / g);
+  const { outside } = enclosed(engine, widthM, heightM, g);
+  const hit = new Uint8Array(nx * ny);
+  for (let k = 0; k < nx * ny; k++) {
+    if (outside[k]) continue;
+    const x = ((k % nx) + 0.5) * g, y = (((k / nx) | 0) + 0.5) * g;
+    if (!roofAt(hm, x, y)) continue;
+    const c = rgbAt(img, x, y);
+    if (c && c[1] > c[0] + 10 && c[1] > c[2] + 6) hit[k] = 1;
+  }
+  const out: Recess[] = [], seen = new Uint8Array(nx * ny);
+  for (let s = 0; s < nx * ny; s++) {
+    if (!hit[s] || seen[s]) continue;
+    const stack = [s], cells: number[] = [];
+    seen[s] = 1;
+    while (stack.length) {
+      const c = stack.pop()!, ci = c % nx, cj = (c / nx) | 0;
+      cells.push(c);
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ii = ci + di, jj = cj + dj, k = jj * nx + ii; if (ii >= 0 && jj >= 0 && ii < nx && jj < ny && hit[k] && !seen[k]) { seen[k] = 1; stack.push(k); } }
+    }
+    const area = cells.length * g * g;
+    if (area < 3) continue;
+    const is = cells.map((c) => c % nx), js = cells.map((c) => (c / nx) | 0);
+    out.push({ x0: Math.min(...is) * g, y0: Math.min(...js) * g, x1: (Math.max(...is) + 1) * g, y1: (Math.max(...js) + 1) * g, areaM2: Math.round(area * 10) / 10 });
+  }
+  return out;
+}
+
+/** Years between two dates ("2024-07-07", "2023"), or null when either is unknown. */
+export function yearsApart(a: string | null | undefined, b: string | null | undefined): number | null {
+  const y = (s: string | null | undefined) => { const m = /^(\d{4})(?:-(\d{2}))?/.exec(s ?? ""); return m ? Number(m[1]) + (m[2] ? (Number(m[2]) - 1) / 12 : 0.5) : null; };
+  const ya = y(a), yb = y(b);
+  return ya == null || yb == null ? null : Math.abs(ya - yb);
+}

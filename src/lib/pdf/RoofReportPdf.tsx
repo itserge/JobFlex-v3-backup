@@ -4,7 +4,7 @@
 // table, the waste table and the order list (the contractor's copy only), and the facts about the roof with how it was
 // measured. The shop's logo leads; "Measured with JobFlex" sits small in the footer. Built like ProposalPdf.
 import * as React from "react";
-import { Document, Image, Page, Path, StyleSheet, Svg, Line, Text, View } from "@react-pdf/renderer";
+import { Document, G, Image, Page, Path, StyleSheet, Svg, Line, Text, View } from "@react-pdf/renderer";
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import { squaresWords, type PlanDrawing, type PlanPoint, type RoofReportData } from "@/lib/roofReport/report";
 
@@ -138,7 +138,16 @@ function LinesDrawing({ plan, w, h }: { plan: PlanDrawing; w: number; h: number 
         ))}
         {plan.edges.map((e, i) => {
           const a = f.at(e.a), b = f.at(e.b);
-          return <Line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={EDGE_COLOR[e.type]} strokeWidth={2} strokeLinecap="round" strokeDasharray={EDGE_DASH[e.type]} />;
+          // flashing under a higher roof's eave: the eave drawn first, wider, the flashing's dashes on it
+          return e.eave ? (
+            <G key={i}>
+              <Line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={EDGE_COLOR.EAVE} strokeWidth={3.4} strokeLinecap="round" />
+              <Line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#ffffff" strokeWidth={1.6} strokeLinecap="round" />
+              <Line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={EDGE_COLOR[e.type]} strokeWidth={1.6} strokeLinecap="round" strokeDasharray={EDGE_DASH[e.type]} />
+            </G>
+          ) : (
+            <Line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={EDGE_COLOR[e.type]} strokeWidth={2} strokeLinecap="round" strokeDasharray={EDGE_DASH[e.type]} />
+          );
         })}
       </Svg>
       {labels.map((l, i) => (
@@ -228,7 +237,7 @@ function Cover({ d, pictureSrc }: { d: RoofReportData; pictureSrc: string | null
               // the hand-traced lines (lib/roofTrace): each in its kind's colour on a white edge, as the admin drew them
               <>
                 {d.photo.lines.map((l, i) => (
-                  <Line key={`u${i}`} x1={l.a.x * k} y1={l.a.y * k} x2={l.b.x * k} y2={l.b.y * k} stroke="#ffffff" strokeWidth={3.2} strokeLinecap="round" />
+                  <Line key={`u${i}`} x1={l.a.x * k} y1={l.a.y * k} x2={l.b.x * k} y2={l.b.y * k} stroke={l.eave ? EDGE_COLOR.EAVE : "#ffffff"} strokeWidth={l.eave ? 4 : 3.2} strokeLinecap="round" />
                 ))}
                 {d.photo.lines.map((l, i) => (
                   <Line key={`l${i}`} x1={l.a.x * k} y1={l.a.y * k} x2={l.b.x * k} y2={l.b.y * k} stroke={EDGE_COLOR[l.type]} strokeWidth={1.6} strokeLinecap="round" strokeDasharray={EDGE_DASH[l.type]} />

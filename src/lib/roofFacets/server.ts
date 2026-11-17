@@ -406,6 +406,8 @@ export interface RoofDrawContext {
   photo: { width: number; height: number; rgb: Uint8Array; mPerPx: number; from: "eagleview" | "google" } | null;
   heights: { at(x: number, y: number): number | null; ground: number };
   imageryDate: string | null;
+  /** when the photo was taken: EagleView's flight, or Google's (the heights' own date) */
+  photoDate: string | null;
 }
 
 export async function roofDrawContext(measurementId: string): Promise<({ ok: true } & RoofDrawContext) | Fail> {
@@ -431,5 +433,5 @@ export async function roofDrawContext(measurementId: string): Promise<({ ok: tru
   for (let y = 0; y < w.heightM; y += stepM) for (let x = 0; x < w.widthM; x += stepM) { const h = at(x, y); if (h != null) sample.push(h); }
   sample.sort((a, b) => a - b);
   const ground = sample.length ? sample[Math.floor(sample.length * 0.15)] : 0;
-  return { ok: true, window: w, model: v.drawing.model, photo, heights: { at, ground }, imageryDate: v.drawing.imagery.date };
+  return { ok: true, window: w, model: v.drawing.model, photo, heights: { at, ground }, imageryDate: v.drawing.imagery.date, photoDate: photo?.from === "eagleview" ? v.drawing.photoDate ?? null : v.drawing.imagery.date };
 }

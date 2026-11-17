@@ -36,7 +36,7 @@ export async function autoDrawRoof(measurementId: string, ai: RoofAi = openAiRoo
   if (!ctx.photo) return { ok: false, reason: "There is no aerial photo of this roof to draw on (no EagleView picture lined up, and Google's could not be fetched)." };
   // the page stops at 300 s: what loading the photo and heights took comes off the rounds' time
   const timeBudgetMs = Math.max(30_000, 255_000 - (Date.now() - started));
-  const r = await runAutoDraw({ window: ctx.window, model: ctx.model, photo: ctx.photo, heights: ctx.heights }, ai, { rounds: roundsWanted(), timeBudgetMs });
+  const r = await runAutoDraw({ window: ctx.window, model: ctx.model, photo: ctx.photo, heights: ctx.heights, dates: { photo: ctx.photoDate, heights: ctx.imageryDate } }, ai, { rounds: roundsWanted(), timeBudgetMs });
   if (!r.ok) return r;
   const cursor = JSON.stringify(r.draft);
   await db.syncState.upsert({ where: { key: keyOf(measurementId) }, create: { key: keyOf(measurementId), cursor }, update: { cursor } });

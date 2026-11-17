@@ -11,7 +11,8 @@ import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import { editFromTrace, traceFromEdit, type EditState } from "./edit";
 import { ROOF_DRAW_SYSTEM, aiToEdit, editToAiLines, grayFrom, retype, roundPrompt, snapDrawing, tidy, type AiDrawing, type HeightMap, type RoundClues } from "./autoDraw";
 import { drawClues, drawLines, heightPicture, pngDataUrl, resizeRgb, slopePicture } from "./autoImages";
-import { chimneysOnRoof, dropChimneyLines, findChimneys, findGutters, findRecesses, fitToGutters, mainAxis, missingGutters, squareCorners, straightenTreeNotches, type Chimney, type Gutter, type Recess } from "./photoRules";
+import { chimneysOnRoof, cutEdgeGaps, dropChimneyLines, dropFlatCreases, dropPanelLines, eavesOverFlashing, findChimneys, findFlatAreas, findPanels, heightsVsPhoto, houseArea, keepToHouse, sharedEdges, steppedEaves, yearsApart, findGutters, findRecesses, fitToGutters, mainAxis, missingGutters, squareCorners, straightenTreeNotches, type Chimney, type Gutter, type Recess, type SteppedEave } from "./photoRules";
+import { alignToPhoto, applyShift, compassWord, leanDrawing, leanHeights, measureLean, shadowDirection } from "./photoFit";
 import { traceFromEngine, type RoofTraceBody } from "./trace";
 
 export interface RoofAiRound {
@@ -44,6 +45,8 @@ export interface AutoDrawInput {
   model: { vertices: Array<{ e: number; n: number }>; edges: Array<{ a: number; b: number; type: FacetEdgeType }>; totals: { predominantPitch: string | null } };
   photo: { width: number; height: number; rgb: Uint8Array; mPerPx: number; from: "eagleview" | "google" };
   heights: HeightMap;
+  /** when the photo was taken and when the heights were (unknown: null) */
+  dates?: { photo: string | null; heights: string | null };
 }
 
 export interface AutoDrawReport {
@@ -79,6 +82,34 @@ export interface AutoDrawReport {
   /** at the end: gutters still with no line, and dark low areas still inside the drawing */
   missingGutters?: number;
   recesses?: number;
+  // the owner's rules of 2026-11-17
+  /** dark low gaps at the drawing's edge cut out, over all rounds */
+  gapsCut?: number;
+  /** stepped eaves: hips and valleys added, and lines made hip or valley, in the last round; still missing at the end */
+  steppedAdded?: number;
+  steppedRetyped?: number;
+  steppedMissing?: number;
+  /** flashing lines with a higher roof's eave along them (both counted) */
+  eavesOverFlashing?: number;
+  // what spoils accuracy (owner, 2026-11-17: "all")
+  /** the whole drawing shifted onto the photo, metres (x east, y south) */
+  shiftM?: { dx: number; dy: number };
+  /** the photo's lean: metres a point moves for each metre higher; null when the photo is straight down */
+  lean?: { lx: number; ly: number } | null;
+  /** which way shadows fall in the photo (compass), when the house's own shadow shows it */
+  shadowsFall?: string | null;
+  /** solar panel spreads found, and lines round them taken out */
+  panels?: number;
+  panelLines?: number;
+  /** low-slope roof (under 2/12), square feet, and hips/valleys/ridges taken off it */
+  lowSlopeSqFt?: number;
+  flatLines?: number;
+  /** lines drawn on another house, taken out; edges shared with the house next door (feet) */
+  offHouse?: number;
+  sharedFt?: number;
+  /** places where the heights show roof but the photo lawn or leaves; years between the photo and the heights */
+  mismatches?: number;
+  yearsApart?: number | null;
   /** what the AI said is not roof (a deck, a patio cover…) */
   notRoof: string[];
   notes: string[];
@@ -90,6 +121,13 @@ export interface AutoDraftClues {
   missingGutters: Array<{ a: { e: number; n: number }; b: { e: number; n: number }; inside: boolean }>;
   recesses: Array<{ e0: number; n0: number; e1: number; n1: number; areaM2: number }>;
   chimneys: Array<{ e0: number; n0: number; e1: number; n1: number }>;
+  /** stepped eaves still lacking their hip or valley: from the corner, 3 m the way it should run (absent on older drafts) */
+  stepped?: Array<{ a: { e: number; n: number }; b: { e: number; n: number }; kind: "HIP" | "VALLEY" }>;
+  /** solar panels, low-slope areas, places the heights and photo disagree, edges shared with the next house */
+  panels?: Array<{ e0: number; n0: number; e1: number; n1: number }>;
+  flats?: Array<{ e0: number; n0: number; e1: number; n1: number }>;
+  mismatches?: Array<{ e0: number; n0: number; e1: number; n1: number }>;
+  shared?: Array<{ a: { e: number; n: number }; b: { e: number; n: number } }>;
 }
 export interface AutoDraft {
   v: 1;
@@ -108,8 +146,18 @@ const TIME_BUDGET_MS = 230_000;
 
 export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { rounds: number; longPx?: number; timeBudgetMs?: number } = { rounds: 2 }): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
   const t0 = Date.now();
-  const win = input.window, photo = input.photo, heights = input.heights;
+  const win = input.window, photo = input.photo;
   const budget = opts.timeBudgetMs ?? TIME_BUDGET_MS;
+  const gray = grayFrom(photo.rgb, photo.width, photo.height, photo.mPerPx);
+  // the heights onto the photo before anything (photoFit): the one shift that puts the engine's lines on the photo's
+  // creases, then the photo's lean (higher parts shown further over) — from here on the drawing, the heights and the
+  // photo share one frame
+  const engine0: EditState = editFromTrace(traceFromEngine(input.model), win);
+  const shift = alignToPhoto(engine0, gray);
+  const shiftedIn = applyShift(engine0, input.heights, shift.dx, shift.dy);
+  const lean = measureLean(shiftedIn.st, gray, shiftedIn.hm);
+  const heights: HeightMap = lean ? leanHeights(shiftedIn.hm, lean) : shiftedIn.hm;
+  const engine = lean ? leanDrawing(shiftedIn.st, shiftedIn.hm, lean) : shiftedIn.st;
 
   // the pictures' frame: the window, its long side `longPx` pixels
   const mPerAiPx = Math.max(win.widthM, win.heightM) / (opts.longPx ?? AI_LONG_PX);
@@ -118,13 +166,12 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
   const photoAi = resizeRgb({ width: photo.width, height: photo.height, data: photo.rgb }, W, H);
   const fixed = [pngDataUrl(slopePicture(heights, W, H, mPerAiPx)), pngDataUrl(heightPicture(heights, W, H, mPerAiPx))];
   const photoUrl = pngDataUrl(photoAi);
-  const gray = grayFrom(photo.rgb, photo.width, photo.height, photo.mPerPx);
 
   const model = await ai.model();
   const rounds = Math.min(3, Math.max(1, opts.rounds));
-  let st: EditState = editFromTrace(traceFromEngine(input.model), win);
+  let st: EditState = engine;
   const pitch = input.model.totals.predominantPitch;
-  const stats = { snapped: 0, retyped: 0, levels: 0, joined: 0, tokensIn: 0, tokensOut: 0, done: 0, onGutters: 0, squared: 0, notches: 0, chimneyLines: 0 };
+  const stats = { snapped: 0, retyped: 0, levels: 0, joined: 0, tokensIn: 0, tokensOut: 0, done: 0, onGutters: 0, squared: 0, notches: 0, chimneyLines: 0, gapsCut: 0, steppedAdded: 0, steppedRetyped: 0, eavesOverFlashing: 0, panelLines: 0, flatLines: 0, offHouse: 0 };
   // what the photo and the heights say (the owner's rules, photoRules): the house's direction from the engine's lines,
   // the gutters and chimneys once; what the drawing still lacks, each round
   const color = { width: photo.width, height: photo.height, rgb: photo.rgb, mPerPx: photo.mPerPx };
@@ -132,13 +179,31 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
   const gutters: Gutter[] = findGutters(color, heights, axis);
   // chimneys stand on the roof: kept inside the engine's outline (a bush in the yard can stand up like one)
   const chimneys: Chimney[] = chimneysOnRoof(st, findChimneys(heights, win.widthM, win.heightM, color), win.widthM, win.heightM);
-  const leftOver = (d: EditState) => ({ gutters: missingGutters(d, gutters), recesses: findRecesses(d, gray, heights, win.widthM, win.heightM) });
-  const toAi = (d: { gutters: Gutter[]; recesses: Recess[] }): RoundClues => {
+  // which way shadows fall; solar panels, low-slope areas and where the heights and photo disagree, inside the engine's
+  // outline; this house's ground (lines wholly off it are another house's); the photo's and the heights' years
+  const shadow = shadowDirection(st, gray, heights);
+  const panels = findPanels(st, color, gray, heights, win.widthM, win.heightM, axis);
+  const flats = findFlatAreas(st, heights, win.widthM, win.heightM);
+  const mismatches = heightsVsPhoto(st, color, heights, win.widthM, win.heightM);
+  const inHouse = houseArea(st, win.widthM, win.heightM);
+  const apart = yearsApart(input.dates?.photo, input.dates?.heights);
+  const situation = [
+    shadow ? `Shadows fall toward the ${compassWord(shadow)} in this photo: a dark line running that way across the roof is more likely a shadow than a valley — check the heights picture.` : "",
+    apart != null && apart >= 2 ? `The photo (${input.dates?.photo}) and the heights (${input.dates?.heights}) are ${Math.round(apart)} years apart: where they disagree, the house may have changed — follow the photo and say so in notes.` : "",
+  ].filter(Boolean);
+  const leftOver = (d: EditState) => ({ gutters: missingGutters(d, gutters), recesses: findRecesses(d, gray, heights, win.widthM, win.heightM), stepped: steppedEaves(d, heights, gray).missing, shared: sharedEdges(d, heights, color) });
+  const toAi = (d: { gutters: Gutter[]; recesses: Recess[]; stepped: SteppedEave[]; shared: Array<{ a: { x: number; y: number }; b: { x: number; y: number } }> }): RoundClues => {
     const p = (v: number) => Math.round(v / mPerAiPx);
     return {
       gutters: d.gutters.slice(0, 20).map((g) => ({ x1: p(g.a.x), y1: p(g.a.y), x2: p(g.b.x), y2: p(g.b.y), inside: g.inside })),
       recesses: d.recesses.slice(0, 10).map((r) => ({ x1: p(r.x0), y1: p(r.y0), x2: p(r.x1), y2: p(r.y1) })),
       chimneys: chimneys.slice(0, 10).map((c) => ({ x1: p(c.x0), y1: p(c.y0), x2: p(c.x1), y2: p(c.y1) })),
+      stepped: d.stepped.slice(0, 10).map((e) => ({ x1: p(e.at.x), y1: p(e.at.y), x2: p(e.at.x + e.dir.x * 3), y2: p(e.at.y + e.dir.y * 3), kind: e.kind })),
+      panels: panels.slice(0, 10).map((r) => ({ x1: p(r.x0), y1: p(r.y0), x2: p(r.x1), y2: p(r.y1) })),
+      flats: flats.slice(0, 10).map((r) => ({ x1: p(r.x0), y1: p(r.y0), x2: p(r.x1), y2: p(r.y1) })),
+      mismatches: mismatches.slice(0, 10).map((r) => ({ x1: p(r.x0), y1: p(r.y0), x2: p(r.x1), y2: p(r.y1) })),
+      shared: d.shared.slice(0, 10).map((e) => ({ x1: p(e.a.x), y1: p(e.a.y), x2: p(e.b.x), y2: p(e.b.y) })),
+      situation,
     };
   };
   const notRoof = new Set<string>();
@@ -150,7 +215,7 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     const asked = Date.now();
     const lacking = leftOver(st);
     const prompt = roundPrompt({ width: W, height: H, round, rounds, lines: editToAiLines(st, mPerAiPx), pitch, photoFrom: photo.from, slopeMap: true, clues: toAi(lacking) });
-    const withLines = drawClues(drawLines(photoAi, st, mPerAiPx), { gutters: lacking.gutters.slice(0, 20), recesses: lacking.recesses.slice(0, 10), chimneys }, mPerAiPx);
+    const withLines = drawClues(drawLines(photoAi, st, mPerAiPx), { gutters: lacking.gutters.slice(0, 20), recesses: lacking.recesses.slice(0, 10), chimneys, stepped: lacking.stepped.slice(0, 10).map((e) => ({ a: e.at, b: { x: e.at.x + e.dir.x * 3, y: e.at.y + e.dir.y * 3 } })), panels, flats, mismatches, shared: lacking.shared }, mPerAiPx);
     let answer: RoofAiAnswer;
     try {
       answer = await ai.ask({ system: ROOF_DRAW_SYSTEM, prompt, images: [photoUrl, pngDataUrl(withLines), ...fixed], timeoutMs: Math.max(5_000, left) });
@@ -169,17 +234,31 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     }
     for (const s of answer.drawing.notRoof) if (s.trim()) notRoof.add(s.trim().slice(0, 120));
     if (answer.drawing.notes.trim()) notes.push(answer.drawing.notes.trim().slice(0, 300));
-    // joined up; a tree's notch straightened; slanted corner cuts squared; edges set on their gutters; the rest on the
+    // joined up; a tree's notch straightened; slanted corner cuts squared; gaps at the edge cut out; edges set on their gutters; the rest on the
     // photo's creases; tidied; lines round a chimney out; kinds checked against the heights (and gutters)
     const t1 = tidy(aiToEdit(answer.drawing, frame));
-    const nt = straightenTreeNotches(t1.st, heights, color, gray);
+    const kh = keepToHouse(t1.st, inHouse);
+    const nt = straightenTreeNotches(kh.st, heights, color, gray);
     const sq = squareCorners(nt.st, axis, gutters, gray, heights);
-    const gf = fitToGutters(sq.st, gutters);
-    const sn = snapDrawing(gf.st, gray, undefined, undefined, gf.locked);
+    const gc = cutEdgeGaps(sq.st, gray, heights, win.widthM, win.heightM, axis);
+    const gf = fitToGutters(gc.st, gutters);
+    const sn = snapDrawing(gf.st, gray, undefined, undefined, gf.locked, shadow);
     const t2 = tidy(sn.st);
     const ch = dropChimneyLines(t2.st, chimneys);
-    const rt = retype(ch.st, heights, gutters);
-    st = rt.st;
+    const pn = dropPanelLines(ch.st, panels);
+    const fl = dropFlatCreases(pn.st, flats, heights, gray);
+    const rt = retype(fl.st, heights, gutters, gray);
+    // last word on kinds: a stepped eave's hip and valley (the heights blur them into a step), then the eave over flashing
+    const se = steppedEaves(rt.st, heights, gray);
+    const ef = eavesOverFlashing(tidy(se.st).st, gutters);
+    st = ef.st;
+    stats.gapsCut += gc.cut;
+    stats.offHouse += kh.dropped;
+    stats.panelLines += pn.dropped;
+    stats.flatLines += fl.dropped;
+    stats.steppedAdded = se.added;
+    stats.steppedRetyped = se.retyped;
+    stats.eavesOverFlashing = ef.marked;
     stats.notches += nt.straightened;
     stats.squared += sq.squared;
     stats.onGutters = gf.onGutter;
@@ -214,6 +293,22 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     chimneyLines: stats.chimneyLines,
     missingGutters: last.gutters.length,
     recesses: last.recesses.length,
+    gapsCut: stats.gapsCut,
+    steppedAdded: stats.steppedAdded,
+    steppedRetyped: stats.steppedRetyped,
+    steppedMissing: last.stepped.length,
+    eavesOverFlashing: stats.eavesOverFlashing,
+    shiftM: { dx: shift.dx, dy: shift.dy },
+    lean: lean ? { lx: Math.round(lean.lx * 1000) / 1000, ly: Math.round(lean.ly * 1000) / 1000 } : null,
+    shadowsFall: shadow ? compassWord(shadow) : null,
+    panels: panels.length,
+    panelLines: stats.panelLines,
+    lowSlopeSqFt: Math.round(flats.reduce((t, f) => t + f.areaM2, 0) * 10.7639),
+    flatLines: stats.flatLines,
+    offHouse: stats.offHouse,
+    sharedFt: Math.round(last.shared.reduce((t, e) => t + e.lengthM, 0) * 3.28084),
+    mismatches: mismatches.length,
+    yearsApart: apart == null ? null : Math.round(apart * 10) / 10,
     notRoof: [...notRoof].slice(0, 8),
     notes: notes.slice(-3),
     photoFrom: photo.from,
@@ -225,6 +320,11 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     missingGutters: last.gutters.slice(0, 40).map((g) => ({ a: utm(g.a), b: utm(g.b), inside: g.inside })),
     recesses: last.recesses.slice(0, 20).map((r) => ({ ...boxUtm(r), areaM2: r.areaM2 })),
     chimneys: chimneys.slice(0, 20).map(boxUtm),
+    stepped: last.stepped.slice(0, 20).map((e) => ({ a: utm(e.at), b: utm({ x: e.at.x + e.dir.x * 3, y: e.at.y + e.dir.y * 3 }), kind: e.kind })),
+    panels: panels.slice(0, 20).map(boxUtm),
+    flats: flats.slice(0, 20).map(boxUtm),
+    mismatches: mismatches.slice(0, 20).map(boxUtm),
+    shared: last.shared.slice(0, 20).map((e) => ({ a: utm(e.a), b: utm(e.b) })),
   };
   return { ok: true, draft: { v: 1, body, report, clues } };
 }
