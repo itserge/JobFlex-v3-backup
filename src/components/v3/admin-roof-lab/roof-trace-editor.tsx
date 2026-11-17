@@ -344,6 +344,7 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
       r.panels ? `${r.panels} solar panel area${r.panels === 1 ? "" : "s"}${r.panelLines ? `, ${r.panelLines} line${r.panelLines === 1 ? "" : "s"} round ${r.panels === 1 ? "it" : "them"} taken out` : ""}` : null,
       r.lowSlopeSqFt ? `low-slope roof about ${r.lowSlopeSqFt} sq ft${r.flatLines ? `, ${r.flatLines} hip/valley/ridge line${r.flatLines === 1 ? "" : "s"} taken off it` : ""}` : null,
       n(r.offHouse, "line on another house taken out", "lines on another house taken out"),
+      r.closeUps ? `${r.closeUps} close-up${r.closeUps === 1 ? "" : "s"} checked part by part${r.closeUpsUsed != null && r.closeUpsUsed < r.closeUps ? ` (${r.closeUpsUsed} used)` : ""}` : null,
     ].filter((x): x is string => !!x);
     const left = [n(r.missingGutters, "gutter with no line", "gutters with no line"), n(r.recesses, "dark low area inside the drawing (not roof?)", "dark low areas inside the drawing (not roof?)"), n(r.steppedMissing, "stepped eave lacking its hip or valley", "stepped eaves lacking their hip or valley"), r.sharedFt ? `${r.sharedFt} ft shared with the house next door (no drip edge or gutter there)` : null, n(r.mismatches, "place the heights show roof but the photo does not", "places the heights show roof but the photo does not"), r.yearsApart != null && r.yearsApart >= 2 ? `the photo and the height map are ${Math.round(r.yearsApart)} years apart` : null].filter((x): x is string => !!x);
     return { rules, left, head: `Automatic drawing, ${Number.isNaN(when.getTime()) ? "" : when.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}: ${r.lines} lines`, parts, notRoof: r.notRoof, notes: r.notes };
@@ -503,13 +504,13 @@ export function RoofTraceEditor({ id, drawing }: { id: string; drawing: RoofLabD
         <div className={r.traceActions}>
           {confirm === "auto" ? (
             <>
-              <span className={r.caption}>Draw this roof automatically? About 1–2 minutes and roughly 20–50¢ of AI. Your saved drawing is not touched.</span>
+              <span className={r.caption}>Draw this roof automatically? About 2 minutes and roughly 30–80¢ of AI (the whole roof, then close-ups part by part). Your saved drawing is not touched.</span>
               <button type="button" className="btn btn-primary btn--sm" onClick={drawAuto} data-roof-trace-auto-yes>Draw</button>
               <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm(null)}>Not now</button>
             </>
           ) : (
             <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm("auto")} disabled={phase !== "ready" || busy !== null || !drawing.photo} title={drawing.photo ? undefined : "The automatic drawing needs the aerial photo"} data-roof-trace-auto>
-              {busy === "auto" ? "Drawing… about 1–2 minutes" : "Draw automatically"}
+              {busy === "auto" ? "Drawing… about 2 minutes" : "Draw automatically"}
             </button>
           )}
           {auto && confirm !== "auto" && busy !== "auto" ? (
