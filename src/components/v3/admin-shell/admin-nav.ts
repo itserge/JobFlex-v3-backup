@@ -56,12 +56,17 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
     // its campaigns and reads (lib/ads). The product Traffic pages and the all-accounts map come here next.
     label: "Advertising",
     items: [
+      // Added 2026-11-17 (part 6): every account and product together — company MRR, spend, sign-ups, paying.
+      { label: "Overview", icon: "i-grid", href: "/admin/advertising" },
       { label: "Meta accounts", icon: "i-link", href: "/admin/advertising/accounts" },
       // Added 2026-11-17 (part 4): Traffic 1 Deck Studio, 2 HVAC … — each product's ads and the customers it first
       // brought, and every product side by side (lib/ads/productTraffic).
       { label: "Traffic by product", icon: "i-chart", href: "/admin/traffic/products" },
       // Added 2026-11-17 (part 5): every account's campaigns on one US map — delivery, visitors, customers.
       { label: "Ads map", icon: "i-target", href: "/admin/advertising/map" },
+      // Added 2026-11-17 (part 6): campaigns / accounts / products side by side; what in the tracking needs a look.
+      { label: "Compare campaigns", icon: "i-chart", href: "/admin/advertising/compare" },
+      { label: "Tracking checks", icon: "i-check", href: "/admin/advertising/checks" },
     ],
   },
   {

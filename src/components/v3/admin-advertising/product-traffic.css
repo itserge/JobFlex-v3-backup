@@ -108,3 +108,16 @@
 .jf-ads.jf-ads .ads-table a {
   color: var(--ink);
 }
+.jf-ads.jf-ads .pt-checks li {
+  align-items: flex-start;
+}
+.jf-ads.jf-ads .pt-checks small {
+  color: var(--ink-soft);
+}
+.jf-ads.jf-ads .ads-table th small {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
