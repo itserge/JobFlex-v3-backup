@@ -27,6 +27,8 @@ export async function loadAutoDraft(measurementId: string): Promise<AutoDraft | 
 }
 
 const roundsWanted = () => Math.min(3, Math.max(1, Number(process.env.ROOF_AUTO_ROUNDS) || 2));
+/** close-up parts after the rounds (ROOF_AUTO_TILES, 0 turns them off), at most 9 */
+const tilesWanted = () => { const v = process.env.ROOF_AUTO_TILES; return v == null || v === "" ? 6 : Math.min(9, Math.max(0, Math.round(Number(v)) || 0)); };
 
 export async function autoDrawRoof(measurementId: string, ai: RoofAi = openAiRoof()): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
   const started = Date.now();
@@ -36,7 +38,7 @@ export async function autoDrawRoof(measurementId: string, ai: RoofAi = openAiRoo
   if (!ctx.photo) return { ok: false, reason: "There is no aerial photo of this roof to draw on (no EagleView picture lined up, and Google's could not be fetched)." };
   // the page stops at 300 s: what loading the photo and heights took comes off the rounds' time
   const timeBudgetMs = Math.max(30_000, 255_000 - (Date.now() - started));
-  const r = await runAutoDraw({ window: ctx.window, model: ctx.model, photo: ctx.photo, heights: ctx.heights, dates: { photo: ctx.photoDate, heights: ctx.imageryDate } }, ai, { rounds: roundsWanted(), timeBudgetMs });
+  const r = await runAutoDraw({ window: ctx.window, model: ctx.model, photo: ctx.photo, heights: ctx.heights, dates: { photo: ctx.photoDate, heights: ctx.imageryDate } }, ai, { rounds: roundsWanted(), timeBudgetMs, closeUps: tilesWanted() });
   if (!r.ok) return r;
   const cursor = JSON.stringify(r.draft);
   await db.syncState.upsert({ where: { key: keyOf(measurementId) }, create: { key: keyOf(measurementId), cursor }, update: { cursor } });

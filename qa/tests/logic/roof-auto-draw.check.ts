@@ -3,7 +3,8 @@
 // is set on the crease the photo shows and the corners solved again, loose ends are joined, the kinds are checked
 // against the heights (a ridge stands above both sides, a valley below; where a lower roof meets the wall under a
 // higher one it is a flashing line, never a hip or valley), and a whole run — the engine's draft, two rounds of a
-// stand-in AI that answers a few pixels off and with some kinds wrong — ends on the made-up roof's true lines.
+// stand-in AI that answers a few pixels off and with some kinds wrong — ends on the made-up roof's true lines (the
+// close-ups after the rounds have their own check, roof-closeups; off here).
 // Pure: a made-up hip-roofed house with a lower porch roof on its east side, its photo and its heights made here.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/roof-auto-draw.check.ts
 import { aiToEdit, creaseScore, editToAiLines, grayFrom, matchScore, retype, roundPrompt, snapDrawing, snapLine, tidy, ROOF_DRAW_SYSTEM, type AiDrawing, type HeightMap } from "../../../src/lib/roofTrace/autoDraw";
@@ -162,7 +163,7 @@ const fake: RoofAi = {
     return { drawing: asAi(lines, mPerPx, asked.length === 1 ? 0.2 / mPerPx : 0, asked.length === 1 ? { 4: "VALLEY" } : {}), tokensIn: 10_000, tokensOut: 3_000 };
   },
 };
-const run = await runAutoDraw({ window: { e0: 500000, n0: 5280016, widthM: WM, heightM: HM }, model: { vertices: [], edges: [], totals: { predominantPitch: "6/12" } }, photo: { width: PW, height: PH, rgb, mPerPx: MPP, from: "google" }, heights: hm }, fake, { rounds: 2, longPx: 640 });
+const run = await runAutoDraw({ window: { e0: 500000, n0: 5280016, widthM: WM, heightM: HM }, model: { vertices: [], edges: [], totals: { predominantPitch: "6/12" } }, photo: { width: PW, height: PH, rgb, mPerPx: MPP, from: "google" }, heights: hm }, fake, { rounds: 2, longPx: 640, closeUps: 0 });
 check("a whole run: two rounds asked, four pictures each, the system rules sent", run.ok && asked.length === 2 && asked.every((a) => a.images.length === 4 && a.images.every((u) => u.startsWith("data:image/png;base64,")) && a.system === ROOF_DRAW_SYSTEM), run.ok ? "" : run.reason);
 check("…round 2 is shown round 1's drawing", /Round 2 of 2/.test(asked[1]?.prompt ?? "") && /RIDGE /.test(asked[1]?.prompt ?? ""));
 if (run.ok) {
@@ -175,7 +176,7 @@ if (run.ok) {
   check("…the report: rounds, tokens, cost, what was left out as not roof", r.rounds === 2 && r.tokensIn === 20_000 && r.tokensOut === 6_000 && near(r.cents, (20_000 * 2 + 6_000 * 10) / 10_000, 0.05) && r.notRoof[0] === "a deck on the north side" && r.provider === "test", r);
 }
 const failing: RoofAi = { ...fake, ask: async () => { throw new Error("rate limited"); } };
-const failed = await runAutoDraw({ window: { e0: 0, n0: 0, widthM: WM, heightM: HM }, model: { vertices: [], edges: [], totals: { predominantPitch: null } }, photo: { width: PW, height: PH, rgb, mPerPx: MPP, from: "google" }, heights: hm }, failing, { rounds: 2, longPx: 320 });
+const failed = await runAutoDraw({ window: { e0: 0, n0: 0, widthM: WM, heightM: HM }, model: { vertices: [], edges: [], totals: { predominantPitch: null } }, photo: { width: PW, height: PH, rgb, mPerPx: MPP, from: "google" }, heights: hm }, failing, { rounds: 2, longPx: 320, closeUps: 0 });
 check("an AI that does not answer: a plain reason, nothing drawn", !failed.ok && /did not answer/.test(failed.reason));
 // time: each question carries what is left of the run's time; a round as long as the last that would not fit is not
 // started (the page stops at 300 s, and a cut-off run would lose everything)
@@ -183,7 +184,7 @@ check("each question is told how long it may take (what is left of the run's tim
 let slowAsks = 0;
 const slow: RoofAi = { ...fake, ask: async (round) => { slowAsks++; await new Promise((r) => setTimeout(r, 120)); return fake.ask(round); } };
 asked.length = 0;
-const tight = await runAutoDraw({ window: { e0: 0, n0: 0, widthM: WM, heightM: HM }, model: { vertices: [], edges: [], totals: { predominantPitch: null } }, photo: { width: PW, height: PH, rgb, mPerPx: MPP, from: "google" }, heights: hm }, slow, { rounds: 3, longPx: 320, timeBudgetMs: 200 });
+const tight = await runAutoDraw({ window: { e0: 0, n0: 0, widthM: WM, heightM: HM }, model: { vertices: [], edges: [], totals: { predominantPitch: null } }, photo: { width: PW, height: PH, rgb, mPerPx: MPP, from: "google" }, heights: hm }, slow, { rounds: 3, longPx: 320, timeBudgetMs: 200, closeUps: 0 });
 check("…a second round that would run past the time is not started: round 1's drawing, and it says so", tight.ok && slowAsks === 1 && tight.draft.report.rounds === 1 && tight.draft.report.notes.some((n) => /time limit/.test(n)), tight.ok ? { slowAsks, notes: tight.draft.report.notes } : tight.reason);
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");

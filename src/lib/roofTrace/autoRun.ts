@@ -13,6 +13,7 @@ import { ROOF_DRAW_SYSTEM, aiToEdit, editToAiLines, grayFrom, retype, roundPromp
 import { drawClues, drawLines, heightPicture, pngDataUrl, resizeRgb, slopePicture } from "./autoImages";
 import { chimneysOnRoof, cutEdgeGaps, dropChimneyLines, dropFlatCreases, dropPanelLines, eavesOverFlashing, findChimneys, findFlatAreas, findPanels, heightsVsPhoto, houseArea, keepToHouse, sharedEdges, steppedEaves, yearsApart, findGutters, findRecesses, fitToGutters, mainAxis, missingGutters, squareCorners, straightenTreeNotches, type Chimney, type Gutter, type Recess, type SteppedEave } from "./photoRules";
 import { alignToPhoto, applyShift, compassWord, leanDrawing, leanHeights, measureLean, shadowDirection } from "./photoFit";
+import { closeUpPrompt, closeUpTiles, mergeCloseUps, tilePhoto, tileWithLines } from "./closeUps";
 import { traceFromEngine, type RoofTraceBody } from "./trace";
 
 export interface RoofAiRound {
@@ -109,6 +110,9 @@ export interface AutoDrawReport {
   sharedFt?: number;
   /** places where the heights show roof but the photo lawn or leaves; years between the photo and the heights */
   mismatches?: number;
+  /** close-ups asked (parts of the house shown sharp), and how many of their answers were used */
+  closeUps?: number;
+  closeUpsUsed?: number;
   yearsApart?: number | null;
   /** what the AI said is not roof (a deck, a patio cover…) */
   notRoof: string[];
@@ -144,7 +148,7 @@ export const AI_LONG_PX = 1280;
  */
 const TIME_BUDGET_MS = 230_000;
 
-export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { rounds: number; longPx?: number; timeBudgetMs?: number } = { rounds: 2 }): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
+export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { rounds: number; longPx?: number; timeBudgetMs?: number; closeUps?: number } = { rounds: 2 }): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
   const t0 = Date.now();
   const win = input.window, photo = input.photo;
   const budget = opts.timeBudgetMs ?? TIME_BUDGET_MS;
@@ -206,6 +210,43 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
       situation,
     };
   };
+  // every answer (a round's whole drawing, or the close-ups joined) goes through the same steps: joined up; lines on
+  // another house out; a tree's notch straightened; slanted corner cuts squared; gaps at the edge cut out; edges set on
+  // their gutters; the rest on the photo's creases; tidied; lines round chimneys and panels and across flat parts out;
+  // kinds checked against the heights; a stepped eave's hip and valley; eaves over flashing
+  const refine = (drawn: EditState): EditState => {
+    const t1 = tidy(drawn);
+    const kh = keepToHouse(t1.st, inHouse);
+    const nt = straightenTreeNotches(kh.st, heights, color, gray);
+    const sq = squareCorners(nt.st, axis, gutters, gray, heights);
+    const gc = cutEdgeGaps(sq.st, gray, heights, win.widthM, win.heightM, axis);
+    const gf = fitToGutters(gc.st, gutters);
+    const sn = snapDrawing(gf.st, gray, undefined, undefined, gf.locked, shadow);
+    const t2 = tidy(sn.st);
+    const ch = dropChimneyLines(t2.st, chimneys);
+    const pn = dropPanelLines(ch.st, panels);
+    const fl = dropFlatCreases(pn.st, flats, heights, gray);
+    const rt = retype(fl.st, heights, gutters, gray);
+    // last word on kinds: a stepped eave's hip and valley (the heights blur them into a step), then the eave over flashing
+    const se = steppedEaves(rt.st, heights, gray);
+    const ef = eavesOverFlashing(tidy(se.st).st, gutters);
+    stats.gapsCut += gc.cut;
+    stats.offHouse += kh.dropped;
+    stats.panelLines += pn.dropped;
+    stats.flatLines += fl.dropped;
+    stats.steppedAdded = se.added;
+    stats.steppedRetyped = se.retyped;
+    stats.eavesOverFlashing = ef.marked;
+    stats.notches += nt.straightened;
+    stats.squared += sq.squared;
+    stats.onGutters = gf.onGutter;
+    stats.chimneyLines += ch.dropped;
+    stats.snapped += sn.moved + gf.moved;
+    stats.retyped += rt.changed;
+    stats.levels += rt.levels;
+    stats.joined += t1.joined + t2.joined;
+    return ef.st;
+  };
   const notRoof = new Set<string>();
   const notes: string[] = [];
   let lastMs = 0;
@@ -234,40 +275,35 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     }
     for (const s of answer.drawing.notRoof) if (s.trim()) notRoof.add(s.trim().slice(0, 120));
     if (answer.drawing.notes.trim()) notes.push(answer.drawing.notes.trim().slice(0, 300));
-    // joined up; a tree's notch straightened; slanted corner cuts squared; gaps at the edge cut out; edges set on their gutters; the rest on the
-    // photo's creases; tidied; lines round a chimney out; kinds checked against the heights (and gutters)
-    const t1 = tidy(aiToEdit(answer.drawing, frame));
-    const kh = keepToHouse(t1.st, inHouse);
-    const nt = straightenTreeNotches(kh.st, heights, color, gray);
-    const sq = squareCorners(nt.st, axis, gutters, gray, heights);
-    const gc = cutEdgeGaps(sq.st, gray, heights, win.widthM, win.heightM, axis);
-    const gf = fitToGutters(gc.st, gutters);
-    const sn = snapDrawing(gf.st, gray, undefined, undefined, gf.locked, shadow);
-    const t2 = tidy(sn.st);
-    const ch = dropChimneyLines(t2.st, chimneys);
-    const pn = dropPanelLines(ch.st, panels);
-    const fl = dropFlatCreases(pn.st, flats, heights, gray);
-    const rt = retype(fl.st, heights, gutters, gray);
-    // last word on kinds: a stepped eave's hip and valley (the heights blur them into a step), then the eave over flashing
-    const se = steppedEaves(rt.st, heights, gray);
-    const ef = eavesOverFlashing(tidy(se.st).st, gutters);
-    st = ef.st;
-    stats.gapsCut += gc.cut;
-    stats.offHouse += kh.dropped;
-    stats.panelLines += pn.dropped;
-    stats.flatLines += fl.dropped;
-    stats.steppedAdded = se.added;
-    stats.steppedRetyped = se.retyped;
-    stats.eavesOverFlashing = ef.marked;
-    stats.notches += nt.straightened;
-    stats.squared += sq.squared;
-    stats.onGutters = gf.onGutter;
-    stats.chimneyLines += ch.dropped;
-    stats.snapped += sn.moved + gf.moved;
-    stats.retyped += rt.changed;
-    stats.levels += rt.levels;
-    stats.joined += t1.joined + t2.joined;
+    st = refine(aiToEdit(answer.drawing, frame));
     stats.done = round;
+  }
+  // close-ups (owner, 2026-11-17: "zoom … per smaller parts … teach model in production to do the same"): the house in a
+  // few overlapping parts, each shown sharp with its lines, asked all at once; the answers joined and refined like a round
+  const maxTiles = opts.closeUps ?? 6;
+  let closeUpsAsked = 0, closeUpsUsed = 0;
+  if (maxTiles > 0 && stats.done > 0) {
+    const left = budget - (Date.now() - t0);
+    if (left < Math.max(20_000, lastMs * 1.1)) notes.push("no close-ups: not enough time left");
+    else {
+      const tiles = closeUpTiles(st, win, photo.mPerPx, { maxTiles, tileM: 12, overlapM: 2, marginM: 1.5, longPx: 1024 });
+      const base = { width: photo.width, height: photo.height, data: photo.rgb };
+      const answers = await Promise.all(tiles.map((t, i) => {
+        const pic = tilePhoto(base, photo.mPerPx, t);
+        return ai.ask({ system: ROOF_DRAW_SYSTEM, prompt: closeUpPrompt({ k: i + 1, n: tiles.length, t, st, pitch }), images: [pngDataUrl(pic), pngDataUrl(tileWithLines(pic, st, t))], timeoutMs: Math.max(5_000, left) }).catch(() => null);
+      }));
+      closeUpsAsked = tiles.length;
+      for (const a of answers) {
+        if (!a) continue;
+        stats.tokensIn += a.tokensIn;
+        stats.tokensOut += a.tokensOut;
+        for (const n of a.drawing?.notRoof ?? []) if (n.trim()) notRoof.add(n.trim().slice(0, 120));
+      }
+      const merged = mergeCloseUps(st, tiles, answers.map((a) => a?.drawing ?? null));
+      closeUpsUsed = merged.used;
+      if (merged.used) st = refine(merged.st);
+      if (merged.used < tiles.length) notes.push(`${tiles.length - merged.used} of ${tiles.length} close-ups not used (no answer, or too little in it)`);
+    }
   }
   const last = leftOver(st);
   const body = traceFromEdit(st, win, "auto");
@@ -308,6 +344,8 @@ export async function runAutoDraw(input: AutoDrawInput, ai: RoofAi, opts: { roun
     offHouse: stats.offHouse,
     sharedFt: Math.round(last.shared.reduce((t, e) => t + e.lengthM, 0) * 3.28084),
     mismatches: mismatches.length,
+    closeUps: closeUpsAsked,
+    closeUpsUsed,
     yearsApart: apart == null ? null : Math.round(apart * 10) / 10,
     notRoof: [...notRoof].slice(0, 8),
     notes: notes.slice(-3),
