@@ -706,7 +706,7 @@ export function MobileProjectDetail({
           {/* ============ STAGES (2026-11-05) ============ */}
           {!toolsLocked ? (
             <div className="mpd-budget">
-              <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} />
+              <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} budget={budget ? { lines: budget.summary.rows.map((r) => ({ name: r.label, amount: r.budget, spent: r.spent })), total: budget.summary.budget } : null} />
             </div>
           ) : null}
           {/* ============ THE BUILDING PLANS (2026-11-18) ============ */}
@@ -826,7 +826,7 @@ export function MobileProjectDetail({
           {/* ============ BUDGET (2026-09-18) ============ */}
           {budget ? (
             <div className="mpd-budget">
-              <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} />
+              <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} stageNames={toolsLocked ? undefined : stages.stages.map((st) => st.name)} />
             </div>
           ) : null}
 
