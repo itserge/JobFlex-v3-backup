@@ -5,12 +5,18 @@
 // stages, the address from the project; each result has Call, Website, Details, Add to My subs and Request quote —
 // the last saves the sub and opens the request sheet with them ticked. Texts go to a sub only once saved, from the
 // request flow, under the texting rules. The writes are actions/projectSubs (estimators and managers).
+//
+// 2026-11-18 (owner: "find the contractor and get the quote from them … too many clicks"): the trades the project
+// needs are one press each — the press searches; results are TICKED and asked together ("Ask 3 for quotes" saves
+// them and opens the request with all of them picked); each row says how the sub can be reached. `bare`: drawn
+// inside the Find sheet on the project page, which has its own title (./subs-find-sheet).
 
 import { useState } from "react";
 import { findProjectSubs, saveFoundSub } from "@/actions/projectSubs";
 import type { PdStage } from "@/components/v3/project-detail-blueprint/project-detail-data";
 import type { ContractorRow } from "@/lib/projectSubs/server";
 import { tradeForStage } from "@/lib/projectSubs/shared";
+import { reachWords, tradeChips } from "@/lib/projectSubs/flow";
 import type { FindRead } from "@/lib/subFinder/server";
 import { LICENSE_KIND_LABEL, licenseWords, type FinderResult } from "@/lib/subFinder/shared";
 import { TRADE_TYPES } from "@/lib/tradeTypes";
@@ -19,8 +25,22 @@ import s from "./subs.module.css";
 
 const SOURCE_LABEL = { register: "State register", places: "Google", network: "JobFlex" } as const;
 
-export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, onRequest }: { projectId: string; stages: PdStage[]; siteAddress: string | null; canManage: boolean; onSaved: (row: ContractorRow) => void; onRequest: (contractorId: string, trade: string | null) => void }) {
-  const firstTrade = stages.map((st) => tradeForStage(st.name)).find((t): t is string => Boolean(t)) ?? "";
+export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, onRequest, onRequestMany, bare = false }: {
+  /** null on the company's own page: the search is around the company's address and nothing is asked from here. */
+  projectId: string | null;
+  stages: PdStage[];
+  siteAddress: string | null;
+  canManage: boolean;
+  onSaved: (row: ContractorRow) => void;
+  onRequest?: (contractorId: string, trade: string | null) => void;
+  /** The ticked ones, saved, to ask together. Without it there are no ticks. */
+  onRequestMany?: (contractorIds: string[], trade: string | null) => void;
+  bare?: boolean;
+}) {
+  const stageTrades = stages.map((st) => tradeForStage(st.name));
+  const firstTrade = stageTrades.find((t): t is string => Boolean(t)) ?? "";
+  const chips = tradeChips(stageTrades, TRADE_TYPES);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [trade, setTrade] = useState<string>(firstTrade);
   const [address, setAddress] = useState(siteAddress ?? "");
   const [radius, setRadius] = useState("25");
@@ -33,11 +53,12 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
   const [saved, setSaved] = useState<Record<string, string>>({});
   const today = new Date().toISOString().slice(0, 10);
 
-  async function search() {
+  async function search(forTrade: string = trade) {
     setBusy("search");
     setNote(null);
+    setPicked(new Set());
     try {
-      setRead(await findProjectSubs({ projectId, trade: trade || null, address: address.trim() || null, radiusMi: Number(radius) || 25, words: words.trim() || null, includeLapsed: lapsed }));
+      setRead(await findProjectSubs({ projectId, trade: forTrade || null, address: address.trim() || null, radiusMi: Number(radius) || 25, words: words.trim() || null, includeLapsed: lapsed }));
     } catch (err) {
       setNote(err instanceof Error ? err.message : "The search didn't go through.");
     } finally {
@@ -66,12 +87,34 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
   }
 
   const savedIdOf = (r: FinderResult) => r.savedId ?? saved[r.key] ?? null;
+  const pickedRows = (read?.results ?? []).filter((r) => picked.has(r.key));
+
+  /** The ticked subs are saved to the list (the ones that are not on it) and asked together. */
+  async function askPicked() {
+    if (!onRequestMany || !pickedRows.length) return;
+    await act("ask-picked", async () => {
+      const ids: string[] = [];
+      for (const r of pickedRows) ids.push(savedIdOf(r) ?? (await save(r)));
+      onRequestMany(ids, trade || null);
+      return null;
+    });
+  }
 
   return (
-    <section className={h.card} aria-label="Find subcontractors" data-subs-find>
-      <div className={h.head}>
-        <h3 className={h.title}>Find</h3>
-        <span className={h.headSub}>subs near the project from the state register, Google and the JobFlex Network — the ones you already have are marked</span>
+    <section className={bare ? undefined : h.card} aria-label="Find subcontractors" data-subs-find>
+      {bare ? null : (
+        <div className={h.head}>
+          <h3 className={h.title}>Find</h3>
+          <span className={h.headSub}>subs near the project from the state register, Google and the JobFlex Network — the ones you already have are marked</span>
+        </div>
+      )}
+      <div className={s.chipRow} data-subs-find-chips>
+        <span className={s.chipLbl}>What kind of sub?</span>
+        {chips.map((t) => (
+          <button key={t} type="button" className={`${s.chip} ${trade === t && read ? s.chipOn : ""}`} disabled={busy !== null} onClick={() => { setTrade(t); void search(t); }} data-subs-find-chip={t}>
+            {t}
+          </button>
+        ))}
       </div>
       <div className={s.filters} style={{ marginTop: 10 }} data-subs-find-form>
         <select value={trade} onChange={(e) => setTrade(e.target.value)} aria-label="Trade" data-subs-find-trade>
@@ -120,8 +163,26 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
             const savedId = savedIdOf(r);
             const kind = r.license?.kind ?? null;
             const tone = kind === "ACTIVE" ? s.pillIn : kind === "EXPIRED" || kind === "SUSPENDED" ? s.pillLate : s.pillWait;
+            const ticks = canManage && !!onRequestMany;
             return (
-              <div key={r.key} className={s.row} style={{ gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1.2fr) auto" }} data-subs-find-result data-subs-find-key={r.key} data-subs-find-saved={savedId ? "1" : undefined}>
+              <div key={r.key} className={`${s.row} ${picked.has(r.key) ? s.rowOn : ""}`} style={{ gridTemplateColumns: ticks ? "28px minmax(0,1.6fr) minmax(0,1.2fr) auto" : "minmax(0,1.6fr) minmax(0,1.2fr) auto" }} data-subs-find-result data-subs-find-key={r.key} data-subs-find-saved={savedId ? "1" : undefined}>
+                {ticks ? (
+                  <input
+                    type="checkbox"
+                    className={s.tick}
+                    checked={picked.has(r.key)}
+                    onChange={(e) =>
+                      setPicked((cur) => {
+                        const next = new Set(cur);
+                        if (e.target.checked) next.add(r.key);
+                        else next.delete(r.key);
+                        return next;
+                      })
+                    }
+                    aria-label={`Pick ${r.name}`}
+                    data-subs-find-tick
+                  />
+                ) : null}
                 <div>
                   <div className={s.name}>
                     {r.name}
@@ -176,6 +237,11 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
                   {r.phone ? <div>{r.phone}</div> : null}
                   {r.email ? <div>{r.email}</div> : null}
                   {r.website ? <div style={{ overflowWrap: "anywhere" }}>{r.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div> : null}
+                  <div style={{ marginTop: 4 }}>
+                    <span className={`${s.pill} ${r.email ? s.pillIn : r.phone ? s.pillWait : s.pillLate}`} data-subs-find-reach>
+                      {reachWords(r) === "phone only" ? "phone only — text or call" : reachWords(r)}
+                    </span>
+                  </div>
                 </div>
                 <div className={h.stageActs} style={{ justifyContent: "flex-end", flexWrap: "wrap", alignSelf: "start" }}>
                   {r.phone ? (
@@ -196,7 +262,7 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
                       Add to My subs
                     </button>
                   ) : null}
-                  {canManage ? (
+                  {canManage && onRequest ? (
                     <button type="button" className={h.btnPrimary} style={{ minHeight: 32, padding: "0 12px", fontSize: 10.5 }} disabled={busy !== null} onClick={() => void act(`request:${r.key}`, async () => { const id = savedId ?? (await save(r)); onRequest(id, trade || null); return null; })} data-subs-find-request>
                       Request quote
                     </button>
@@ -209,8 +275,22 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
       ) : read ? (
         <p className={h.empty}>Nobody found — widen the circle, drop the trade, or type a name.</p>
       ) : (
-        <p className={h.empty}>Pick the trade and press Search. The address is the project&apos;s; change it to look somewhere else.</p>
+        <p className={h.empty} data-subs-find-start>
+          Press a trade above and the subs near {projectId ? "the job" : "you"} are listed — with their license, their rating and how to reach them. {projectId ? "The address is the project's" : "The address is your company's"}; change it to look somewhere else.
+        </p>
       )}
+      {canManage && onRequestMany && pickedRows.length ? (
+        <div className={h.selBar} data-subs-find-bar>
+          <b>{pickedRows.length} picked</b>
+          <span>{pickedRows.map((r) => r.name).join(", ").slice(0, 120)}</span>
+          <button type="button" className={h.btnPrimary} style={{ marginLeft: "auto" }} disabled={busy !== null} onClick={() => void askPicked()} data-subs-find-ask-picked>
+            {busy === "ask-picked" ? "Adding them…" : `Ask ${pickedRows.length === 1 ? "them" : `all ${pickedRows.length}`} for a quote`}
+          </button>
+          <button type="button" className={h.btnSm} disabled={busy !== null} onClick={() => setPicked(new Set())}>
+            Clear
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

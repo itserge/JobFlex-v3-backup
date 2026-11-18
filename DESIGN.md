@@ -650,6 +650,43 @@ monthly" is one 12px line (weight 600) under the price.
   their own field, "Building plans they get", above "Reply by" — ticked, in
   plain sight, not under More details.
 
+- Subcontractors in three steps, and the request sheet made large (owner,
+  2026-11-18 — "too many clicks and hard to understand what's going on", then,
+  with a screenshot of the request sheet, "it's not really understandable, and
+  it's too small. Make it clear and understandable. How everything is work";
+  [project-subs-card.tsx](src/components/v3/project-links/project-subs-card.tsx),
+  [project-subs-flow.module.css](src/components/v3/project-links/project-subs-flow.module.css),
+  [request-sheet.tsx](src/components/v3/project-links/request-sheet.tsx),
+  [request-sheet.module.css](src/components/v3/project-links/request-sheet.module.css),
+  [subs-find.tsx](src/components/v3/subs-section/subs-find.tsx)). The project
+  card opens with three boxes in a row (stacked on a phone): a 24px numbered
+  disc, the step in 14.5px 900 ("Find subs", "Ask for a price", "Pick the
+  best"), one muted line of counts in words, and ONE button. The step the
+  office is at has the 2px ink frame, the 3px hard shadow, a blue disc and the
+  primary button; finished steps have an emerald frame and a tick; the rest a
+  1.5px hairline. A price in within two days wears a small blue "new" plate.
+  Under the boxes the quotes by the work's name, the sub's name in 15px 800,
+  and no raw link between the buttons (Copy link, and "Text from my phone" for
+  a sub with no email). The request sheet is 780px and set in 14.5px, never
+  the sheet's 12.5: it opens with HOW IT WORKS — three numbered lines on
+  `--bps-paper` in a 1.5px frame ("You send.", "They answer.", "You hear.") —
+  then four numbered questions as 16px 900 heads with a 26px ringed number
+  ("What work is it?", "Who do you ask?", "What they will read", "When do you
+  need the price?"), 46px-tall inputs, the subs as 15px rows with a tick and a
+  mono tag saying how the request reaches each ("gets it by email" emerald,
+  "no email — you text them the link" amber), date pickers for dates, and a
+  footer whose primary button counts ("Send to 3 subs", or "Tick who to ask
+  first" while nobody is ticked). The finder is a 1080px sheet: the trades as
+  mono chips in a row ("What kind of sub?"; the pressed one inks in), results
+  as ruled rows with a 20px tick, and a sticky bar once something is ticked —
+  "2 picked", the names, "Ask all 2 for a quote" primary. The project's
+  Subcontractors page: the tab strip is a path — the steps carry an 18px
+  ringed number, the lists (My subs, Budget, History) sit apart at the right —
+  and the Overview begins with five 2px-ink boxes, each a black numbered disc,
+  the step, a line and its button. Rules of a module used inside a project
+  page start with the class THREE times (`.tab.tab.tab`): the page's own reset
+  is two classes strong and a single class loses to it.
+
 ## Mobile and motion
 
 Use the existing viewport switch at **≤768px** and its dynamically imported

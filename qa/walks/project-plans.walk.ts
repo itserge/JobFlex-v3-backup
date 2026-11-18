@@ -278,9 +278,9 @@ async function main() {
   const tick = sheet.locator(`[data-subs-ask-plan="${planId}"] input`);
   check("Send to subs opens a request with the plan ticked, in plain sight", (await tick.count()) === 1 && (await tick.isChecked()) && /Building plans they get/.test((await sheet.locator("[data-subs-ask-plans]").textContent()) ?? ""));
   await shot(page, "plans-07-request");
-  await sheet.locator("[data-subs-ask-stage]").selectOption(stWin.id);
+  await sheet.locator("[data-subs-ask-stage]").selectOption(`stage:${stWin.id}`);
   await sheet.locator("[data-subs-ask-contractor]", { hasText: sub.name }).locator("input").check();
-  await sheet.locator("[data-subs-ask-send]").click();
+  await page.locator("[data-subs-ask-send]").click();
   await sheet.waitFor({ state: "detached", timeout: 60_000 });
   const req = await prisma.subRequest.findFirst({ where: { projectId: project.id }, orderBy: { number: "desc" } });
   check("the request carries the plan", !!req && (JSON.parse(req.fileIdsJson ?? "[]") as string[]).includes(planId), req?.fileIdsJson);

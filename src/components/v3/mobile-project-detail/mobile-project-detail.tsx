@@ -337,6 +337,7 @@ export function MobileProjectDetail({
   finish,
   share,
   plans,
+  siteAddress = null,
   overview,
   space = "remodel",
   snoozes = {},
@@ -383,6 +384,8 @@ export function MobileProjectDetail({
   share?: PdShare;
   /** The building plans (2026-11-18). */
   plans?: PlanRow[];
+  /** Where the job is, for the Subcontractors card's finder (2026-11-18). */
+  siteAddress?: string | null;
   /** The Overview (2026-11-09), the workspace, the rows hidden with "Not now". */
   overview?: Overview;
   space?: SpaceId;
@@ -709,7 +712,7 @@ export function MobileProjectDetail({
           {/* ============ THE BUILDING PLANS (2026-11-18) ============ */}
           {plans && !toolsLocked ? (
             <div className="mpd-budget">
-              <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? (stages.stages.length ? "ok" : "no-stages") : "none"} />
+              <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? "ok" : "none"} />
             </div>
           ) : null}
           {timeline ? (
@@ -809,7 +812,7 @@ export function MobileProjectDetail({
           ) : null}
           {subs ? (
             <div className="mpd-budget">
-              <ProjectSubsCard projectId={project.id} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/mobile-project-subs-v1/${project.id}`} />
+              <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/mobile-project-subs-v1/${project.id}`} />
             </div>
           ) : null}
 
