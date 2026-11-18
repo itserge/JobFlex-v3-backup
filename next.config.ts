@@ -42,6 +42,13 @@ const nextConfig: NextConfig = {
   // pdf.js (lib/subQuotes/pdfText, 2026-11-08) runs in Node for the estimate reader: loaded from node_modules at
   // run time, not bundled — its legacy build carries browser globals the server bundle has no use for.
   serverExternalPackages: ["pdfjs-dist"],
+  // The pitch deck PDF (lib/pitchDeckPdfData, 2026-11-18) reads its screens from public/investors/deck-pdf on the
+  // server's own disk; files under public/ are not part of a server function unless its route asks for them.
+  // Two routes make it: the admin's download and a deck link's own address (/pitch/<token> — `*` stands for the token).
+  outputFileTracingIncludes: {
+    "/api/admin/investors/pitch-deck": ["./public/investors/deck-pdf/*.jpg"],
+    "/pitch/*": ["./public/investors/deck-pdf/*.jpg"],
+  },
   // THE TYPE CHECK RUNS BEFORE THE BUILD ON VERCEL (2026-10-28). Inside `next build` it ran after the compile, in a
   // worker beside everything the compile still held, and the 8 GB build container was OOM-killed ("Running TypeScript
   // … SIGKILL"). vercel.json's buildCommand now runs `next typegen && tsc --noEmit` on its own first (about 5 GB at
