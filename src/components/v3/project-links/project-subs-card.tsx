@@ -8,7 +8,7 @@
 // section with the directory, the requests, Quotes & Proposals and the history. Every write is actions/projectSubs
 // (estimators and managers); everyone else reads the card. The contractor's own page is /q/<token>.
 
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
 import { addQuoteVersion, awardProjectQuote, declineProjectQuote, draftSubcontract, markProjectQuotePaid, requestQuoteRevision, resendProjectQuote } from "@/actions/projectSubs";
@@ -20,7 +20,9 @@ import { QUOTE_LABEL, dollars, quoteStatusOf } from "@/lib/projectSubs/shared";
 import { REVIEW_LABEL, awardWarning, reviewStatusOf } from "@/lib/subQuotes/shared";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument } from "@/lib/subDocs/client";
-import { RequestSheet, newRequestDraft, type RequestDraft } from "./request-sheet";
+import { RequestSheet, newRequestDraft, planFilesOf, type RequestDraft } from "./request-sheet";
+import { FILE_KIND_LABEL } from "@/lib/projectClient/shared";
+import { PLAN_SEND_EVENT, type PlanSendDetail } from "@/lib/projectPlans/shared";
 import s from "./project-hub.module.css";
 
 type QuoteRow = PdSubs["quotes"][number];
@@ -75,6 +77,9 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [ask, setAsk] = useState<RequestDraft | null>(null);
+  // Plans the Plans card sent before the page's own read has them (an upload a moment ago): shown in the sheet too.
+  const [sentPlans, setSentPlans] = useState<PdSubs["files"]>([]);
+  const sheetFiles = useMemo(() => [...sentPlans.filter((p) => !subs.files.some((f) => f.id === p.id)), ...subs.files], [sentPlans, subs.files]);
   const [paying, setPaying] = useState<Record<string, string>>({});
   const [revising, setRevising] = useState<{ id: string; note: string } | null>(null);
   const [uploadFor, setUploadFor] = useState<{ id: string; amount: string; pct: number | null } | null>(null);
@@ -85,6 +90,20 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
   const [contractors, setContractors] = useState<ContractorRow[]>(subs.contractors);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const viewingVersion = viewing ? (subs.quotes.flatMap((q) => q.versions).find((v) => v.id === viewing.versionId) ?? null) : null;
+
+  // "Send to subs" on the Building plans card (2026-11-18): a new request with exactly those plans ticked.
+  useEffect(() => {
+    if (!canManage) return;
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<PlanSendDetail>).detail;
+      if (!d || d.projectId !== projectId || !stages.length) return;
+      setNote(null);
+      setSentPlans(d.files.map((f) => ({ id: f.id, name: f.name, kind: FILE_KIND_LABEL.PLAN })));
+      setAsk(newRequestDraft(stages, stages[0]?.id ?? "", d.files.map((f) => f.id)));
+    };
+    window.addEventListener(PLAN_SEND_EVENT, on);
+    return () => window.removeEventListener(PLAN_SEND_EVENT, on);
+  }, [canManage, projectId, stages]);
 
   async function run(key: string, fn: () => Promise<string | null | void>) {
     setBusy(key);
@@ -150,7 +169,7 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
               </a>
             ) : null}
             {canManage ? (
-              <button type="button" className={s.btnSm} disabled={busy !== null || !stages.length} onClick={() => { setNote(null); setAsk(newRequestDraft(stages, stages[0]?.id ?? "")); }} data-subs-ask>
+              <button type="button" className={s.btnSm} disabled={busy !== null || !stages.length} onClick={() => { setNote(null); setAsk(newRequestDraft(stages, stages[0]?.id ?? "", planFilesOf(sheetFiles).map((f) => f.id))); }} data-subs-ask>
                 Request quotes
               </button>
             ) : null}
@@ -379,7 +398,7 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
         ) : null}
       </section>
 
-      <RequestSheet projectId={projectId} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={subs.files} onSent={(words) => { setAsk(null); setNote(words); startTransition(() => router.refresh()); }} onClose={() => setAsk(null)} />
+      <RequestSheet projectId={projectId} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={sheetFiles} onSent={(words) => { setAsk(null); setNote(words); startTransition(() => router.refresh()); }} onClose={() => setAsk(null)} />
       <DocViewer doc={viewing?.doc ?? null} onClose={() => setViewing(null)} side={viewingVersion ? <QuoteReadPanel version={viewingVersion} canManage={canManage} onChanged={() => startTransition(() => router.refresh())} /> : undefined} />
     </div>
   );

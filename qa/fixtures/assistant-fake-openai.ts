@@ -56,6 +56,9 @@
 //   and GET /__fake/ears reads it all back — so a check can see the ladder fall a step at a time.
 //   {queue:[…]} gives the takes their words one by one and silence ("") after the last — a quiet room on timed
 //   takes; {delayMs} is how long a take is being written down.
+//   Ask the plan (json_schema "plan_skim" / "plan_pick" / "plan_sheet" / "plan_answer", 2026-11-18, the project's
+//   building plans): the index, the sheets that say the asked thing, a schedule's rows off the sheet's own text (or
+//   the marks counted on a plan), and one list where the schedule's number wins and a different count is a check.
 //   NODE_PATH="" npx --no-install tsx qa/fixtures/assistant-fake-openai.ts     (FAKE_OPENAI_PORT, default 4601)
 import http from "node:http";
 import { readBudgetText } from "../../src/lib/projectBudgetImport";
@@ -858,6 +861,96 @@ function fakeWebSearch() {
   };
 }
 
+// ── ASK THE PLAN (2026-11-18, lib/projectPlans/ask): the four structured answers, by rule ──────────────────────
+//   plan_skim   — a sheet with no words of its own: "A-0 COVER SHEET", an index and notes on it.
+//   plan_pick   — the index lines ("p.N — title — about") that say the asked thing (window / door …); "helicopter"
+//                 is on no sheet.
+//   plan_sheet  — a schedule's rows off the sheet's text ("W1 3'-0" x 5'-0" DOUBLE HUNG 4"), or the marks counted
+//                 on a plan (each "W2" on the sheet is one window).
+//   plan_answer — the sheets' rows as one list: the schedule's number wins, a different count on a plan is a check.
+function planUserText(messages: Msg[]): { text: string; images: number } {
+  const user = messages.find((m) => m.role === "user") as unknown as { content: string | Array<{ type: string; text?: string }> } | undefined;
+  const parts = typeof user?.content === "string" ? [{ type: "text", text: user.content }] : (user?.content ?? []);
+  return { text: parts.filter((p) => p.type === "text").map((p) => p.text ?? "").join("\n"), images: parts.filter((p) => p.type === "image_url").length };
+}
+const planAskOf = (text: string) => (/THE BUILDER NEEDS: (.*)/.exec(text)?.[1] ?? "").toLowerCase();
+const planMark = (ask: string) => (/door/.test(ask) ? "D" : "W");
+const planThing = (ask: string) => (/door/.test(ask) ? "Door" : "Window");
+
+function fakePlanSkim(messages: Msg[]) {
+  const { text } = planUserText(messages);
+  const n = /Sheet (\d+) of/.exec(text)?.[1] ?? "1";
+  return { title: `A-0 COVER SHEET (sheet ${n})`, about: "SHEET INDEX; GENERAL NOTES; CODE SUMMARY" };
+}
+
+function fakePlanPick(messages: Msg[]) {
+  const { text } = planUserText(messages);
+  const ask = planAskOf(text);
+  if (/helicopter/.test(ask)) return { pages: [], focus: "", cannot: "This set has no sheet for a helicopter pad — it is a house plan." };
+  const word = /door/.test(ask) ? "door" : /window/.test(ask) ? "window" : (ask.match(/[a-z]{4,}/)?.[0] ?? "plan");
+  const lines = text.split("\n").filter((l) => /^p\.\d+ — /.test(l));
+  // A window or a door is listed in its schedule and drawn on the floor plans.
+  const drawn = word === "window" || word === "door";
+  const hits = lines.filter((l) => l.toLowerCase().includes(word) || (drawn && /floor plan/i.test(l)));
+  const ordered = [...hits.filter((l) => /schedule/i.test(l)), ...hits.filter((l) => !/schedule/i.test(l))].slice(0, 3);
+  if (!ordered.length) return { pages: [], focus: "", cannot: `No sheet in this set mentions "${word}".` };
+  return { pages: ordered.map((l) => ({ page: Number(/^p\.(\d+)/.exec(l)![1]), why: /schedule/i.test(l) ? "the schedule lists it" : "it is drawn here" })), focus: `Every ${word} mark with its size, type and count.`, cannot: "" };
+}
+
+function fakePlanSheet(messages: Msg[]) {
+  const { text } = planUserText(messages);
+  const ask = planAskOf(text);
+  const mark = planMark(ask);
+  const thing = planThing(ask);
+  // The text layer as lib/plans/readPrompt formatTextLayer writes it ("y=812: W1@x40  3'-0\" x 5'-0\"@x120 …"), its positions dropped.
+  const layer = (text.split("THE SHEET'S OWN TEXT")[1] ?? "").replace(/@x-?\d+/g, "");
+  const sched = new RegExp(`\\b(${mark}\\d+)\\s+(\\d+'-\\d+"\\s*x\\s*\\d+'-\\d+")\\s+([A-Z][A-Z ]+?)\\s+(\\d+)\\b`, "g");
+  const rows: Array<{ item: string; size: string; qty: number | null; unit: string; where: string; note: string; sure: string }> = [];
+  for (const m of layer.matchAll(sched)) rows.push({ item: `${thing} ${m[1]}`, size: m[2].replace(/\s+/g, " "), qty: Number(m[4]), unit: "ea", where: "", note: m[3].trim().toLowerCase(), sure: "high" });
+  if (rows.length) return { seen: `The ${thing.toLowerCase()} schedule: ${rows.length} marks with sizes and quantities.`, rows };
+  // A plan: each mark on the sheet is one.
+  const counts = new Map<string, number>();
+  for (const m of layer.matchAll(new RegExp(`\\b${mark}\\d+\\b`, "g"))) counts.set(m[0], (counts.get(m[0]) ?? 0) + 1);
+  for (const [k, n] of [...counts].sort()) rows.push({ item: `${thing} ${k}`, size: "", qty: n, unit: "each", where: "Main floor", note: "counted on the plan", sure: "medium" });
+  return { seen: rows.length ? `The floor plan shows ${rows.reduce((a, r) => a + (r.qty ?? 0), 0)} ${thing.toLowerCase()} marks.` : "Nothing for that on this sheet.", rows };
+}
+
+function fakePlanAnswer(messages: Msg[]) {
+  const { text } = planUserText(messages);
+  const ask = planAskOf(text);
+  const thing = planThing(ask).toLowerCase();
+  type R = { item: string; size: string; qty: number | null; unit: string; where: string; note: string; sure: string };
+  const sheets: Array<{ page: number; schedule: boolean; rows: R[] }> = [];
+  for (const line of text.split("\n")) {
+    const head = /^── p\.(\d+)(.*)$/.exec(line);
+    if (head) sheets.push({ page: Number(head[1]), schedule: /schedule/i.test(head[2]), rows: [] });
+    else if (line.startsWith("{") && sheets.length) {
+      try {
+        sheets[sheets.length - 1].rows.push(JSON.parse(line) as R);
+      } catch {
+        /* not a row */
+      }
+    }
+  }
+  const base = sheets.find((sh) => sh.schedule && sh.rows.length) ?? sheets.find((sh) => sh.rows.length);
+  const check: string[] = [];
+  const rows = (base?.rows ?? []).map((r) => {
+    const pages = [base!.page];
+    let where = r.where;
+    for (const sh of sheets) {
+      if (sh === base) continue;
+      const other = sh.rows.find((x) => x.item === r.item);
+      if (!other) continue;
+      pages.push(sh.page);
+      where = where || other.where;
+      if (other.qty !== null && r.qty !== null && other.qty !== r.qty) check.push(`${r.item}: the schedule says ${r.qty}, the plan on p.${sh.page} shows ${other.qty}.`);
+    }
+    return { ...r, where, pages: pages.sort((a, b) => a - b) };
+  });
+  const total = rows.reduce((a, r) => a + (r.qty ?? 0), 0);
+  return { answer: `${total} ${thing}s in ${rows.length} sizes, from the schedule. Glazing and hardware are as noted on each line.`, rows, check };
+}
+
 function fakeBudgetRead(messages: Msg[]) {
   const user = messages.find((m) => m.role === "user") as unknown as { content: string | Array<{ type: string; text?: string }> } | undefined;
   const parts = typeof user?.content === "string" ? [{ type: "text", text: user.content }] : (user?.content ?? []);
@@ -1289,6 +1382,12 @@ http
           // The Budget card's read: a lender's page for a picture, the rules' rows for words.
           if (body.response_format?.type === "json_schema" && body.response_format.json_schema?.name === "permit_requirements") {
             res.end(JSON.stringify(reply(JSON.stringify(fakePermitRequirements(body.messages ?? [])))));
+            return;
+          }
+          // Ask the plan (2026-11-18): the sheet's quick look, the pick, one sheet's rows, the list.
+          const planFake = ({ plan_skim: fakePlanSkim, plan_pick: fakePlanPick, plan_sheet: fakePlanSheet, plan_answer: fakePlanAnswer } as Record<string, (m: Msg[]) => unknown>)[body.response_format?.type === "json_schema" ? (body.response_format.json_schema?.name ?? "") : ""];
+          if (planFake) {
+            res.end(JSON.stringify(reply(JSON.stringify(planFake(body.messages ?? [])))));
             return;
           }
           if (body.response_format?.type === "json_schema" && body.response_format.json_schema?.name === "budget_read") {

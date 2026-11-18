@@ -111,6 +111,8 @@ import { ProjectFieldCard } from "@/components/v3/project-links/project-field-ca
 import { ProjectTimelineCard } from "@/components/v3/project-links/project-timeline-card";
 import { ProjectFinishCard } from "@/components/v3/project-links/project-finish-card";
 import { ProjectClientCard } from "@/components/v3/project-links/project-client-card";
+import { ProjectPlansCard } from "@/components/v3/project-links/project-plans-card";
+import type { PlanRow } from "@/lib/projectPlans/server";
 import { ProjectOverviewCard } from "@/components/v3/project-links/project-overview-card";
 import type { Overview, Snoozes } from "@/lib/projectOverview/shared";
 import { SPACES, spaceHref, type SpaceId } from "@/lib/projectSpaces";
@@ -334,6 +336,7 @@ export function MobileProjectDetail({
   timeline,
   finish,
   share,
+  plans,
   overview,
   space = "remodel",
   snoozes = {},
@@ -378,6 +381,8 @@ export function MobileProjectDetail({
   finish?: PdFinish;
   /** The client's page and the files (2026-11-06). */
   share?: PdShare;
+  /** The building plans (2026-11-18). */
+  plans?: PlanRow[];
   /** The Overview (2026-11-09), the workspace, the rows hidden with "Not now". */
   overview?: Overview;
   space?: SpaceId;
@@ -699,6 +704,12 @@ export function MobileProjectDetail({
           {!toolsLocked ? (
             <div className="mpd-budget">
               <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} />
+            </div>
+          ) : null}
+          {/* ============ THE BUILDING PLANS (2026-11-18) ============ */}
+          {plans && !toolsLocked ? (
+            <div className="mpd-budget">
+              <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? (stages.stages.length ? "ok" : "no-stages") : "none"} />
             </div>
           ) : null}
           {timeline ? (

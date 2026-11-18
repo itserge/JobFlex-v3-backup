@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { cancelProjectRequest, compareRequestWords } from "@/actions/projectSubs";
 import { COMPARE_FIELDS, REVIEW_LABEL, budgetRows, budgetTotals, compareTable, reviewStatusOf, type CompareIn } from "@/lib/subQuotes/shared";
 import { ProjectSubsCard } from "@/components/v3/project-links/project-subs-card";
-import { RequestSheet, newRequestDraft, type RequestDraft } from "@/components/v3/project-links/request-sheet";
+import { RequestSheet, newRequestDraft, planFilesOf, type RequestDraft } from "@/components/v3/project-links/request-sheet";
 import type { ContractorRow, DocRow } from "@/lib/projectSubs/server";
 import { QUOTE_LABEL, contractorFlags, dollars, insuranceWords, quoteStatusOf, requestNo, tradeForStage } from "@/lib/projectSubs/shared";
 import { SubsFind } from "./subs-find";
@@ -89,7 +89,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
             Quotes &amp; Proposals
           </a>
           {canManage ? (
-            <button type="button" className={h.btnPrimary} disabled={!read.stages.length} onClick={() => { setNote(null); setAsk(newRequestDraft(read.stages, read.stages[0]?.id ?? "")); }} data-subs-new-request>
+            <button type="button" className={h.btnPrimary} disabled={!read.stages.length} onClick={() => { setNote(null); setAsk(newRequestDraft(read.stages, read.stages[0]?.id ?? "", planFilesOf(read.subs.files).map((f) => f.id))); }} data-subs-new-request>
               Request quotes
             </button>
           ) : null}
@@ -166,7 +166,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
           onRequest={(contractorId, trade) => {
             const st = read.stages.find((x) => trade && tradeForStage(x.name) === trade) ?? read.stages[0];
             setNote(null);
-            setAsk({ ...newRequestDraft(read.stages, st?.id ?? ""), picked: new Set([contractorId]) });
+            setAsk({ ...newRequestDraft(read.stages, st?.id ?? "", planFilesOf(read.subs.files).map((f) => f.id)), picked: new Set([contractorId]) });
           }}
         />
       ) : null}

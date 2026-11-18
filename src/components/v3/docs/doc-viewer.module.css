@@ -126,6 +126,14 @@
   grid-template-columns: minmax(0, 1fr) 320px;
   min-height: 0;
 }
+/* No side panel: still a grid, so the body takes the frame's height and scrolls. As a plain block the body grew to
+   the document's own height — a PDF longer than the screen could not be scrolled, and its page count never moved
+   (found 2026-11-18 with a twelve-sheet building plan; the directory's papers and the contracts open this way). */
+.solo {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
 @media (max-width: 760px) {
   .split {
     grid-template-columns: 1fr;

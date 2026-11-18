@@ -1,0 +1,123 @@
+/* THE BUILDING PLANS CARD (2026-11-18). The card itself, its head and its buttons are the project hub's
+   (project-hub.module.css, under `.w`); these are the parts only this card has: the drop zone, a plan's row, an
+   upload on its way. Blueprint: ink frames, the 2px corner, flat fills — no gradients, no soft shadows.
+   Every selector is `.plans.plans .x`: the blueprint page resets borders, padding and backgrounds on everything
+   under `.content` (`.content button`, `.content *`), and a single class loses to that — the hub's own `.w.w .x`. */
+.plans.plans .drop { margin-top: 14px; border: 1.5px dashed var(--ink); border-radius: var(--radius); background: var(--paper); padding: 18px 16px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 13px; line-height: 1.5; color: var(--ink); }
+.plans.plans .drop b { font-weight: 800; }
+.plans.plans .dropOn { border-style: solid; border-color: var(--accent); background: rgba(43, 85, 168, 0.08); box-shadow: 3px 3px 0 var(--ink); }
+.plans.plans .dropIcon { flex: 0 0 auto; width: 38px; height: 46px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; display: grid; place-items: center; font-family: var(--font-mono); font-size: 9.5px; font-weight: 800; letter-spacing: 0.06em; box-shadow: 2px 2px 0 var(--ink); }
+.plans.plans .dropWords { flex: 1 1 220px; min-width: 0; }
+.plans.plans .dropSub { display: block; font-size: 12px; color: var(--ink-muted); }
+
+.plans.plans .list { margin-top: 14px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; }
+.plans.plans .plan { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 12px 14px; border-bottom: 1px dashed var(--ink-line); }
+.plans.plans .plan:last-child { border-bottom: none; }
+.plans.plans .kind { grid-row: 1 / span 2; align-self: start; width: 38px; height: 46px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--paper); display: grid; place-items: center; font-family: var(--font-mono); font-size: 9.5px; font-weight: 800; letter-spacing: 0.06em; color: var(--ink); cursor: pointer; padding: 0; }
+.plans.plans .kind:hover { background: var(--ink); color: var(--paper); }
+.plans.plans .planName { min-width: 0; font: inherit; font-size: 14px; font-weight: 800; text-align: left; background: none; border: 0; padding: 0; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
+.plans.plans .planName:hover { text-decoration: underline; text-underline-offset: 2px; }
+.plans.plans .planMeta { grid-column: 2; font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.plans.plans .planSide { grid-column: 3; grid-row: 1 / span 2; display: flex; align-items: center; gap: 8px; }
+.plans.plans .planActs { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 6px; }
+.plans.plans .seen { font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 3px; padding: 2px 6px; white-space: nowrap; color: var(--ink-muted); background: none; cursor: pointer; }
+.plans.plans .seenOn { color: var(--emerald); }
+.plans.plans .seen:disabled { cursor: default; }
+.plans.plans .x { background: none; border: 0; color: var(--ink-muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 0 6px; min-height: 32px; }
+.plans.plans .x:hover:not(:disabled) { color: var(--rose); }
+
+.plans.plans .up { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; padding: 12px 14px; border-bottom: 1px dashed var(--ink-line); font-size: 13px; }
+.plans.plans .upName { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.plans.plans .upPct { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.plans.plans .upBar { grid-column: 1 / -1; position: relative; height: 8px; border: 1.5px solid var(--ink); background: #fff; }
+.plans.plans .upBar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); transition: width 160ms linear; }
+.plans.plans .upBad { color: var(--rose); grid-column: 1 / -1; font-size: 12.5px; }
+
+@media (max-width: 768px) {
+  .plans.plans .plan { grid-template-columns: 40px minmax(0, 1fr); padding: 12px 10px; }
+  .plans.plans .planSide { grid-column: 2; grid-row: auto; justify-content: flex-start; }
+  .plans.plans .planActs { grid-column: 1 / -1; }
+  .plans.plans .x { min-height: 44px; min-width: 44px; }
+  .plans.plans .seen { min-height: 32px; }
+  .plans.plans .drop { padding: 14px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .plans.plans .upBar i { transition: none; }
+}
+
+/* ── ASK THE PLAN (the sheet — portalled to <body>, so the BlueprintSheet's own tokens: --bps-ink, --bps-paper…) ── */
+.ask { display: flex; flex-direction: column; gap: 14px; }
+.askRow { display: flex; gap: 10px; align-items: stretch; }
+.askRow textarea { flex: 1 1 auto; min-height: 56px; font-size: 14px; }
+.askRow button { flex: 0 0 auto; height: auto; min-height: 56px; }
+
+.savedList { border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; }
+.savedRow { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 9px 12px; border: 0; border-bottom: 1px dashed var(--bps-hair); background: none; font: inherit; text-align: left; cursor: pointer; color: var(--bps-ink); }
+.savedRow:last-child { border-bottom: none; }
+.savedRow:hover { background: var(--bps-paper); }
+.savedOn { background: var(--bps-paper); box-shadow: inset 3px 0 0 var(--bps-blue); }
+.savedQ { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.savedMeta { flex: 0 0 auto; font-family: var(--bps-mono); font-size: 10.5px; font-weight: 600; color: var(--bps-muted); white-space: nowrap; }
+
+.run { border: 2px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; padding: 14px 16px; box-shadow: 3px 3px 0 var(--bps-ink); display: grid; gap: 10px; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.stepItem { display: inline-flex; align-items: center; gap: 6px; font-family: var(--bps-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--bps-muted-faint); }
+.stepNo { width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; display: grid; place-items: center; font-size: 10px; }
+.stepNow { color: var(--bps-blue); }
+.stepNow .stepNo { background: var(--bps-blue); border-color: var(--bps-blue); color: #fff; }
+.stepDone { color: var(--bps-success); }
+.runWords { margin: 0; font-size: 15px; font-weight: 800; }
+.runBar { position: relative; display: block; height: 10px; border: 1.5px solid var(--bps-ink); background: #fff; }
+.runBar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--bps-blue); transition: width 240ms linear; }
+
+.aside { margin: 0; padding: 9px 12px; border-left: 3px solid var(--bps-warning); background: rgba(184, 132, 32, 0.09); font-size: 13px; }
+
+.listBox { border: 2px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; padding: 14px 16px; display: grid; gap: 12px; }
+.listHead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.listQ { font-size: 15px; font-weight: 900; letter-spacing: -0.01em; min-width: 0; overflow-wrap: anywhere; }
+.listMeta { margin-left: auto; font-family: var(--bps-mono); font-size: 10.5px; font-weight: 600; color: var(--bps-muted); }
+.answer { margin: 0; font-size: 14px; line-height: 1.5; }
+.checkBox { border: 1.5px solid var(--bps-warning); border-radius: var(--bps-radius); background: rgba(184, 132, 32, 0.07); padding: 9px 12px; font-size: 13px; }
+.checkBox b { font-family: var(--bps-mono); font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bps-warning); }
+.checkBox ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; }
+
+.items { border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); }
+.item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 10px 12px; border-bottom: 1px dashed var(--bps-hair); background: #fff; }
+.item:last-child { border-bottom: none; }
+.itemOn { background: rgba(24, 84, 160, 0.05); }
+.itemTick { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--bps-blue); }
+.itemMain { display: grid; gap: 3px; min-width: 0; }
+.itemName { font-size: 14px; font-weight: 800; overflow-wrap: anywhere; }
+.itemSize { font-weight: 700; font-family: var(--bps-mono); font-size: 13px; }
+.itemSub { font-size: 12.5px; color: var(--bps-muted); overflow-wrap: anywhere; }
+.itemSub:empty { display: none; }
+.itemTags { display: flex; flex-wrap: wrap; gap: 6px; }
+.itemTags:empty { display: none; }
+.tagPage, .tagCheck, .tagLow { font-family: var(--bps-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
+.tagPage { color: var(--bps-muted); }
+.tagCheck { color: var(--bps-warning); }
+.tagLow { color: var(--bps-danger); }
+.itemQty { display: flex; align-items: center; gap: 6px; }
+.qtyIn { width: 92px; height: 36px; text-align: right; font-family: var(--bps-mono); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.qtyMissing { border-color: var(--bps-danger); box-shadow: 2px 2px 0 rgba(168, 50, 50, 0.25); }
+.unit { font-family: var(--bps-mono); font-size: 11px; font-weight: 700; color: var(--bps-muted); min-width: 34px; }
+
+.listActs { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.stagePick { display: grid; gap: 5px; flex: 1 1 200px; min-width: 0; }
+.listActs > button { flex: 0 0 auto; }
+
+@media (max-width: 768px) {
+  .askRow { flex-direction: column; }
+  .askRow button { min-height: 48px; }
+  .item { grid-template-columns: 28px minmax(0, 1fr); }
+  .itemTick { width: 24px; height: 24px; }
+  .itemQty { grid-column: 2; }
+  .qtyIn { height: 44px; width: 110px; }
+  .listMeta { margin-left: 0; }
+  .listActs > button { flex: 1 1 100%; min-height: 48px; }
+  .savedRow { min-height: 44px; flex-wrap: wrap; }
+  .savedQ { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .runBar i { transition: none; }
+}

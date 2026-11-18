@@ -13,6 +13,7 @@ import type { PdStage, PdSubs } from "@/components/v3/project-detail-blueprint/p
 import { replyByDefault, scopeFor, tradeForStage } from "@/lib/projectSubs/shared";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument } from "@/lib/subDocs/client";
+import { FILE_KIND_LABEL } from "@/lib/projectClient/shared";
 import { TRADE_TYPES } from "@/lib/tradeTypes";
 import s from "./project-hub.module.css";
 
@@ -37,7 +38,12 @@ export type RequestDraft = {
   adding: { name: string; trade: string; phone: string; email: string } | null;
 };
 
-export function newRequestDraft(stages: PdStage[], stageId: string): RequestDraft {
+/** The project's building plans among its files (2026-11-18): a sub prices the work off them, so a new request
+ *  starts with them ticked — in plain sight, above "More details" — and the office unticks what should stay home. */
+export const planFilesOf = (files: PdSubs["files"]): PdSubs["files"] => files.filter((f) => f.kind === FILE_KIND_LABEL.PLAN);
+
+/** `fileIds`: the project files ticked from the start — the plans, or the ones the Plans card sent. */
+export function newRequestDraft(stages: PdStage[], stageId: string, fileIds: Iterable<string> = []): RequestDraft {
   const st = stages.find((x) => x.id === stageId) ?? stages[0];
   return {
     stageId: st?.id ?? "",
@@ -52,7 +58,7 @@ export function newRequestDraft(stages: PdStage[], stageId: string): RequestDraf
     startsAt: "",
     endsAt: "",
     instructions: "",
-    fileIds: new Set(),
+    fileIds: new Set(fileIds),
     drawings: [],
     adding: null,
   };
@@ -160,6 +166,26 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
   }
 
   const set = <K extends keyof RequestDraft>(k: K, v: RequestDraft[K]) => setDraft((cur) => (cur ? { ...cur, [k]: v } : cur));
+  const plans = planFilesOf(files);
+  const otherFiles = files.filter((f) => !plans.includes(f));
+  const fileTick = (f: PdSubs["files"][number], plan: boolean) => (
+    <label key={f.id} className={s.check} {...(plan ? { "data-subs-ask-plan": f.id } : { "data-subs-ask-file": "" })}>
+      <input
+        type="checkbox"
+        checked={draft?.fileIds.has(f.id) ?? false}
+        onChange={(e) =>
+          setDraft((cur) => {
+            if (!cur) return cur;
+            const next = new Set(cur.fileIds);
+            if (e.target.checked) next.add(f.id);
+            else next.delete(f.id);
+            return { ...cur, fileIds: next };
+          })
+        }
+      />
+      <span>{plan ? f.name : `${f.name} · ${f.kind}`}</span>
+    </label>
+  );
 
   return (
     <BlueprintSheet open={draft !== null} onClose={() => busy === null && onClose()} title="Request quotes" description="Each contractor gets an email (and a text where allowed) with their own link: the scope and the files, a price box with their estimate attached, a note.">
@@ -238,6 +264,12 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
             <span className={s.lab}>The scope they read</span>
             <textarea className={s.input} rows={6} maxLength={2000} value={draft.scope} onChange={(e) => set("scope", e.target.value)} data-subs-ask-scope />
           </label>
+          {plans.length ? (
+            <div className={s.field} data-subs-ask-plans>
+              <span className={s.lab}>Building plans they get</span>
+              <div className={s.checks}>{plans.map((f) => fileTick(f, true))}</div>
+            </div>
+          ) : null}
           <label className={s.field}>
             <span className={s.lab}>Reply by</span>
             <input className={s.input} type="text" placeholder="YYYY-MM-DD" value={draft.dueBy} onChange={(e) => set("dueBy", e.target.value)} data-subs-ask-due />
@@ -279,31 +311,10 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
               </label>
               <div className={s.field}>
                 <span className={s.lab}>Files they get</span>
-                {files.length ? (
-                  <div className={s.checks}>
-                    {files.map((f) => (
-                      <label key={f.id} className={s.check} data-subs-ask-file>
-                        <input
-                          type="checkbox"
-                          checked={draft.fileIds.has(f.id)}
-                          onChange={(e) =>
-                            setDraft((cur) => {
-                              if (!cur) return cur;
-                              const next = new Set(cur.fileIds);
-                              if (e.target.checked) next.add(f.id);
-                              else next.delete(f.id);
-                              return { ...cur, fileIds: next };
-                            })
-                          }
-                        />
-                        <span>
-                          {f.name} · {f.kind}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
+                {otherFiles.length ? (
+                  <div className={s.checks}>{otherFiles.map((f) => fileTick(f, false))}</div>
                 ) : (
-                  <p className={s.empty}>No files on the project yet — the Client&apos;s page card keeps them.</p>
+                  <p className={s.empty}>{plans.length ? "No other files on the project — the building plans are ticked above." : "No files on the project yet — the Building plans card and the Client's page card keep them."}</p>
                 )}
                 {draft.drawings.map((d) => (
                   <div key={d.id} className={s.check} data-subs-ask-drawing>
