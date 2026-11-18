@@ -615,6 +615,41 @@ monthly" is one 12px line (weight 600) under the price.
   tags. On a picture under 460px wide the tags are 9px, and two that would
   cover each other are moved apart the short way.
 
+- The Building plans card and "Ask the plan" (owner, 2026-11-18 — "add option
+  to upload the building plan … for sending to contractors the plan and also
+  … to extract from that plan what they needed … quantity, sizing";
+  [project-plans-card.tsx](src/components/v3/project-links/project-plans-card.tsx),
+  [plan-ask-sheet.tsx](src/components/v3/project-links/plan-ask-sheet.tsx),
+  [project-plans.module.css](src/components/v3/project-links/project-plans.module.css)).
+  A hub card like its neighbours: the head with one primary "Upload a plan";
+  with no plan, a dashed-ink drop box on `--paper` with a small framed "PDF"
+  page and one sentence (dragging a file over the card turns the box solid
+  blue with the 3px hard shadow). Each plan is a row in one ink frame: a
+  framed page tile with its kind ("PDF"), the name in 14px 800 (pressing it
+  opens the viewer), a mono line of size · date · who, the mono "office only /
+  client sees it" tag as the switch at the right with ×, and under it the
+  actions — "Ask the plan" primary, then Open, Send to subs, Download as small
+  buttons. An upload on its way is a row with the name, the percent in mono
+  and an 8px framed bar; a refused file is the same row with the reason in
+  `--rose`. Removing asks in the row ("Yes, remove" / "Keep it"), never a
+  browser dialog. "Ask the plan" is a BlueprintSheet (880px): the asks as
+  `bps-chip`s, a two-line box for your own words beside one primary "Read the
+  plan"; while it reads, a 2px-ink box with the hard shadow shows five
+  numbered steps in mono (done = emerald tick, now = blue disc), the step in
+  15px 800 words and a framed bar. The answer is a 2px-ink box: the question
+  in 15px 900, a mono "read off sheets p.2, p.3", the answer in a sentence,
+  "Check before you order" in a 1.5px `--bps-warning` frame, then the rows —
+  a 20px tick, the item in 14px 800 with the size in mono, where and the spec
+  muted, mono tags for the sheets and for "counted — check" (amber) / "hard to
+  read — check" / "no number on the sheets" (red) — and at the right a 92px
+  mono quantity input with the unit. A ticked row tints 5% blue; a ticked row
+  without a number gets the red frame. The foot: "Needed for" (the stage),
+  "Copy the list" ghost, "Put N on the to-buy list" primary. Lists asked
+  before are one framed list of rows (the question, "3 lines · Nov 18"); the
+  open one carries a 3px blue edge. In Request quotes the project's plans are
+  their own field, "Building plans they get", above "Reply by" — ticked, in
+  plain sight, not under More details.
+
 ## Mobile and motion
 
 Use the existing viewport switch at **≤768px** and its dynamically imported

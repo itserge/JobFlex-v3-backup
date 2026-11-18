@@ -93,6 +93,8 @@ import { ProjectFieldCard } from "@/components/v3/project-links/project-field-ca
 import { ProjectTimelineCard } from "@/components/v3/project-links/project-timeline-card";
 import { ProjectFinishCard } from "@/components/v3/project-links/project-finish-card";
 import { ProjectClientCard } from "@/components/v3/project-links/project-client-card";
+import { ProjectPlansCard } from "@/components/v3/project-links/project-plans-card";
+import type { PlanRow } from "@/lib/projectPlans/server";
 import { openRepairSheet } from "@/components/v3/repairs/repair-sheet";
 import { ProjectOverviewCard } from "@/components/v3/project-links/project-overview-card";
 import type { Overview, Snoozes } from "@/lib/projectOverview/shared";
@@ -165,6 +167,7 @@ export function ProjectDetailContent({
   timeline,
   finish,
   share,
+  plans,
   overview,
   space = "remodel",
   snoozes = {},
@@ -207,6 +210,8 @@ export function ProjectDetailContent({
   finish?: PdFinish;
   /** The client's page and the files (2026-11-06). */
   share?: PdShare;
+  /** The building plans (2026-11-18): left out on the Free plan, with the other project tools. */
+  plans?: PlanRow[];
   jobs: PdJob[];
   proposals?: PdProposal[];
   availableProposals: PdAvailProposal[];
@@ -440,6 +445,7 @@ export function ProjectDetailContent({
       {phases && phases.phases.length ? <ProjectPhasesStrip phases={phases} answers={buildWords} /> : null}
       {kindOf(project.kind) === "NEW_BUILD" && lot && timeline ? <ProjectLotCard projectId={project.id} lot={lot} answers={build} clientAddress={lotAddress} today={timeline.today} canManage={canManage} /> : null}
       {!toolsLocked ? <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} /> : null}
+      {plans && !toolsLocked ? <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? (stages.stages.length ? "ok" : "no-stages") : "none"} /> : null}
       {timeline ? <ProjectTimelineCard projectId={project.id} timeline={timeline} canManage={canManage} /> : null}
       {share ? <ProjectClientCard projectId={project.id} share={share} canManage={canManage} /> : null}
       {field ? <ProjectFieldCard projectId={project.id} field={field} canManage={canManage} /> : null}

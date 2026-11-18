@@ -23,6 +23,7 @@ import { drawsOf } from "@/lib/projectDraws/server";
 import { moneyPlanOf } from "@/lib/projectMoneyPlan/server";
 import { answersWords, type BuildAnswers } from "@/lib/projectPhases/shared";
 import { invoicesOf } from "@/lib/subInvoices/server";
+import { plansOf, type PlanRow } from "@/lib/projectPlans/server";
 import { finishFlags } from "@/lib/projectFinish/shared";
 import { overviewOf, type Overview, type OverviewInput } from "@/lib/projectOverview/shared";
 import { readSummary } from "@/lib/projectOverview/summary";
@@ -57,6 +58,8 @@ export type ProjectDetailProps = {
   finish: PdFinish;
   /** The client's page and the files (2026-11-06). */
   share: PdShare;
+  /** The building plans (2026-11-18, lib/projectPlans): the set the whole project works from, newest first. */
+  plans: PlanRow[];
   jobs: PdJob[];
   proposals: PdProposal[];
   availableProposals: PdAvailProposal[];
@@ -176,7 +179,7 @@ async function readProject(id: string, organizationId: string): Promise<{ props:
     at: e.spentAt.toISOString(),
   }));
   // The money — the same read as the Projects list and Financials (lib/projectMoney): before tax, crew and stock in.
-  const [moneyAll, stageRead, buying, field, timeline, finish, share, subs, selections, phases, lot, moneyPlan, draws, subInvoices] = await Promise.all([
+  const [moneyAll, stageRead, buying, field, timeline, finish, share, subs, selections, phases, lot, moneyPlan, draws, subInvoices, plans] = await Promise.all([
     projectMoney(organizationId, [project.id]),
     stagesOf(project.id),
     buyingOf(organizationId, project.id),
@@ -192,6 +195,8 @@ async function readProject(id: string, organizationId: string): Promise<{ props:
     drawsOf(organizationId, project.id),
     // The subs' invoices waiting on the office, for the Overview (2026-11-09); the page does without them on a failure.
     invoicesOf(organizationId, project.id).catch(() => null),
+    // The building plans; the page opens without them on a failure.
+    plansOf(organizationId, project.id).catch(() => [] as PlanRow[]),
   ]);
   const answers = parseAnswers(project.answersJson);
   const build = project.kind === "NEW_BUILD" ? (answers.build ?? {}) : null;
@@ -221,6 +226,7 @@ async function readProject(id: string, organizationId: string): Promise<{ props:
     timeline,
     finish,
     share,
+    plans,
     project: {
         id: project.id,
         name: project.name,
@@ -381,7 +387,7 @@ function firstTrade(raw: string | null): string | null {
 /** THE PROJECT TOOLS ON THE FREE PLAN (owner, 2026-11-09; lib/customPlan PAID_FEATURES "project-tools"): the page
  *  opens with its jobs, proposals, payments and budget, and the tools' reads are left out of what reaches the
  *  browser — the content draws the plan's card in their place (toolsLocked). */
-const TOOL_PROPS = ["overview", "stages", "buying", "subs", "selections", "phases", "lot", "moneyPlan", "field", "timeline", "finish", "share"] as const;
+const TOOL_PROPS = ["overview", "stages", "buying", "subs", "selections", "phases", "lot", "moneyPlan", "field", "timeline", "finish", "share", "plans"] as const;
 export function withoutProjectTools(props: ProjectDetailProps): ProjectDetailProps {
   const out: Record<string, unknown> = { ...props, draws: null };
   for (const k of TOOL_PROPS) delete out[k];
