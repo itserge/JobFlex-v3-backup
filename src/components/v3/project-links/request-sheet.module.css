@@ -1,0 +1,48 @@
+/* THE REQUEST SHEET, LARGER AND IN STEPS (2026-11-18 — owner: "it's too small … make it clear and understandable").
+   Portalled to <body> inside a BlueprintSheet, so the sheet's own tokens (--bps-ink, --bps-paper, --bps-blue…).
+   Type is 14–15px here, not the sheet's 12.5: this is a form a contractor fills on a truck's tailgate. */
+.sheet { display: grid; gap: 18px; font-size: 14.5px; line-height: 1.5; }
+
+.how { list-style: none; margin: 0; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); }
+.how li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13.5px; line-height: 1.45; }
+.how b { font-weight: 800; }
+.howNo { width: 24px; height: 24px; border-radius: 50%; background: var(--bps-ink); color: #fff; display: grid; place-items: center; font-family: var(--bps-mono); font-size: 11px; font-weight: 800; }
+
+.part { display: grid; gap: 8px; }
+.partHead { margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 16px; font-weight: 900; letter-spacing: -0.01em; }
+.partNo { flex: 0 0 auto; width: 26px; height: 26px; border: 2px solid var(--bps-ink); border-radius: 50%; display: grid; place-items: center; font-family: var(--bps-mono); font-size: 12px; font-weight: 800; background: #fff; }
+.partSub { font-family: var(--bps-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bps-muted); }
+
+.input { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 46px; padding: 10px 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; color: var(--bps-ink); font: inherit; font-size: 15px; }
+textarea.input { resize: vertical; line-height: 1.5; }
+.input:focus { outline: none; border-color: var(--bps-blue); box-shadow: 2px 2px 0 rgba(24, 84, 160, 0.25); }
+.lab { font-family: var(--bps-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bps-muted); }
+.hint { margin: 0; font-size: 13px; color: var(--bps-muted); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row :global(.bps-btn) { height: 44px; }
+
+.people { border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; max-height: 300px; overflow-y: auto; }
+.person { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 12px; border-bottom: 1px dashed var(--bps-hair); cursor: pointer; }
+.person:last-child { border-bottom: none; }
+.person input { width: 20px; height: 20px; margin: 0; accent-color: var(--bps-blue); }
+.personOn { background: rgba(24, 84, 160, 0.06); }
+.personMain { display: grid; gap: 1px; min-width: 0; }
+.personName { font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+.personSub { font-size: 12.5px; font-weight: 500; color: var(--bps-muted); overflow-wrap: anywhere; }
+.reach { font-family: var(--bps-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 3px; padding: 2px 6px; white-space: nowrap; }
+.reachOk { color: var(--bps-success); }
+.reachWait { color: var(--bps-warning); }
+.reachBad { color: var(--bps-danger); }
+.none { margin: 0; padding: 14px; border: 1.5px dashed var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); font-size: 14px; }
+.adding { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); }
+.adding .row { grid-column: 1 / -1; }
+.plans { display: grid; gap: 6px; padding: 10px 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; }
+
+@media (max-width: 768px) {
+  .how { grid-template-columns: minmax(0, 1fr); }
+  .person { grid-template-columns: 26px minmax(0, 1fr); }
+  .person input { width: 24px; height: 24px; }
+  .reach { grid-column: 2; justify-self: start; white-space: normal; }
+  .adding { grid-template-columns: minmax(0, 1fr); }
+  .row :global(.bps-btn) { flex: 1 1 auto; height: 48px; }
+}

@@ -168,6 +168,7 @@ export function ProjectDetailContent({
   finish,
   share,
   plans,
+  siteAddress = null,
   overview,
   space = "remodel",
   snoozes = {},
@@ -212,6 +213,8 @@ export function ProjectDetailContent({
   share?: PdShare;
   /** The building plans (2026-11-18): left out on the Free plan, with the other project tools. */
   plans?: PlanRow[];
+  /** Where the job is, for the Subcontractors card's finder (2026-11-18). */
+  siteAddress?: string | null;
   jobs: PdJob[];
   proposals?: PdProposal[];
   availableProposals: PdAvailProposal[];
@@ -445,7 +448,7 @@ export function ProjectDetailContent({
       {phases && phases.phases.length ? <ProjectPhasesStrip phases={phases} answers={buildWords} /> : null}
       {kindOf(project.kind) === "NEW_BUILD" && lot && timeline ? <ProjectLotCard projectId={project.id} lot={lot} answers={build} clientAddress={lotAddress} today={timeline.today} canManage={canManage} /> : null}
       {!toolsLocked ? <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} /> : null}
-      {plans && !toolsLocked ? <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? (stages.stages.length ? "ok" : "no-stages") : "none"} /> : null}
+      {plans && !toolsLocked ? <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? "ok" : "none"} /> : null}
       {timeline ? <ProjectTimelineCard projectId={project.id} timeline={timeline} canManage={canManage} /> : null}
       {share ? <ProjectClientCard projectId={project.id} share={share} canManage={canManage} /> : null}
       {field ? <ProjectFieldCard projectId={project.id} field={field} canManage={canManage} /> : null}
@@ -455,7 +458,7 @@ export function ProjectDetailContent({
       {!toolsLocked ? <ProjectCombine projectId={project.id} projectName={project.name} proposals={proposals} /> : null}
       {selections ? <ProjectSelectionsCard projectId={project.id} selections={selections} stages={stages.stages} canManage={canManage} /> : null}
       {buying ? <ProjectBuyingCard projectId={project.id} buying={buying} stages={stages.stages} canManage={canManage} /> : null}
-      {subs ? <ProjectSubsCard projectId={project.id} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/dashboard/projects/${project.id}/subs`} /> : null}
+      {subs ? <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/dashboard/projects/${project.id}/subs`} /> : null}
       {moneyPlan ? <ProjectMoneyCard projectId={project.id} money={moneyPlan} canManage={canManage} /> : null}
       {budget ? <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} /> : null}
       <ProjectPaymentsCard payments={payments} canManage={canManage} draws={draws} projectId={project.id} />

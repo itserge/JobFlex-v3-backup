@@ -12,6 +12,8 @@ import type { DirectoryRow, DocRow } from "@/lib/projectSubs/server";
 import { LICENSE_LABEL, W9_LABEL, contractorFlags, dollars, insuranceWords, licenseStatusOf, w9StatusOf } from "@/lib/projectSubs/shared";
 import { docSize } from "@/lib/subDocs/shared";
 import { ContractorSheet, draftOf, type ContractorDraft } from "@/components/v3/subs-section/contractor-sheet";
+import { SubsFindSheet } from "@/components/v3/subs-section/subs-find-sheet";
+import type { Route } from "next";
 // Part 3 (2026-11-08): the state register's word on a sub, and the company's JobFlex Network listing.
 import { saveCompanyNetwork, verifyContractorLicenseNow } from "@/actions/projectSubs";
 import { LICENSE_KIND_LABEL, parseRegisterNote, type NetworkSettings } from "@/lib/subFinder/shared";
@@ -21,7 +23,16 @@ import s from "@/components/v3/subs-section/subs.module.css";
 
 const longDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
-export function SubcontractorsPage({ today, rows: initial, canManage, network }: { today: string; rows: DirectoryRow[]; canManage: boolean; network: NetworkSettings }) {
+export function SubcontractorsPage({ today, rows: initial, canManage, network, projects = [], askHref = "/dashboard/projects/{id}?askSub={sub}" }: {
+  today: string;
+  rows: DirectoryRow[];
+  canManage: boolean;
+  network: NetworkSettings;
+  /** The company's open projects, for "Ask for a quote" (2026-11-18): a quote is asked for a project's work. */
+  projects?: Array<{ id: string; name: string; number: number | null }>;
+  /** Where "Ask for a quote" lands: the project's page with the request open and the sub ticked. */
+  askHref?: string;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [rows, setRows] = useState(initial);
@@ -35,6 +46,8 @@ export function SubcontractorsPage({ today, rows: initial, canManage, network }:
   const [editing, setEditing] = useState<ContractorDraft | null>(null);
   const [open, setOpen] = useState<DirectoryRow | null>(null);
   const [viewing, setViewing] = useState<ViewerDoc | null>(null);
+  const [finding, setFinding] = useState(false);
+  const [asking, setAsking] = useState<DirectoryRow | null>(null);
 
   const trades = useMemo(() => [...new Set(rows.flatMap((r) => r.trades))].sort(), [rows]);
   const shown = useMemo(() => {
@@ -66,8 +79,13 @@ export function SubcontractorsPage({ today, rows: initial, canManage, network }:
             </button>
           ) : null}
           {canManage ? (
-            <button type="button" className={h.btnPrimary} onClick={() => setEditing(draftOf(null))} data-subs-add-contractor>
-              + Contractor
+            <button type="button" className={h.btnSm} onClick={() => setEditing(draftOf(null))} data-subs-add-contractor>
+              + Add by hand
+            </button>
+          ) : null}
+          {canManage ? (
+            <button type="button" className={h.btnPrimary} onClick={() => { setNote(null); setFinding(true); }} data-subs-company-find>
+              Find subs near you
             </button>
           ) : null}
         </div>
@@ -134,6 +152,11 @@ export function SubcontractorsPage({ today, rows: initial, canManage, network }:
               </div>
               <div className={h.stageActs}>
                 {canManage ? (
+                  <button type="button" className={h.btnSm} onClick={() => setAsking(r)} data-subs-company-ask>
+                    Ask for a quote
+                  </button>
+                ) : null}
+                {canManage ? (
                   <button type="button" className={h.btnSm} onClick={() => setEditing(draftOf(r))} data-subs-edit-contractor>
                     Edit
                   </button>
@@ -146,6 +169,33 @@ export function SubcontractorsPage({ today, rows: initial, canManage, network }:
         <p className={s.empty}>{rows.length ? "Nobody matches." : "No contractors yet — add the ones you work with, or add them from a project's request."}</p>
       )}
 
+      <SubsFindSheet
+        open={finding}
+        onClose={() => { setFinding(false); startTransition(() => router.refresh()); }}
+        projectId={null}
+        stages={[]}
+        siteAddress={null}
+        canManage={canManage}
+        onSaved={(row) => setNote(`${row.name} is on your list.`)}
+      />
+      <BlueprintSheet open={asking !== null} onClose={() => setAsking(null)} title={asking ? `Ask ${asking.name} for a quote` : ""} description="A quote is asked for a project's work. Pick the project — its page opens with the request ready and this sub ticked.">
+        {asking ? (
+          <div className={h.w}>
+            {projects.length ? (
+              <div className={s.table} data-subs-company-ask-projects>
+                {projects.map((p) => (
+                  <button key={p.id} type="button" className={s.projectPick} onClick={() => router.push(askHref.replace("{id}", p.id).replace("{sub}", asking.id) as Route)} data-subs-company-ask-project={p.id}>
+                    <b>{p.name}</b>
+                    {p.number ? <span className={s.mono}> #{p.number}</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className={h.empty}>No open project yet — start one under Projects, then ask from its page.</p>
+            )}
+          </div>
+        ) : null}
+      </BlueprintSheet>
       <BlueprintSheet open={open !== null} onClose={() => setOpen(null)} title={open?.name ?? ""} description={open ? [open.company, open.trades.join(", "), open.address].filter(Boolean).join(" · ") : undefined}>
         {open ? (
           // The hub's scope again (the sheet is portalled to <body>, outside the page's wrapper) — a wrapper, never

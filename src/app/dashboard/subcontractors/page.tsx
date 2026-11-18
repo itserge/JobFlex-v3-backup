@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { isOwnerOrManager, requireOrg, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
 import { directoryOf } from "@/lib/projectSubs/server";
+import { db } from "@/lib/db";
 import { networkSettings } from "@/lib/subFinder/server";
 import { SubcontractorsPage } from "@/components/v3/subs-company/subcontractors-page";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
@@ -32,6 +33,11 @@ export default async function SubcontractorsRoute() {
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");
     throw err;
   }
-  const [read, network] = await Promise.all([directoryOf(organizationId), networkSettings(organizationId)]);
-  return <SubcontractorsPage today={read.today} rows={read.contractors} canManage={isOwnerOrManager(role)} network={network} />;
+  const [read, network, projects] = await Promise.all([
+    directoryOf(organizationId),
+    networkSettings(organizationId),
+    // The open projects, newest first, for "Ask for a quote" (2026-11-18).
+    db.project.findMany({ where: { organizationId, status: { in: ["ACTIVE", "ON_HOLD"] } }, orderBy: { updatedAt: "desc" }, take: 40, select: { id: true, name: true, number: true } }).catch(() => []),
+  ]);
+  return <SubcontractorsPage today={read.today} rows={read.contractors} canManage={isOwnerOrManager(role)} network={network} projects={projects} askHref="/dashboard/projects/{id}?askSub={sub}" />;
 }

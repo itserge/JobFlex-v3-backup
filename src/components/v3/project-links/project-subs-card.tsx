@@ -7,6 +7,13 @@
 // Resend. "Request quotes" is the request sheet (./request-sheet). Open Subcontractors leads to the project's own
 // section with the directory, the requests, Quotes & Proposals and the history. Every write is actions/projectSubs
 // (estimators and managers); everyone else reads the card. The contractor's own page is /q/<token>.
+//
+// 2026-11-18 (owner: "find the contractor and get the quote from them … too many clicks and hard to understand"):
+// on the project page (`flow`) the card opens with THREE STEPS — find subs, ask for a price, pick the best — each a
+// box with its count in words and its one button (lib/projectSubs/flow). "Find subs near the job" opens the finder
+// in a sheet (subs-section/subs-find-sheet): a trade, the ticks, "Ask them for a quote". A quote can be asked before
+// the stages are laid out (the trade stands in for the stage). A sub with a phone and no email gets "Text from my
+// phone" — the office's own Messages with the request written out. A price in within two days wears "new".
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -20,7 +27,10 @@ import { QUOTE_LABEL, dollars, quoteStatusOf } from "@/lib/projectSubs/shared";
 import { REVIEW_LABEL, awardWarning, reviewStatusOf } from "@/lib/subQuotes/shared";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument } from "@/lib/subDocs/client";
-import { RequestSheet, newRequestDraft, planFilesOf, type RequestDraft } from "./request-sheet";
+import { RequestSheet, newRequestDraft, planFilesOf, requestDraftFor, type RequestDraft } from "./request-sheet";
+import { SubsFindSheet } from "@/components/v3/subs-section/subs-find-sheet";
+import { flowWords, freshQuote, groupWords, ownText, smsHref, subsFlow } from "@/lib/projectSubs/flow";
+import f from "./project-subs-flow.module.css";
 import { FILE_KIND_LABEL } from "@/lib/projectClient/shared";
 import { PLAN_SEND_EVENT, type PlanSendDetail } from "@/lib/projectPlans/shared";
 import s from "./project-hub.module.css";
@@ -71,12 +81,31 @@ export function quoteTone(q: QuoteRow): string {
   return "";
 }
 
-export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHref, onOpenContract, onOpenInvoices }: { projectId: string; subs: PdSubs; stages: PdStage[]; canManage: boolean; sectionHref?: string | null; onOpenContract?: (contractId: string) => void; onOpenInvoices?: () => void }) {
+export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHref, onOpenContract, onOpenInvoices, flow = false, siteAddress = null, projectName = "the project", askSub = null }: {
+  projectId: string;
+  subs: PdSubs;
+  stages: PdStage[];
+  canManage: boolean;
+  sectionHref?: string | null;
+  onOpenContract?: (contractId: string) => void;
+  onOpenInvoices?: () => void;
+  /** The project page's card: the three steps and the finder. The section's Quotes tab draws the list alone. */
+  flow?: boolean;
+  /** Where the job is, for the finder. */
+  siteAddress?: string | null;
+  projectName?: string;
+  /** A sub picked on the company's list ("Ask for a quote" there): the request opens with them ticked. */
+  askSub?: string | null;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [ask, setAsk] = useState<RequestDraft | null>(null);
+  const planIds = () => planFilesOf(subs.files).map((p) => p.id);
+  const [ask, setAsk] = useState<RequestDraft | null>(() => (askSub && canManage && subs.contractors.some((c) => c.id === askSub) ? requestDraftFor(stages, subs.contractors.find((c) => c.id === askSub)?.trade ?? null, [askSub], planIds()) : null));
+  const [finding, setFinding] = useState(false);
+  // "Now" for the two-day "new" mark: read once when the card mounts (a render must not read the clock).
+  const [now] = useState(() => Date.now());
   // Plans the Plans card sent before the page's own read has them (an upload a moment ago): shown in the sheet too.
   const [sentPlans, setSentPlans] = useState<PdSubs["files"]>([]);
   const sheetFiles = useMemo(() => [...sentPlans.filter((p) => !subs.files.some((f) => f.id === p.id)), ...subs.files], [sentPlans, subs.files]);
@@ -96,7 +125,7 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
     if (!canManage) return;
     const on = (e: Event) => {
       const d = (e as CustomEvent<PlanSendDetail>).detail;
-      if (!d || d.projectId !== projectId || !stages.length) return;
+      if (!d || d.projectId !== projectId) return;
       setNote(null);
       setSentPlans(d.files.map((f) => ({ id: f.id, name: f.name, kind: FILE_KIND_LABEL.PLAN })));
       setAsk(newRequestDraft(stages, stages[0]?.id ?? "", d.files.map((f) => f.id)));
@@ -121,14 +150,29 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
 
   // The quotes by stage, in the stages' order, the project-wide ones last.
   const groups = useMemo(() => {
-    const byStage = new Map<string | null, QuoteRow[]>();
-    for (const q of subs.quotes) byStage.set(q.stageId, [...(byStage.get(q.stageId) ?? []), q]);
-    const order = [...stages.map((st) => st.id), null];
-    return order.filter((id) => byStage.has(id)).map((id) => ({ stageId: id, stageName: id ? (stages.find((st) => st.id === id)?.name ?? byStage.get(id)![0].stageName ?? "Stage") : "The project", quotes: byStage.get(id)! }));
-  }, [subs.quotes, stages]);
+    const byStage = new Map<string, QuoteRow[]>();
+    // Asked with no stage (2026-11-18: by its trade, before the stages are laid out): grouped under the request's
+    // own name — "Electrical" — not all together under "The project".
+    const loose = new Map<string, QuoteRow[]>();
+    const nameOf = (q: QuoteRow) => subs.requests.find((r) => r.id === q.requestId)?.title?.trim() || q.contractorTrade || "The project";
+    for (const q of subs.quotes) {
+      if (q.stageId) byStage.set(q.stageId, [...(byStage.get(q.stageId) ?? []), q]);
+      else loose.set(nameOf(q), [...(loose.get(nameOf(q)) ?? []), q]);
+    }
+    return [
+      ...stages.filter((st) => byStage.has(st.id)).map((st) => ({ key: st.id, stageId: st.id as string | null, stageName: st.name, quotes: byStage.get(st.id)! })),
+      ...[...loose].map(([name, quotes]) => ({ key: `loose:${name}`, stageId: null as string | null, stageName: name, quotes })),
+    ];
+  }, [subs.quotes, subs.requests, stages]);
   const open = subs.quotes.filter((q) => ["ASKED", "VIEWED", "QUOTED", "REVISION", "AWARDED", "INVOICED"].includes(q.status));
   const quoted = subs.quotes.filter((q) => q.status === "QUOTED");
   const overdue = subs.quotes.filter((q) => q.overdue);
+  const steps = subsFlow(subs.quotes, contractors.length, now);
+  const stepWords = flowWords(steps);
+  const openAsk = () => {
+    setNote(null);
+    setAsk(newRequestDraft(stages, stages[0]?.id ?? "", planFilesOf(sheetFiles).map((p) => p.id)));
+  };
 
   async function uploadEstimate(q: QuoteRow, file: File) {
     const amount = Number((uploadFor?.amount ?? "").replace(/[^\d.]/g, ""));
@@ -149,11 +193,16 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
 
   return (
     <div className={s.w}>
-      <section className={s.card} aria-label="Subcontractors" data-project-subs>
+      <section className={`${s.card} ${f.flow}`} aria-label="Subcontractors" data-project-subs data-subs-step={flow ? steps.step : undefined}>
         <div className={s.head}>
           <h3 className={s.title}>Subcontractors</h3>
-          <span className={s.headSub}>
-            {subs.quotes.length ? (
+          <span className={s.headSub} data-subs-head>
+            {flow ? (
+              <>
+                {stepWords.head}
+                {subs.subsBudget != null ? ` · subs budget ${dollars(subs.subsBudget)}` : ""}
+              </>
+            ) : subs.quotes.length ? (
               <>
                 <b>{open.length}</b> open{quoted.length ? ` · ${quoted.length} quoted` : ""}{overdue.length ? ` · ${overdue.length} overdue` : ""}
                 {subs.subsBudget != null ? ` · subs budget ${dollars(subs.subsBudget)}` : ""}
@@ -165,17 +214,69 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
           <div className={s.acts}>
             {sectionHref ? (
               <a className={s.btnSm} href={sectionHref} style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }} data-subs-open-section>
-                Open Subcontractors
+                {flow ? "Contracts, invoices & more" : "Open Subcontractors"}
               </a>
             ) : null}
-            {canManage ? (
-              <button type="button" className={s.btnSm} disabled={busy !== null || !stages.length} onClick={() => { setNote(null); setAsk(newRequestDraft(stages, stages[0]?.id ?? "", planFilesOf(sheetFiles).map((f) => f.id))); }} data-subs-ask>
+            {canManage && !flow ? (
+              <button type="button" className={s.btnSm} disabled={busy !== null} onClick={openAsk} data-subs-ask>
                 Request quotes
               </button>
             ) : null}
           </div>
         </div>
-        {!stages.length ? <p className={s.empty}>Add the stages first — a quote is asked for a stage&apos;s work.</p> : null}
+        {flow ? (
+          <div className={f.steps} data-subs-flow>
+            <div className={`${f.step} ${steps.step === 1 ? f.stepNow : f.stepDone}`} data-subs-flow-step="1">
+              <span className={f.stepHead}>
+                <span className={f.no}>{steps.step > 1 ? "✓" : "1"}</span>
+                Find subs
+              </span>
+              <span className={f.words} data-subs-flow-find>
+                {stepWords.find}. Licensed subs near the job, from the state register and Google.
+              </span>
+              {canManage ? (
+                <span className={f.stepActs}>
+                  <button type="button" className={steps.step === 1 ? s.btnPrimary : s.btnSm} disabled={busy !== null} onClick={() => { setNote(null); setFinding(true); }} data-subs-find-open>
+                    Find subs near the job
+                  </button>
+                </span>
+              ) : null}
+            </div>
+            <div className={`${f.step} ${steps.step === 2 ? f.stepNow : steps.step > 2 ? f.stepDone : ""}`} data-subs-flow-step="2">
+              <span className={f.stepHead}>
+                <span className={f.no}>{steps.step > 2 ? "✓" : "2"}</span>
+                Ask for a price
+              </span>
+              <span className={f.words} data-subs-flow-ask>
+                {stepWords.ask}. Each sub gets their own link with the scope and the plans.
+              </span>
+              {canManage ? (
+                <span className={f.stepActs}>
+                  <button type="button" className={steps.step === 2 ? s.btnPrimary : s.btnSm} disabled={busy !== null} onClick={openAsk} data-subs-ask>
+                    {contractors.length ? "Ask my subs for quotes" : "Ask for quotes"}
+                  </button>
+                </span>
+              ) : null}
+            </div>
+            <div className={`${f.step} ${steps.step === 3 ? f.stepNow : ""}`} data-subs-flow-step="3">
+              <span className={f.stepHead}>
+                <span className={f.no}>3</span>
+                Pick the best
+                {steps.fresh ? <span className={f.fresh} data-subs-flow-fresh>{steps.fresh} new</span> : null}
+              </span>
+              <span className={f.words} data-subs-flow-pick>
+                {stepWords.pick}.{steps.quoted ? " Press Award on the one you want, below." : ""}
+              </span>
+              {steps.quoted >= 2 && sectionHref ? (
+                <span className={f.stepActs}>
+                  <a className={steps.step === 3 ? s.btnPrimary : s.btnSm} href={`${sectionHref}?tab=compare`} style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }} data-subs-flow-compare>
+                    Compare side by side
+                  </a>
+                </span>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
         {note ? (
           <p className={s.note} role="status" data-subs-note>
             {note}
@@ -184,15 +285,16 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
         {groups.map((g) => {
           const line = g.quotes[0]?.line ?? null;
           return (
-            <div key={g.stageId ?? "project"} className={s.group} data-subs-stage>
+            <div key={g.key} className={s.group} data-subs-stage>
               <div className={s.groupHead}>
                 <b>{g.stageName}</b>
                 {line != null ? <span>budget share {dollars(line)}</span> : subs.subsBudget == null ? <span>no subs budget to compare against</span> : null}
+                {flow ? <span className={f.sum} data-subs-group-words>{groupWords(g.quotes)}</span> : null}
               </div>
               {g.quotes.map((q) => (
                 <div key={q.id} className={s.line} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }} data-subs-quote data-subs-status={q.status} data-subs-versions={q.versions.length}>
                   <div>
-                    <div className={s.lineName} style={{ fontWeight: 600 }}>
+                    <div className={s.lineName} style={{ fontWeight: flow ? 800 : 600, fontSize: flow ? 15 : undefined }}>
                       {q.contractorName}
                       {q.contractorTrade ? <span className={s.qty}> · {q.contractorTrade}</span> : null}
                       {q.requestNumber ? <span className={s.qty}> · RFQ-{q.requestNumber}</span> : null}
@@ -201,6 +303,7 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                       <span className={`${s.tag} ${quoteTone(q)}`} data-subs-tag>
                         {quoteTag(q)}
                       </span>
+                      {freshQuote(q, now) ? <span className={f.fresh} style={{ marginLeft: 6 }} data-subs-fresh>new</span> : null}
                     </div>
                     {q.note ? <div style={{ fontSize: 13 }}>{q.note}</div> : null}
                     {q.versions.length ? (
@@ -351,10 +454,23 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                             Resend
                           </button>
                         ) : null}
-                        {!["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? <span className={s.link} data-subs-link>{q.link}</span> : null}
+                        {/* The sub's link, spelled out — on the section's list. The project card keeps Copy link alone: a
+                            row of buttons with a long address in the middle was the hardest thing on the card to read. */}
+                        {!flow && !["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? <span className={s.link} data-subs-link>{q.link}</span> : null}
                         <button type="button" className={s.btnSm} onClick={() => void navigator.clipboard?.writeText(q.link).then(() => setNote("Link copied."))} data-subs-copy>
                           Copy link
                         </button>
+                        {["ASKED", "VIEWED", "REVISION"].includes(q.status) && smsHref(q.contractorPhone, "x") ? (
+                          <a
+                            className={s.btnSm}
+                            href={smsHref(q.contractorPhone, ownText({ project: projectName, work: g.stageName === "The project" ? q.contractorTrade : g.stageName, link: q.link, dueBy: q.dueBy ? longDay(q.dueBy) : null })) ?? undefined}
+                            style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+                            title="Opens your own Messages with the request written out — for a sub with no email on file"
+                            data-subs-own-text
+                          >
+                            Text from my phone
+                          </a>
+                        ) : null}
                       </div>
                     ) : null}
                     {revising?.id === q.id ? (
@@ -391,14 +507,28 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
             </div>
           );
         })}
-        {subs.quotes.length === 0 && stages.length ? (
+        {subs.quotes.length === 0 && !flow ? (
           <p className={s.empty} data-subs-empty>
             {contractors.length ? `${contractors.length} contractor${contractors.length === 1 ? "" : "s"} on your list.` : "No contractors on your list yet — add one when you ask."}
           </p>
         ) : null}
       </section>
 
-      <RequestSheet projectId={projectId} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={sheetFiles} onSent={(words) => { setAsk(null); setNote(words); startTransition(() => router.refresh()); }} onClose={() => setAsk(null)} />
+      <RequestSheet projectId={projectId} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={sheetFiles} onFind={() => { setAsk(null); setFinding(true); }} onSent={(words) => { setAsk(null); setNote(words); startTransition(() => router.refresh()); }} onClose={() => setAsk(null)} />
+      <SubsFindSheet
+        open={finding}
+        onClose={() => setFinding(false)}
+        projectId={projectId}
+        stages={stages}
+        siteAddress={siteAddress}
+        canManage={canManage}
+        onSaved={(row) => setContractors((cur) => (cur.some((c) => c.id === row.id) ? cur : [...cur, row].sort((a, b) => a.name.localeCompare(b.name))))}
+        onRequestMany={(ids, trade) => {
+          setFinding(false);
+          setNote(null);
+          setAsk(requestDraftFor(stages, trade, ids, planFilesOf(sheetFiles).map((p) => p.id)));
+        }}
+      />
       <DocViewer doc={viewing?.doc ?? null} onClose={() => setViewing(null)} side={viewingVersion ? <QuoteReadPanel version={viewingVersion} canManage={canManage} onChanged={() => startTransition(() => router.refresh())} /> : undefined} />
     </div>
   );
