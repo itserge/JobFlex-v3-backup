@@ -13,11 +13,18 @@ import "server-only";
 // (one dataLayers answer and two rasters, then frozen in SolarCache like every other) and the outline is read off that
 // height map inside the building Google's mask shows under the pin (./roofOutline), which needs no sliding onto it.
 //
+// A roof with no height map at all (2026-11-18 — the owner, on the first roof he tried once the diagram was drawn by
+// Claude: "Google has no height map of this roof … so its facets cannot be read") has no facet drawing — but its
+// DIAGRAM is drawn from the aerial photo alone (lib/roofTrace/claudeDraw), and a photo can be had without a height map:
+// EagleView's own picture of the parcel, placed by its own corners, or Google's photograph at whatever detail Google
+// has there. For such a roof the diagram's three readers (roofDiagramFrame, roofLabPicture's photo, roofDrawContext)
+// work from that photo and a patch of ground worked out from the measured outline or the pin (./photoOnly).
+//
 // The callers gate on requirePlatformAdmin; nothing here checks who is asking.
 
 import { gunzipSync } from "node:zlib";
 import { db } from "@/lib/db";
-import { instantAddressKey, type InstantRoofData } from "@/lib/eagleview";
+import { instantAddressKey, isEagleViewEnabled, type InstantRoofData } from "@/lib/eagleview";
 import { mainStructureOf } from "@/lib/roofDiagram/instantTotals";
 import { buildStructureFootprints } from "@/lib/roofRecon/footprint";
 import { SOLAR_DEFAULT_RADIUS_M, fetchRaster, fetchRgbRaster, getBuildingInsights, getDataLayers, isSolarEnabled, type BuildingInsights, type DataLayerUrls, type Raster, type RgbRaster } from "@/lib/solar";
@@ -26,6 +33,7 @@ import { buildFacets } from "./engine";
 import { isUtm, latLngToPixel, type RasterFrame } from "./geo";
 import { toFacetModel, type FacetModel } from "./model";
 import { roofOutline } from "./roofOutline";
+import { bboxCoverage, bboxMetresPerPixel, emptyFacetModel, photoOnlyFrame } from "./photoOnly";
 import { snapToPhoto } from "./photoSnap";
 import { cutPhoto, orthoOnGrid, photoSlide, tileOnGrid, type GridArea, type GridPhoto } from "./evPhoto";
 import { decodePng, encodePng } from "./png";
@@ -83,15 +91,25 @@ const unpackRaster = (meta: string, data: Uint8Array): Raster => {
 
 type Fail = { ok: false; reason: string };
 
-async function load(measurementId: string): Promise<{ ok: true; v: Loaded } | Fail> {
-  const hit = kept.get(measurementId);
-  if (hit && Date.now() - hit.at < KEEP_MS) return { ok: true, v: hit };
+type Structure = InstantRoofData["structures"][number];
+type Outlined = Structure & { outline: NonNullable<Structure["outline"]> };
+const hasOutline = (st: Structure | null): st is Outlined => Boolean(st?.outline && st.outline.length >= 3);
+const mainOf = (inst: InstantRoofData | null, prov: Record<string, unknown>, origin: { lat: number | null; lng: number | null }): Structure | null => {
+  if (!inst?.structures?.length) return null;
+  const pick = mainStructureOf({ structures: inst.structures, provenance: prov, origin });
+  return pick.index != null ? (inst.structures[pick.index] ?? null) : null;
+};
 
+/**
+ * What a measurement left behind, as both ways of showing its roof read it: the row, EagleView's answer, and the
+ * main building — with the outline of the same house measured another day when this measurement came without one.
+ */
+async function readMeasured(measurementId: string) {
   const row = await db.roofMeasurement.findUnique({
     where: { id: measurementId },
     select: { id: true, source: true, address: true, city: true, state: true, zip: true, lat: true, lng: true, areaSqft: true, predominantPitch: true, instantJson: true, provenanceJson: true },
   });
-  if (!row) return { ok: false, reason: "That measurement is gone." };
+  if (!row) return null;
   let instant: InstantRoofData | null = null;
   let provenance: Record<string, unknown> = {};
   try {
@@ -100,14 +118,6 @@ async function load(measurementId: string): Promise<{ ok: true; v: Loaded } | Fa
   } catch {
     /* an unreadable row is treated as one without the data */
   }
-  const mainOf = (inst: InstantRoofData | null, prov: Record<string, unknown>, origin: { lat: number | null; lng: number | null }) => {
-    if (!inst?.structures?.length) return null;
-    const pick = mainStructureOf({ structures: inst.structures, provenance: prov, origin });
-    return pick.index != null ? (inst.structures[pick.index] ?? null) : null;
-  };
-  type Structure = InstantRoofData["structures"][number];
-  type Outlined = Structure & { outline: NonNullable<Structure["outline"]> };
-  const hasOutline = (st: Structure | null): st is Outlined => Boolean(st?.outline && st.outline.length >= 3);
   let structure: Structure | null = mainOf(instant, provenance, { lat: row.lat, lng: row.lng });
   const notes: string[] = [];
   if (!hasOutline(structure) && row.lat != null && row.lng != null) {
@@ -134,6 +144,16 @@ async function load(measurementId: string): Promise<{ ok: true; v: Loaded } | Fa
       }
     }
   }
+  return { row, instant, provenance, structure, notes };
+}
+
+async function load(measurementId: string): Promise<{ ok: true; v: Loaded } | Fail> {
+  const hit = kept.get(measurementId);
+  if (hit && Date.now() - hit.at < KEEP_MS) return { ok: true, v: hit };
+
+  const measured = await readMeasured(measurementId);
+  if (!measured) return { ok: false, reason: "That measurement is gone." };
+  const { row, instant, provenance, structure, notes } = measured;
   // No EagleView outline anywhere: the roof is drawn inside an outline read off Google's own data instead.
   const fromGoogle = !hasOutline(structure);
 
@@ -318,6 +338,169 @@ export async function roofLabDrawing(measurementId: string): Promise<({ ok: true
   return r.ok ? { ok: true, ...r.v.drawing } : r;
 }
 
+// ── A roof with no height map: on a photo alone ─────────────────────────────────────────────────────────────────────
+
+/** A roof shown on an aerial photo with no height map behind it: the patch of ground, the photo cut to it, and why. */
+interface PhotoOnly {
+  at: number;
+  window: PictureWindow;
+  epsg: number;
+  /** RGB at the photo's own sharpness, cut to the window */
+  photo: { width: number; height: number; data: Uint8Array; mPerPx: number };
+  photoFrom: "eagleview" | "google";
+  photoDate: string | null;
+  /** Google's word for its photo's detail (HIGH, MEDIUM, LOW); null for EagleView's */
+  quality: string | null;
+  model: FacetModel;
+  /** why there is no facet drawing — the height-map engine's own sentence */
+  why: string;
+}
+const keptPhoto = new Map<string, PhotoOnly>();
+function rememberPhoto(id: string, v: PhotoOnly) {
+  keptPhoto.delete(id);
+  keptPhoto.set(id, v);
+  while (keptPhoto.size > 6) keptPhoto.delete(keptPhoto.keys().next().value as string);
+}
+
+const dateWords = (d: unknown): string | null => {
+  if (typeof d === "string") return d || null;
+  const q = d as { year?: number; month?: number; day?: number } | null;
+  return q?.year ? `${q.year}-${String(q.month ?? 1).padStart(2, "0")}-${String(q.day ?? 1).padStart(2, "0")}` : null;
+};
+
+/**
+ * An aerial photo of a measured roof found without a height map, and the patch of ground it shows (./photoOnly):
+ * EagleView's own picture of the parcel when the measurement came with one that covers the roof, placed by its own
+ * corners; else Google's photograph of the place at the best detail Google has (its 10 cm flights first — the height
+ * map may have failed for a reason of its own — then 25 cm, then 50 cm). `why` is the reason the height-map way gave.
+ */
+async function loadPhotoOnly(measurementId: string, why: string): Promise<{ ok: true; v: PhotoOnly } | Fail> {
+  const hit = keptPhoto.get(measurementId);
+  if (hit && Date.now() - hit.at < KEEP_MS) return { ok: true, v: hit };
+  const measured = await readMeasured(measurementId);
+  if (!measured) return { ok: false, reason: "That measurement is gone." };
+  const { row, instant, structure } = measured;
+  const pin = row.lat != null && row.lng != null ? { lat: row.lat, lng: row.lng } : null;
+  const outline = hasOutline(structure) ? structure.outline : null;
+  const first = photoOnlyFrame({ pin, outline });
+  if (!first) return { ok: false, reason: `${why} And this measurement has no place on the map (no pin and no outline), so no aerial photo of it can be looked for.` };
+
+  let frame = first;
+  let photo: PhotoOnly["photo"] | null = null;
+  let photoFrom: PhotoOnly["photoFrom"] = "google";
+  let photoDate: string | null = null;
+  let quality: string | null = null;
+  const tried: string[] = [];
+
+  // 1. EagleView's own picture of the parcel, by its own corners
+  const ortho = (instant?.imagery ?? [])
+    .filter((im) => im.view === "ortho" && im.bbox && im.masked === false && im.token)
+    .sort((a, b) => (b.bbox![2] - b.bbox![0]) * (b.bbox![3] - b.bbox![1]) - (a.bbox![2] - a.bbox![0]) * (a.bbox![3] - a.bbox![1]))[0];
+  if (!ortho?.bbox) tried.push("EagleView sent no aerial picture with this measurement");
+  else if (!isEagleViewEnabled()) tried.push("EagleView's picture cannot be fetched on this server");
+  else if (bboxCoverage(ortho.bbox, frame.window, frame.epsg) < 0.9) tried.push("EagleView's picture does not cover the whole roof");
+  else {
+    try {
+      const got = await orthoImage(ortho.token);
+      const img = { ...decodePng(got.bytes), bbox: ortho.bbox };
+      // at the picture's own sharpness (EagleView's is about 5 cm a pixel), within reason
+      const mPerPx = Math.min(0.3, Math.max(0.04, bboxMetresPerPixel(ortho.bbox, img.width)));
+      const w = frame.window;
+      const on = orthoOnGrid(img, { originX: w.e0, originY: w.n0, pixelSizeM: mPerPx, epsg: frame.epsg }, { x0: 0, y0: 0, x1: Math.round(w.widthM / mPerPx), y1: Math.round(w.heightM / mPerPx) }, 1);
+      photo = { width: on.width, height: on.height, data: on.data, mPerPx: w.widthM / on.width };
+      photoFrom = "eagleview";
+      photoDate = ortho.shotDate ?? null;
+    } catch (err) {
+      tried.push("EagleView no longer serves this measurement's picture");
+      console.warn("[roof-lab] photo alone: EagleView's picture was not used:", err instanceof Error ? err.message : err);
+    }
+  }
+
+  // 2. Google's photograph of the place, at the best detail it has
+  if (!photo && !isSolarEnabled()) tried.push("no Google key is set on this server");
+  if (!photo && isSolarEnabled()) {
+    for (const want of ["HIGH", "MEDIUM", "LOW"] as const) {
+      try {
+        const layers = await getDataLayers(frame.centre.lat, frame.centre.lng, SOLAR_DEFAULT_RADIUS_M, want);
+        if (!layers.rgbUrl) continue;
+        const rgb = await fetchRgbRaster(layers.rgbUrl);
+        // the photograph's own zone, should it differ (a place on a zone's edge)
+        const fr = isUtm(rgb.epsg) && rgb.epsg !== frame.epsg ? photoOnlyFrame({ pin, outline, epsg: rgb.epsg }) ?? frame : frame;
+        const px = rgb.pixelSizeM, w = fr.window;
+        // the patch on the photograph's own pixels, kept inside it
+        const x0 = Math.max(0, Math.floor((w.e0 - rgb.originX) / px)), y0 = Math.max(0, Math.floor((rgb.originY - w.n0) / px));
+        const x1 = Math.min(rgb.width, Math.ceil((w.e0 + w.widthM - rgb.originX) / px)), y1 = Math.min(rgb.height, Math.ceil((rgb.originY - (w.n0 - w.heightM)) / px));
+        if (x1 - x0 < 24 || y1 - y0 < 24 || (x1 - x0) * (y1 - y0) * px * px < 0.6 * w.widthM * w.heightM) continue;
+        const data = new Uint8Array((x1 - x0) * (y1 - y0) * 3);
+        for (let y = y0; y < y1; y++) data.set(rgb.data.subarray((y * rgb.width + x0) * 3, (y * rgb.width + x1) * 3), (y - y0) * (x1 - x0) * 3);
+        frame = { ...fr, window: { e0: rgb.originX + x0 * px, n0: rgb.originY - y0 * px, widthM: (x1 - x0) * px, heightM: (y1 - y0) * px } };
+        photo = { width: x1 - x0, height: y1 - y0, data, mPerPx: px };
+        photoFrom = "google";
+        photoDate = dateWords(layers.imageryDate);
+        quality = layers.imageryQuality && layers.imageryQuality !== "UNKNOWN" ? layers.imageryQuality : want;
+        break;
+      } catch (err) {
+        console.warn(`[roof-lab] photo alone: Google's ${want} photograph was not had:`, err instanceof Error ? err.message : err);
+      }
+    }
+    if (!photo) tried.push("Google has no aerial photograph of this place at any detail");
+  }
+  if (!photo) return { ok: false, reason: `${why} No other aerial photo of it was found either (${tried.join("; ")}), so the diagram cannot be drawn. The estimate is not affected.` };
+
+  const notes = [
+    why,
+    photoFrom === "eagleview"
+      ? `The diagram is drawn on EagleView's own aerial picture${photoDate ? ` (flown ${photoDate})` : ""}, placed by its own corners.`
+      : `The diagram is drawn on Google's aerial photograph${quality && quality !== "HIGH" ? ` at its ${quality.toLowerCase()} detail (${Math.round(photo.mPerPx * 100)} cm a pixel)` : ""}.`,
+  ];
+  const v: PhotoOnly = {
+    at: Date.now(),
+    window: frame.window,
+    epsg: frame.epsg,
+    photo,
+    photoFrom,
+    photoDate,
+    quality,
+    model: emptyFacetModel({
+      epsg: frame.epsg,
+      corners: frame.corners,
+      pitch: (hasOutline(structure) ? structure.pitch : null) ?? row.predominantPitch?.split(" ")[0] ?? null,
+      outlineFrom: outline ? "eagleview" : "google",
+      reference: row.source === "solar" ? "Google" : "EagleView",
+      areaSqft: (hasOutline(structure) ? structure.areaSqft : null) ?? row.areaSqft,
+      facetCount: hasOutline(structure) ? structure.facetCount ?? null : null,
+      notes,
+    }),
+    why,
+  };
+  rememberPhoto(measurementId, v);
+  return { ok: true, v };
+}
+
+/** The roof as either way shows it: with its height map (the lab's drawing), or on a photo alone. */
+async function either(measurementId: string): Promise<{ ok: true; lab: Loaded; alone: null } | { ok: true; lab: null; alone: PhotoOnly } | Fail> {
+  const kept1 = keptPhoto.get(measurementId);
+  if (kept1 && Date.now() - kept1.at < KEEP_MS) return { ok: true, lab: null, alone: kept1 };
+  const r = await load(measurementId);
+  if (r.ok) return { ok: true, lab: r.v, alone: null };
+  if (r.reason === "That measurement is gone.") return r;
+  const p = await loadPhotoOnly(measurementId, r.reason);
+  return p.ok ? { ok: true, lab: null, alone: p.v } : p;
+}
+
+/**
+ * What the roof diagram's card needs to begin (2026-11-18): the patch of ground and whether there is a photo — from
+ * the height-map drawing when the roof has one (`engine` true: the facet drawing comes with it), else from a photo
+ * alone (`engine` false, an empty facet model, and `why` there is no height-map drawing).
+ */
+export async function roofDiagramFrame(measurementId: string): Promise<({ ok: true; engine: boolean; why: string | null } & RoofLabDrawing) | Fail> {
+  const r = await either(measurementId);
+  if (!r.ok) return r;
+  if (r.lab) return { ok: true, engine: true, why: null, ...r.lab.drawing };
+  const a = r.alone;
+  return { ok: true, engine: false, why: a.why, model: a.model, window: a.window, imagery: { quality: a.quality, date: a.photoFrom === "google" ? a.photoDate : null, pixelSizeM: a.photo.mPerPx }, photo: true, photoFrom: a.photoFrom, photoDate: a.photoFrom === "eagleview" ? a.photoDate : null };
+}
+
 /** The height map over `w`, shaded as a relief (light from the north-west), two picture pixels a raster pixel. */
 function reliefPng(dsm: Raster, w: PictureWindow): Buffer {
   const px = dsm.pixelSizeM, S = 2;
@@ -383,6 +566,12 @@ export async function roofLabOrtho(measurementId: string): Promise<{ ok: true; b
 
 /** One of the lab's two pictures of a measurement's roof, as PNG bytes. */
 export async function roofLabPicture(measurementId: string, kind: "photo" | "relief"): Promise<{ ok: true; png: Buffer } | Fail> {
+  // a roof with no height map has no relief, but its diagram's photo is served here all the same
+  if (kind === "photo") {
+    const e = await either(measurementId);
+    if (!e.ok) return e;
+    if (e.alone) return { ok: true, png: encodePng(e.alone.photo.data, e.alone.photo.width, e.alone.photo.height) };
+  }
   const r = await load(measurementId);
   if (!r.ok) return r;
   const v = r.v;
@@ -408,12 +597,21 @@ export interface RoofDrawContext {
   imageryDate: string | null;
   /** when the photo was taken: EagleView's flight, or Google's (the heights' own date) */
   photoDate: string | null;
+  /**
+   * Set when the roof has no height map and is shown on a photo alone: why (the engine's sentence). The model then
+   * has no lines and the heights answer nothing — only a drawer that works from the photo alone can use it.
+   */
+  photoOnly?: string;
 }
 
 export async function roofDrawContext(measurementId: string): Promise<({ ok: true } & RoofDrawContext) | Fail> {
-  const r = await load(measurementId);
-  if (!r.ok) return r;
-  const v = r.v, w = v.drawing.window, dsm = v.dsm, px = dsm.pixelSizeM;
+  const e = await either(measurementId);
+  if (!e.ok) return e;
+  if (e.alone) {
+    const a = e.alone;
+    return { ok: true, window: a.window, model: a.model, photo: { width: a.photo.width, height: a.photo.height, rgb: a.photo.data, mPerPx: a.photo.mPerPx, from: a.photoFrom }, heights: { at: () => null, ground: 0 }, imageryDate: a.photoFrom === "google" ? a.photoDate : null, photoDate: a.photoDate, photoOnly: a.why };
+  }
+  const v = e.lab, w = v.drawing.window, dsm = v.dsm, px = dsm.pixelSizeM;
   let photo: RoofDrawContext["photo"] = null;
   if (v.photo) {
     const wx0 = Math.round((w.e0 - dsm.originX) / px), wy0 = Math.round((dsm.originY - w.n0) / px);

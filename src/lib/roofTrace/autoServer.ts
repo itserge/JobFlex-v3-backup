@@ -54,6 +54,8 @@ export async function claudeDrawRoof(measurementId: string, asker: ClaudeAsker =
   if (!ctx.photo) return { ok: false, reason: "There is no aerial photo of this roof to draw on (no EagleView picture lined up, and Google's could not be fetched)." };
   const r = await runClaudeDraw({ window: ctx.window, model: ctx.model, photo: ctx.photo, heights: ctx.heights, dates: { photo: ctx.photoDate, heights: ctx.imageryDate } }, asker, { onStep });
   if (!r.ok) return r;
+  // a roof with no height map (lib/roofFacets/server, on a photo alone): the card says so
+  if (ctx.photoOnly) r.draft.report.photoOnly = true;
   const cursor = JSON.stringify(r.draft);
   await db.syncState.upsert({ where: { key: keyOf(measurementId) }, create: { key: keyOf(measurementId), cursor }, update: { cursor } });
   const rep = r.draft.report;
@@ -69,6 +71,8 @@ export async function autoDrawRoof(measurementId: string, ai?: RoofAi, onStep?: 
   if (!ai.ready()) return { ok: false, reason: ai.provider === "anthropic" ? "The Anthropic key is not set on this server." : "The AI key (OPENAI_API_KEY) is not set on this server." };
   const ctx = await roofDrawContext(measurementId);
   if (!ctx.ok) return { ok: false, reason: ctx.reason };
+  // this drawer starts from the height-map engine's lines and checks every line against the heights
+  if (ctx.photoOnly) return { ok: false, reason: `${ctx.photoOnly} Such a roof can only be drawn from its photo alone, which the Claude drawer does — it needs the Anthropic key (ANTHROPIC_API_KEY) on this server.` };
   if (!ctx.photo) return { ok: false, reason: "There is no aerial photo of this roof to draw on (no EagleView picture lined up, and Google's could not be fetched)." };
   // the page stops at 300 s: what loading the photo and heights took comes off the rounds' time
   const timeBudgetMs = Math.max(30_000, 255_000 - (Date.now() - started));

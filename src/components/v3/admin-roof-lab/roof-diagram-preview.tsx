@@ -17,8 +17,7 @@
 // refuse everyone else on their own.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { drawRoofLab } from "@/actions/adminRoofLab";
-import { getRoofTrace } from "@/actions/adminRoofTrace";
+import { getRoofDiagramFrame, getRoofTrace } from "@/actions/adminRoofTrace";
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import type { RoofLabDrawing } from "@/lib/roofFacets/server";
 import type { AutoDraft, AutoDrawReport } from "@/lib/roofTrace/autoRun";
@@ -30,7 +29,8 @@ import { RoofLabStage } from "./roof-lab-content";
 import { RoofTraceEditor } from "./roof-trace-editor";
 import r from "./roof-lab.module.css";
 
-type Drawn = { ok: true; drawing: RoofLabDrawing } | { ok: false; error: string };
+/** The roof's frame and photo. `engine` false: Google has no height map of this roof, and the diagram is drawn on a photo alone (`why`). */
+type Drawn = { ok: true; drawing: RoofLabDrawing; engine: boolean; why: string | null } | { ok: false; error: string };
 type Roofs = NonNullable<AutoDraft["roofs"]>;
 type Lines = { body: RoofTraceBody; from: "saved" | "auto"; when: string; by: string | null; report: AutoDrawReport | null; /** each roof the automatic drawing named, with its level (owner, 2026-11-17: "make sure lower roof identified") */ roofs: Roofs; /** an older drawing a person saved is on file too (the roof report still uses it until this one is saved) */ alsoSaved: string | null };
 type State = DiagramState;
@@ -70,12 +70,13 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
     else setLines("none");
   }, [measurementId]);
 
-  // the roof's frame and photo (the height-map engine's own drawing comes with it, shown under "More"); then the
-  // diagram: asked for once — the server starts it only when none is on file and none is running
+  // the roof's frame and photo (the height-map engine's own drawing comes with it, shown under "More" — a roof Google
+  // has no height map of has none, and is drawn on an aerial photo alone); then the diagram: asked for once — the
+  // server starts it only when none is on file and none is running
   useEffect(() => {
     let on = true;
     (async () => {
-      const res = await drawRoofLab(measurementId).catch(() => ({ ok: false as const, error: "The roof's picture could not be read just now. Open the roof again to retry." }));
+      const res = await getRoofDiagramFrame(measurementId).catch(() => ({ ok: false as const, error: "The roof's picture could not be read just now. Open the roof again to retry." }));
       if (!on) return;
       setDrawn(res);
       if (!res.ok) return;
@@ -125,6 +126,13 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
       {drawn && !drawn.ok ? (
         <p className={r.fail} role="alert" data-roof-diagram-error>
           {drawn.error}
+        </p>
+      ) : null}
+      {drawn?.ok && !drawn.engine ? (
+        <p className={r.note} style={{ margin: "0 0 14px" }} data-roof-diagram-photo-only>
+          Google has no height map of this roof, so the diagram is drawn from the aerial photo alone
+          {drawing?.photoFrom === "eagleview" ? " (EagleView's own picture)" : drawing?.imagery.quality && drawing.imagery.quality !== "HIGH" ? ` (Google's photo at its ${drawing.imagery.quality.toLowerCase()} detail, ${Math.round(drawing.imagery.pixelSizeM * 100)} cm a pixel — the lines are less exact on it)` : " (Google's photo)"}
+          . The estimate is not affected.
         </p>
       ) : null}
 
@@ -194,7 +202,7 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
 
       {note ? <p className={r.fail} role="alert" style={{ marginTop: 10 }} data-roof-diagram-note>{note}</p> : null}
 
-      {drawing ? (
+      {drawing && drawn?.ok && drawn.engine ? (
         <details className={r.notes} data-roof-diagram-more>
           <summary>More: the height-map drawing, the facets table and the roof report (test)</summary>
           <div style={{ marginTop: 14 }}>
@@ -360,6 +368,7 @@ function HowDrawn({ report: p }: { report: AutoDrawReport }) {
     p.model,
     ...(p.provider === "anthropic"
       ? [
+          ...(p.photoOnly ? ["drawn from the aerial photo alone (Google has no height map of this roof)"] : []),
           p.turnedDeg !== undefined && Math.abs(p.turnedDeg) >= 0.5 ? `one careful look at the photo turned ${Math.abs(Math.round(p.turnedDeg))}° to stand the house square, its four quarters, and the photo as taken` : `one careful look at the whole photo and its four quarters`,
           `${p.points ?? 0} corners placed${p.hiddenPoints ? ` (${p.hiddenPoints} hidden, placed by the roof's logic)` : ""}`,
           ...(p.heldStraight !== undefined ? [`${p.heldStraight} lines held straight and square`] : []),

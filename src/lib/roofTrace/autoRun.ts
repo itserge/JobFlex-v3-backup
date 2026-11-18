@@ -148,6 +148,8 @@ export interface AutoDrawReport {
   crossings?: number;
   /** roofs Claude named as lower (under, or against the wall of, a higher roof) */
   lowerRoofs?: number;
+  /** the roof has no height map: it was drawn on an aerial photo alone (lib/roofFacets/server) */
+  photoOnly?: boolean;
   /** what the AI said is not roof (a deck, a patio cover…) */
   notRoof: string[];
   notes: string[];
