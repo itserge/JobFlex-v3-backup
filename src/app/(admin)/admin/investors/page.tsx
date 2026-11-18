@@ -14,6 +14,7 @@ import { readInvestorOffers, readInvestorVisitors } from "@/lib/investorVisitors
 import { readInvestorPitch } from "@/lib/investorPitch";
 import { readersOf } from "@/lib/investorGate";
 import { PitchWordsPanel } from "@/components/v3/admin-investors/pitch-words-panel";
+import { pitchLinkRows } from "@/lib/pitchDeckLinks";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "JobFlex Admin · Investors" };
@@ -30,7 +31,8 @@ export default async function AdminInvestorsPage({ searchParams }: { searchParam
   const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   // Who opened the shared link and the offers sent from it (2026-10-13).
   // …and the pitch deck's own words (2026-10-25).
-  const [visitors, offers, pitch] = await Promise.all([readInvestorVisitors(), readInvestorOffers(), readInvestorPitch()]);
+  // …and the pitch deck's own links, the ones sent to anyone (2026-11-18).
+  const [visitors, offers, pitch, deckLinks] = await Promise.all([readInvestorVisitors(), readInvestorOffers(), readInvestorPitch(), pitchLinkRows().catch(() => [])]);
   const a = report.settings;
   const linkBase = a.linkToken && a.linkEnabled ? `${proto}://${host}/investors/${a.linkToken}` : null;
   // How many readers came through each link (several links since 2026-11-04), the admins' own tries left out.
@@ -42,8 +44,8 @@ export default async function AdminInvestorsPage({ searchParams }: { searchParam
       origin={`${proto}://${host}`}
       readersByLink={readersByLink}
       adjust={adjust === "1"}
-      pitch={<PitchWordsPanel initial={pitch} linkBase={linkBase} />}
-      audience={<InvestorAudience visitors={visitors} offers={offers} liveLinks={report.settings.links.filter((l) => l.enabled).map((l) => l.madeAt)} approveReaders={report.settings.approveReaders} review={typeof review === "string" ? review.slice(0, 40) : undefined} />}
+      pitch={<PitchWordsPanel key="pitch" initial={pitch} linkBase={linkBase} deckLinks={deckLinks} origin={`${proto}://${host}`} />}
+      audience={<InvestorAudience key="audience" visitors={visitors} offers={offers} liveLinks={report.settings.links.filter((l) => l.enabled).map((l) => l.madeAt)} approveReaders={report.settings.approveReaders} review={typeof review === "string" ? review.slice(0, 40) : undefined} />}
     />
   );
 }
