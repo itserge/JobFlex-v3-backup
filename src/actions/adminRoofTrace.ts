@@ -7,12 +7,33 @@
 
 import { db } from "@/lib/db";
 import { requirePlatformAdmin } from "@/lib/orgContext";
+import { roofDiagramFrame, type RoofLabDrawing } from "@/lib/roofFacets/server";
 import { loadAutoDraft, type AutoDraft } from "@/lib/roofTrace/autoServer";
 import { clearRoofTrace, loadRoofTrace, saveRoofTrace } from "@/lib/roofTrace/server";
 import { cleanTrace, type RoofTrace } from "@/lib/roofTrace/trace";
 
 type Fail = { ok: false; error: string };
 const badId = (id: unknown) => typeof id !== "string" || !id || id.length > 64;
+
+/**
+ * What the roof diagram's card begins with (2026-11-18): the patch of ground and the photo to draw on. `engine` says
+ * whether the roof has Google's height map behind it (the facet drawing under "More"); when it has none the diagram is
+ * still drawn, on an aerial photo alone, and `why` is the reason there is no height-map drawing.
+ */
+export async function getRoofDiagramFrame(measurementId: string): Promise<{ ok: true; drawing: RoofLabDrawing; engine: boolean; why: string | null } | Fail> {
+  await requirePlatformAdmin();
+  if (badId(measurementId)) return { ok: false, error: "Pick a roof first." };
+  try {
+    const r = await roofDiagramFrame(measurementId);
+    if (!r.ok) return { ok: false, error: r.reason };
+    const { ok: _ok, engine, why, ...drawing } = r;
+    void _ok;
+    return { ok: true, drawing, engine, why };
+  } catch (err) {
+    console.error("[roof-diagram] frame failed:", err);
+    return { ok: false, error: "The roof's picture could not be read just now. Open the roof again to retry." };
+  }
+}
 
 export async function getRoofTrace(measurementId: string): Promise<{ ok: true; trace: RoofTrace | null; auto: AutoDraft | null } | Fail> {
   await requirePlatformAdmin();

@@ -320,12 +320,18 @@ export async function getDataLayers(
   lat: number,
   lng: number,
   radiusMeters: number = SOLAR_DEFAULT_RADIUS_M,
+  /**
+   * The least detail to take. HIGH (the default: Google's low flights, 10 cm a pixel) is what a height map must be
+   * to read facets off; MEDIUM (25 cm) and LOW (50 cm) are asked for only for the aerial photograph of a place that
+   * has no HIGH (lib/roofFacets/server, a roof diagram drawn on the photo alone).
+   */
+  requiredQuality: "HIGH" | "MEDIUM" | "LOW" = "HIGH",
 ): Promise<DataLayerUrls> {
   if (!isSolarEnabled()) throw new Error("Google Maps key is not configured");
   const url =
     `${SOLAR_BASE}/dataLayers:get` +
     `?location.latitude=${lat}&location.longitude=${lng}` +
-    `&radiusMeters=${radiusMeters}&view=FULL_LAYERS&requiredQuality=HIGH` +
+    `&radiusMeters=${radiusMeters}&view=FULL_LAYERS&requiredQuality=${requiredQuality}` +
     `&pixelSizeMeters=0.1&key=${process.env.GOOGLE_MAPS_API_KEY}`;
   const res = await solarFetch(url, "dataLayers");
   const d = obj(await res.json());
