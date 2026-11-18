@@ -4,13 +4,14 @@
 // page and the public accept page call. Owner, manager or estimator for the
 // shop's side; the accept action is public and keyed by the plan's token.
 
+import { placeLawnPlan } from "@/lib/lawn/routeServer";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { Route } from "next";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireEstimatorOrManager, requireRouteAccess } from "@/lib/orgContext";
-import { activatePlan, cancelPlan, markPlanInvoicePaid, markVisitDone, renewPlan, sendPlan } from "@/lib/servicePlanBook";
+import { activatePlan, askCancelByClient, cancelPlan, markPlanInvoicePaid, markVisitDone, renewPlan, sendPlan, stopRenewalByClient } from "@/lib/servicePlanBook";
 import { STARTER_PLANS, type Billing } from "@/lib/servicePlans";
 import { SERVICE_DESK_PATH } from "@/lib/serviceDesk";
 import { smartLinkFor, type PlanLink } from "@/lib/serviceDeskBook";
@@ -190,6 +191,8 @@ export async function activateServicePlan(planId: string): Promise<void> {
   const plan = await db.servicePlan.findFirst({ where: { id: planId, organizationId }, select: { clientId: true } });
   if (!plan) return;
   await activatePlan(planId, { acceptedName: "Signed with the office", actorId: user.id });
+  // A lawn plan gets its mowing day by where the yard is (lib/lawn/routeServer); any other plan is left as booked.
+  await placeLawnPlan(planId).catch(() => null);
   refresh(plan.clientId);
 }
 
@@ -246,8 +249,33 @@ export async function acceptServicePlanPublic(token: string, fd: FormData): Prom
   const plan = await db.servicePlan.findUnique({ where: { acceptToken: t }, select: { id: true, status: true, clientId: true } });
   if (!plan) redirect("/plan/missing" as Route);
   if (plan.status === "DRAFT" || plan.status === "SENT") {
-    await activatePlan(plan.id, { acceptedName: name });
+    await activatePlan(plan.id, { acceptedName: name, acceptedFrom: await clientIp() });
+    await placeLawnPlan(plan.id).catch(() => null);
     refresh(plan.clientId);
   }
   redirect(`/plan/${encodeURIComponent(t)}?accepted=1` as Route);
+}
+
+/**
+ * THE CLIENT'S OWN SWITCHES on their plan page (2026-11-17), keyed by the plan's token like the accept: turn renewal
+ * off — at once, no call — and ask to cancel (the office closes it out; lib/servicePlanBook). Rate-limited by address.
+ */
+export async function stopPlanRenewalPublic(token: string): Promise<void> {
+  const t = String(token ?? "").trim();
+  await enforceRateLimit(`plan-manage:${await clientIp()}`, 10, 10 * MINUTE, "changes");
+  const plan = t ? await db.servicePlan.findUnique({ where: { acceptToken: t }, select: { id: true, clientId: true } }) : null;
+  if (!plan) redirect("/plan/missing" as Route);
+  await stopRenewalByClient(plan.id);
+  refresh(plan.clientId);
+  redirect(`/plan/${encodeURIComponent(t)}?renewal=off` as Route);
+}
+
+export async function askPlanCancelPublic(token: string): Promise<void> {
+  const t = String(token ?? "").trim();
+  await enforceRateLimit(`plan-manage:${await clientIp()}`, 10, 10 * MINUTE, "changes");
+  const plan = t ? await db.servicePlan.findUnique({ where: { acceptToken: t }, select: { id: true, clientId: true } }) : null;
+  if (!plan) redirect("/plan/missing" as Route);
+  await askCancelByClient(plan.id);
+  refresh(plan.clientId);
+  redirect(`/plan/${encodeURIComponent(t)}?cancel=asked` as Route);
 }

@@ -55,8 +55,12 @@ const missingTable = (err: unknown) => /does not exist|no such table|relation .*
 /** Log the real error on the server; the browser gets a sentence without table or column names. */
 const failed = (what: string, err: unknown): string => {
   console.error(`[hvacEstimator] ${what}:`, err instanceof Error ? err.message : err);
-  return `Couldn't ${what} — try again in a moment; the details are in the server log.`;
+  return `Couldn't ${what} — try again in a moment. If it keeps happening, contact support.`;
 };
+/** What a contractor is told when the HVAC tables are not in this database yet (the deploy note above). */
+const NOT_SET_UP = "This part isn't set up yet — contact support.";
+/** …and when photo and video reading is off on this server (no model key). */
+const AI_OFF = "Photo and video reading isn't turned on for this account yet — type the details in instead, or contact support.";
 
 /** A plan-limit failure for the first of these meters that is spent, or null. */
 async function limitBlocked(organizationId: string, keys: LimitKey[]): Promise<Fail | null> {
@@ -122,8 +126,7 @@ const INLINE_IMG = /^data:image\/(jpe?g|png|webp);base64,[A-Za-z0-9+/=]+$/i;
  *  model number itself, so a misread capacity never goes unchecked. */
 export async function readHvacNameplate(raw: unknown): Promise<{ ok: true; read: NameplateRead } | Fail> {
   const parsed = z.object({ dataUrl: z.string().max(2_500_000), hint: z.enum(["outdoor", "indoor", "panel", "other"]).default("other") }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid photo payload" };
-  if (!INLINE_IMG.test(parsed.data.dataUrl)) return { ok: false, error: "That photo isn't a JPEG/PNG the browser rendered." };
+  if (!parsed.success || !INLINE_IMG.test(parsed.data.dataUrl)) return { ok: false, error: "That photo couldn't be read — take it again or pick a JPG or PNG." };
   let organizationId: string;
   try {
     ({ organizationId } = await requireEstimatorOrManager());
@@ -136,7 +139,7 @@ export async function readHvacNameplate(raw: unknown): Promise<{ ok: true; read:
   // A paid vision read: closed once the plan has ended (lib/paidCaps).
   const ended = await planEndedRefusal(organizationId, "nameplate reading");
   if (ended) return ended;
-  if (!isOpenAIEnabled()) return { ok: false, error: "Nameplate reading needs OPENAI_API_KEY — type the plate's model number instead." };
+  if (!isOpenAIEnabled()) return { ok: false, error: AI_OFF };
   // The card-less trial's AI ceiling (lib/trialMeter): one plate, one use.
   const trial = await takeTrialCap(organizationId, "aiCalls");
   if (!trial.ok) return trial.failure;
@@ -185,7 +188,7 @@ export async function listHvacCatalog(): Promise<{ items: CatalogItem[]; own: bo
 export async function importHvacCatalogCsv(raw: unknown): Promise<{ ok: true; imported: number; errors: string[]; note?: string } | { ok: false; error: string }> {
   const { organizationId } = await requireEstimatorOrManager();
   const parsed = z.object({ csv: z.string().max(2_000_000), replace: z.boolean().default(false) }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid import payload" };
+  if (!parsed.success) return { ok: false, error: "That file couldn't be read — save it as a CSV under 2 MB and try again." };
   // The shop template has a `kind` column; an AHRI or NEEP export does not,
   // and is read by meaning instead.
   const firstLine = parsed.data.csv.split(/\r?\n/)[0] ?? "";
@@ -207,7 +210,7 @@ export async function importHvacCatalogCsv(raw: unknown): Promise<{ ok: true; im
     ]);
     return { ok: true, imported: items.length, errors, note };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet — run `prisma db push`, then import again." : failed("import the catalog", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("import the catalog", err) };
   }
 }
 
@@ -218,17 +221,34 @@ export async function loadUsCatalog(raw: unknown): Promise<{ ok: true; imported:
   const { organizationId } = await requireEstimatorOrManager();
   const parsed = z.object({ replace: z.boolean().default(false) }).safeParse(raw ?? {});
   const replace = parsed.success ? parsed.data.replace : false;
-  if (!US_CATALOG.length) return { ok: false, error: "The built-in catalog is empty in this build." };
+  if (!US_CATALOG.length) return { ok: false, error: "The US list isn't available right now — contact support." };
   try {
+    // WHAT THE SHOP PUT ON A US ROW STAYS (unless the whole catalog is being
+    // replaced): the rows this load rewrites are read first, and each one's
+    // cost, on/off switch, note and retyped brand or model number are carried
+    // onto the fresh row. Before this an "update" quietly dropped every cost
+    // the shop had typed on a US row. Rows that are not from the US list are
+    // never touched here.
+    const usIds = US_CATALOG.map((i) => i.id);
+    const kept = new Map<string, CatalogItem>();
+    if (!replace) {
+      const rows = await db.hvacCatalogItem.findMany({ where: { organizationId, itemId: { in: usIds } }, select: { itemId: true, itemJson: true } });
+      for (const r of rows) { const old = parseJson<CatalogItem>(r.itemJson); if (old) kept.set(r.itemId, old); }
+    }
+    const fresh = US_CATALOG.map((item): CatalogItem => {
+      const old = kept.get(item.id);
+      if (!old) return item;
+      return { ...item, brand: old.brand || item.brand, model: old.model || item.model, ...(old.cost && old.cost > 0 ? { cost: old.cost } : {}), ...(old.offList ? { offList: true } : {}), ...(old.shopNote ? { shopNote: old.shopNote } : {}) };
+    });
     // Two statements, not 475 upserts: drop the rows this load owns (or all of
     // them on replace), then write the set in one insert.
     await db.$transaction([
-      db.hvacCatalogItem.deleteMany({ where: replace ? { organizationId } : { organizationId, itemId: { in: US_CATALOG.map((i) => i.id) } } }),
-      db.hvacCatalogItem.createMany({ data: US_CATALOG.map((item) => ({ organizationId, itemId: item.id, kind: item.kind, brand: item.brand, model: item.model, itemJson: JSON.stringify(item) })) }),
+      db.hvacCatalogItem.deleteMany({ where: replace ? { organizationId } : { organizationId, itemId: { in: usIds } } }),
+      db.hvacCatalogItem.createMany({ data: fresh.map((item) => ({ organizationId, itemId: item.id, kind: item.kind, brand: item.brand, model: item.model, itemJson: JSON.stringify(item) })) }),
     ]);
     return { ok: true, imported: US_CATALOG.length, verifiedOn: US_CATALOG_VERIFIED_ON };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet — run `prisma db push`, then load again." : failed("load the US catalog", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("load the US catalog", err) };
   }
 }
 
@@ -247,7 +267,7 @@ export async function saveHvacCatalogItem(raw: unknown): Promise<{ ok: true; ite
     });
     return { ok: true, item };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet — run `prisma db push`, then save again." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("save", err) };
   }
 }
 
@@ -257,7 +277,7 @@ export async function clearHvacCatalog(): Promise<{ ok: true } | { ok: false; er
     await db.hvacCatalogItem.deleteMany({ where: { organizationId } });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The catalog table isn't in this database yet." : "Couldn't clear the catalog." };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("clear the catalog", err) };
   }
 }
 
@@ -304,20 +324,20 @@ export async function saveHvacServiceTask(raw: unknown): Promise<{ ok: true; car
     await db.hvacSettings.upsert({ where: { organizationId }, create: { organizationId, rateCardJson }, update: { rateCardJson } });
     return { ok: true, card, id };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The settings table isn't in this database yet — run `prisma db push`, then save again." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("save", err) };
   }
 }
 
 export async function saveHvacRateCard(raw: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const { organizationId } = await requireEstimatorOrManager();
   const parsed = rateCardSchema.safeParse(raw && typeof raw === "object" ? raw : {});
-  if (!parsed.success) return { ok: false, error: "The rate card didn't validate." };
+  if (!parsed.success) return { ok: false, error: "Those prices couldn't be saved — check the numbers and try again." };
   const rateCardJson = JSON.stringify(parsed.data);
   try {
     await db.hvacSettings.upsert({ where: { organizationId }, create: { organizationId, rateCardJson }, update: { rateCardJson } });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The settings table isn't in this database yet — run `prisma db push`, then save again. Your card stays in this browser meanwhile." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? `${NOT_SET_UP} Your prices stay in this browser meanwhile.` : failed("save", err) };
   }
 }
 
@@ -400,7 +420,7 @@ export interface HvacEstimateSummary {
 
 export async function saveHvacEstimate(raw: unknown): Promise<{ ok: true; id: string } | Fail> {
   const parsed = saveSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid estimate payload" };
+  if (!parsed.success) return { ok: false, error: "Something on this estimate is out of range — check the numbers and names you typed, then save again." };
   let organizationId: string;
   let userId: string;
   try {
@@ -455,7 +475,7 @@ export async function saveHvacEstimate(raw: unknown): Promise<{ ok: true; id: st
     await trail(row.id, false);
     return { ok: true, id: row.id };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The HVAC tables aren't in this database yet — run `prisma db push` to keep estimates." : failed("save", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("save", err) };
   }
 }
 
@@ -491,7 +511,7 @@ const actualSchema = z.object({ tons: z.number().min(0.5).max(40).optional(), pr
 /** Record what was actually quoted or installed for a saved estimate. */
 export async function recordHvacActual(raw: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const parsed = z.object({ estimateId: z.string(), actual: actualSchema }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid actuals" };
+  if (!parsed.success) return { ok: false, error: "Check the size and the price you typed, then try again." };
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   const a = parsed.data.actual;
@@ -500,7 +520,7 @@ export async function recordHvacActual(raw: unknown): Promise<{ ok: true } | { o
     const n = await db.hvacEstimate.updateMany({ where: { id: parsed.data.estimateId, organizationId }, data: { actualJson: JSON.stringify({ ...a, recordedAt: new Date().toISOString() }) } });
     return n.count ? { ok: true } : { ok: false, error: "That estimate isn't here any more." };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The HVAC tables aren't in this database yet." : failed("record the actuals", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("record what you quoted", err) };
   }
 }
 
@@ -520,12 +540,12 @@ export async function requestHvacPermitReport(raw: unknown): Promise<{ ok: true;
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   const cfg = coolCalcConfig();
-  if (!cfg) return { ok: false, error: "Cool Calc isn't connected — set COOLCALC_CLIENT_ID, COOLCALC_API_KEY and COOLCALC_DEALER_ID on the server." };
+  if (!cfg) return { ok: false, error: "Ordering a Manual J report isn't turned on for this account yet — paste a report link instead, or contact support." };
   let row: { id: string; address: string; state: string | null; county: string | null; draftJson: string; permitJson: string | null; engineJson: string } | null;
   try {
     row = await db.hvacEstimate.findFirst({ where: { id: parsed.data.estimateId, organizationId }, select: { id: true, address: true, state: true, county: true, draftJson: true, permitJson: true, engineJson: true } });
   } catch {
-    return { ok: false, error: "The HVAC tables aren't in this database yet." };
+    return { ok: false, error: NOT_SET_UP };
   }
   if (!row) return { ok: false, error: "That estimate isn't here any more." };
   const existing = parseJson<HvacPermit>(row.permitJson);
@@ -567,7 +587,7 @@ export async function requestHvacPermitReport(raw: unknown): Promise<{ ok: true;
  *  contractor pastes. */
 export async function attachHvacPermitReport(raw: unknown): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   const parsed = z.object({ estimateId: z.string(), url: z.string().max(1000).optional() }).safeParse(raw);
-  if (!parsed.success) return { ok: false, error: "Invalid request" };
+  if (!parsed.success) return { ok: false, error: "That report link couldn't be attached — check it and try again." };
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   let url = parsed.data.url?.trim() ?? "";
@@ -583,7 +603,7 @@ export async function attachHvacPermitReport(raw: unknown): Promise<{ ok: true; 
     await db.hvacEstimate.update({ where: { id: row.id }, data: { approvedReportUrl: url, permitJson: permit ? JSON.stringify({ ...permit, attachedAt: new Date().toISOString() }) : row.permitJson } });
     return { ok: true, url };
   } catch (err) {
-    return { ok: false, error: missingTable(err) ? "The HVAC tables aren't in this database yet." : failed("attach the report", err) };
+    return { ok: false, error: missingTable(err) ? NOT_SET_UP : failed("attach the report", err) };
   }
 }
 
@@ -594,10 +614,13 @@ export async function getHvacEstimate(id: string): Promise<{ ok: true; row: { id
     const r = await db.hvacEstimate.findFirst({ where: { id, organizationId } });
     if (!r) return { ok: false, error: "That estimate isn't here any more." };
     const draft = draftSchema.safeParse(JSON.parse(r.draftJson));
-    if (!draft.success) return { ok: false, error: "That estimate's draft no longer validates." };
-    return { ok: true, row: { id: r.id, address: r.address, status: r.status, siteFacts: JSON.parse(r.siteFactsJson), model: JSON.parse(r.modelJson), engine: JSON.parse(r.engineJson), draft: draft.data, proposalId: r.proposalId, approvedReportUrl: r.approvedReportUrl, permit: parseJson<HvacPermit>(r.permitJson), actual: parseJson<HvacActual>(r.actualJson) } };
+    if (!draft.success) return { ok: false, error: "That estimate was saved in an older format and can't be reopened here — contact support if you need it." };
+    // The proposal this estimate was converted into, only while it still exists: the page offers "Open the
+    // proposal" on it, and a link to a proposal since deleted would open an empty builder.
+    const proposalId = r.proposalId ? ((await db.proposal.findFirst({ where: { id: r.proposalId, organizationId }, select: { id: true } }).catch(() => null))?.id ?? null) : null;
+    return { ok: true, row: { id: r.id, address: r.address, status: r.status, siteFacts: JSON.parse(r.siteFactsJson), model: JSON.parse(r.modelJson), engine: JSON.parse(r.engineJson), draft: draft.data, proposalId, approvedReportUrl: r.approvedReportUrl, permit: parseJson<HvacPermit>(r.permitJson), actual: parseJson<HvacActual>(r.actualJson) } };
   } catch {
-    return { ok: false, error: "The HVAC tables aren't in this database yet." };
+    return { ok: false, error: NOT_SET_UP };
   }
 }
 

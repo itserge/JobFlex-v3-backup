@@ -88,13 +88,14 @@ export async function graphList<T>(path: string, params: Record<string, string>,
   return out;
 }
 
-/** One POST (the Conversions API's /<pixel>/events): form body, no retry — a conversion is sent once, and a second
- *  try after a timeout could count it twice. Throws MetaGraphError. */
-export async function graphPost<T>(path: string, form: Record<string, string>, token: string): Promise<T> {
+/** One POST (the Conversions API's /<pixel>/events; the ad library's videos, creatives and ads): form body, no retry —
+ *  a conversion is sent once, and a second try after a timeout could count it (or make it) twice. `timeoutMs` for a
+ *  call Meta answers slowly (a video it fetches by link). Throws MetaGraphError. */
+export async function graphPost<T>(path: string, form: Record<string, string>, token: string, opts: { timeoutMs?: number } = {}): Promise<T> {
   const body = new URLSearchParams({ ...form, access_token: token });
   let res: Response;
   try {
-    res = await fetch(`${HOST()}/${VERSION()}/${path.replace(/^\/+/, "")}`, { method: "POST", body, signal: AbortSignal.timeout(TIMEOUT_MS), cache: "no-store" });
+    res = await fetch(`${HOST()}/${VERSION()}/${path.replace(/^\/+/, "")}`, { method: "POST", body, signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS), cache: "no-store" });
   } catch (e) {
     const timeout = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
     throw new MetaGraphError(timeout ? "Meta took too long to answer." : "Meta did not answer.", "ERROR", null, 0);

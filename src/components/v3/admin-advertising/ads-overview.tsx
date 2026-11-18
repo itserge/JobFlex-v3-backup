@@ -43,8 +43,9 @@ function Tile({ label, value, sub, from }: { label: string; value: string; sub?:
 const NAV: Array<[string, string]> = [
   ["/admin/advertising", "Overview"], ["/admin/advertising/accounts", "Meta accounts"], ["/admin/traffic/products", "Traffic by product"],
   ["/admin/advertising/map", "Ads map"], ["/admin/advertising/compare", "Compare campaigns"], ["/admin/advertising/checks", "Tracking checks"],
+  ["/admin/advertising/library", "Ad library"],
 ];
-function AdsNav({ active }: { active: string }) {
+export function AdsNav({ active }: { active: string }) {
   return (
     <nav className="pt-tabs" aria-label="Advertising">
       {NAV.map(([href, label]) => <Link key={href} href={href as Route} className="pt-tab" aria-current={active === href ? "page" : undefined}>{label}</Link>)}

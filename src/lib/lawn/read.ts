@@ -16,6 +16,7 @@ import { findHouse, slopeBands, type SlopeBands } from "./measure";
 import { findPhoto, readCanopy, readPhoto, readStructures } from "./aerial";
 import { keepYard, shadedUndergrowth } from "./yard";
 import { encodeLabels, type LawnSite } from "./site";
+import { packCanopy } from "./clearing";
 
 export type ReadInput = { address?: string | null; lat?: number | null; lng?: number | null; /** The contractor's own lot line. */ ring?: LatLng[] | null };
 
@@ -190,6 +191,8 @@ export async function readProperty(inp: ReadInput): Promise<LawnSite> {
   shadedUndergrowth(labels, lot, grid, pix);
   const yard = keepYard(labels, lot, grid);
   const { slope, ok: lidar } = await readSlope(grid, yard.labels, lot);
+  // The trees' heights, kept coarse with the property: what stands on ground drawn to clear is read from them.
+  const packed = chm ? packCanopy(chm, pix.nir, labels, grid) : null;
   return {
     v: 1,
     address,
@@ -205,6 +208,7 @@ export async function readProperty(inp: ReadInput): Promise<LawnSite> {
     labels: encodeLabels(yard.labels),
     readLabels: encodeLabels(labels),
     yard: { reachFt: yard.reachFt },
+    ...(packed ? { canopy: { k: packed.k, w: packed.w, h: packed.h, data: encodeLabels(packed.cells) } } : {}),
     slope,
     sources: { parcel: source === "parcel", footprints: !!bmask, footprintSource, canopyMap: !!chm, lidar },
     readAt: new Date().toISOString(),

@@ -8,6 +8,7 @@ import type { SlopeBands, YardMeasures } from "./measure";
 import { measureYard } from "./measure";
 import { DEFAULT_REACH_FT, keepYard } from "./yard";
 import type { LawnShape } from "./shapes";
+import type { CanopyGrid } from "./clearing";
 
 export type LawnSite = {
   v: 1;
@@ -33,6 +34,9 @@ export type LawnSite = {
   /** The contractor's own outlines — lawns, beds, cut-outs (2026-10-19). When present they are the measure; the
    *  labels then only name what the shapes' edges meet. Absent on estimates read before. */
   shapes?: LawnShape[];
+  /** The tree-height map, coarse, for reading what stands on ground drawn to clear (2026-11-17, lib/lawn/clearing).
+   *  Absent on estimates read before, and where the map has no tile. */
+  canopy?: CanopyGrid;
   slope: SlopeBands;
   sources: { parcel: boolean; footprints: boolean; footprintSource?: "county" | "usa-structures" | null; canopyMap: boolean; lidar: boolean };
   readAt: string;

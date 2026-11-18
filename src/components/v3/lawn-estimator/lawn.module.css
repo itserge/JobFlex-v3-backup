@@ -501,3 +501,86 @@
 @media (prefers-reduced-motion: reduce) {
   :global(.jf-blueprint .content) .btnGo, :global(.jf-blueprint .content) .btnSend, :global(.jf-blueprint .content) .jobCard, :global(.jf-blueprint .content) .tile, :global(.jf-blueprint .content) .svcTick::after { transition: none; }
 }
+
+
+/* ============================================================
+   THE SCHEDULE MADE PLAIN, MY CLIENTS WITH EVERYONE, THE QUICK ESTIMATE (2026-11-17 — owner: "how is this work? The
+   scheduling. Make it more understandable … make smart scheduling"; "it says 0 when I have clients"; "if the person
+   knows exactly … just add like a manual simple estimate").
+   ============================================================ */
+:global(.jf-blueprint .content) .howCard { display: grid; gap: 10px; padding: 14px 16px; background: var(--lawn-soft); border: var(--border); border-radius: var(--radius); }
+:global(.jf-blueprint .content) .howList { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+@media (max-width: 900px) { :global(.jf-blueprint .content) .howList { grid-template-columns: minmax(0, 1fr); } }
+:global(.jf-blueprint .content) .howList li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; background: #fff; border: 1.5px solid var(--ink); border-radius: var(--radius); font-size: 13px; font-weight: 700; line-height: 1.4; }
+:global(.jf-blueprint .content) .sayBar { margin: 0; padding: 10px 14px; background: var(--lawn); color: #fff; border: var(--border); border-radius: var(--radius); font-size: 14px; font-weight: 800; line-height: 1.4; }
+:global(.jf-blueprint .content) .sayBad { background: var(--clearc); }
+:global(.jf-blueprint .content) .emptyCard { display: grid; gap: 10px; padding: 22px; background: #fff; border: var(--border); border-radius: var(--radius); box-shadow: 4px 4px 0 var(--lawn); }
+:global(.jf-blueprint .content) .waitRow { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; padding: 9px 12px; background: var(--sun-soft); border: 1.5px solid var(--ink); border-left-width: 6px; border-left-color: var(--sun); border-radius: var(--radius); }
+:global(.jf-blueprint .content) .waitWho { display: grid; gap: 1px; min-width: 0; flex: 1 1 220px; }
+:global(.jf-blueprint .content) .waitWho b { font-size: 14.5px; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint .content) .waitWho span { font-size: 12.5px; color: var(--ink-soft, #2a2a2a); }
+:global(.jf-blueprint .content) .weekSum { margin-left: auto; padding: 5px 10px; background: var(--ink); color: var(--lime); font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .sortRow { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding-top: 10px; border-top: 1.5px solid var(--hair-soft); }
+:global(.jf-blueprint .content) .stop { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 4px 8px; padding-bottom: 10px; border-bottom: 1px solid var(--hair-soft); }
+:global(.jf-blueprint .content) .stop:last-child { border-bottom: 0; padding-bottom: 0; }
+:global(.jf-blueprint .content) .stopWho { display: grid; gap: 1px; min-width: 0; }
+:global(.jf-blueprint .content) .stopWho b { font-size: 13.5px; font-weight: 900; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint .content) .stopWho span { font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+:global(.jf-blueprint .content) .stopActs { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
+:global(.jf-blueprint .content) .comingRow { display: grid; grid-template-columns: 110px minmax(0, 1fr) minmax(0, 1.4fr); gap: 4px 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--hair-soft); font-size: 13px; }
+:global(.jf-blueprint .content) .comingRow:last-child { border-bottom: 0; }
+:global(.jf-blueprint .content) .clientRow[data-state="none"] { border-left-color: var(--muted-faint, #b0aea8); }
+
+/* The quick estimate. */
+:global(.jf-blueprint .content) .quickStart { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap; padding: 14px 16px; background: var(--sun-soft); border: var(--border); border-radius: var(--radius); }
+:global(.jf-blueprint .content) .quickStart > span { display: grid; gap: 2px; min-width: 0; flex: 1 1 280px; }
+:global(.jf-blueprint .content) .quickStart b { font-size: 15px; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .quickStart span span { font-size: 13px; color: var(--ink-soft, #2a2a2a); }
+:global(.jf-blueprint .content) .btnSun { height: 46px; background: var(--sun); border-color: var(--ink); color: var(--ink); font-size: 12.5px; }
+:global(.jf-blueprint .content) .quickRow { display: grid; grid-template-columns: minmax(0, 1fr) 172px; gap: 8px 12px; align-items: center; padding-bottom: 14px; border-bottom: 1.5px solid var(--hair-soft); }
+:global(.jf-blueprint .content) .quickName { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 900; letter-spacing: 0.06em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .quickName i { display: inline-block; width: 14px; height: 14px; border: 1.5px solid var(--ink); }
+:global(.jf-blueprint .content) .quickChips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+:global(.jf-blueprint .content) .quickChip { display: grid; gap: 1px; justify-items: start; padding: 7px 10px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; color: var(--ink); font-family: var(--font); text-align: left; cursor: pointer; transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease); }
+:global(.jf-blueprint .content) .quickChip:hover { transform: translate(-1px, -1px); box-shadow: 2px 2px 0 var(--ink); }
+:global(.jf-blueprint .content) .quickChip:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+:global(.jf-blueprint .content) .quickChip b { font-size: 12.5px; font-weight: 800; }
+:global(.jf-blueprint .content) .quickChip span { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .quickChipOn,
+:global(.jf-blueprint .content) .quickChipOn:hover { background: var(--lawn); color: #fff; transform: none; box-shadow: none; }
+:global(.jf-blueprint .content) .quickChipOn span { color: #dff3da; }
+:global(.jf-blueprint .content) .quickBox { display: flex; align-items: center; gap: 6px; }
+:global(.jf-blueprint .content) .quickBox span { white-space: nowrap; }
+:global(.jf-blueprint .content) .quickBox .in { height: 44px; font-size: 16px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) { :global(.jf-blueprint .content) .quickRow { grid-template-columns: minmax(0, 1fr); } }
+
+
+/* The ground to clear, read (2026-11-17 — owner: "understand how heavy is it forested … how many trees … evaluate
+   what needs to be done"): a white ink-framed card in the red box — how wooded, a bar of trees / brush / open, the
+   trees, what to watch for in red; then the counts to fix and the work as a numbered list. */
+:global(.jf-blueprint .content) .clearOpts { grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+:global(.jf-blueprint .content) .readCard { display: grid; gap: 5px; padding: 10px 12px; background: #fff; border: 1.5px solid var(--ink); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--clearc); }
+:global(.jf-blueprint .content) .readBig { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 15px; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; color: var(--lawn-dark); }
+:global(.jf-blueprint .content) .readPct { margin-left: auto; padding: 2px 7px; background: var(--ink); color: var(--lime); font-size: 12px; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
+:global(.jf-blueprint .content) .readBar { display: flex; height: 10px; border: 1.5px solid var(--ink); background: var(--sun-soft); overflow: hidden; }
+:global(.jf-blueprint .content) .readBar i { display: block; height: 100%; }
+:global(.jf-blueprint .content) .readLine { font-size: 13px; font-weight: 800; line-height: 1.35; color: var(--ink); }
+:global(.jf-blueprint .content) .readSub { font-size: 11.5px; font-weight: 600; line-height: 1.4; color: var(--muted); }
+:global(.jf-blueprint .content) .readWarn { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; background: var(--clearc); color: #fff; font-size: 12.5px; font-weight: 800; line-height: 1.35; }
+:global(.jf-blueprint .content) .readWarn svg { flex: none; margin-top: 2px; }
+:global(.jf-blueprint .content) .treeBlock { display: grid; gap: 6px; }
+:global(.jf-blueprint .content) .treeRow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+:global(.jf-blueprint .content) .treeBox { display: grid; gap: 4px; justify-items: start; min-width: 0; font-size: 11.5px; color: var(--ink-soft, #2a2a2a); }
+:global(.jf-blueprint .content) .treeBox b { font-size: 12.5px; font-weight: 900; color: var(--ink); }
+:global(.jf-blueprint .content) .todo { display: grid; gap: 4px; padding: 10px 12px; background: #fff; border: 1.5px solid var(--ink); border-radius: var(--radius); }
+:global(.jf-blueprint .content) .todo ol { margin: 0; padding-left: 22px; display: grid; gap: 3px; list-style: decimal; font-size: 13px; font-weight: 700; line-height: 1.35; }
+:global(.jf-blueprint .content) .todo li { list-style: decimal; display: list-item; }
+@media (max-width: 520px) { :global(.jf-blueprint .content) .treeRow { grid-template-columns: minmax(0, 1fr); } }
+
+
+/* A proposal opened again (2026-11-17): one bar under the tabs says which, and what Update will do. */
+:global(.jf-blueprint .content) .editBar { margin: 0; padding: 10px 14px; background: var(--sun-soft); border: var(--border); border-left-width: 8px; border-left-color: var(--sun); border-radius: var(--radius); font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+:global(.jf-blueprint .content) .editBar b { font-weight: 900; }
+:global(.jf-blueprint .content) .editBar a { font-weight: 800; color: var(--blueprint); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+:global(.jf-blueprint .content) .editBarLocked { background: var(--clearc-soft); border-left-color: var(--clearc); }
+:global(.jf-blueprint .content) .jobRow { grid-template-columns: minmax(0, 1fr) auto auto auto; }

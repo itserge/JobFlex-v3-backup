@@ -48,7 +48,7 @@ export const JOBS: JobDef[] = [
   },
   {
     id: "replace-outdoor",
-    title: "Outdoor unit",
+    title: "Outside unit only",
     sub: "Replace the condenser or heat pump, keep the indoor unit",
     needs: { load: true, existing: true, electrical: true, ducts: false, gas: false, zone: false, waterHeater: false },
     selection: "outdoor",
@@ -80,7 +80,7 @@ export const JOBS: JobDef[] = [
   },
   {
     id: "heat-pump-conversion",
-    title: "Heat pump",
+    title: "Switch to a heat pump",
     sub: "Convert to a heat pump — dual fuel with the furnace, or all-electric",
     needs: { load: true, existing: true, electrical: true, ducts: true, gas: true, zone: false, waterHeater: false },
     selection: "heat-pump",

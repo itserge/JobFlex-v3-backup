@@ -2,7 +2,7 @@
 // visits fall, when a plan bills, what it is worth a month, its phase, and the
 // calendar hour in the shop's own time zone. Pure, no database.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/service-plans.check.ts
-import { STARTER_PLANS, advanceBilling, atLocalHour, billingPeriodLabel, mrrCents, planEndsAt, planPhase, planTermsLine, tuneUpChecklist, visitSchedule } from "../../../src/lib/servicePlans";
+import { STARTER_PLANS, advanceBilling, atLocalHour, billingPeriodLabel, billsInTerm, mrrCents, planAgreement, planEndsAt, planPhase, planTermsLine, tuneUpChecklist, visitSchedule } from "../../../src/lib/servicePlans";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -54,6 +54,22 @@ check("a bad time zone falls back to the UTC hour", atLocalHour(d("2026-10-01"),
 const list = tuneUpChecklist("Spring cooling tune-up");
 check("the spring checklist is about cooling — coil, charge, capacitor, drain — and says to write the readings down", /condenser coil/i.test(list) && /superheat/.test(list) && /capacitor/.test(list) && /drain/.test(list) && !/burners/.test(list) && /every reading/.test(list));
 check("the fall checklist is about heating — burners, flame sensor, heat exchanger, CO", /burners/.test(tuneUpChecklist("Fall heating tune-up")) && /heat exchanger/.test(tuneUpChecklist("Fall heating tune-up")) && /CO/.test(tuneUpChecklist("Fall heating tune-up")));
+
+// ── what the client agrees to, in plain words (2026-11-17)
+const comfort = { ...STARTER_PLANS[0], autoRenew: true };
+const ag = planAgreement(comfort, { org: "Acme HVAC", phone: "(555) 010-0199", email: "office@acme.test" });
+const line = (k: string, a = ag) => a.find((l) => l.key === k)?.text ?? "";
+check("bills in a term: 12 monthly, 1 yearly, 2 yearly over 24 months", billsInTerm(12, "MONTHLY") === 12 && billsInTerm(12, "YEARLY") === 1 && billsInTerm(24, "YEARLY") === 2);
+check("what you pay: each bill, how many, the term's total, when the first is due", /\$21 a month — 12 monthly bills, \$252 for the 12 months\./.test(line("pay")) && /due in 7 days/.test(line("pay")), line("pay"));
+check("…a yearly plan is one bill", /\$149 a year — one bill for the 12 months\./.test(line("pay", planAgreement({ ...STARTER_PLANS[1], autoRenew: true }, { org: "Acme" }))));
+check("renewal: that it renews, for how long, at the same price, the 30-day notice, and how to turn it off", /Renews for another 12 months at the same price/.test(line("renewal")) && /about 30 days before/.test(line("renewal")) && /turn it off any time on this page/.test(line("renewal")));
+check("…with auto-renew off it says it does not renew", /Does not renew on its own/.test(line("renewal", planAgreement({ ...comfort, autoRenew: false }, { org: "Acme" }))));
+check("what it covers: maintenance, not repairs or parts — billed at the member discount", /Repairs and parts are not included/.test(line("covers")) && /15% member discount/.test(line("covers")));
+check("…a lawn plan says extras are quoted first, with no talk of repairs", /Anything extra is quoted before we do it/.test(line("covers", planAgreement({ ...comfort, trade: "lawn" }, { org: "Acme" }))) && !/Repairs/.test(line("covers", planAgreement({ ...comfort, trade: "lawn" }, { org: "Acme" }))));
+check("to cancel: the page, a reply, the phone or the email — and what canceling does", /button on this page/.test(line("cancel")) && /call \(555\) 010-0199 or email office@acme\.test/.test(line("cancel")) && /no more bills go out/.test(line("cancel")));
+check("…with no phone or email on file it still says who to contact", /contact Acme/.test(line("cancel", planAgreement(comfort, { org: "Acme" }))));
+check("once the dates are known the term names them", /12 months: April 1, 2026 – April 1, 2027\./.test(line("term", planAgreement(comfort, { org: "Acme", startsAt: d("2026-04-01"), endsAt: d("2027-04-01") }))), line("term", planAgreement(comfort, { org: "Acme", startsAt: d("2026-04-01"), endsAt: d("2027-04-01") })));
+check("five lines, in the order a client reads them", ag.map((l) => l.key).join() === "pay,term,renewal,covers,cancel");
 
 console.log(bad ? `\n${bad} check(s) FAILED` : "\nall checks passed");
 process.exit(bad ? 1 : 0);

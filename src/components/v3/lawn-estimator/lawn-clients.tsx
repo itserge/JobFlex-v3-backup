@@ -11,11 +11,12 @@ import s from "./lawn.module.css";
 import { LawnTabs } from "./lawn-tabs";
 import { usd } from "./lawn-job-panel";
 import { useLawnWords, type Words } from "./words";
-import { loadLawnBoard, setLawnPlanPrice, type LawnBoard, type LawnClientRow } from "@/actions/lawnEstimator";
+import { loadLawnBoard, setLawnPlanPrice, type LawnBoard, type LawnClientRow, type LawnOtherRow } from "@/actions/lawnEstimator";
 import { activateServicePlan, cancelServicePlan, markServicePlanInvoicePaid, sendServicePlan } from "@/actions/servicePlans";
 import type { LawnClientState } from "@/lib/lawn/job";
 
-type Filter = "all" | LawnClientState;
+/** "none": the company's clients with no lawn plan yet. */
+type Filter = "all" | LawnClientState | "none";
 const STATES: LawnClientState[] = ["paying", "late", "waiting", "unsent", "stopped"];
 
 export function LawnClients() {
@@ -27,6 +28,7 @@ export function LawnClients() {
   // The button that asked "Sure?" (its key), and the link that was just copied.
   const [sure, setSure] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState<string | null>(null);
+  const [q, setQ] = React.useState("");
 
   const load = React.useCallback(async () => {
     const r = await loadLawnBoard();
@@ -59,13 +61,20 @@ export function LawnClients() {
     setBusy(null);
   };
   const date = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(w.locale, { month: "short", day: "numeric", timeZone: board?.timeZone }) : "");
-  const count = (f: Filter) => (board ? (f === "all" ? board.clients.length : board.clients.filter((c) => c.state === f).length) : 0);
-  const rows = board ? board.clients.filter((c) => filter === "all" || c.state === filter) : [];
+  const count = (f: Filter) => (board ? (f === "all" ? board.stats.total : f === "none" ? board.stats.noPlan : board.clients.filter((c) => c.state === f).length) : 0);
+  // The list: the clients on a lawn plan first (late, paying, waiting …), then everyone else the company has.
+  const has = (c: { name: string; address: string | null; phone: string | null }) => {
+    const t = q.trim().toLowerCase();
+    return !t || [c.name, c.address ?? "", c.phone ?? ""].some((x) => x.toLowerCase().includes(t));
+  };
+  const rows = board ? board.clients.filter((c) => (filter === "all" || c.state === filter) && has(c)) : [];
+  const others: LawnOtherRow[] = board && (filter === "all" || filter === "none") ? board.others.filter(has) : [];
+  const shown = q.trim() ? others : others.slice(0, 40);
   const st = board?.stats;
 
   return (
     <div className={s.studio} data-lawn-clients>
-      <LawnTabs active="clients" w={w} lang={lang} setLang={setLang} paying={board?.stats.paying} />
+      <LawnTabs active="clients" w={w} lang={lang} setLang={setLang} count={board?.stats.total} />
       <header className={s.pageHead}>
         <div>
           <h1 className={s.pageTitle}>{w.clientsTitle}</h1>
@@ -106,17 +115,43 @@ export function LawnClients() {
       {board ? (
         <>
           <div className={s.filters} role="group" aria-label={w.clientsTitle}>
-            {(["all", ...STATES] as Filter[]).map((f) => (
+            {(["all", ...STATES, "none"] as Filter[]).map((f) => (
               <button key={f} type="button" className={`${s.filter} ${filter === f ? s.filterOn : ""}`} onClick={() => setFilter(f)} aria-pressed={filter === f} data-lawn-filter={f}>
-                {f === "all" ? w.all : w.state[f]} <b>{count(f)}</b>
+                {f === "all" ? w.all : f === "none" ? w.noPlan : w.state[f]} <b>{count(f)}</b>
               </button>
             ))}
           </div>
+          <input className={s.in} style={{ maxWidth: 420, height: 42 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder={w.findOne} aria-label={w.findOne} data-lawn-client-search />
           <div className={s.clientList} data-lawn-client-list>
-            {!board.clients.length ? <p className={s.note}>{w.noClientsYet}</p> : !rows.length ? <p className={s.note}>{w.noneInFilter}</p> : null}
+            {!board.stats.total ? <p className={s.note}>{w.noClientsYet}</p> : !rows.length && !shown.length ? <p className={s.note}>{w.noneInFilter}</p> : null}
             {rows.map((c) => (
               <ClientRow key={c.planId} c={c} w={w} date={date} busy={busy} sure={sure} setSure={setSure} copied={copied} setCopied={setCopied} run={run} />
             ))}
+            {shown.map((o) => (
+              <div key={o.clientId} className={s.clientRow} data-state="none" data-lawn-other-row={o.clientId}>
+                <div className={s.clientWho}>
+                  <span className={s.stamp} data-state="unsent" title={w.noPlanHelp}>
+                    {w.noPlan}
+                  </span>
+                  <span className={s.clientName}>{o.name}</span>
+                  <span className={s.clientAddr}>{o.address ?? ""}</span>
+                </div>
+                <div className={s.clientFacts}>
+                  <span className={s.mono}>{w.noPlanHelp}</span>
+                </div>
+                <div className={s.clientActs}>
+                  {o.phone ? (
+                    <a className={`${s.btn} ${s.btnSm}`} href={`tel:${o.phone}`} title={o.phone}>
+                      <Phone size={13} aria-hidden="true" /> {w.call}
+                    </a>
+                  ) : null}
+                  <Link href={{ pathname: "/dashboard/lawn-estimator", query: { client: o.clientId } }} className={`${s.btn} ${s.btnSm} ${s.btnLawn}`} data-lawn-other-estimate>
+                    + {w.estimateFor}
+                  </Link>
+                </div>
+              </div>
+            ))}
+            {!q.trim() && (others.length > shown.length || board.stats.noPlan > board.others.length) ? <p className={s.note}>{w.showingSome(rows.length + shown.length, board.stats.total)}</p> : null}
           </div>
           <section className={s.card} id="lawn-jobs" data-lawn-jobs>
             <div className={s.head}>
@@ -125,17 +160,22 @@ export function LawnClients() {
             <div className={s.body} style={{ gap: 6 }}>
               {!board.jobs.length ? <p className={s.note}>{w.noJobs}</p> : null}
               {board.jobs.map((j) => (
-                <Link key={j.id} href={`/dashboard/proposals/${j.id}`} className={s.jobRow} data-lawn-job-row={j.state}>
-                  <span style={{ display: "grid", gap: 1, minWidth: 0 }}>
+                <div key={j.id} className={s.jobRow} data-lawn-job-row={j.state}>
+                  <Link href={`/dashboard/proposals/${j.id}`} style={{ display: "grid", gap: 1, minWidth: 0, color: "inherit", textDecoration: "none" }}>
                     <b style={{ fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{j.client ?? j.title}</b>
                     <span className={s.clientAddr}>{j.client ? j.title : (j.address ?? "")}</span>
-                  </span>
+                  </Link>
                   <span className={s.stamp} data-state={j.state}>
                     {w.jobState[j.state]}
                   </span>
                   <b style={{ fontVariantNumeric: "tabular-nums" }}>{usd(j.total)}</b>
-                  <span className={s.mono}>{date(j.at)}</span>
-                </Link>
+                  <span className={s.row}>
+                    <span className={s.mono}>{date(j.at)}</span>
+                    <Link href={{ pathname: "/dashboard/lawn-estimator", query: { proposal: j.id } }} className={`${s.btn} ${s.btnSm}`} data-lawn-job-edit>
+                      {w.editOnMap}
+                    </Link>
+                  </span>
+                </div>
               ))}
             </div>
           </section>

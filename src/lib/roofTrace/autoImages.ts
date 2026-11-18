@@ -118,6 +118,33 @@ export function drawLines(base: Rgb, st: EditState, mPerPx: number): Rgb {
   return img;
 }
 
+/**
+ * One line's own picture (lib/roofTrace/lineChecks): the line `focus` drawn bright in its colour on a white edge with
+ * a ring at each end, the other lines thin and grey — there to show what it meets, not to be looked at.
+ */
+export function drawFocus(base: Rgb, st: EditState, mPerPx: number, focus: number): Rgb {
+  const img: Rgb = { width: base.width, height: base.height, data: new Uint8Array(base.data) };
+  const at = (i: number) => ({ x: st.pts[i].x / mPerPx, y: st.pts[i].y / mPerPx });
+  st.lines.forEach((l, i) => {
+    if (i === focus) return;
+    const a = at(l.a), b = at(l.b);
+    stroke(img, a.x, a.y, b.x, b.y, 1.8, [205, 205, 205]);
+  });
+  const f = st.lines[focus];
+  if (!f) return img;
+  const a = at(f.a), b = at(f.b);
+  stroke(img, a.x, a.y, b.x, b.y, 6, [255, 255, 255]);
+  stroke(img, a.x, a.y, b.x, b.y, 3, COLOR[f.type], f.type === "STEP" ? [7, 5] : f.type === "WALL" ? [2, 5] : undefined);
+  for (const p of [a, b]) {
+    // a ring: white, with the photo left showing in its middle
+    for (let k = 0; k < 40; k++) {
+      const t = (k / 40) * 2 * Math.PI, u = ((k + 1) / 40) * 2 * Math.PI;
+      stroke(img, p.x + 7 * Math.cos(t), p.y + 7 * Math.sin(t), p.x + 7 * Math.cos(u), p.y + 7 * Math.sin(u), 2, [255, 255, 255]);
+    }
+  }
+  return img;
+}
+
 function hsv(h: number, s: number, v: number): [number, number, number] {
   const f = (n: number) => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
   return [Math.round(f(5) * 255), Math.round(f(3) * 255), Math.round(f(1) * 255)];
