@@ -606,7 +606,14 @@ monthly" is one 12px line (weight 600) under the price.
   worked on, dimmed to 55%. Done, the box goes and the result takes its
   place with one mono line of what was made and when; failed, the reason in
   `--danger` and a "Try again" button. Nothing is started twice: a result on
-  file is shown at once.
+  file is shown at once. Where the house has more than one roof level
+  (owner, 2026-11-17: "make sure lower roof identified") each roof carries a
+  flat tag on the photo, at a place inside it — mono caps 10px, a 1px frame,
+  "LOWER" white on ink, "UPPER" ink on white (they sit on a photograph, like
+  the lines' colours, so they do not follow the theme; `.roofTag`) — and the
+  roofs are listed by name under the legend. A house with one level gets no
+  tags. On a picture under 460px wide the tags are 9px, and two that would
+  cover each other are moved apart the short way.
 
 ## Mobile and motion
 

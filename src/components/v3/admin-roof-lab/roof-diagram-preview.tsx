@@ -21,7 +21,7 @@ import { drawRoofLab } from "@/actions/adminRoofLab";
 import { getRoofTrace } from "@/actions/adminRoofTrace";
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import type { RoofLabDrawing } from "@/lib/roofFacets/server";
-import type { AutoDrawReport } from "@/lib/roofTrace/autoRun";
+import type { AutoDraft, AutoDrawReport } from "@/lib/roofTrace/autoRun";
 import { NO_JOB, clock, stepShare, stepWords, type JobStatus } from "@/lib/roofTrace/jobState";
 import { TRACE_TYPES, toWindow, type RoofTraceBody } from "@/lib/roofTrace/trace";
 import { EDGE_COLOR, EDGE_DASH } from "./edge-style";
@@ -31,7 +31,8 @@ import { RoofTraceEditor } from "./roof-trace-editor";
 import r from "./roof-lab.module.css";
 
 type Drawn = { ok: true; drawing: RoofLabDrawing } | { ok: false; error: string };
-type Lines = { body: RoofTraceBody; from: "saved" | "auto"; when: string; by: string | null; report: AutoDrawReport | null; /** an older drawing a person saved is on file too (the roof report still uses it until this one is saved) */ alsoSaved: string | null };
+type Roofs = NonNullable<AutoDraft["roofs"]>;
+type Lines = { body: RoofTraceBody; from: "saved" | "auto"; when: string; by: string | null; report: AutoDrawReport | null; /** each roof the automatic drawing named, with its level (owner, 2026-11-17: "make sure lower roof identified") */ roofs: Roofs; /** an older drawing a person saved is on file too (the roof report still uses it until this one is saved) */ alsoSaved: string | null };
 type State = DiagramState;
 
 const MANY: Record<FacetEdgeType, string> = { EAVE: "Eaves", RAKE: "Rakes", RIDGE: "Ridges", HIP: "Hips", VALLEY: "Valleys", STEP: "Step flashing", WALL: "Wall flashing", BREAK: "Pitch changes" };
@@ -62,8 +63,10 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
     if (!res || !res.ok) { setNote(res && !res.ok ? res.error : "The drawing could not be read just now. Open the roof again to retry."); return; }
     // the newer of the two is the one shown: a person's saved drawing, or an automatic one drawn after it
     const autoNewer = !!res.auto && (!res.trace || Date.parse(res.auto.report.at) > Date.parse(res.trace.savedAt));
-    if (res.auto && autoNewer) setLines({ body: res.auto.body, from: "auto", when: res.auto.report.at, by: null, report: res.auto.report, alsoSaved: res.trace ? res.trace.savedAt : null });
-    else if (res.trace) setLines({ body: res.trace, from: "saved", when: res.trace.savedAt, by: res.trace.savedBy, report: res.auto?.report ?? null, alsoSaved: null });
+    // the roofs it named stay with the roof: a drawing corrected by hand is still of the same roofs
+    const roofs = res.auto?.roofs ?? [];
+    if (res.auto && autoNewer) setLines({ body: res.auto.body, from: "auto", when: res.auto.report.at, by: null, report: res.auto.report, roofs, alsoSaved: res.trace ? res.trace.savedAt : null });
+    else if (res.trace) setLines({ body: res.trace, from: "saved", when: res.trace.savedAt, by: res.trace.savedBy, report: res.auto?.report ?? null, roofs, alsoSaved: null });
     else setLines("none");
   }, [measurementId]);
 
@@ -219,7 +222,7 @@ function Waiting({ id, drawing, status, seconds }: { id: string; drawing: RoofLa
           <span style={{ width: `${Math.round(share * 100)}%` }} />
         </div>
         <p className={r.autoParts}>
-          The estimate above is ready to use. The diagram is drawn on its own, from the roof&apos;s photo: the whole roof is studied first, then each part close up, and every corner and line is placed. It takes about 5 minutes. You can keep working or leave this page — it goes on, and the diagram shows here when it is done.
+          The estimate above is ready to use. The diagram is drawn on its own, from the roof&apos;s photo: the photo is turned so the house stands square, the whole roof is studied, then each part close up; every corner and line is placed, lower roofs are told from the upper one, and each edge is set on its gutter line. It takes about 5 minutes. You can keep working or leave this page — it goes on, and the diagram shows here when it is done.
         </p>
       </div>
       {drawing.photo ? (
@@ -246,6 +249,45 @@ function DiagramView({ id, drawing, lines }: { id: string; drawing: RoofLabDrawi
   const drag = useRef<{ sx: number; sy: number; from: Box } | null>(null);
   const pts = useMemo(() => lines.body.points.map((p) => toWindow(p, win)), [lines, win]);
   const kinds = TRACE_TYPES.filter((t) => lines.body.lines.some((l) => l.type === t));
+  // a house with one roof level needs no tags; with two, each roof says which it is
+  const tagged = useMemo(() => (lines.roofs.some((q) => q.level === "lower") ? lines.roofs.filter((q) => q.level !== "main").map((q) => ({ ...q, ...toWindow(q, win) })) : []), [lines, win]);
+  // the picture's size on the screen: the tags are a fixed size, so on a small picture they are made smaller and,
+  // where two would cover each other, moved apart the short way
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stagePx, setStagePx] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const read = () => setStagePx({ w: el.clientWidth, h: el.clientHeight });
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const tags = useMemo(() => {
+    const W = stagePx?.w ?? 0, H = stagePx?.h ?? 0, small = W > 0 && W < 460;
+    const tw = small ? 42 : 50, th = small ? 16 : 19;
+    const items = tagged
+      .map((q) => ({ q, fx: (q.x - box.x) / box.w, fy: (q.y - box.y) / box.h }))
+      .filter((t) => t.fx >= 0 && t.fx <= 1 && t.fy >= 0 && t.fy <= 1)
+      .map((t) => ({ ...t, px: t.fx * W, py: t.fy * H }));
+    if (W > 0) {
+      for (let round = 0; round < 16; round++) {
+        let moved = false;
+        for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) {
+          const a = items[i], b = items[j];
+          const ox = tw + 3 - Math.abs(a.px - b.px), oy = th + 3 - Math.abs(a.py - b.py);
+          if (ox <= 0 || oy <= 0) continue;
+          moved = true;
+          if (oy <= ox) { const d = ((a.py <= b.py ? -1 : 1) * oy) / 2; a.py += d; b.py -= d; }
+          else { const d = ((a.px <= b.px ? -1 : 1) * ox) / 2; a.px += d; b.px -= d; }
+        }
+        for (const t of items) { t.px = Math.min(W - tw / 2 - 2, Math.max(tw / 2 + 2, t.px)); t.py = Math.min(H - th / 2 - 2, Math.max(th / 2 + 2, t.py)); }
+        if (!moved) break;
+      }
+    }
+    return { small, measured: W > 0, items };
+  }, [tagged, box, stagePx]);
   const zoom = (f: number) =>
     setBox((v) => {
       const w = Math.min(full.w, Math.max(full.w / 12, v.w * f)), h = (w * full.h) / full.w;
@@ -275,7 +317,7 @@ function DiagramView({ id, drawing, lines }: { id: string; drawing: RoofLabDrawi
         </div>
         <span className={r.caption}>The roof&apos;s lines on its photo · drag to move around</span>
       </div>
-      <div className={r.traceStage} style={{ aspectRatio: `${win.widthM} / ${win.heightM}` }}>
+      <div ref={stageRef} className={r.traceStage} style={{ aspectRatio: `${win.widthM} / ${win.heightM}` }}>
         <svg ref={svgRef} className={`${r.traceSvg} ${r.diagSvg}`} viewBox={`${box.x} ${box.y} ${box.w} ${box.h}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} role="img" aria-label={`The roof's aerial photo with its ${lines.body.lines.length} lines`}>
           <image href={photoUrlOf(id, drawing)} x={0} y={0} width={win.widthM} height={win.heightM} preserveAspectRatio="none" />
           {lines.body.lines.map((l, i) => {
@@ -287,6 +329,11 @@ function DiagramView({ id, drawing, lines }: { id: string; drawing: RoofLabDrawi
             return <line key={`l${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={EDGE_COLOR[l.type]} strokeWidth={3.2} strokeLinecap="round" strokeDasharray={EDGE_DASH[l.type]} vectorEffect="non-scaling-stroke" data-roof-diagram-line={l.type} />;
           })}
         </svg>
+        {tags.items.map((t, i) => (
+          <span key={i} className={`${r.roofTag}${t.q.level === "lower" ? ` ${r.roofTagLower}` : ""}${tags.small ? ` ${r.roofTagSmall}` : ""}`} style={tags.measured ? { left: `${t.px}px`, top: `${t.py}px` } : { left: `${t.fx * 100}%`, top: `${t.fy * 100}%` }} title={t.q.name || undefined} data-roof-diagram-roof={t.q.level}>
+            {t.q.level === "lower" ? "Lower" : "Upper"}
+          </span>
+        ))}
       </div>
       <ul className={r.legend} aria-label="What each line is">
         {kinds.map((t) => (
@@ -298,6 +345,11 @@ function DiagramView({ id, drawing, lines }: { id: string; drawing: RoofLabDrawi
           </li>
         ))}
       </ul>
+      {tagged.length ? (
+        <p className={r.autoParts} style={{ marginTop: 8 }} data-roof-diagram-roofs>
+          Roofs: {tagged.map((q) => `${q.name || "roof"} — ${q.level}`).join(" · ")}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -307,7 +359,17 @@ function HowDrawn({ report: p }: { report: AutoDrawReport }) {
   const parts = [
     p.model,
     ...(p.provider === "anthropic"
-      ? [`one careful look at the whole photo and its four quarters`, `${p.points ?? 0} corners placed${p.hiddenPoints ? ` (${p.hiddenPoints} hidden, placed by the roof's logic)` : ""}`]
+      ? [
+          p.turnedDeg !== undefined && Math.abs(p.turnedDeg) >= 0.5 ? `one careful look at the photo turned ${Math.abs(Math.round(p.turnedDeg))}° to stand the house square, its four quarters, and the photo as taken` : `one careful look at the whole photo and its four quarters`,
+          `${p.points ?? 0} corners placed${p.hiddenPoints ? ` (${p.hiddenPoints} hidden, placed by the roof's logic)` : ""}`,
+          ...(p.heldStraight !== undefined ? [`${p.heldStraight} lines held straight and square`] : []),
+          ...(p.edgesOnPhoto ? [`${p.edgesOnPhoto} edges set on their gutter line`] : []),
+          ...(p.lowerRoofs ? [`${p.lowerRoofs} lower roof${p.lowerRoofs === 1 ? "" : "s"} told from the upper`] : []),
+          ...(p.sliversClosed ? [`${p.sliversClosed} thin scrap${p.sliversClosed === 1 ? "" : "s"} closed`] : []),
+          ...(p.extraHips ? [`${p.extraHips} extra hip${p.extraHips === 1 ? "" : "s"} taken out`] : []),
+          ...(p.hipsSlid ? [`${p.hipsSlid} hip${p.hipsSlid === 1 ? "" : "s"} ended on the wall at 45°`] : []),
+          ...(p.looseEnds !== undefined ? [(p.looseEnds ?? 0) + (p.openEdges ?? 0) + (p.crossings ?? 0) ? `to check by eye: ${[p.looseEnds ? `${p.looseEnds} line end${p.looseEnds === 1 ? "" : "s"} in mid-air` : "", p.openEdges ? `${p.openEdges} open corner${p.openEdges === 1 ? "" : "s"} of the edge` : "", p.crossings ? `${p.crossings} crossing${p.crossings === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ")}` : "every line ends on another, the edge is closed"] : []),
+        ]
       : [
           `${p.rounds} whole-roof pass${p.rounds === 1 ? "" : "es"}`,
           p.closeUps ? `${p.closeUpsUsed ?? 0} of ${p.closeUps} close-ups used` : "no close-ups",

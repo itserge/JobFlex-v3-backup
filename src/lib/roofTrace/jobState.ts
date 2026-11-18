@@ -67,7 +67,7 @@ export function stepWords(step: JobStep | null): string {
     case "loading":
       return "Getting the roof's photo ready…";
     case "study":
-      return "Studying the roof — the whole photo, then each quarter close up…";
+      return "Studying the roof — stood square, the whole of it, then each quarter close up…";
     case "round":
       return step.rounds > 1 ? `Looking at the whole roof — pass ${step.round} of ${step.rounds}…` : "Looking at the whole roof…";
     case "closeups":

@@ -12,7 +12,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 // the SDK's helper reads zod 4 schemas; zod 3.25 ships them under this path
 import { z } from "zod/v4";
-import { CLAUDE_LINE_TYPES, cleanPlan, type ClaudeAsker } from "./claudeDraw";
+import { CLAUDE_LINE_TYPES, ROOF_LEVELS, cleanPlan, type ClaudeAsker } from "./claudeDraw";
 
 export const ROOF_CLAUDE_DEFAULT = "claude-opus-5-5";
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -20,10 +20,12 @@ type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 /** List price, dollars a million tokens in and out (a model not listed here is drawn with, and its cost shown as 0). */
 const PRICE: Record<string, [number, number]> = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-fable-5-2": [8, 40] };
 
+// in the order it is written: what the roof is (the reading, each roof and its level) before where its corners are
 const planSchema = z.object({
   reading: z.string(),
+  roofs: z.array(z.object({ name: z.string(), level: z.enum(ROOF_LEVELS), x: z.number(), y: z.number() })),
   points: z.array(z.object({ id: z.string(), what: z.string(), x: z.number(), y: z.number(), seen: z.boolean() })),
-  lines: z.array(z.object({ a: z.string(), b: z.string(), type: z.enum(CLAUDE_LINE_TYPES) })),
+  lines: z.array(z.object({ a: z.string(), b: z.string(), type: z.enum(CLAUDE_LINE_TYPES), eaveAbove: z.boolean() })),
   notRoof: z.array(z.string()),
 });
 
