@@ -126,6 +126,9 @@ export interface AutoDrawReport {
   linesDropped?: number;
   linesRetyped?: number;
   yearsApart?: number | null;
+  /** drawn by Claude (./claudeDraw): the named points of its answer, and how many of them it placed by logic (hidden) */
+  points?: number;
+  hiddenPoints?: number;
   /** what the AI said is not roof (a deck, a patio cover…) */
   notRoof: string[];
   notes: string[];
@@ -154,6 +157,8 @@ export interface AutoDraft {
 
 /** Where the run is, for the page that waits (lib/roofTrace/jobState says it in words). */
 export type AutoStep =
+  // Claude's one careful look at the whole photo and its four quarters (./claudeDraw)
+  | { key: "study" }
   | { key: "round"; round: number; rounds: number }
   | { key: "closeups"; done: number; of: number }
   | { key: "lines"; done: number; of: number }

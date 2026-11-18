@@ -25,32 +25,21 @@ import type { AutoDrawReport } from "@/lib/roofTrace/autoRun";
 import { NO_JOB, clock, stepShare, stepWords, type JobStatus } from "@/lib/roofTrace/jobState";
 import { TRACE_TYPES, toWindow, type RoofTraceBody } from "@/lib/roofTrace/trace";
 import { EDGE_COLOR, EDGE_DASH } from "./edge-style";
+import { readDiagram, startDiagram, waitForDiagram, type DiagramState } from "./diagram-job-client";
 import { RoofLabStage } from "./roof-lab-content";
 import { RoofTraceEditor } from "./roof-trace-editor";
 import r from "./roof-lab.module.css";
 
 type Drawn = { ok: true; drawing: RoofLabDrawing } | { ok: false; error: string };
 type Lines = { body: RoofTraceBody; from: "saved" | "auto"; when: string; by: string | null; report: AutoDrawReport | null; /** an older drawing a person saved is on file too (the roof report still uses it until this one is saved) */ alsoSaved: string | null };
-type State = { status: JobStatus; hasDraft: boolean; saved: boolean };
+type State = DiagramState;
 
 const MANY: Record<FacetEdgeType, string> = { EAVE: "Eaves", RAKE: "Rakes", RIDGE: "Ridges", HIP: "Hips", VALLEY: "Valleys", STEP: "Step flashing", WALL: "Wall flashing", BREAK: "Pitch changes" };
-const POLL_MS = 4000;
 
 const dateWords = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 };
-
-async function ask(path: string, init?: RequestInit): Promise<({ ok: true } & State & { started?: boolean }) | { ok: false; error: string }> {
-  try {
-    const res = await fetch(path, { ...init, cache: "no-store", headers: init?.body ? { "Content-Type": "application/json" } : undefined });
-    const j = (await res.json().catch(() => null)) as ({ ok: true } & State & { started?: boolean }) | { ok: false; error?: string } | null;
-    if (j?.ok) return j;
-    return { ok: false, error: (j && "error" in j && j.error) || "The diagram's status could not be read just now." };
-  } catch {
-    return { ok: false, error: "The connection dropped. The drawing goes on on the server — this card will pick it up." };
-  }
-}
 
 export function RoofDiagramPreview({ measurementId }: { measurementId: string }) {
   const [drawn, setDrawn] = useState<Drawn | null>(null);
@@ -87,7 +76,7 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
       if (!on) return;
       setDrawn(res);
       if (!res.ok) return;
-      const s = res.drawing.photo ? await ask("/api/admin/roof-diagram/start", { method: "POST", body: JSON.stringify({ id: measurementId }) }) : await ask(`/api/admin/roof-diagram/status?id=${encodeURIComponent(measurementId)}`);
+      const s = res.drawing.photo ? await startDiagram(measurementId) : await readDiagram(measurementId);
       if (!on) return;
       if (!s.ok) { setNote(s.error); setState({ status: NO_JOB, hasDraft: false, saved: false }); return; }
       take(s);
@@ -101,25 +90,15 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
   useEffect(() => {
     if (!running) return;
     let on = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      const s = await ask(`/api/admin/roof-diagram/status?id=${encodeURIComponent(measurementId)}`);
-      if (!on) return;
-      if (s.ok) {
-        take(s);
-        if (s.status.state !== "running") { if (s.hasDraft || s.saved) await loadLines(); return; }
-      }
-      timer = setTimeout(poll, POLL_MS);
-    };
-    timer = setTimeout(poll, POLL_MS);
+    void waitForDiagram(measurementId, take, () => !on).then(async (s) => { if (on && s && (s.hasDraft || s.saved)) await loadLines(); });
     const tick = setInterval(() => setNow(Date.now()), 1000);
-    return () => { on = false; clearTimeout(timer); clearInterval(tick); };
+    return () => { on = false; clearInterval(tick); };
   }, [running, measurementId, take, loadLines]);
 
   const drawAgain = async () => {
     setAgain(false);
     setNote(null);
-    const s = await ask("/api/admin/roof-diagram/start", { method: "POST", body: JSON.stringify({ id: measurementId, again: true }) });
+    const s = await startDiagram(measurementId, true);
     if (!s.ok) { setNote(s.error); return; }
     setMode("view");
     take(s);
@@ -174,7 +153,7 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
             <div className={r.traceActions}>
               {again ? (
                 <>
-                  <span className={r.traceStatus}>Draw it again? About 3–5 minutes and 50¢–$1 of AI.</span>
+                  <span className={r.traceStatus}>Draw it again? About 5 minutes and about 50¢ of AI.</span>
                   <button type="button" className="btn btn-primary btn--sm" onClick={drawAgain} data-roof-diagram-again-yes>Draw</button>
                   <button type="button" className="btn btn-ghost btn--sm" onClick={() => setAgain(false)}>Cancel</button>
                 </>
@@ -227,7 +206,7 @@ export function RoofDiagramPreview({ measurementId }: { measurementId: string })
 /** While the server draws: the roof's photo, taken aside, with where the drawing is. */
 function Waiting({ id, drawing, status, seconds }: { id: string; drawing: RoofLabDrawing; status: JobStatus; seconds: number }) {
   const win = drawing.window;
-  const share = Math.max(0.02, Math.min(1, stepShare(status.step)));
+  const share = Math.max(0.02, Math.min(1, stepShare(status.step, seconds)));
   return (
     <div data-roof-diagram-waiting>
       <div className={r.diagWait} role="status" aria-live="polite">
@@ -240,7 +219,7 @@ function Waiting({ id, drawing, status, seconds }: { id: string; drawing: RoofLa
           <span style={{ width: `${Math.round(share * 100)}%` }} />
         </div>
         <p className={r.autoParts}>
-          The estimate above is ready to use. The diagram is drawn on its own: the whole roof first, then each part close up, then every hip, valley and ridge one by one. It takes about 3 to 5 minutes. You can keep working or leave this page — it goes on, and the diagram shows here when it is done.
+          The estimate above is ready to use. The diagram is drawn on its own, from the roof&apos;s photo: the whole roof is studied first, then each part close up, and every corner and line is placed. It takes about 5 minutes. You can keep working or leave this page — it goes on, and the diagram shows here when it is done.
         </p>
       </div>
       {drawing.photo ? (
@@ -327,9 +306,13 @@ function DiagramView({ id, drawing, lines }: { id: string; drawing: RoofLabDrawi
 function HowDrawn({ report: p }: { report: AutoDrawReport }) {
   const parts = [
     p.model,
-    `${p.rounds} whole-roof pass${p.rounds === 1 ? "" : "es"}`,
-    p.closeUps ? `${p.closeUpsUsed ?? 0} of ${p.closeUps} close-ups used` : "no close-ups",
-    p.lineChecks ? `${p.lineChecksUsed ?? 0} of ${p.lineChecks} lines run one by one (${p.linesMoved ?? 0} moved, ${p.linesDropped ?? 0} taken out, ${p.linesRetyped ?? 0} renamed)` : "lines not run one by one",
+    ...(p.provider === "anthropic"
+      ? [`one careful look at the whole photo and its four quarters`, `${p.points ?? 0} corners placed${p.hiddenPoints ? ` (${p.hiddenPoints} hidden, placed by the roof's logic)` : ""}`]
+      : [
+          `${p.rounds} whole-roof pass${p.rounds === 1 ? "" : "es"}`,
+          p.closeUps ? `${p.closeUpsUsed ?? 0} of ${p.closeUps} close-ups used` : "no close-ups",
+          p.lineChecks ? `${p.lineChecksUsed ?? 0} of ${p.lineChecks} lines run one by one (${p.linesMoved ?? 0} moved, ${p.linesDropped ?? 0} taken out, ${p.linesRetyped ?? 0} renamed)` : "lines not run one by one",
+        ]),
     `${clock(p.seconds)}`,
     `${Math.round((p.tokensIn + p.tokensOut) / 1000)}k tokens ≈ ${p.cents < 1 ? "<1" : Math.round(p.cents)}¢`,
     `${p.photoFrom === "eagleview" ? "EagleView" : "Google"} photo`,
@@ -338,7 +321,7 @@ function HowDrawn({ report: p }: { report: AutoDrawReport }) {
     <details className={r.notes} data-roof-diagram-how>
       <summary>How it was drawn</summary>
       <p className={r.autoParts} style={{ marginTop: 8 }}>{parts.join(" · ")}</p>
-      {p.notes.length ? <p className={r.autoParts}>Notes: {p.notes.join(" · ")}</p> : null}
+      {p.notes.length ? <p className={r.autoParts}>{p.provider === "anthropic" ? "How it read the roof: " : "Notes: "}{p.notes.join(" · ")}</p> : null}
       {p.notRoof.length ? <p className={r.autoParts}>Left out as not roof: {p.notRoof.join("; ")}</p> : null}
     </details>
   );

@@ -2,10 +2,12 @@
 
 // ADMIN · ROOF TRACE — read, save and clear the hand-traced roof lines of one measurement (2026-11-16, owner: "for
 // admin only"). Platform admins only, like the roof lab and the estimator's roof diagram card these sit behind.
+// The automatic drawing is not an action: it can take five minutes, longer than a page's action may run, so it is the
+// server's own job (app/api/admin/roof-diagram, lib/roofTrace/job); its result is read here with the saved drawing.
 
 import { db } from "@/lib/db";
 import { requirePlatformAdmin } from "@/lib/orgContext";
-import { autoDrawRoof, loadAutoDraft, type AutoDraft } from "@/lib/roofTrace/autoServer";
+import { loadAutoDraft, type AutoDraft } from "@/lib/roofTrace/autoServer";
 import { clearRoofTrace, loadRoofTrace, saveRoofTrace } from "@/lib/roofTrace/server";
 import { cleanTrace, type RoofTrace } from "@/lib/roofTrace/trace";
 
@@ -50,23 +52,5 @@ export async function clearRoofTraceAction(measurementId: string): Promise<{ ok:
   } catch (err) {
     console.error("[roof-trace] clear failed:", err);
     return { ok: false, error: "The saved drawing could not be removed just now. Try again." };
-  }
-}
-
-/**
- * The roof drawn automatically (lib/roofTrace/autoServer, part 2, 2026-11-16): the AI looks at the photo, the lines
- * are set on its creases and checked against the heights. Kept as the roof's automatic draft — the saved drawing is
- * not touched; the tracing tool loads the draft for a person to correct and save. A minute or two; runs inside the
- * page's 300-second limit.
- */
-export async function autoDrawRoofAction(measurementId: string): Promise<{ ok: true; draft: AutoDraft } | Fail> {
-  await requirePlatformAdmin();
-  if (badId(measurementId)) return { ok: false, error: "Pick a roof first." };
-  try {
-    const r = await autoDrawRoof(measurementId);
-    return r.ok ? r : { ok: false, error: r.reason };
-  } catch (err) {
-    console.error("[roof-trace-auto] failed:", err);
-    return { ok: false, error: "The automatic drawing stopped on this roof. The error is in the server log." };
   }
 }
