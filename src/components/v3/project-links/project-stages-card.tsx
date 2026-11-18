@@ -10,7 +10,7 @@
 // once, the templates and the AI draft on the same sheet. Every write is actions/projectStages (estimators and
 // managers); everyone else reads the card.
 
-import { useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   addStageWithTasks,
@@ -30,11 +30,14 @@ import type { PdStages, PdStage } from "@/components/v3/project-detail-blueprint
 import { currentStage, lateStages, lateWords, percentDone, stageStatusOf, suggestTasks, templatesFor } from "@/lib/projectStages/shared";
 import type { ProjectKind } from "@/lib/projectKind";
 import { gateHolds, gateShort, gateWords } from "@/lib/projectGates";
+import { StagesFromBudgetSheet } from "./stages-from-budget-sheet";
+import { STAGES_FROM_BUDGET_EVENT, namesTheWork, stageBudgets, type BudgetLine } from "@/lib/projectStages/fromBudget";
 import s from "./project-hub.module.css";
 
 /** "Nov 3" from a stage's day (UTC midnight, like the project's own days). */
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const isoDay = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
+const dollars0 = (n: number) => "$" + Math.round(n).toLocaleString("en-US");
 
 function dates(st: PdStage): string | null {
   if (st.startsAt && st.endsAt) return `${day(st.startsAt)} – ${day(st.endsAt)}`;
@@ -49,7 +52,15 @@ const taskLines = (text: string) => text.split("\n").map((x) => x.replace(/^\s*[
 /** The gating inspections still holding a stage (part 3, 2026-11-07): Done waits until each has passed. */
 const holdingOf = (st: PdStage) => gateHolds((st.gates ?? []).map((g) => ({ ...g, gate: true })));
 
-export function ProjectStagesCard({ projectId, stages: initial, canManage, kind = "REMODEL" }: { projectId: string; stages: PdStages; canManage: boolean; kind?: ProjectKind }) {
+export function ProjectStagesCard({ projectId, stages: initial, canManage, kind = "REMODEL", budget = null }: {
+  projectId: string;
+  stages: PdStages;
+  canManage: boolean;
+  kind?: ProjectKind;
+  /** The project's cost budget by line, with what was spent on each (2026-11-18): a stage shows what the budget
+   *  holds for it, and the stages can be built from the budget (./stages-from-budget-sheet). */
+  budget?: { lines: Array<BudgetLine & { spent: number }>; total: number } | null;
+}) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   // The rows are the server's, laid over with each tick and status change until the refresh lands — then the
@@ -68,6 +79,21 @@ export function ProjectStagesCard({ projectId, stages: initial, canManage, kind 
   const [editing, setEditing] = useState<Editing | null>(null);
   const [editErr, setEditErr] = useState<string | null>(null);
   const [newTask, setNewTask] = useState<Record<string, string>>({});
+  // Stages from the budget (2026-11-18): the sheet, the words after a build, and what the budget holds for each stage.
+  const [fromBudget, setFromBudget] = useState(false);
+  const [built, setBuilt] = useState<string | null>(null);
+  const budgetLines = useMemo(() => (budget?.lines ?? []).filter((l) => l.amount > 0), [budget]);
+  const budgetNamesWork = useMemo(() => namesTheWork(budgetLines), [budgetLines]);
+  const money = useMemo(() => stageBudgets(stages, budget?.lines ?? []), [stages, budget]);
+  // The Budget card's "Build the stages from this budget" opens the sheet here.
+  useEffect(() => {
+    if (!canManage) return;
+    const on = (e: Event) => {
+      if ((e as CustomEvent<{ projectId: string }>).detail?.projectId === projectId) setFromBudget(true);
+    };
+    window.addEventListener(STAGES_FROM_BUDGET_EVENT, on);
+    return () => window.removeEventListener(STAGES_FROM_BUDGET_EVENT, on);
+  }, [canManage, projectId]);
 
   const done = percentDone(stages);
   const late = new Map(lateStages(stages, new Date()).map((x) => [x.stage.id, x.days]));
@@ -205,12 +231,20 @@ export function ProjectStagesCard({ projectId, stages: initial, canManage, kind 
           </span>
           {canManage && stages.length ? (
             <div className={s.acts}>
+              <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => { setBuilt(null); setFromBudget(true); }} data-stages-from-budget>
+                From a budget
+              </button>
               <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => openEdit(null)} data-stage-new>
                 + Stage
               </button>
             </div>
           ) : null}
         </div>
+        {built ? (
+          <div className={s.note} role="status" data-stages-built>
+            {built}
+          </div>
+        ) : null}
         {done != null ? (
           <div className={s.bar} aria-hidden="true">
             <i style={{ width: `${done}%` }} />
@@ -246,11 +280,17 @@ export function ProjectStagesCard({ projectId, stages: initial, canManage, kind 
                     {st.name}
                   </button>
                   <div className={s.meta}>
+                    {money.get(st.id) ? (
+                      <span data-stage-budget title={`From the budget: ${money.get(st.id)!.lines.join(", ")}`}>
+                        budget {dollars0(money.get(st.id)!.budget)}
+                        {money.get(st.id)!.spent > 0 ? ` · spent ${dollars0(money.get(st.id)!.spent)}` : ""}
+                      </span>
+                    ) : null}
                     {when ? <span>{when}</span> : null}
                     {st.tasks.length ? <span>{`${ticked} of ${st.tasks.length} task${st.tasks.length === 1 ? "" : "s"}`}</span> : null}
                     {lateDays ? <span className={s.lateTag}>{lateWords(lateDays)}</span> : null}
                     {holding.length ? <span className={holding.some((g) => g.result === "FAILED") ? s.lateTag : undefined} data-stage-gate>{gateShort(holding)}</span> : null}
-                    {!when && !st.tasks.length && !holding.length ? <span>{status === "DONE" ? "done" : status === "ACTIVE" ? "in progress" : "planned"}</span> : null}
+                    {!when && !st.tasks.length && !holding.length && !money.get(st.id) ? <span>{status === "DONE" ? "done" : status === "ACTIVE" ? "in progress" : "planned"}</span> : null}
                   </div>
                   {canManage ? (
                     <div className={s.rowActs}>
@@ -322,7 +362,19 @@ export function ProjectStagesCard({ projectId, stages: initial, canManage, kind 
           </div>
         ) : (
           <div className={s.empty} data-stages-empty>
-            No stages yet. {canManage ? "Start from a template for the trade, let the AI draft them from what was sold, or add them one at a time." : "The office adds them."}
+            {canManage ? (
+              // The budget first (owner, 2026-11-18): a builder with a budget list has the stages already — each
+              // line of work is one.
+              <div className={s.strip} style={{ marginBottom: 12, borderStyle: "solid", borderWidth: 2 }} data-stages-budget-offer>
+                <span style={{ flex: "1 1 260px", minWidth: 0 }}>
+                  <b>Have a budget or a cost list?</b> {budgetNamesWork ? `This project's budget names the work (${budgetLines.length} lines).` : "Paste or upload it."} Each line of work becomes a stage with its amount and its steps — Foundation: footings, walls, backfill.
+                </span>
+                <button type="button" className={s.btnPrimary} disabled={busy !== null} onClick={() => { setBuilt(null); setFromBudget(true); }} data-stages-from-budget>
+                  Build the stages from a budget
+                </button>
+              </div>
+            ) : null}
+            No stages yet. {canManage ? "Or start from a template for the trade, let the AI draft them from what was sold, or add them one at a time." : "The office adds them."}
             {canManage ? (
               <>
                 {templates(false)}
@@ -337,6 +389,7 @@ export function ProjectStagesCard({ projectId, stages: initial, canManage, kind 
         )}
         {err ? <div className={s.err}>{err}</div> : null}
       </section>
+      <StagesFromBudgetSheet open={fromBudget} onClose={() => setFromBudget(false)} projectId={projectId} budgetLines={budgetLines} budgetNamesWork={budgetNamesWork} hasBudget={(budget?.total ?? 0) > 0} onBuilt={setBuilt} />
 
       {/* ONE STAGE — new: its name, days and tasks (the templates' tasks offered as you type), or a whole set;
           existing: its name and days; move it or take it off the project. */}

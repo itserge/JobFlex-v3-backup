@@ -447,7 +447,7 @@ export function ProjectDetailContent({
 
       {phases && phases.phases.length ? <ProjectPhasesStrip phases={phases} answers={buildWords} /> : null}
       {kindOf(project.kind) === "NEW_BUILD" && lot && timeline ? <ProjectLotCard projectId={project.id} lot={lot} answers={build} clientAddress={lotAddress} today={timeline.today} canManage={canManage} /> : null}
-      {!toolsLocked ? <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} /> : null}
+      {!toolsLocked ? <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} budget={budget ? { lines: budget.summary.rows.map((r) => ({ name: r.label, amount: r.budget, spent: r.spent })), total: budget.summary.budget } : null} /> : null}
       {plans && !toolsLocked ? <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? "ok" : "none"} /> : null}
       {timeline ? <ProjectTimelineCard projectId={project.id} timeline={timeline} canManage={canManage} /> : null}
       {share ? <ProjectClientCard projectId={project.id} share={share} canManage={canManage} /> : null}
@@ -460,7 +460,7 @@ export function ProjectDetailContent({
       {buying ? <ProjectBuyingCard projectId={project.id} buying={buying} stages={stages.stages} canManage={canManage} /> : null}
       {subs ? <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/dashboard/projects/${project.id}/subs`} /> : null}
       {moneyPlan ? <ProjectMoneyCard projectId={project.id} money={moneyPlan} canManage={canManage} /> : null}
-      {budget ? <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} /> : null}
+      {budget ? <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} stageNames={toolsLocked ? undefined : stages.stages.map((st) => st.name)} /> : null}
       <ProjectPaymentsCard payments={payments} canManage={canManage} draws={draws} projectId={project.id} />
 
       {/* ВИДЫ + ATTACH */}

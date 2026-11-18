@@ -687,6 +687,28 @@ monthly" is one 12px line (weight 600) under the price.
   page start with the class THREE times (`.tab.tab.tab`): the page's own reset
   is two classes strong and a single class loses to it.
 
+- Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
+  find the upload … if I have a budget list, it pretty much matches the
+  stages … budget for foundation, it's $20,000. So this stage probably could
+  have substage like a backfill";
+  [stages-from-budget-sheet.tsx](src/components/v3/project-links/stages-from-budget-sheet.tsx),
+  [stages-from-budget.module.css](src/components/v3/project-links/stages-from-budget.module.css)).
+  The Budget card's head leads with "Upload or paste a budget" — the primary
+  button until there is a budget, a plain one after — and a budget that names
+  work with no stage yet gets a solid 2px strip on `--paper` under the head:
+  one sentence and "Build the stages from it" primary. The empty Stages card
+  opens with the same offer in a solid 2px strip above the templates. The
+  sheet is 860px, 14.5px type, with the request sheet's three numbered
+  "how it works" lines; a project budget that already names the work is
+  offered first in a 2px box with the hard shadow ("Use this budget"). The
+  stages it makes are one framed list: a 20px tick, the stage's name as an
+  editable 15.5px 800 field, its figure in mono at the right, and under them
+  the steps as small `--bps-paper` chips each with its ×, ending in a dashed
+  "+ a step" field. A line left out sits on `--bps-paper` with its reason in
+  the warning colour; a stage made of two lines says so in one muted line.
+  The footer counts ("Build 7 stages"). On the Stages card each stage's meta
+  line begins "budget $20,000 · spent $4,200" in the same mono as its dates.
+
 ## Mobile and motion
 
 Use the existing viewport switch at **≤768px** and its dynamically imported

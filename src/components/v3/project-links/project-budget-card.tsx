@@ -33,6 +33,7 @@ import { BUDGET_CATEGORIES, CATEGORY_LABEL, MAX_KINDS, WARN_AT, categoryLabel, c
 import { BudgetImport } from "./budget-import";
 import { BudgetPresets } from "./budget-presets";
 import type { PdBudget } from "@/components/v3/project-detail-blueprint/project-detail-data";
+import { STAGES_FROM_BUDGET_EVENT, namesTheWork, sameWork, stagesFromBudget } from "@/lib/projectStages/fromBudget";
 import s from "./project-budget-card.module.css";
 
 const whole = (n: number) => (n < 0 ? "−$" : "$") + Math.round(Math.abs(n)).toLocaleString("en-US");
@@ -53,7 +54,7 @@ type Panel = null | "budget" | "expense";
 type Source = null | "import" | "preset";
 type Kind = { name: string; amount: string };
 
-export function ProjectBudgetCard({ projectId, budget, toolsLocked = false }: { projectId: string; budget: PdBudget; /** On the Free plan (owner, 2026-11-09): the budget's import, presets and "Fill it in for me" are project tools — not drawn. */ toolsLocked?: boolean }) {
+export function ProjectBudgetCard({ projectId, budget, toolsLocked = false, stageNames }: { projectId: string; budget: PdBudget; /** On the Free plan (owner, 2026-11-09): the budget's import, presets and "Fill it in for me" are project tools — not drawn. */ toolsLocked?: boolean; /** The project's stages by name, when the page draws the Stages card (2026-11-18): the budget offers to build the stages it names and the project lacks. */ stageNames?: string[] }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [panel, setPanel] = useState<Panel>(null);
@@ -261,6 +262,13 @@ export function ProjectBudgetCard({ projectId, budget, toolsLocked = false }: { 
         : { tone: "warn" as const, text: `${r.label} is at ${pctText(r.pct)} of budget — ${whole(r.remaining)} left` },
     );
   const empty = sum.budget <= 0 && sum.spent <= 0;
+  // The budget names the work (Foundation, Framing…) and some of it has no stage yet (2026-11-18): the stages can be
+  // built from it — the Stages card, on the same page, opens the sheet.
+  const workLines = useMemo(() => sum.rows.filter((r) => r.budget > 0).map((r) => ({ name: r.label, amount: r.budget })), [sum.rows]);
+  const missingStages = useMemo(() => {
+    if (!stageNames || !namesTheWork(workLines)) return 0;
+    return stagesFromBudget(workLines).filter((d) => d.stage && !stageNames.some((n) => sameWork(n, d.name))).length;
+  }, [stageNames, workLines]);
   const expenseKinds: string[] = [...BUDGET_CATEGORIES, ...kindNames];
 
   return (
@@ -274,14 +282,31 @@ export function ProjectBudgetCard({ projectId, budget, toolsLocked = false }: { 
             </span>
           ) : null}
           <div className={s.acts}>
-            <button type="button" className={panel === "budget" ? s.btnOn : s.btn} onClick={() => open("budget")} aria-expanded={panel === "budget"}>
-              {sum.budget > 0 ? "Edit budget" : "Set budget"}
+            {/* The budget the office already has, one press from the head (owner, 2026-11-18: "I couldn't find the
+                upload") — the primary button until there is a budget, a plain one after. */}
+            {toolsLocked ? null : (
+              <button type="button" className={panel === "budget" && source === "import" ? s.btnOn : sum.budget > 0 ? s.btn : s.btnPrimary} onClick={() => open("budget", "import")} data-budget-upload-head>
+                Upload or paste a budget
+              </button>
+            )}
+            <button type="button" className={panel === "budget" && source !== "import" ? s.btnOn : s.btn} onClick={() => open("budget")} aria-expanded={panel === "budget"}>
+              {sum.budget > 0 ? "Edit budget" : "Set by hand"}
             </button>
-            <button type="button" className={panel === "expense" ? s.btnOn : s.btnPrimary} onClick={() => open("expense")} aria-expanded={panel === "expense"}>
+            <button type="button" className={panel === "expense" ? s.btnOn : sum.budget > 0 || toolsLocked ? s.btnPrimary : s.btn} onClick={() => open("expense")} aria-expanded={panel === "expense"}>
               + Log expense
             </button>
           </div>
         </div>
+        {missingStages > 0 && panel === null ? (
+          <div className={s.toStages} data-budget-to-stages>
+            <span>
+              <b>This budget names the work.</b> {missingStages} of its lines {missingStages === 1 ? "has" : "have"} no stage yet — build {missingStages === 1 ? "it" : "them"} with {missingStages === 1 ? "its" : "their"} amounts and steps.
+            </span>
+            <button type="button" className={s.btnPrimary} onClick={() => window.dispatchEvent(new CustomEvent(STAGES_FROM_BUDGET_EVENT, { detail: { projectId } }))} data-budget-build-stages>
+              Build the stages from it
+            </button>
+          </div>
+        ) : null}
 
         {/* ── the editors open here, above what they change ── */}
         {panel === "budget" ? (
@@ -513,18 +538,19 @@ export function ProjectBudgetCard({ projectId, budget, toolsLocked = false }: { 
               jobs is tracked against it, with a warning at 80% and when a kind runs over.
             </span>
             <span className={s.emptyActs}>
-              <button type="button" className={s.btnPrimary} onClick={() => open("budget")}>
-                Set budget
+              {/* The budget the office already has comes first (owner, 2026-11-18: "I couldn't find the upload"). */}
+              {!toolsLocked ? (
+                <button type="button" className={s.btnPrimary} onClick={() => open("budget", "import")} data-empty-import>
+                  Upload or paste a budget
+                </button>
+              ) : null}
+              <button type="button" className={toolsLocked ? s.btnPrimary : s.btn} onClick={() => open("budget")}>
+                Set by hand
               </button>
               {!toolsLocked ? (
-                <>
-                  <button type="button" className={s.btn} onClick={() => open("budget", "import")} data-empty-import>
-                    Paste or upload
-                  </button>
-                  <button type="button" className={s.btn} onClick={() => open("budget", "preset")} data-empty-preset>
-                    Use a preset
-                  </button>
-                </>
+                <button type="button" className={s.btn} onClick={() => open("budget", "preset")} data-empty-preset>
+                  Use a preset
+                </button>
               ) : null}
             </span>
           </div>
