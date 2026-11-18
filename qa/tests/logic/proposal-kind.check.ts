@@ -65,5 +65,11 @@ check("a change order line is not the creation line", changeOrder.tool === "roof
 const counts = familyCounts([deck, roof, roofing, kitchen, gutters, attic, hvac]);
 check("family counts in the filter's order, empty families left out", counts.map((c) => `${c.key}:${c.count}`).join(",") === "deck:1,roof:2,hvac:1,remodel:1,other:2", counts.map((c) => `${c.key}:${c.count}`).join(","));
 
+// A lawn estimate (2026-11-17): its mowing line says "fence lines" — the heading must still say Lawn, not Fence.
+{
+  const lawn = k({ trade: "lawn", title: "Lawn job — 400 S Eagle St", scope: "One-time lawn and landscape work.", lineNames: ["One-time mowing (per visit)"], description: "string-trim along the house, trees and fence lines" });
+  check("a lawn estimate is Lawn, whatever its lines mention", lawn.work === "Lawn" && lawn.family === "other", JSON.stringify(lawn));
+}
+
 console.log(bad ? `\n${bad} FAILED` : "\nall good");
 process.exit(bad ? 1 : 0);

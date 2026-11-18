@@ -7,6 +7,8 @@
 //   readLawnSettings / saveLawnSettings — the company's lawn rates, SyncState `lawnsettings:<org>`.
 //   findLawnClients — the client picker.
 //   convertLawnToProposal — the priced yard → a draft proposal (trade "lawn"), the yard riding along as an activity.
+//   loadLawnFromProposal / updateLawnProposal — that proposal opened again in the estimator (the map with its areas,
+//     or the yard typed in; the job, the ticks, the prices) and re-priced from it instead of making a second one.
 //   createLawnPlan — the season's calendar → a service plan for the client (trade "lawn", billed monthly), its visits
 //     kept beside it for the plan engine to book; sent to the client to accept when asked.
 //   loadLawnBoard / lawnTabCounts / setLawnPlanPrice — the lawn clients (2026-11-17): who is active and paying, who hasn't said yes, who
@@ -40,7 +42,7 @@ import { activatePlan, markVisitDone, sendPlan } from "@/lib/servicePlanBook";
 import { DAY_MS, dayStops, jobPlace, lawnPlans, localDay, placeLawnPlan, pointOf, retimeDay, shopAt, tzOf } from "@/lib/lawn/routeServer";
 import { locationIndex } from "@/lib/estimate/location-index";
 import { stateFromAddress } from "@/lib/pricing/salesTax";
-import { lawnConvertSchema, writeLawnProposal } from "@/lib/lawn/proposalWrite";
+import { lawnConvertSchema, openLawnProposal, rewriteLawnProposal, writeLawnProposal, type LawnLinked } from "@/lib/lawn/proposalWrite";
 
 type Gate = { ok: true; organizationId: string; userId: string; role: string } | { ok: false; error: string };
 
@@ -264,7 +266,7 @@ export async function lawnQuickWhere(input: { address?: string | null; locate?: 
 
 // The line and convert schemas and the proposal itself live in lib/lawn/proposalWrite (2026-11-05), shared with the AI Operator.
 
-export async function convertLawnToProposal(raw: unknown): Promise<{ ok: true; id: string } | { ok: false; error: string; code?: string }> {
+export async function convertLawnToProposal(raw: unknown): Promise<{ ok: true; id: string; ref: string } | { ok: false; error: string; code?: string }> {
   const g = await gate();
   if (!g.ok) return g;
   const quota = await checkPlanLimit(g.organizationId, "proposalsCreated");
@@ -277,10 +279,56 @@ export async function convertLawnToProposal(raw: unknown): Promise<{ ok: true; i
     const filing = await readFilingContext(g.organizationId);
     const id = await writeLawnProposal({ organizationId: g.organizationId, userId: g.userId, role: g.role }, data, filing);
     if (filing) await clearFilingContext();
-    return { ok: true, id };
+    const made = await db.proposal.findUnique({ where: { id }, select: { publicId: true } }).catch(() => null);
+    return { ok: true, id, ref: made ? `PRO-${made.publicId.slice(-4).toUpperCase()}` : "" };
   } catch (err) {
     logServerError("lawn-convert", err, { kind: "action", organizationId: g.organizationId });
     return { ok: false, error: "The proposal could not be saved. Try again in a moment." };
+  }
+}
+
+/** A lawn proposal opened again in the estimator (2026-11-17 — owner: "when the proposal is already converted … give
+ *  me the option to edit — to come back with the map and options to add like clearing or gutter"): the yard kept
+ *  with it and what the estimator had picked. */
+export type LawnFromProposal = { ok: true; linked: LawnLinked; site: LawnSite | null; manual: unknown; options: ServiceOptions; picked: string[] | null; client: LawnClient | null };
+
+export async function loadLawnFromProposal(proposalId: string): Promise<LawnFromProposal | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const o = await openLawnProposal(g.organizationId, String(proposalId).slice(0, 64));
+    if (!o) return { ok: false, error: "That proposal was not found." };
+    const plan = (o.plan && typeof o.plan === "object" ? o.plan : {}) as Record<string, unknown>;
+    const s = o.site as LawnSite | null;
+    const site = s && typeof s === "object" && s.v === 1 && typeof s.labels === "string" && !!s.grid && Array.isArray(s.lot?.ring) ? { ...s, shapes: cleanShapes(s.shapes) } : null;
+    const manual = plan.manual && typeof plan.manual === "object" ? plan.manual : null;
+    if (!site && !manual) return { ok: false, error: "This proposal has no yard kept with it — it was made outside the estimator. Measure the address again." };
+    const options = cleanOptions(plan.options);
+    if (o.jobType) options.jobType = o.jobType;
+    const picked = Array.isArray(plan.picked) ? plan.picked.filter((x): x is string => typeof x === "string" && x.length < 40).slice(0, 30) : null;
+    const c = o.linked.clientId ? await db.client.findFirst({ where: { id: o.linked.clientId, organizationId: g.organizationId, deletedAt: null }, select: { id: true, name: true, email: true, phone: true, address: true } }).catch(() => null) : null;
+    return { ok: true, linked: o.linked, site, manual, options, picked, client: c };
+  } catch (err) {
+    logServerError("lawn-from-proposal", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The proposal could not be opened right now." };
+  }
+}
+
+/** The estimator's lines put on THAT proposal again: its own lines replaced, lines added in the builder kept, a
+ *  signed or paid one refused (lib/lawn/proposalWrite rewriteLawnProposal). */
+export async function updateLawnProposal(raw: unknown): Promise<{ ok: true; id: string; ref: string; kept: number; seen: boolean } | { ok: false; error: string; code?: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const id = raw && typeof raw === "object" ? String((raw as { proposalId?: unknown }).proposalId ?? "").slice(0, 64) : "";
+  const parsed = lawnConvertSchema.safeParse(raw);
+  if (!id || !parsed.success) return { ok: false, error: "The estimate didn't validate — check the lines." };
+  try {
+    const r = await rewriteLawnProposal({ organizationId: g.organizationId, userId: g.userId }, id, parsed.data);
+    if (!r.ok) return { ok: false, error: r.error, code: r.code };
+    return { ok: true, id: r.id, ref: r.ref, kept: r.kept, seen: r.seen };
+  } catch (err) {
+    logServerError("lawn-update", err, { kind: "action", organizationId: g.organizationId });
+    return { ok: false, error: "The proposal could not be updated. Try again in a moment." };
   }
 }
 

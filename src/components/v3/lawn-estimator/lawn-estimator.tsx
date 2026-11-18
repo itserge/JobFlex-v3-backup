@@ -35,7 +35,8 @@ import { monthsOf } from "@/lib/lawn/season";
 import { rulesAt, type RuleKind } from "@/lib/lawn/rules";
 import { seasonCalendar, type PlanVisit } from "@/lib/lawn/calendar";
 import { lawnTaxed } from "@/lib/lawn/tax";
-import { convertLawnToProposal, createLawnPlan, deleteLawnDraft, findLawnClients, lawnClientById, lawnQuickWhere, listLawnDrafts, loadLawnDraft, readLawnProperty, readLawnSettings, saveLawnDraft, type LawnClient, type LawnDraftRow } from "@/actions/lawnEstimator";
+import { convertLawnToProposal, createLawnPlan, deleteLawnDraft, findLawnClients, lawnClientById, lawnQuickWhere, listLawnDrafts, loadLawnDraft, loadLawnFromProposal, readLawnProperty, readLawnSettings, saveLawnDraft, updateLawnProposal, type LawnClient, type LawnDraftRow } from "@/actions/lawnEstimator";
+import type { LawnLinked } from "@/lib/lawn/proposalWrite";
 import { sendProposal } from "@/actions/proposals";
 
 // What the CLIENT reads (the proposal) is English, whatever language the estimator is in.
@@ -53,12 +54,12 @@ const KEY_OF: Record<ShapeKind, string> = { lawn: "G", bed: "B", cut: "N", clear
 const BRINGS: Partial<Record<ShapeKind, ServiceId>> = { lawn: "mow", bed: "mulch", clear: "clearing" };
 
 type Sent =
-  | { kind: "once"; id: string; how: "sent" | "made" | "failed" }
+  | { kind: "once"; id: string; how: "sent" | "made" | "failed" | "updated"; ref?: string; kept?: number }
   | { kind: "plan"; emailed: boolean; apartId: string | null; /** Started at once ("they already said yes"): its visits, and the mowing day picked for it. */ started: boolean; visits: number; weekday: number | null; why: "near" | "light" | "first" | null; near: number };
 
-export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraftId?: string | null; initialClientId?: string | null }) {
+export function LawnEstimator({ initialDraftId, initialClientId, initialProposalId }: { initialDraftId?: string | null; initialClientId?: string | null; initialProposalId?: string | null }) {
   const { w, lang, setLang } = useLawnWords();
-  const [phase, setPhase] = React.useState<"start" | "reading" | "site">(initialDraftId ? "reading" : "start");
+  const [phase, setPhase] = React.useState<"start" | "reading" | "site">(initialDraftId || initialProposalId ? "reading" : "start");
   const [address, setAddress] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [site, setSite] = React.useState<LawnSite | null>(null);
@@ -92,6 +93,11 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
   // add like a manual simple estimate"): the yard by three numbers, no map. Null = the map's way.
   const [manual, setManual] = React.useState<Manual | null>(null);
   const addrRef = React.useRef<HTMLInputElement>(null);
+  // THE PROPOSAL THIS ESTIMATE IS (2026-11-17 — owner: "when the proposal is already converted … give me the option to
+  // edit, to come back with the map and options to add like clearing or gutter, so edit it again"): opened from the
+  // proposal or My clients, or made a moment ago on this page. While it is set — and not signed or paid — "Make it"
+  // re-prices THAT proposal; it never makes a second one.
+  const [linked, setLinked] = React.useState<LawnLinked | null>(null);
   // The bar that sends: the question before it goes, a word when something is missing, what happened.
   const [ask, setAsk] = React.useState(false);
   const [warn, setWarn] = React.useState<string | null>(null);
@@ -107,6 +113,28 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
       }
     });
     listLawnDrafts().then((r) => live && r.ok && setDrafts(r.drafts));
+    if (initialProposalId)
+      loadLawnFromProposal(initialProposalId).then((r) => {
+        if (!live) return;
+        if (!r.ok) {
+          setError(r.error);
+          setPhase("start");
+          return;
+        }
+        if (r.site) {
+          const opened = withYard(r.site, decodeLabels(r.site.labels, r.site.grid.w * r.site.grid.h));
+          setSite(opened.site);
+          setLabels(opened.labels);
+          setShapes(opened.site.shapes ?? []);
+          setTool(null);
+        } else if (r.manual) setManual(r.manual as Manual);
+        setOptionsRaw(r.options);
+        setPicks({ once: null, plan: null, ...(r.picked ? { [r.options.jobType]: new Set(r.picked as ServiceId[]) } : {}) });
+        setJobTouched(true);
+        setClient(r.client);
+        setLinked(r.linked);
+        setPhase("site");
+      });
     if (initialClientId)
       lawnClientById(initialClientId).then((r) => {
         if (!live || !r.ok) return;
@@ -138,7 +166,7 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
     return () => {
       live = false;
     };
-  }, [initialDraftId, initialClientId]);
+  }, [initialDraftId, initialClientId, initialProposalId]);
 
   // A word on the map about what just happened goes away by itself.
   React.useEffect(() => {
@@ -428,7 +456,7 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
   };
 
   /** The lines → a draft proposal the client reads (in English). */
-  const makeProposal = async (useLines: PricedService[], type: JobType): Promise<string | null> => {
+  const makeProposal = async (useLines: PricedService[], type: JobType, apart = false): Promise<{ id: string; ref: string; updated: boolean; kept: number } | null> => {
     if (!spot || !measures || !seasonQuote || !useLines.length) return null;
     setError(null);
     const where = spot.address || "the property";
@@ -446,7 +474,7 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
             ...useLines.map((l) => `${l.name}: ${l.desc}.`),
             `The season comes to ${usd(both.totalsPlan.season)}${taxAny ? " plus sales tax on the lines the state taxes" : ""} — ${usd(both.totalsPlan.monthly)} a month over 12 months on a service plan.${both.totalsPlan.oneTime ? ` One-time work beside it: ${usd(both.totalsPlan.oneTime)}.` : ""}`,
           ];
-    const r = await convertLawnToProposal({
+    const input = {
       title: `${type === "plan" ? "Lawn care" : onlyClearing ? "Land clearing" : "Lawn job"} — ${spot.address || client?.name || spot.place || "quick estimate"}`,
       clientId: client?.id ?? null,
       address: spot.address || null,
@@ -457,12 +485,26 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
       site: draftOf()?.site ?? null,
       measures,
       jobType: type,
-    });
+      // The estimator's own state, to open the proposal again as it was left.
+      plan: { options: { ...options, jobType: type }, picked: useLines.map((l) => l.id), manual },
+    };
+    // The proposal this estimate already is gets re-priced; a signed or paid one — and the land clearing made apart
+    // from a plan — is a new proposal.
+    if (linked && !linked.lock && !apart) {
+      const r = await updateLawnProposal({ proposalId: linked.id, ...input });
+      if (!r.ok) {
+        setError(r.error);
+        return null;
+      }
+      return { id: r.id, ref: r.ref, updated: true, kept: r.kept };
+    }
+    const r = await convertLawnToProposal(input);
     if (!r.ok) {
       setError(r.error);
       return null;
     }
-    return r.id;
+    if (!apart) setLinked({ id: r.id, ref: r.ref, title: input.title, status: "DRAFT", lock: null, seen: false, clientId: client?.id ?? null });
+    return { id: r.id, ref: r.ref, updated: false, kept: 0 };
   };
   /** Send was pressed: the client first, then the question. */
   const clickSend = () => {
@@ -487,11 +529,11 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
     if (!jobType || !client || !spot || !totals) return;
     setBusy("send");
     if (jobType === "once") {
-      const id = await makeProposal(lines, "once");
+      const made = await makeProposal(lines, "once");
       let how: "sent" | "failed" = "sent";
-      if (id) await sendProposal(id).catch(() => (how = "failed"));
+      if (made) await sendProposal(made.id).catch(() => (how = "failed"));
       setBusy(null);
-      if (id) setSent({ kind: "once", id, how });
+      if (made) setSent({ kind: "once", id: made.id, how });
       return;
     }
     const months = seasonQuote ? monthsOf(seasonQuote.climate) : [];
@@ -517,19 +559,36 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
     setAsk(false);
     setWarn(null);
     setBusy("make");
-    const id = await makeProposal(lines, jobType);
+    const made = await makeProposal(lines, jobType);
     setBusy(null);
-    if (id) setSent({ kind: "once", id, how: "made" });
+    if (made) setSent({ kind: "once", id: made.id, how: made.updated ? "updated" : "made", ref: made.ref, kept: made.kept });
   };
   /** Beside a plan: the land clearing as its own one-time estimate. */
   const makeApart = async () => {
     setBusy("make");
-    const id = await makeProposal(apartLines, "once");
+    const made = await makeProposal(apartLines, "once", true);
     setBusy(null);
-    if (id) setSent((x) => (x && x.kind === "plan" ? { ...x, apartId: id } : x));
+    if (made) setSent((x) => (x && x.kind === "plan" ? { ...x, apartId: made.id } : x));
   };
 
-  const tabs = <LawnTabs active="estimate" w={w} lang={lang} setLang={setLang} onCounts={setCounts} />;
+  const tabs = (
+    <>
+      <LawnTabs active="estimate" w={w} lang={lang} setLang={setLang} onCounts={setCounts} />
+      {linked && phase === "site" ? (
+        <p className={`${s.editBar} ${linked.lock ? s.editBarLocked : ""}`} role="status" data-lawn-editing={linked.lock ?? "open"}>
+          {linked.lock ? (
+            w.editingLocked(linked.ref, w.lockWhy[linked.lock] ?? linked.lock)
+          ) : (
+            <>
+              <b>{w.editing(linked.ref, linked.title, w.proposalStatus[linked.status] ?? linked.status.toLowerCase())}</b> {w.editingHow}
+              {linked.seen ? ` ${w.editingSeen}` : ""}
+            </>
+          )}{" "}
+          <a href={`/dashboard/proposals/${linked.id}`}>{w.openIt} →</a>
+        </p>
+      ) : null}
+    </>
+  );
   const rates = showRates ? <RatesCard settings={settings} own={ownRate} w={w} onSaved={(x) => { setSettings(x); setOwnRate(true); }} /> : null;
 
   /* ── Start ── */
@@ -728,7 +787,7 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
           </button>
         )}
         <button type="button" className={s.btnGhost} onClick={() => void makeOnly()} disabled={!canSend} data-lawn-proposal>
-          {busy === "make" ? w.making : w.makeOnly}
+          {linked && !linked.lock ? (busy === "make" ? w.updating : w.updateIt(linked.ref)) : busy === "make" ? w.making : w.makeOnly}
         </button>
         <button type="button" className={s.btnSend} onClick={clickSend} disabled={!canSend} data-lawn-send>
           <Send size={17} aria-hidden="true" /> {busy === "send" ? w.sending : jobType === "plan" ? w.sendPlan : w.sendOnce}
@@ -759,7 +818,7 @@ export function LawnEstimator({ initialDraftId, initialClientId }: { initialDraf
         <div className={`${s.ctaMsg} ${sent.kind === "once" && sent.how === "failed" ? s.ctaMsgWarn : ""}`} role="status" data-lawn-made data-lawn-sent={sent.kind === "once" ? sent.how : sent.started ? "started" : "plan"}>
           {sent.kind === "once" ? (
             <>
-              <span>{sent.how === "sent" ? w.sentOnce(client?.name ?? "") : sent.how === "made" ? w.madeOnce : w.sendFailed}</span>
+              <span>{sent.how === "sent" ? w.sentOnce(client?.name ?? "") : sent.how === "made" ? w.madeOnce : sent.how === "updated" ? w.updatedOnce(sent.ref ?? "", sent.kept ?? 0) : w.sendFailed}</span>
               <a href={`/dashboard/proposals/${sent.id}`}>{w.openIt} →</a>
             </>
           ) : (

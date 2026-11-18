@@ -18,6 +18,9 @@
 //         client the company has — one with no plan opens the estimator with their address. THE QUICK ESTIMATE (no
 //         map): a size tapped prices the yard, ground to clear typed in joins the job, "They already said yes"
 //         starts the plan at once.
+//         A PROPOSAL OPENED AGAIN (2026-11-17): once made, the page says which proposal the estimate is and "Make"
+//         becomes "Update PRO-XXXX" (no second proposal); from My clients "Edit on the map" opens it with its areas
+//         and its job, a service is added, Update re-prices it and the row shows the new total.
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — a platform admin there), a client named by
 // LAWN_CLIENT (default "Maria Lopez", with an email) one by LAWN_CLIENT_NO_EMAIL (default "Tom Becker", without), one by LAWN_CLIENT_OTHER (default "Luis Ortega")
 // and one with an address and no plan by LAWN_CLIENT_NEW (default "Ana Ruiz"), LAWN_ADDRESS (a real address; the county, USDA and USGS reads
@@ -245,6 +248,15 @@ async function main() {
   const made = (await page.locator("[data-lawn-made] a").getAttribute("href")) ?? "";
   check("Make it, don't send: the estimate is made, with the way to open it", /\/dashboard\/proposals\/.+/.test(made), made);
   check("step 4 is done", (await page.locator("[data-lawn-guide]").getAttribute("data-lawn-guide")) === "4");
+  // The estimate made is now THE proposal of this page (2026-11-17): the page says which, and the button updates it.
+  const ref = ((await page.locator("[data-lawn-editing]").textContent()) ?? "").match(/PRO-[A-Z0-9]{4}/)?.[0] ?? "";
+  check("the page says which proposal this estimate is, and Make becomes Update", (await page.locator('[data-lawn-editing="open"]').count()) === 1 && !!ref && new RegExp(`Update ${ref}`).test((await page.locator("[data-lawn-proposal]").textContent()) ?? ""), ref);
+  await page.locator('[data-lawn-service="mow"] [data-lawn-price-up]').click();
+  await settle();
+  const raised = await money("[data-lawn-once-total]");
+  await page.locator("[data-lawn-proposal]").click();
+  await page.locator('[data-lawn-sent="updated"]').waitFor({ timeout: 60_000 });
+  check("Update re-prices that proposal — no second one", new RegExp(`${ref} is updated`).test((await page.locator("[data-lawn-made]").textContent()) ?? "") && ((await page.locator("[data-lawn-made] a").getAttribute("href")) ?? "") === made, { raised });
   await shot(page, "07-made");
 
   // 9. Send a one-time job: the client first; no email → a word; then the question, then it goes.
@@ -319,7 +331,7 @@ async function main() {
   await paying.locator("[data-lawn-client-price-save]").click();
   await page.waitForFunction((name) => [...document.querySelectorAll("[data-lawn-client-row]")].some((r) => (r.textContent ?? "").includes(name) && /\$215 a month/.test(r.querySelector("[data-lawn-client-monthly]")?.textContent ?? "")), CLIENT, { timeout: 60_000 });
   check("Change the price: the client's month is the new one, and the green tile's too", /\$215 every month/.test((await page.locator('[data-lawn-tile="paying"]').textContent()) ?? ""));
-  check("the one-time jobs list the estimates made, the sent one as sent", (await page.locator("[data-lawn-job-row]").count()) >= 3 && (await page.locator('[data-lawn-job-row="sent"]').count()) >= 1);
+  check("the one-time jobs list the estimates made, the sent one as sent", (await page.locator("[data-lawn-job-row]").count()) >= 2 && (await page.locator('[data-lawn-job-row="sent"]').count()) >= 1);
   await page.locator('[data-lawn-tile="paying"]').click();
   check("a tile filters the list to its clients", (await page.locator("[data-lawn-client-row]").count()) === (await page.locator('[data-lawn-client-row][data-state="paying"]').count()));
   await shot(page, "12-clients-paying", true);
@@ -423,6 +435,30 @@ async function main() {
   await page.locator("[data-lawn-start]").waitFor({ timeout: 60_000 });
   await page.waitForFunction(() => ((document.querySelector("[data-lawn-address]") as HTMLInputElement | null)?.value ?? "").length > 5, null, { timeout: 30_000 });
   check("New estimate from a client opens the estimator with their address in the box", /Alder Way/.test(await page.locator("[data-lawn-address]").inputValue()));
+
+  // 16. An estimate opened again from My clients: back on its map, with its areas and its job; Update re-prices it.
+  await page.locator('[data-lawn-tab="clients"]').click();
+  await page.locator("[data-lawn-jobs]").waitFor({ timeout: 60_000 });
+  const mapJob = page.locator("[data-lawn-job-row]", { hasText: "Lawn job" }).first();
+  const before16 = Number((((await mapJob.textContent()) ?? "").match(/\$([\d,]+(?:\.\d+)?)/)?.[1] ?? "0").replace(/,/g, ""));
+  await mapJob.locator("[data-lawn-job-edit]").click();
+  await page.locator("[data-lawn-site]").waitFor({ timeout: 120_000 });
+  await page.locator("[data-lawn-draw-map] [data-pencil]").waitFor({ timeout: 30_000 });
+  await settle();
+  check("Edit on the map opens the estimate again: its areas, its job, and which proposal it is", (await page.locator('[data-lawn-area-kind="lawn"]').count()) === 1 && (await page.locator('[data-lawn-area-kind="clear"]').count()) === 1 && (await page.locator('[data-lawn-job="once"]').getAttribute("data-lawn-job-on")) === "1" && /Editing PRO-/.test((await page.locator("[data-lawn-editing]").textContent()) ?? "") && near(await money("[data-lawn-once-total]"), before16, 0.5), { before16 });
+  await shot(page, "21a-editing");
+  const gutters = page.locator('[data-lawn-service="gutters"]');
+  const extra = (await gutters.count()) ? gutters : page.locator('[data-lawn-service="fert"]');
+  await extra.locator("input[type=checkbox]").check();
+  await settle();
+  const after16 = await money("[data-lawn-once-total]");
+  await page.locator("[data-lawn-proposal]").click();
+  await page.locator('[data-lawn-sent="updated"]').waitFor({ timeout: 60_000 });
+  check("a service added and Update pressed: the proposal carries the new total", after16 > before16, { before16, after16 });
+  await page.locator('[data-lawn-tab="clients"]').click();
+  await page.locator("[data-lawn-jobs]").waitFor({ timeout: 60_000 });
+  check("… and My clients shows it at the new total, still one row for it", new RegExp(`\\$${Math.round(after16).toLocaleString("en-US")}`).test((await page.locator("[data-lawn-job-row]", { hasText: "Lawn job" }).first().textContent()) ?? "") && (await page.locator("[data-lawn-job-row]", { hasText: "Lawn job" }).count()) === 1, { after16 });
+  await shot(page, "21-edited-from-clients");
 
   check("no page errors", consoleErrors.length === 0, consoleErrors.slice(0, 6));
   await ctx.close();

@@ -582,6 +582,16 @@ monthly" is one 12px line (weight 600) under the price.
   needs to be done" as a numbered list in a white framed block, with the
   permit and power-line reminder muted under it. With no height map there the
   card is one muted sentence and the three plain levels stay.
+- A lawn proposal opened again in the estimator (owner, 2026-11-17 — "when the
+  proposal is already converted … give me the option to edit, to come back
+  with the map"). Under the tabs, one soft-yellow bar with an 8px yellow left
+  rule: "Editing PRO-XXXX — title (status)." in 900, then what Update will do
+  and a blue "Open it →"; soft red with a red rule when the proposal is signed
+  or paid, saying its price stays and what is made here is a new estimate.
+  The bar's white-framed button reads "Update PRO-XXXX" while the estimate is
+  an open proposal, "Make it, don't send" otherwise. The proposal builder's
+  Line items card carries the same primary "Edit on the map" row the roof and
+  the deck have; My clients' estimate rows end in a small "Edit on the map".
 
 - A job that draws for minutes (the roof diagram card, owner 2026-11-17 —
   "you say waiting for the diagram, preparing the diagram";
