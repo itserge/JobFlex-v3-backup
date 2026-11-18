@@ -160,17 +160,22 @@ export function LawnClients() {
             <div className={s.body} style={{ gap: 6 }}>
               {!board.jobs.length ? <p className={s.note}>{w.noJobs}</p> : null}
               {board.jobs.map((j) => (
-                <Link key={j.id} href={`/dashboard/proposals/${j.id}`} className={s.jobRow} data-lawn-job-row={j.state}>
-                  <span style={{ display: "grid", gap: 1, minWidth: 0 }}>
+                <div key={j.id} className={s.jobRow} data-lawn-job-row={j.state}>
+                  <Link href={`/dashboard/proposals/${j.id}`} style={{ display: "grid", gap: 1, minWidth: 0, color: "inherit", textDecoration: "none" }}>
                     <b style={{ fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{j.client ?? j.title}</b>
                     <span className={s.clientAddr}>{j.client ? j.title : (j.address ?? "")}</span>
-                  </span>
+                  </Link>
                   <span className={s.stamp} data-state={j.state}>
                     {w.jobState[j.state]}
                   </span>
                   <b style={{ fontVariantNumeric: "tabular-nums" }}>{usd(j.total)}</b>
-                  <span className={s.mono}>{date(j.at)}</span>
-                </Link>
+                  <span className={s.row}>
+                    <span className={s.mono}>{date(j.at)}</span>
+                    <Link href={{ pathname: "/dashboard/lawn-estimator", query: { proposal: j.id } }} className={`${s.btn} ${s.btnSm}`} data-lawn-job-edit>
+                      {w.editOnMap}
+                    </Link>
+                  </span>
+                </div>
               ))}
             </div>
           </section>

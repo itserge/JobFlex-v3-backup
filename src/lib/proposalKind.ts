@@ -130,6 +130,9 @@ export function proposalKindOf(input: KindInput): ProposalKind {
   const { tool, via, projectType } = toolOf(input.events, input.trade);
   const fam = tradeFamily(input.trade);
   let work: { family: WorkFamily; work: string } | null = fam ? { family: fam, work: TRADE_WORD[fam] } : null;
+  // A lawn estimate is lawn work whatever its lines mention (2026-11-17: its mowing line trims "along the house, trees
+  // and fence lines", and the word rules below read that as a fence — the proposal's heading said "Fence").
+  if (!work && /^(lawn|lawns|landscape|landscaping)$/.test((input.trade ?? "").trim().toLowerCase())) work = { family: "other", work: "Lawn" };
   if (!work) {
     // The AI estimate's job words first (they ARE the job), then the title the office reads, then the scope and the lines.
     for (const text of [projectType, input.title, input.scope, input.description, (input.lineNames ?? []).join(" · ")]) {

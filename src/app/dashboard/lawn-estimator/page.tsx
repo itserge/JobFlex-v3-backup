@@ -25,5 +25,7 @@ export default async function LawnEstimatorPage({ searchParams }: { searchParams
   const p = await searchParams;
   const draft = Array.isArray(p.draft) ? p.draft[0] : p.draft;
   const client = Array.isArray(p.client) ? p.client[0] : p.client;
-  return <LawnEstimator key={draft ?? client ?? "new"} initialDraftId={draft && /^[a-f0-9-]{8,40}$/i.test(draft) ? draft : null} initialClientId={client && /^[a-z0-9_-]{6,64}$/i.test(client) ? client : null} />;
+  // A lawn proposal opened again to be changed (2026-11-17): the proposal builder's and My clients' "Edit on the map".
+  const proposal = Array.isArray(p.proposal) ? p.proposal[0] : p.proposal;
+  return <LawnEstimator key={draft ?? proposal ?? client ?? "new"} initialProposalId={proposal && /^[a-z0-9_-]{6,64}$/i.test(proposal) ? proposal : null} initialDraftId={draft && /^[a-f0-9-]{8,40}$/i.test(draft) ? draft : null} initialClientId={client && /^[a-z0-9_-]{6,64}$/i.test(client) ? client : null} />;
 }

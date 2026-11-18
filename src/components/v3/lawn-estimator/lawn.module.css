@@ -573,3 +573,11 @@
 :global(.jf-blueprint .content) .todo ol { margin: 0; padding-left: 22px; display: grid; gap: 3px; list-style: decimal; font-size: 13px; font-weight: 700; line-height: 1.35; }
 :global(.jf-blueprint .content) .todo li { list-style: decimal; display: list-item; }
 @media (max-width: 520px) { :global(.jf-blueprint .content) .treeRow { grid-template-columns: minmax(0, 1fr); } }
+
+
+/* A proposal opened again (2026-11-17): one bar under the tabs says which, and what Update will do. */
+:global(.jf-blueprint .content) .editBar { margin: 0; padding: 10px 14px; background: var(--sun-soft); border: var(--border); border-left-width: 8px; border-left-color: var(--sun); border-radius: var(--radius); font-size: 13.5px; font-weight: 600; line-height: 1.45; color: var(--ink); }
+:global(.jf-blueprint .content) .editBar b { font-weight: 900; }
+:global(.jf-blueprint .content) .editBar a { font-weight: 800; color: var(--blueprint); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+:global(.jf-blueprint .content) .editBarLocked { background: var(--clearc-soft); border-left-color: var(--clearc); }
+:global(.jf-blueprint .content) .jobRow { grid-template-columns: minmax(0, 1fr) auto auto auto; }

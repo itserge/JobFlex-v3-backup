@@ -868,6 +868,17 @@ export function ManualBlueprintContent({ data }: { data: ManualBuilderData }) {
               <span>Opens the roof estimator with this roof, its choices and lines. Change anything, then Update re-prices this proposal — lines you added here stay.{note === NOTE_EDITED ? " Save first — changes not saved here are not carried over." : ""}</span>
             </div>
           ) : null}
+          {/* Made in the lawn estimator (owner, 2026-11-17: "when the proposal is already converted … give me the option
+              to edit, to come back with the map and options to add like clearing or gutter"). */}
+          {data.proposal?.lawnEditable ? (
+            <div className={cx(styles.drawingEdit, styles.roofEdit)} data-lawn-edit>
+              <a className={cx(styles.btn, styles.btnPrimary)} href={`/dashboard/lawn-estimator?proposal=${encodeURIComponent(data.proposal.id)}`}>
+                <Ic name="pen" />
+                Edit on the map
+              </a>
+              <span>Opens the lawn estimator with this yard, its areas and prices. Add grass, beds, land clearing or any service, then Update re-prices this proposal — lines you added here stay.{note === NOTE_EDITED ? " Save first — changes not saved here are not carried over." : ""}</span>
+            </div>
+          ) : null}
           <Lines
             lines={draft.lines}
             openIds={openLines}
