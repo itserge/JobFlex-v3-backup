@@ -9,6 +9,8 @@ import { db } from "@/lib/db";
 import { roofDrawContext } from "@/lib/roofFacets/server";
 import { openAiRoof } from "./ai";
 import { runAutoDraw, type AutoDraft, type AutoStep, type RoofAi } from "./autoRun";
+import { claudeRoof, isClaudeRoofEnabled } from "./claudeAi";
+import { runClaudeDraw, type ClaudeAsker } from "./claudeDraw";
 
 export type { AutoDraft, AutoDrawReport } from "./autoRun";
 
@@ -33,7 +35,36 @@ const tilesWanted = () => { const v = process.env.ROOF_AUTO_TILES; return v == n
 /** inside lines looked at one by one after the close-ups (ROOF_AUTO_LINES, 0 turns it off), at most 60 */
 const linesWanted = () => { const v = process.env.ROOF_AUTO_LINES; return v == null || v === "" ? 40 : Math.min(60, Math.max(0, Math.round(Number(v)) || 0)); };
 
-export async function autoDrawRoof(measurementId: string, ai: RoofAi = openAiRoof(), onStep?: (step: AutoStep) => void): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
+/**
+ * Who draws (owner, 2026-11-17, after the first live run on OpenAI: "no good — is it because OpenAI did?" → "Switch to
+ * Claude"): Claude when the server has an Anthropic key, else the earlier OpenAI drawer. ROOF_DRAWER=openai|claude
+ * says so outright (to compare the two on one roof).
+ */
+export function roofDrawer(): "claude" | "openai" {
+  const v = process.env.ROOF_DRAWER?.trim().toLowerCase();
+  if (v === "openai" || v === "claude") return v;
+  return isClaudeRoofEnabled() ? "claude" : "openai";
+}
+
+/** The roof drawn by Claude's one careful look (./claudeDraw), kept as the roof's automatic draft like the other drawer's. */
+export async function claudeDrawRoof(measurementId: string, asker: ClaudeAsker = claudeRoof(), onStep?: (step: AutoStep) => void): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
+  if (!asker.ready()) return { ok: false, reason: "The Anthropic key (ANTHROPIC_API_KEY) is not set on this server." };
+  const ctx = await roofDrawContext(measurementId);
+  if (!ctx.ok) return { ok: false, reason: ctx.reason };
+  if (!ctx.photo) return { ok: false, reason: "There is no aerial photo of this roof to draw on (no EagleView picture lined up, and Google's could not be fetched)." };
+  const r = await runClaudeDraw({ window: ctx.window, model: ctx.model, photo: ctx.photo, heights: ctx.heights, dates: { photo: ctx.photoDate, heights: ctx.imageryDate } }, asker, { onStep });
+  if (!r.ok) return r;
+  const cursor = JSON.stringify(r.draft);
+  await db.syncState.upsert({ where: { key: keyOf(measurementId) }, create: { key: keyOf(measurementId), cursor }, update: { cursor } });
+  const rep = r.draft.report;
+  console.log(`[roof-trace-auto] ${measurementId}: drawn by ${rep.model} · ${rep.lines} lines from ${rep.points ?? 0} points (${rep.hiddenPoints ?? 0} hidden) · ${rep.seconds}s · ${rep.tokensIn}/${rep.tokensOut} tokens · ${rep.cents}¢`);
+  return r;
+}
+
+export async function autoDrawRoof(measurementId: string, ai?: RoofAi, onStep?: (step: AutoStep) => void): Promise<{ ok: true; draft: AutoDraft } | { ok: false; reason: string }> {
+  // an AI handed in (a check's stand-in) is the earlier drawer's; else whoever draws on this server
+  if (!ai && roofDrawer() === "claude") return claudeDrawRoof(measurementId, undefined, onStep);
+  ai = ai ?? openAiRoof();
   const started = Date.now();
   if (!ai.ready()) return { ok: false, reason: ai.provider === "anthropic" ? "The Anthropic key is not set on this server." : "The AI key (OPENAI_API_KEY) is not set on this server." };
   const ctx = await roofDrawContext(measurementId);

@@ -126,6 +126,28 @@ export interface AutoDrawReport {
   linesDropped?: number;
   linesRetyped?: number;
   yearsApart?: number | null;
+  /** drawn by Claude (./claudeDraw): the named points of its answer, and how many of them it placed by logic (hidden) */
+  points?: number;
+  hiddenPoints?: number;
+  /** …the photo was turned this many degrees to stand the house square for it (./upright) */
+  turnedDeg?: number;
+  /** made straight and square by rule (./squareUp): lines held to the house's directions; hips that stopped a step
+   *  short of a corner taken to it; second hips at an L's ridge corner taken out; needless points on a straight edge
+   *  removed */
+  heldStraight?: number;
+  /** edge lines set on the pale gutter or fascia line the photo shows along them (./edgeSnap) */
+  edgesOnPhoto?: number;
+  sliversClosed?: number;
+  extraHips?: number;
+  /** a lower roof's hips ended on the higher roof's wall line where 45° takes them, instead of at its corner */
+  hipsSlid?: number;
+  piecesJoined?: number;
+  /** what is still against a roof's logic at the end: lines ending in mid-air, outer-edge corners left open, crossings */
+  looseEnds?: number;
+  openEdges?: number;
+  crossings?: number;
+  /** roofs Claude named as lower (under, or against the wall of, a higher roof) */
+  lowerRoofs?: number;
   /** what the AI said is not roof (a deck, a patio cover…) */
   notRoof: string[];
   notes: string[];
@@ -150,10 +172,14 @@ export interface AutoDraft {
   body: RoofTraceBody;
   report: AutoDrawReport;
   clues?: AutoDraftClues;
+  /** each separate roof with its level and a point inside it, map coordinates (drawn by Claude; the diagram tags the lower ones) */
+  roofs?: Array<{ name: string; level: "upper" | "main" | "lower"; e: number; n: number }>;
 }
 
 /** Where the run is, for the page that waits (lib/roofTrace/jobState says it in words). */
 export type AutoStep =
+  // Claude's one careful look at the whole photo and its four quarters (./claudeDraw)
+  | { key: "study" }
   | { key: "round"; round: number; rounds: number }
   | { key: "closeups"; done: number; of: number }
   | { key: "lines"; done: number; of: number }

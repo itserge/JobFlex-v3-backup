@@ -20,9 +20,9 @@ export interface RoofDiagramJob {
 
 /**
  * A job still "running" this long after it started has stopped without saying so (the server's function ends at
- * 300 s): it is read as failed, and may be started again.
+ * 800 s — Claude's one careful look alone can take five minutes): it is read as failed, and may be started again.
  */
-export const JOB_STALE_MS = 330_000;
+export const JOB_STALE_MS = 840_000;
 
 export interface JobStatus {
   state: "none" | "running" | "done" | "failed";
@@ -66,6 +66,8 @@ export function stepWords(step: JobStep | null): string {
   switch (step.key) {
     case "loading":
       return "Getting the roof's photo ready…";
+    case "study":
+      return "Studying the roof — stood square, the whole of it, then each quarter close up…";
     case "round":
       return step.rounds > 1 ? `Looking at the whole roof — pass ${step.round} of ${step.rounds}…` : "Looking at the whole roof…";
     case "closeups":
@@ -77,12 +79,20 @@ export function stepWords(step: JobStep | null): string {
   }
 }
 
-/** How far along, 0–1, for the bar (the steps are not equal in time; this only never goes backwards). */
-export function stepShare(step: JobStep | null): number {
+/** How long Claude's one look usually takes, for the bar (it says nothing while it thinks). */
+export const STUDY_SECONDS = 300;
+
+/**
+ * How far along, 0–1, for the bar (the steps are not equal in time; this only never goes backwards). The one long
+ * step that reports nothing while it runs — Claude's look — moves with the clock (`seconds` since the job started).
+ */
+export function stepShare(step: JobStep | null, seconds = 0): number {
   if (!step) return 0;
   switch (step.key) {
     case "loading":
       return 0.03;
+    case "study":
+      return 0.06 + 0.88 * Math.min(1, Math.max(0, seconds) / STUDY_SECONDS);
     case "round":
       return 0.06 + 0.44 * ((step.round - 1) / Math.max(1, step.rounds));
     case "closeups":
