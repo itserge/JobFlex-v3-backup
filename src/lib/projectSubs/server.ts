@@ -1341,7 +1341,9 @@ async function trailFacts(
   }
   for (const l of letters) {
     if (!l.quoteId) continue;
-    const words = replyWords([l.subject, l.text].filter(Boolean).join(" — "));
+    // Their own words (the letter's text, the quoted mail already cut off by the receiver); the subject only when the
+    // letter has none — "Re: Lee kitchen — [RFQ-1012]" says nothing they wrote.
+    const words = replyWords(l.text?.trim() ? l.text : l.subject);
     if (!words) continue;
     replies.set(l.quoteId, [...(replies.get(l.quoteId) ?? []), { via: "email", at: l.receivedAt.toISOString(), when: whenWords(l.receivedAt, tz) ?? "", words }]);
   }
