@@ -21,6 +21,7 @@ import {
   invoiceReply,
   markQuotePaid,
   quoteReply,
+  quoteTexts,
   requestRevision,
   resendQuote,
   updateContractor,
@@ -36,7 +37,8 @@ import { acceptRead, compareWords, rejectRead, requeueRead } from "@/lib/subQuot
 import { attachInbound, ignoreInbound } from "@/lib/subInbound/server";
 // Part 3 (2026-11-08): Find — the state register, Google Places and the JobFlex Network.
 import { findSubs, saveFound, saveNetworkSettings, verifyContractor, type FindRead } from "@/lib/subFinder/server";
-import type { FinderResult, NetworkSettings } from "@/lib/subFinder/shared";
+import { cityZipOf, type FinderResult, type NetworkSettings } from "@/lib/subFinder/shared";
+import { findSubEmail } from "@/lib/subFinder/emailServer";
 // Part 4 (2026-11-08): subcontracts — the draft, the send, the signature, the change orders.
 import { buildContractPdf, cancelContract, decideChangeByToken, decideChangeInOffice, draftContract, proposeChange, resendContract, sendContract, signContract, updateContract, type ChangeRow, type ContractRow } from "@/lib/subContracts/server";
 import { changeDecisionInput, signInput } from "@/lib/subContracts/shared";
@@ -46,6 +48,8 @@ import { acceptInvoiceRead, approveInvoice, attachWaiver, createInvoice, dispute
 import { MANUAL_METHODS, WAIVER_KINDS, subInvoiceInput, type PayMethod } from "@/lib/subInvoices/shared";
 import { requireFeatureOrThrow } from "@/lib/entitlements";
 import { getOrgPlanById } from "@/lib/orgPlan";
+import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
+import { db } from "@/lib/db";
 import { withFeature } from "@/lib/customPageAccess";
 import { publicLinkRefusal } from "@/lib/publicLinks";
 
@@ -234,6 +238,13 @@ export async function quoteSave(token: string, raw: unknown): Promise<{ ok: true
   return quoteReply(token, { amount: d.data.amount, note: d.data.note, decline: d.data.decline, reason: d.data.reason ?? null, file: d.data.file ?? null });
 }
 
+/** The sub's own "Text me about this job" tick (2026-11-18): by their token, like the price. */
+export async function quoteTextsSave(token: string, yes: boolean): Promise<{ ok: true; agreed: boolean } | { ok: false; error: string }> {
+  const gate = await publicGate(token, "quote");
+  if (gate) return gate;
+  return quoteTexts(token, yes === true);
+}
+
 export async function invoiceSave(token: string, raw: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const gate = await publicGate(token, "invoice");
   if (gate) return gate;
@@ -329,6 +340,54 @@ export async function saveFoundSub(raw: unknown): Promise<{ row: ContractorRow; 
   const r = await saveFound(organizationId, user.id, d.result as FinderResult, d.trade);
   touched(null);
   return r;
+}
+
+// ── a sub's email, read off their own website (2026-11-18, lib/subFinder/email) ─────────────────────────────────────
+// Google's listings and the state's register carry a phone and a website and no email, so a found sub came with none
+// and a request could not reach them. The finder now reads each result's own site; `deep` — asked for the ones about
+// to be written to — also has the AI search the web, its answer checked against the page it names.
+
+const emailAsk = z.object({ key: z.string().min(1).max(200), name: z.string().trim().min(1).max(200), website: z.string().trim().max(500).nullable(), city: z.string().trim().max(120).nullable(), placeId: z.string().trim().max(200).nullable(), savedId: ID.nullable().optional() });
+
+export type EmailFound = { key: string; email: string | null; from: "website" | "web" | null; source: string | null };
+
+export async function lookupSubEmails(raw: unknown): Promise<{ ok: true; found: EmailFound[] } | { ok: false; error: string }> {
+  const { organizationId } = await withFeature(requireEstimatorOrManager(), "subcontractors");
+  const d = z.object({ deep: z.boolean().optional(), items: z.array(emailAsk).min(1).max(6) }).safeParse(raw);
+  if (!d.success) return { ok: false, error: "Those could not be looked up." };
+  const deep = d.data.deep === true;
+  // A search lists twenty subs, a few at a time: a hundred calls an hour is five or six searches' worth of looks.
+  const limit = await rateLimitShared(`sub-email:${organizationId}`, 120, HOUR);
+  if (!limit.ok) return { ok: false, error: "That is a lot of lookups — the emails already found stay; try again in a few minutes." };
+  const mayDeep = deep ? (await rateLimitShared(`sub-email-deep:${organizationId}`, 30, HOUR)).ok : false;
+  const found = await Promise.all(
+    d.data.items.map(async (it): Promise<EmailFound> => {
+      // A sub already on the list: their card's email when it has one; a found one goes onto the card.
+      const saved = it.savedId ? await db.contractor.findFirst({ where: { id: it.savedId, organizationId }, select: { id: true, email: true, website: true } }) : null;
+      if (saved?.email?.trim()) return { key: it.key, email: saved.email.trim(), from: null, source: null };
+      const f = await findSubEmail({ name: it.name, website: it.website ?? saved?.website ?? null, city: it.city, placeId: it.placeId }, { deep: mayDeep }).catch(() => ({ email: null, from: null, source: null }) as const);
+      if (saved && f.email) await db.contractor.updateMany({ where: { id: saved.id, organizationId, OR: [{ email: null }, { email: "" }] }, data: { email: f.email } }).catch(() => null);
+      return { key: it.key, ...f };
+    }),
+  );
+  return { ok: true, found };
+}
+
+/** A sub already on the list, with no email: look, and keep the address when one is found. */
+export async function findContractorEmail(contractorId: string): Promise<{ ok: true; row: ContractorRow; found: boolean; from: "website" | "web" | null } | { ok: false; error: string }> {
+  const { organizationId, user } = await withFeature(requireEstimatorOrManager(), "subcontractors");
+  const id = ID.safeParse(contractorId);
+  if (!id.success) return { ok: false, error: "That subcontractor is not on your list any more." };
+  const c = await db.contractor.findFirst({ where: { id: id.data, organizationId }, select: { id: true, name: true, email: true, website: true, address: true, placeId: true } });
+  if (!c) return { ok: false, error: "That subcontractor is not on your list any more." };
+  if (c.email?.trim()) return { ok: true, row: await updateContractor(organizationId, c.id, {}), found: true, from: null };
+  const limit = await rateLimitShared(`sub-email-deep:${organizationId}`, 30, HOUR);
+  const found = await findSubEmail({ name: c.name, website: c.website, city: cityZipOf(c.address).city, placeId: c.placeId }, { deep: limit.ok }).catch(() => ({ email: null, from: null, source: null }) as const);
+  if (!found.email) return { ok: true, row: await updateContractor(organizationId, c.id, {}), found: false, from: null };
+  const row = await updateContractor(organizationId, c.id, { email: found.email });
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.PROJECT, summary: `Found ${c.name}'s email (${found.email}) ${found.from === "website" ? "on their website" : "on the web"}`, meta: { contractorId: c.id, source: found.source } }).catch(() => {});
+  touched(null);
+  return { ok: true, row, found: true, from: found.from };
 }
 
 /** The state register's word on a saved sub, now. */

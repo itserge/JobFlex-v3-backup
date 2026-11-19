@@ -25,6 +25,7 @@ import { answersWords, type BuildAnswers } from "@/lib/projectPhases/shared";
 import { invoicesOf } from "@/lib/subInvoices/server";
 import { plansOf, type PlanRow } from "@/lib/projectPlans/server";
 import { projectSiteAddress } from "@/lib/subFinder/server";
+import { toE164 } from "@/lib/phone";
 import { finishFlags } from "@/lib/projectFinish/shared";
 import { overviewOf, type Overview, type OverviewInput } from "@/lib/projectOverview/shared";
 import { readSummary } from "@/lib/projectOverview/summary";
@@ -347,6 +348,20 @@ async function readProject(id: string, organizationId: string): Promise<{ props:
     ).map((w) => ({ id: w.id, name: w.displayName, trade: firstTrade(w.specialties) })),
   };
   const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+  // The subs' texts back to the company's number (2026-11-18): the panel's "what the subs did" shows them.
+  const subPhones = new Map<string, string>();
+  for (const q of subs.quotes) {
+    const e = toE164(q.contractorPhone ?? "");
+    if (e && !subPhones.has(e)) subPhones.set(e, q.contractorId);
+  }
+  const subReplies = subPhones.size
+    ? (
+        await db.smsMessage
+          .findMany({ where: { organizationId, direction: "IN", from: { in: [...subPhones.keys()] }, createdAt: { gte: new Date(Date.now() - 60 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 30, select: { from: true, body: true, createdAt: true } })
+          .catch(() => [])
+      ).map((m) => ({ contractorId: subPhones.get(m.from ?? "") ?? "", at: m.createdAt.toISOString(), text: m.body }))
+        .filter((m) => m.contractorId)
+    : [];
   const input: OverviewInput = {
     today: timeline.today,
     project: { id: project.id, kind: project.kind, status: project.status, endsAt: iso(project.endsAt), clientName: project.client?.name ?? null, clientPhone: null, clientEmail: null, budget: project.budget },
@@ -358,6 +373,7 @@ async function readProject(id: string, organizationId: string): Promise<{ props:
     buying,
     selections,
     subs,
+    subReplies,
     invoices: subInvoices,
     money: moneyPlan,
     payments: props.payments,
