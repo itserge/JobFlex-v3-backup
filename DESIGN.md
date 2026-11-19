@@ -765,7 +765,13 @@ monthly" is one 12px line (weight 600) under the price.
   it by email · no yes to texts yet"); a ticked sub with a mobile and no yes
   gets a dashed amber line under their row — a tick and "Mike told me it's
   OK to text them." in bold — that records the yes (the message window's
-  own). With both ways unticked the footer says "Tick Email or Text".
+  own). With both ways unticked the footer says "Tick Email or Text". The
+  message and the ways are kept with the request, so the card's Resend and
+  the reminder the day before the reply-by day send the same words the same
+  ways; Resend's line names the ways ("Sent to Ridge Tile again by email and
+  text.") or, reaching nobody, why in the sheet's own tag words ("Nothing
+  went to Pine Roofing (no email on file · this request goes by email only) —
+  copy the link.").
 
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the

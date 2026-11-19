@@ -223,11 +223,11 @@ export async function markProjectQuotePaid(raw: unknown): Promise<{ expenseId: s
   return { expenseId: r.expenseId };
 }
 
-export async function resendProjectQuote(quoteId: string): Promise<{ email: "sent" | "none" | "failed"; text: "sent" | "none" | "failed" }> {
+export async function resendProjectQuote(quoteId: string): Promise<{ email: "sent" | "none" | "failed"; text: "sent" | "none" | "failed"; note: string | null }> {
   const { organizationId } = await withFeature(requireEstimatorOrManager(), "subcontractors");
   const r = await resendQuote(organizationId, ID.parse(quoteId));
   touched(r.projectId);
-  return { email: r.email, text: r.text };
+  return { email: r.email, text: r.text, note: r.note };
 }
 
 // ── the contractor's page (no session: the token is the key) ────────────────

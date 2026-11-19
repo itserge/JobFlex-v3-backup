@@ -227,11 +227,14 @@ export function greetingFor(c: { name: string; contactName?: string | null }): s
 }
 
 /** The whole text one sub gets: the company first when the words leave it out (the carriers want the business named),
- *  then their greeting, the words cut at a word to fit, and their link — never cut. */
-export function askTextFor(company: string, greeting: string, body: string, link: string): string {
+ *  then their greeting, the words cut at a word to fit, and their link — never cut. The reminder the day before the
+ *  reply-by day says so first: "Reminder: Hi Mike, …", or "Reminder from QA Co: Hi Mike, …" when the words leave the
+ *  company out. */
+export function askTextFor(company: string, greeting: string, body: string, link: string, opts: { reminder?: boolean } = {}): string {
   const name = company.replace(/\s+/g, " ").trim();
   const words = body.replace(/\s+/g, " ").trim();
-  const lead = name && !words.toLowerCase().includes(name.toLowerCase()) ? `${name}: ${greeting}` : greeting;
+  const named = !name || words.toLowerCase().includes(name.toLowerCase());
+  const lead = opts.reminder ? (named ? `Reminder: ${greeting}` : `Reminder from ${name}: ${greeting}`) : named ? greeting : `${name}: ${greeting}`;
   const room = TEXT_MAX - lead.length - link.length - 2;
   let mid = words;
   if (mid.length > room) {
@@ -257,7 +260,75 @@ export function letterHtml(letter: string): string {
 }
 
 /** The email a sub gets with the office's letter: their greeting, the letter, then the request itself under a rule
- *  (`requestHtml`: the work, the details, the files, the reply-by day and the button — lib/projectSubs/server). */
-export function letterEmailHtml(greeting: string, letter: string, requestNo: string, requestHtml: string): string {
-  return `<p style="margin:0 0 14px">${escHtml(greeting)}</p>${letterHtml(letter)}<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0 14px"><p style="margin:0 0 8px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#666">The request · ${escHtml(requestNo)}</p>${requestHtml}`;
+ *  (`requestHtml`: the work, the details, the files, the reply-by day and the button — lib/projectSubs/server). A
+ *  `note` (the reminder's line) goes in bold between the greeting and the letter. */
+export function letterEmailHtml(greeting: string, letter: string, requestNo: string, requestHtml: string, note: string | null = null): string {
+  const lead = note?.trim() ? `<p style="margin:0 0 14px"><b>${escHtml(note.trim())}</b></p>` : "";
+  return `<p style="margin:0 0 14px">${escHtml(greeting)}</p>${lead}${letterHtml(letter)}<hr style="border:0;border-top:1px solid #d9d9d9;margin:20px 0 14px"><p style="margin:0 0 8px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#666">The request · ${escHtml(requestNo)}</p>${requestHtml}`;
 }
+
+/** The reminder's line over the letter, the day before the reply-by day: "A reminder — we'd like your price by Tue,
+ *  Nov 25. Here is our request again." */
+export function reminderNote(dueIso: string | null | undefined): string {
+  const due = askDay(dueIso);
+  return `A reminder — we'd like your price ${due ? `by ${due}` : "soon"}. Here is our request again.`;
+}
+
+// ── what the office sent, kept (2026-11-19 — owner: "yes" to Resend and the reminders going with the same words) ──
+
+/** The letter, the text and the ways (Email, Text) a request went out with — kept so **Resend** and the reminder the
+ *  day before the reply-by day go with the same words, the same ways (lib/projectSubs/server, SyncState
+ *  `subask:<company>:<request>`; no schema change). The greeting is not in it: each sub's own goes on top when sent. */
+export type SavedAsk = { letter: string; textBody: string; channels: { email: boolean; text: boolean } };
+
+/** The start of a company's kept words' SyncState keys — `subask:<company>:<request>`; the purge of a deleted company
+ *  (api/cron/purge-deleted-orgs) clears them with it. */
+export const savedAskPrefix = (organizationId: string): string => `subask:${organizationId}:`;
+
+export function savedAskJson(s: SavedAsk): string {
+  return JSON.stringify({ v: 1, letter: s.letter, textBody: s.textBody, channels: { email: s.channels.email !== false, text: s.channels.text !== false } });
+}
+
+/** Null when nothing usable is kept. A way missing reads as on, and both off (never sent so) as both on. */
+export function parseSavedAsk(raw: string | null | undefined): SavedAsk | null {
+  if (!raw) return null;
+  let o: unknown;
+  try {
+    o = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== "object") return null;
+  const r = o as Record<string, unknown>;
+  const ch = r.channels && typeof r.channels === "object" ? (r.channels as Record<string, unknown>) : {};
+  let channels = { email: ch.email !== false, text: ch.text !== false };
+  if (!channels.email && !channels.text) channels = { email: true, text: true };
+  return { letter: typeof r.letter === "string" ? r.letter : "", textBody: typeof r.textBody === "string" ? r.textBody : "", channels };
+}
+
+/** The office's line when **Resend** reached nobody, with why — in the words the request window uses ("no yes to
+ *  texts yet"). `out` is what was tried: "sent", "none" (not tried) or "failed", and the text's held reason. */
+export function resendNote(
+  name: string,
+  has: { email: boolean; phone: boolean; noTexts: boolean },
+  ways: { email: boolean; text: boolean },
+  out: { email: string; text: string; textWhy: string | null },
+): string {
+  if (out.email === "failed") return `The email to ${name} did not go out — try again in a minute, or copy the link.`;
+  if (!has.email && !has.phone) return `${name} has no phone or email on file — copy the link.`;
+  const noEmail = !ways.email ? "this request goes by text only" : !has.email ? "no email on file" : null;
+  const noText = !ways.text ? "this request goes by email only" : !has.phone ? "no mobile on file" : has.noTexts ? "marked No texts" : (HELD_TEXT[out.textWhy ?? ""] ?? "the text did not go out");
+  return `Nothing went to ${name} (${[noEmail, noText].filter(Boolean).join(" · ")}) — copy the link.`;
+}
+
+/** Why lib/sms/send held a text back, in the office's words. */
+const HELD_TEXT: Record<string, string> = {
+  "no-consent": "no yes to texts yet",
+  duplicate: "the same text went to them a few minutes ago",
+  "no-number": "your company has no texting number yet",
+  "opted-out": "they texted STOP",
+  trial: "the free trial without a card sends no texts",
+  "plan-ended": "the plan has ended, so texts are paused",
+  "not-on-plan": "texting is not on your plan",
+  allowance: "this month's texts are used up",
+};
