@@ -65,6 +65,13 @@ async function goto(page: Page, url: string, ready: string) {
   await page.locator("[data-tour-root] button", { hasText: /Not now|Skip/ }).first().click({ timeout: 2500 }).catch(() => {});
   await hydrated(page, ready);
 }
+/** The desk's project page shows one part at a time (2026-11-18, project-detail-blueprint/project-sections): open the one
+ *  a card is in, by its tab. */
+async function part(page: Page, id: string) {
+  await hydrated(page, `[data-section-tab="${id}"]`);
+  await page.locator(`[data-section-tab="${id}"]`).click();
+  await page.locator(`[data-project-section="${id}"]`).waitFor({ timeout: 30_000 });
+}
 
 const TAG = `w${Date.now().toString(36)}`;
 const prisma = client();
@@ -93,7 +100,7 @@ async function main() {
   await prisma.syncState.deleteMany({ where: { OR: [{ key: { startsWith: "subEmail:" } }, { key: { startsWith: `smsok:${org}:` } }] } });
 
   const { ctx, page } = await open(browser);
-  await goto(page, `/dashboard/projects/${project.id}`, "[data-project-subs] [data-subs-find-open]");
+  await goto(page, `/dashboard/projects/${project.id}?section=buying`, "[data-project-subs] [data-subs-find-open]");
   const card = page.locator("[data-project-subs]");
   await card.scrollIntoViewIfNeeded();
   const steps = card.locator("[data-subs-flow-step]");
@@ -196,6 +203,7 @@ async function main() {
 
   // ── an email, written and sent from the People list ──
   await page.reload(NAV);
+  await part(page, "control");
   await hydrated(page, "[data-ov-people] [data-ov-email]");
   const person = page.locator('[data-ov-person="Sub"]', { hasText: mine.name });
   await person.scrollIntoViewIfNeeded();
@@ -239,7 +247,7 @@ async function main() {
   // …and Ridge texts back to the company's number (the Twilio webhook writes this row).
   await prisma.smsMessage.create({ data: { organizationId: org, direction: "IN", to: "+18665550100", from: "+14255550111", body: "Yes I can do Monday, send me the address", kind: "reply", status: "RECEIVED" } });
   await page.reload(NAV);
-  await hydrated(page, "[data-project-subs] [data-subs-find-open]");
+  await part(page, "control");
   // ── the project's panel at the top: what the subs did ──
   const pulse = page.locator("[data-ov-subs]");
   await pulse.scrollIntoViewIfNeeded();
@@ -253,6 +261,7 @@ async function main() {
   const histTexts = (await page.locator("[data-ov-history]").textContent()) ?? "";
   check("What happened last has the subs' moves too", /Ridge Framing LLC: texted/.test(histTexts) && /Sparks & Sons [^:]*: quoted \$4,200/.test(histTexts), histTexts.slice(0, 300));
   await shot(page, "subs-07b-panel");
+  await part(page, "buying");
   await card.scrollIntoViewIfNeeded();
   check("the card is at Pick the best: one quote in, the lowest named, new", (await card.getAttribute("data-subs-step")) === "3" && /1 quote in · lowest \$4,200/.test((await card.locator("[data-subs-flow-pick]").textContent()) ?? "") && /1 new/.test((await card.locator("[data-subs-flow-fresh]").textContent()) ?? ""), await card.locator("[data-subs-flow-pick]").textContent());
   const badge = page.locator('a[href="/dashboard/quotes"] .sb-badge');
