@@ -39,9 +39,13 @@ export const COMP_OFFER = "thanksgiving";
 export const COMP_OFFER_TITLE = "Thanksgiving Complimentary plan";
 /** The landing page — the only way in. */
 export const COMP_LANDING_PATH = "/thanksgiving";
-/** Left for half an hour by the landing page's Google button, so a new Google address comes back to it
- *  (lib/googleSignup googleSignupReturnUrl). */
+/** THE VISIT IS THE OFFER'S (2026-11-19): left by the landing page — as it opens, and again by its buttons — for half
+ *  an hour. With it a new Google address comes back to the page (lib/googleSignup googleSignupReturnUrl), and the
+ *  ordinary sign-up page offers the way back and can finish a proven sign-up as a complimentary one
+ *  (components/v3/comp-landing/comp-offer-bar). Never a secret: the page is public; it only keeps a visitor who came
+ *  for the complimentary plan from being walked through the plan step and the card page. */
 export const COMP_OFFER_COOKIE = "jf_offer";
+export const COMP_OFFER_COOKIE_S = 30 * 60;
 /** New proposals a month. */
 export const COMP_PROPOSALS_MONTH = 10;
 

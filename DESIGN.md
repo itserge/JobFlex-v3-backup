@@ -797,23 +797,42 @@ monthly" is one 12px line (weight 600) under the price.
 
 - The Complimentary plan: its landing page, the locked-page preview and its
   card on Subscription (owner, 2026-11-19 — "a complimentary plan … only from
-  the advertisement landing page … the rest keep locked with preview";
+  the advertisement landing page … the rest keep locked with preview"; the
+  same day, of the first build: "use our original landing page JobFlex
+  design … it's different colors", and "a complimentary button sign up that
+  visually shows sign up for a complimentary";
   [comp-landing.tsx](src/components/v3/comp-landing/comp-landing.tsx),
+  [comp-offer-bar.tsx](src/components/v3/comp-landing/comp-offer-bar.tsx),
   [comp-preview.tsx](src/components/v3/upgrade-gate/comp-preview.tsx),
   [comp-plan.tsx](src/components/v3/comp-plan/comp-plan.tsx)). The landing
-  page (/thanksgiving) is the app's look in a warm key: a brown-black hero
-  (#14110d) with cream type and ONE burnt-orange accent (#c2410c; #ea7a2c on
-  the dark), closed by a 3px orange rule. The headline is 900 weight with
-  "Free for 2 years." in the accent; under it three fact tiles ($0 · No card
-  · 2 minutes). The claim form is a white card with a 2px ink frame on a 6px
-  ORANGE hard shadow — the only orange shadow on the page — fields 50px tall
-  at 16px (a phone never zooms in), one orange primary button on an ink
-  shadow, Google under an "or" rule (never drawn inside Instagram or
-  Facebook's browser). On a phone the form follows the headline in the first
-  screen; from 920px it sits to the right. Below: white and paper bands
-  ruled 1.5px ink — six numbered cards of what the plan holds, three numbered
-  steps beside a sample proposal, the paid tools as padlocked rows, a dashed
-  "back on your Complimentary plan" promise, questions as fold-open rows. A
+  page (/thanksgiving) IS the landing's design, not a key of its own: the
+  `jf-lp` root, the black bar with the lockup (Sign in, and one white button
+  "Get the Complimentary plan" — no Pricing link), the black hero on the
+  ridge photograph in the pricing page's column, a sky eyebrow, the headline
+  in white 700 with "Free for 2 years." in sky (#4a9eff), three fact tiles
+  ($0 · No card · 2 minutes) in hairline frames. THE SIGN-UP SAYS WHICH ONE
+  IT IS: a white plate in a 2px ink frame on a 6px BLUE hard offset, titled
+  "Complimentary sign-up", wearing a green COMPLIMENTARY · $0 stamp (mono,
+  2px green frame, tilted 2.5°, the Subscription page's own stamp) on its top
+  edge, "No card. No plan to pick." in ink, fields 50px at 16px, the
+  landing's blue primary with its ink line reading "Create my Complimentary
+  account", Google under an "or" rule as "Get the Complimentary plan with
+  Google" (never inside Instagram's or Facebook's browser). On a phone the
+  plate follows the facts in the first screen; from 980px it sits right of
+  the headline. Under the hero, white and #f6f5f1 bands in the pricing
+  page's rhythm: a blue eyebrow, a 700 heading, slate copy; six numbered
+  plates (2px ink frame, 5px ink offset) of what the plan holds; three blue
+  numbered steps beside a sample proposal; the paid tools as padlocked rows;
+  a dashed blue "back on your Complimentary plan" promise; questions as
+  ruled fold-open rows. The last screen is the landing's: black, the fact in
+  white, "Today, it's your turn." in sky, one blue button. The first build
+  wore a brown-and-orange key of its own; the green of the stamp is now the
+  page's only colour that is not the landing's. THE BAR ON THE ORDINARY
+  SIGN-UP PAGE (a visitor whose browser the offer's page marked): fixed to
+  the foot of the screen, black with a 2px blue top rule, the same stamp in
+  light green, one sentence, and the blue button with a white line — "Create
+  my Complimentary account" on the plan step, "Complimentary sign-up"
+  before it — and a cross to put it away. A
   closed page's preview is the offer card, a little wider (580px): the kicker
   "COMPLIMENTARY PLAN · PREVIEW", the tool's name beside a small padlock, one
   sentence, three blue-ticked lines set left, its tutorial as a framed row

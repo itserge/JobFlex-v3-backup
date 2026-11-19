@@ -9,6 +9,7 @@
 // (`?signup=`).
 import type { Metadata, Viewport } from "next";
 import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { detectInAppBrowser } from "@/lib/inAppBrowser";
@@ -71,6 +72,8 @@ export default async function ThanksgivingPage({ searchParams }: { searchParams:
   } catch {
     /* a session read hiccup: the page draws for a visitor */
   }
+  // Signed in by the page's own Google button (its callbackUrl): the account is theirs already — on to the app.
+  if (account && sp.from === "google") redirect("/dashboard");
 
   const now = new Date();
   return (
