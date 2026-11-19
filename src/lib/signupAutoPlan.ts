@@ -42,7 +42,8 @@ export type AutoPlanOffer = {
 /** "$79" — the plan's monthly amount alone, for "then $79 (with this plan)". */
 export function autoPlanAmount(o: Pick<AutoPlanOffer, "priceCents">): string {
   const d = o.priceCents / 100;
-  return `$${Number.isInteger(d) ? d : d.toFixed(2)}`;
+  // "$1,990", "$39.99", "$45": thousands grouped, cents only when there are some.
+  return `$${d.toLocaleString("en-US", Number.isInteger(d) ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 /** "$79/mo" — the price after the free days, as step 1 says it. */

@@ -109,7 +109,7 @@ async function planStep(webkit: Loose, H: number, W = 390) {
     await page.goto(BASE + "/auth/register", { waitUntil: "load", timeout: 120000 });
     await page.locator("#nextBtn").waitFor({ timeout: 60000 });
     await sleep(800);
-    await page.getByPlaceholder("First and last").fill("Sweep Plan");
+    await page.getByPlaceholder("Your business name").fill("Sweep Plan");
     await page.getByPlaceholder("you@yourshop.com").fill(`plan.${H}@${SWEEP_MAIL}`);
     const pw = page.locator('input[autocomplete="new-password"]');
     for (let i = 0; i < (await pw.count()); i++) if (await pw.nth(i).isVisible()) await pw.nth(i).fill("SweepPlan-2026!");

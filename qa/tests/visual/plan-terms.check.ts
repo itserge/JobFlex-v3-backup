@@ -372,7 +372,7 @@ async function planStep(browser: any, width: number, n: number, cards = 3) {
     await Promise.all([page.waitForURL(/\/auth\/register/, { timeout: 120000 }), go.click()]);
     await page.locator("#nextBtn").waitFor({ timeout: 120000 });
     await page.waitForTimeout(800);
-    await page.getByPlaceholder("First and last").fill("Plan Terms");
+    await page.getByPlaceholder("Your business name").fill("Plan Terms");
     await page.getByPlaceholder("you@yourshop.com").fill(`terms.${n}@${MAIL_DOMAIN}`);
     const pw = page.locator('input[autocomplete="new-password"]');
     for (let i = 0; i < (await pw.count()); i++) if (await pw.nth(i).isVisible()) await pw.nth(i).fill("PlanTerms-2026!");
@@ -416,7 +416,7 @@ async function toPlanSheet(page: any, n: number, query = "") {
   await page.goto(BASE + "/auth/register" + query, { waitUntil: "load", timeout: 180000 });
   await page.locator("#nextBtn").waitFor({ timeout: 120000 });
   await page.waitForTimeout(800);
-  await page.getByPlaceholder("First and last").fill("Plan Tiles");
+  await page.getByPlaceholder("Your business name").fill("Plan Tiles");
   await page.getByPlaceholder("you@yourshop.com").fill(`tiles.${n}@${MAIL_DOMAIN}`);
   const pw = page.locator('input[autocomplete="new-password"]');
   for (let i = 0; i < (await pw.count()); i++) if (await pw.nth(i).isVisible()) await pw.nth(i).fill("PlanTiles-2026!");

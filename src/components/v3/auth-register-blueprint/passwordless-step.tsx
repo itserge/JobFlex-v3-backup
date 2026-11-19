@@ -889,6 +889,8 @@ export function PasswordlessStep({
       );
     }
 
+    // The card's price: the new plans' smallest, or Starter's typed in (see the card below).
+    const fromPrice = auto?.tools ? `${autoPlanAmount({ priceCents: auto.tools.fromCents })}/month` : "$45/month";
     return (
       <div className={css.otp} data-otp-screen="form">
         <h1 className="auth-h1">{trialDays}-DAY FREE TRIAL</h1>
@@ -902,8 +904,8 @@ export function PasswordlessStep({
             <div className={css.priceBody}>
               {/* Starter's price, typed in (owner, 2026-10-18) — when Starter's price changes, change it here. The new
                   plans (Plans switch on) say their own smallest card, priced with the ad's tool (lib/signupAutoPlan). */}
-              <p className={css.priceHead}>
-                Plans start at <b>{auto.tools ? `${autoPlanAmount({ priceCents: auto.tools.fromCents })}/month` : "$45/month"}</b>
+              <p className={css.priceHead} style={{ "--ph-len": `Plans start at ${fromPrice}`.length } as React.CSSProperties}>
+                <span className={css.priceLead}>Plans start at</span> <b>{fromPrice}</b>
               </p>
               <ul className={css.perks}>
                 <li>
@@ -1051,7 +1053,8 @@ export function PasswordlessStep({
               >
                 sign up with Google
               </button>{" "}
-              in one tap instead, nothing else to type. Or just carry on below.
+              {/* Google names the person, never the company (owner, 2026-11-18): not typed yet, it is the one box after. */}
+              in one tap instead{company.trim().length >= COMPANY_MIN ? ", nothing else to type" : " — then just your company name"}. Or just carry on below.
             </p>
           ) : null}
           <button className="btn" type="submit" id="nextBtn" disabled={busy}>
