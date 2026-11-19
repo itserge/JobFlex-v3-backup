@@ -280,7 +280,7 @@ export async function draftContract(organizationId: string, quoteId: string, act
   if (!q) throw new Error("Quote not found");
   if (q.status !== "AWARDED" && q.status !== "INVOICED") throw new Error("Only an awarded quote gets a contract.");
   if (q.contracts.length) throw new Error("This quote has a contract already — open it from the Contracts tab.");
-  if (q.amount == null) throw new Error("Confirm the price first — open the estimate and use the AI's read, or type it with Their estimate…");
+  if (q.amount == null) throw new Error("Confirm the price first — open the estimate and use the AI's read, or type it with Add their price…");
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { name: true } });
   const draft = draftFromQuote({
     company: org?.name ?? "Our company",

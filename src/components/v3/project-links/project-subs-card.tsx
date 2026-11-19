@@ -3,8 +3,10 @@
 // 2026-11-08 by part 1 of the subcontractors plan). On the desktop and the handheld project page: the quotes by
 // stage — who was sent the request, who opened it, who answered with what (every price a version, the estimate
 // opened in the viewer), against the stage's share of the Subcontractors budget, the lowest marked, over-budget
-// flagged, the awarded one leading — with Award / Revision / Decline / Their estimate / Mark paid / Copy link /
-// Resend. "Request quotes" is the request sheet (./request-sheet). Open Subcontractors leads to the project's own
+// flagged, the awarded one leading — with Award / Revision / Decline / Add their price / Mark paid / Copy link /
+// Resend. 2026-11-19 (owner: "it looks like all black and white … show what comes, what's not"): each quote is a row
+// in its state's colour with four steps — sent, opened, price, awarded — how the ask reached them, and what they sent
+// back (lib/projectSubs/trail, ./project-subs-row.module.css). "Request quotes" is the request sheet (./request-sheet). Open Subcontractors leads to the project's own
 // section with the directory, the requests, Quotes & Proposals and the history. Every write is actions/projectSubs
 // (estimators and managers); everyone else reads the card. The contractor's own page is /q/<token>.
 //
@@ -32,6 +34,9 @@ import { SubsFindSheet } from "@/components/v3/subs-section/subs-find-sheet";
 import { flowWords, freshQuote, groupWords, ownText, smsHref, subsFlow } from "@/lib/projectSubs/flow";
 import { PersonMessageSheet, type MessageOpen } from "./person-message-sheet";
 import f from "./project-subs-flow.module.css";
+// What came and what didn't, per sub (2026-11-19): the row's colour, its four steps, how the ask reached them.
+import { pillOf, reachParts, trailOf } from "@/lib/projectSubs/trail";
+import r from "./project-subs-row.module.css";
 import { FILE_KIND_LABEL } from "@/lib/projectClient/shared";
 import { PLAN_SEND_EVENT, type PlanSendDetail } from "@/lib/projectPlans/shared";
 import s from "./project-hub.module.css";
@@ -274,6 +279,9 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
               </span>
               <span className={f.words} data-subs-flow-pick>
                 {stepWords.pick}.{steps.quoted ? " Press Award on the one you want, below." : ""}
+                {/* Replies by email are not received yet (lib/subInbound off): a sub's answer to the email reaches the
+                    company's own inbox, so say where it goes and how it gets onto the card (2026-11-19). */}
+                {!subs.emailReplies && steps.waiting > 0 ? " A sub who answers your email reaches your own inbox — put their price on with Add their price…" : ""}
               </span>
               {steps.quoted >= 2 && sectionHref ? (
                 <span className={f.stepActs}>
@@ -293,29 +301,73 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
         {groups.map((g) => {
           const line = g.quotes[0]?.line ?? null;
           return (
-            <div key={g.key} className={s.group} data-subs-stage>
-              <div className={s.groupHead}>
-                <b>{g.stageName}</b>
-                {line != null ? <span>budget share {dollars(line)}</span> : subs.subsBudget == null ? <span>no subs budget to compare against</span> : null}
-                {flow ? <span className={f.sum} data-subs-group-words>{groupWords(g.quotes)}</span> : null}
+            <div key={g.key} className={`${s.group} ${r.sh}`} data-subs-stage>
+              <div className={r.stageHead}>
+                <b className={r.stageName}>{g.stageName}</b>
+                {line != null ? <span className={r.stageLine}>budget share {dollars(line)}</span> : subs.subsBudget == null ? <span className={r.stageLine}>no subs budget to compare against</span> : null}
+                {flow ? <span className={r.stageSum} data-subs-group-words>{groupWords(g.quotes)}</span> : null}
               </div>
-              {g.quotes.map((q) => (
-                <div key={q.id} className={s.line} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }} data-subs-quote data-subs-status={q.status} data-subs-versions={q.versions.length}>
-                  <div>
-                    <div className={s.lineName} style={{ fontWeight: flow ? 800 : 600, fontSize: flow ? 15 : undefined }}>
-                      {q.contractorName}
-                      {q.contractorTrade ? <span className={s.qty}> · {q.contractorTrade}</span> : null}
-                      {q.requestNumber ? <span className={s.qty}> · RFQ-{q.requestNumber}</span> : null}
-                    </div>
-                    <div>
-                      <span className={`${s.tag} ${quoteTone(q)}`} data-subs-tag>
-                        {quoteTag(q)}
+              {g.quotes.map((q) => {
+                // WHAT CAME AND WHAT DIDN'T (2026-11-19, lib/projectSubs/trail): the row's colour and word, the four
+                // steps, how the ask reached them, what they sent back — and what to do with a price that came another way.
+                const pill = pillOf(q);
+                const steps = trailOf({ status: q.status, amount: q.amount, dueBy: q.dueBy, viewedAt: q.viewedAt, overdue: q.overdue, versions: q.versions.length, when: q.when }, subs.today);
+                const reach = reachParts(q.reach);
+                const waiting = ["ASKED", "VIEWED", "REVISION"].includes(q.status);
+                const noPrice = q.amount == null && q.versions.length === 0;
+                const hint = !canManage || !waiting || !noPrice ? null : q.replies.length ? "They answered. If they gave you a price, put it on with Add their price…" : !subs.emailReplies && q.contractorEmail && (q.viewedAt || q.overdue) ? "A sub who answers your email reaches your own inbox. If they sent their price there, put it on with Add their price…" : null;
+                return (
+                <div key={q.id} className={r.sr} data-tone={pill.tone} data-subs-quote data-subs-status={q.status} data-subs-versions={q.versions.length}>
+                    <div className={r.head}>
+                      <span className={r.name}>{q.contractorName}</span>
+                      {q.contractorTrade || q.requestNumber ? <span className={r.meta}>{[q.contractorTrade, q.requestNumber ? `RFQ-${q.requestNumber}` : null].filter(Boolean).join(" · ")}</span> : null}
+                      {freshQuote(q, now) ? <span className={f.fresh} data-subs-fresh>new</span> : null}
+                      <span className={r.pill} title={quoteTag(q)} data-subs-tag data-subs-tone={pill.tone}>
+                        {pill.words}
                       </span>
-                      {freshQuote(q, now) ? <span className={f.fresh} style={{ marginLeft: 6 }} data-subs-fresh>new</span> : null}
                     </div>
-                    {q.note ? <div style={{ fontSize: 13 }}>{q.note}</div> : null}
+                    <ol className={r.track} aria-label={`Where ${q.contractorName}'s price stands`} data-subs-trail>
+                      {steps.map((st) => (
+                        <li key={st.key} className={r.step} data-step={st.key} data-state={st.state} data-subs-trail-step={st.key}>
+                          <span className={r.bar} aria-hidden="true" />
+                          <span className={r.label}>{st.label}</span>
+                          {st.caption ? <span className={r.cap}>{st.caption}</span> : null}
+                        </li>
+                      ))}
+                    </ol>
+                    {reach.length || q.when.reminded ? (
+                      <div className={r.reach} data-subs-reach>
+                        {reach.map((w) => (
+                          <span key={w.way} className={r.way} data-ok={w.ok ? "1" : "0"} data-state={(w.way === "email" ? q.reach.email?.state : q.reach.text?.state) ?? ""} data-subs-reach-way={w.way}>
+                            {w.ok ? "✓" : "!"} {w.words}
+                          </span>
+                        ))}
+                        {q.when.reminded ? <span className={r.reminded}>Reminded {q.when.reminded}</span> : null}
+                      </div>
+                    ) : null}
+                    {q.replies.map((rep, i) => (
+                      <div key={`${rep.at}-${i}`} className={r.reply} data-via={rep.via} data-subs-reply={rep.via}>
+                        <span className={r.replyWords}>“{rep.words}”</span>
+                        <span className={r.replyMeta}>
+                          {rep.via === "text" ? "Texted back" : "Emailed back"} · {rep.when}
+                        </span>
+                        {canManage && (q.contractorPhone || q.contractorEmail) ? (
+                          <span className={r.replyAct}>
+                            <button type="button" className={r.replyBtn} onClick={() => setMessage({ to: { kind: "sub", contractorId: q.contractorId, name: q.contractorName }, channel: rep.via === "text" && q.contractorPhone ? "sms" : q.contractorEmail ? "email" : "sms" })} data-subs-reply-answer>
+                              Reply
+                            </button>
+                          </span>
+                        ) : null}
+                      </div>
+                    ))}
+                    {hint ? (
+                      <p className={r.hint} data-subs-hint>
+                        {hint}
+                      </p>
+                    ) : null}
+                    {q.note ? <div className={r.note}>{q.note}</div> : null}
                     {q.versions.length ? (
-                      <div style={{ fontSize: 12.5, marginTop: 4, display: "grid", gap: 2 }} data-subs-versions-list>
+                      <div className={r.versions} data-subs-versions-list>
                         {q.versions.map((v) => (
                           <div key={v.id} className={s.lineSub} data-subs-version data-subs-version-n={v.version} data-subs-read-status={v.reviewStatus}>
                             V{v.version}
@@ -345,14 +397,13 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                       </div>
                     ) : null}
                     {canManage ? (
-                      <div className={s.stageActs} style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+                      <div className={r.acts}>
                         {q.status === "QUOTED" ? (
                           <button
                             type="button"
-                            className={s.btnPrimary}
-                            style={{ minHeight: 32, padding: "0 12px", fontSize: 10.5 }}
+                            className={r.win}
                             disabled={busy !== null || q.amount == null}
-                            title={q.amount == null ? "Confirm the price first — open the estimate and use the AI's read, or type it with Their estimate…" : undefined}
+                            title={q.amount == null ? "Confirm the price first — open the estimate and use the AI's read, or type it with Add their price…" : undefined}
                             onClick={() => {
                               // Part 2: over the stage's share, the warning comes first and the award waits for a second press.
                               if (awardWarning(q.amount, q.line, g.stageName)) setAwarding(q.id);
@@ -374,27 +425,26 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                             </button>
                           </span>
                         ) : null}
+                        {waiting ? (
+                          <button type="button" className={r.main} disabled={busy !== null} onClick={() => void run(`resend:${q.id}`, async () => { const res = await resendProjectQuote(q.id); const how = [res.email === "sent" ? "email" : null, res.text === "sent" ? "text" : null].filter(Boolean).join(" and "); return how ? `Sent to ${q.contractorName} again by ${how}.` : (res.note ?? `${q.contractorName} has no phone or email on file — copy the link.`); }, q.id)} data-subs-resend>
+                            Resend
+                          </button>
+                        ) : null}
                         {q.status === "QUOTED" ? (
-                          <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => setRevising({ id: q.id, note: "" })} data-subs-revise>
+                          <button type="button" disabled={busy !== null} onClick={() => setRevising({ id: q.id, note: "" })} data-subs-revise>
                             Ask for a revision
                           </button>
                         ) : null}
-                        {["ASKED", "VIEWED", "QUOTED", "REVISION"].includes(q.status) ? (
-                          <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => void run(`decline:${q.id}`, async () => { await declineProjectQuote(q.id, null); return null; })} data-subs-decline>
-                            Decline
-                          </button>
-                        ) : null}
                         {["ASKED", "VIEWED", "QUOTED", "REVISION", "AWARDED"].includes(q.status) ? (
-                          <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => setUploadFor({ id: q.id, amount: "", pct: null })} data-subs-upload>
-                            Their estimate…
+                          <button type="button" disabled={busy !== null} onClick={() => setUploadFor({ id: q.id, amount: "", pct: null })} data-subs-upload>
+                            Add their price…
                           </button>
                         ) : null}
                         {(q.status === "AWARDED" || q.status === "INVOICED") && !q.contract ? (
                           // Part 4: the award's next step — the agreement drafted from this quote, opened in the Contracts tab.
                           <button
                             type="button"
-                            className={s.btnPrimary}
-                            style={{ minHeight: 32, padding: "0 12px", fontSize: 10.5 }}
+                            className={r.main}
                             disabled={busy !== null || q.amount == null}
                             onClick={() =>
                               void run(`contract:${q.id}`, async () => {
@@ -412,7 +462,6 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         {q.contract ? (
                           <button
                             type="button"
-                            className={s.btnSm}
                             onClick={() => {
                               if (onOpenContract) onOpenContract(q.contract!.id);
                               else if (sectionHref) router.push(`${sectionHref}?tab=contracts&contract=${q.contract!.id}` as Route);
@@ -426,7 +475,6 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                           // Part 5a: invoiced work is paid on its invoices — the Invoices tab, not a lump "paid" here.
                           <button
                             type="button"
-                            className={s.btnSm}
                             onClick={() => {
                               if (onOpenInvoices) onOpenInvoices();
                               else if (sectionHref) router.push(`${sectionHref}?tab=invoices` as Route);
@@ -442,7 +490,6 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                             <input className={s.input} inputMode="decimal" style={{ width: 110 }} value={paying[q.id] ?? String(q.invoiceAmount ?? q.amount ?? "")} onChange={(e) => setPaying((cur) => ({ ...cur, [q.id]: e.target.value }))} aria-label={`Paid to ${q.contractorName}`} data-subs-paid />
                             <button
                               type="button"
-                              className={s.btnSm}
                               disabled={busy !== null}
                               onClick={() =>
                                 void run(`paid:${q.id}`, async () => {
@@ -457,38 +504,42 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                             </button>
                           </>
                         ) : null}
-                        {!["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? (
-                          <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => void run(`resend:${q.id}`, async () => { const r = await resendProjectQuote(q.id); const how = [r.email === "sent" ? "email" : null, r.text === "sent" ? "text" : null].filter(Boolean).join(" and "); return how ? `Sent to ${q.contractorName} again by ${how}.` : (r.note ?? `${q.contractorName} has no phone or email on file — copy the link.`); }, q.id)} data-subs-resend>
+                        {/* The award's letter sent again (a waiting request's Resend leads the row; a price in has nothing to resend). */}
+                        {q.status === "AWARDED" || q.status === "INVOICED" ? (
+                          <button type="button" disabled={busy !== null} onClick={() => void run(`resend:${q.id}`, async () => { const res = await resendProjectQuote(q.id); const how = [res.email === "sent" ? "email" : null, res.text === "sent" ? "text" : null].filter(Boolean).join(" and "); return how ? `Sent to ${q.contractorName} again by ${how}.` : (res.note ?? `${q.contractorName} has no phone or email on file — copy the link.`); }, q.id)} data-subs-resend>
                             Resend
                           </button>
                         ) : null}
-                        {/* The sub's link, spelled out — on the section's list. The project card keeps Copy link alone: a
-                            row of buttons with a long address in the middle was the hardest thing on the card to read. */}
-                        {!flow && !["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? <span className={s.link} data-subs-link>{q.link}</span> : null}
                         {q.contractorPhone || q.contractorEmail ? (
-                          <button type="button" className={s.btnSm} onClick={() => setMessage({ to: { kind: "sub", contractorId: q.contractorId, name: q.contractorName }, channel: q.contractorEmail ? "email" : "sms" })} data-subs-message>
+                          <button type="button" onClick={() => setMessage({ to: { kind: "sub", contractorId: q.contractorId, name: q.contractorName }, channel: q.contractorEmail ? "email" : "sms" })} data-subs-message>
                             Message
                           </button>
                         ) : null}
-                        <button type="button" className={s.btnSm} onClick={() => void navigator.clipboard?.writeText(q.link).then(() => setNote("Link copied.", q.id))} data-subs-copy>
+                        <button type="button" onClick={() => void navigator.clipboard?.writeText(q.link).then(() => setNote("Link copied.", q.id))} data-subs-copy>
                           Copy link
                         </button>
                         {/* Only for a sub with no email: everyone else is reached from Message, from JobFlex. */}
                         {["ASKED", "VIEWED", "REVISION"].includes(q.status) && !q.contractorEmail?.trim() && smsHref(q.contractorPhone, "x") ? (
                           <a
-                            className={s.btnSm}
                             href={smsHref(q.contractorPhone, ownText({ project: projectName, work: g.stageName === "The project" ? q.contractorTrade : g.stageName, link: q.link, dueBy: q.dueBy ? longDay(q.dueBy) : null })) ?? undefined}
-                            style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
                             title="Opens your own Messages with the request written out — for a sub with no email on file"
                             data-subs-own-text
                           >
                             Text from my phone
                           </a>
                         ) : null}
+                        {["ASKED", "VIEWED", "QUOTED", "REVISION"].includes(q.status) ? (
+                          <button type="button" className={r.quiet} disabled={busy !== null} onClick={() => void run(`decline:${q.id}`, async () => { await declineProjectQuote(q.id, null); return null; })} data-subs-decline>
+                            Decline
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
+                    {/* The sub's link, spelled out — on the section's list. The project card keeps Copy link alone: a
+                        row of buttons with a long address in the middle was the hardest thing on the card to read. */}
+                    {canManage && !flow && !["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? <span className={`${s.link} ${r.linkLine}`} data-subs-link>{q.link}</span> : null}
                     {news && news.at === q.id ? (
-                      <p className={s.note} role="status" data-subs-note data-subs-row-note>
+                      <p className={r.news} role="status" data-subs-note data-subs-row-note>
                         {news.text}
                       </p>
                     ) : null}
@@ -507,11 +558,28 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                     ) : null}
                     {uploadFor?.id === q.id ? (
                       <div className={s.form} style={{ marginTop: 8 }} data-subs-upload-form>
+                        <span className={r.formWords}>The price {q.contractorName} gave you by email, text or phone — and their estimate if you have it. It goes on as their next version.</span>
                         <input className={s.input} inputMode="decimal" style={{ width: 140 }} placeholder="Their price ($)" value={uploadFor.amount} onChange={(e) => setUploadFor({ ...uploadFor, amount: e.target.value })} data-subs-upload-amount />
                         <input ref={fileRef} type="file" accept={DOC_ACCEPT} style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && void uploadEstimate(q, e.target.files[0])} data-subs-upload-file />
-                        <div className={s.stageActs} style={{ justifyContent: "flex-start" }}>
-                          <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null} onClick={() => fileRef.current?.click()} data-subs-upload-pick>
-                            {busy === `upload:${q.id}` ? `Uploading… ${uploadFor.pct ?? 0}%` : "Pick the PDF or picture"}
+                        <div className={s.stageActs} style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            className="bps-btn bps-btn--primary"
+                            disabled={busy !== null || !(Number(uploadFor.amount.replace(/[^\d.]/g, "")) > 0)}
+                            onClick={() =>
+                              void run(`price:${q.id}`, async () => {
+                                const amount = Number(uploadFor.amount.replace(/[^\d.]/g, ""));
+                                const v = await addQuoteVersion({ quoteId: q.id, amount, note: null, file: null });
+                                setUploadFor(null);
+                                return `${q.contractorName}'s price ${dollars(amount)} kept as V${v.version}.`;
+                              }, q.id)
+                            }
+                            data-subs-upload-price
+                          >
+                            Save the price
+                          </button>
+                          <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => fileRef.current?.click()} data-subs-upload-pick>
+                            {busy === `upload:${q.id}` ? `Uploading… ${uploadFor.pct ?? 0}%` : "Attach their PDF or picture"}
                           </button>
                           <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => setUploadFor(null)}>
                             Cancel
@@ -519,10 +587,9 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         </div>
                       </div>
                     ) : null}
-                  </div>
-                  <span className={s.qty}>{q.sentAt ? `sent ${longDay(q.sentAt)}` : q.askedAt ? `asked ${longDay(q.askedAt)}` : ""}</span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           );
         })}

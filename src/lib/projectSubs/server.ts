@@ -22,7 +22,9 @@ import { FILE_KIND_LABEL, fileKindOf } from "@/lib/projectClient/shared";
 import { DOC_SELECT, docRow, documentsOf, recordDocument, type DocRow } from "@/lib/subDocs/server";
 export type { DocRow } from "@/lib/subDocs/server";
 // Part 2 (2026-11-08): the reply address on a request's email, the AI's read on a version, the budget's pending line.
-import { inboundReplyTo } from "@/lib/subInbound/config";
+import { inboundConfig, inboundReplyTo } from "@/lib/subInbound/config";
+// What came and what didn't, per sub (2026-11-19): the reach, the replies, the trail's words.
+import { attributeReplies, emailReach, replyWords, textReach, whenWords, type QuoteReach, type QuoteReply, type TrailWhen } from "./trail";
 import { REPLY_HINT, subjectTag } from "@/lib/subInbound/shared";
 import { committedOf, paidOf, parseStoredCompare, parseStoredRead, pendingOf, type StoredCompare, type StoredRead } from "@/lib/subQuotes/shared";
 import {
@@ -1198,6 +1200,13 @@ export type QuoteRow = QuoteLike & {
   /** Part 5a: the cash recorded as paid on it (payments not voided), and its invoices not voided. */
   paidOut: number;
   invoiceCount: number;
+  /** WHAT CAME AND WHAT DIDN'T (2026-11-19, ./trail): how the ask reached them — the email and the text of the first
+   *  send, from the mail log and the text log; what they sent back besides a price (their texts to the company, their
+   *  letters), newest first; the trail's moments in the company's own time; the reminder's day. */
+  reach: QuoteReach;
+  replies: QuoteReply[];
+  when: TrailWhen;
+  remindedAt: string | null;
 };
 
 export type QuoteContract = { id: string; number: number; status: string; amount: number; changes: number; pending: number };
@@ -1237,6 +1246,9 @@ export type SubsRead = {
   /** The project's Subcontractors budget, when it has one. */
   subsBudget: number | null;
   flags: ReturnType<typeof quoteFlags>;
+  /** Replies by email land on the quote (lib/subInbound on); off, a sub's answer to the email reaches the company's
+   *  own inbox (its reply-to), and the card says so. */
+  emailReplies: boolean;
 };
 
 const QUOTE_SELECT = {
@@ -1266,6 +1278,7 @@ const QUOTE_SELECT = {
   publicToken: true,
   currentVersionId: true,
   approvedVersionId: true,
+  remindedAt: true,
   contractor: { select: { id: true, name: true, company: true, trade: true, phone: true, email: true } },
   stage: { select: { name: true } },
   request: { select: { number: true } },
@@ -1283,6 +1296,59 @@ function quoteContractOf(r: { contracts: Array<{ id: string; number: number; sta
   return { id: c.id, number: c.number, status: c.status, amount: c.amount, changes: r2(c.changeOrders.filter((x) => x.status === "APPROVED").reduce((n, x) => n + x.amount, 0)), pending: c.changeOrders.filter((x) => x.status === "PROPOSED").length };
 }
 
+/** WHAT CAME AND WHAT DIDN'T (./trail): for each of the project's quotes, how the first send went (the mail log's and
+ *  the text log's rows of it), and what the sub sent back besides a price — their texts to the company (each on their
+ *  latest ask before it, of all the company's asks, so a text about another job stays there) and their letters. Never
+ *  in the way of the card: an unreadable log reads as nothing known. */
+async function trailFacts(
+  organizationId: string,
+  rows: ReadonlyArray<{ id: string; sentAt: Date | null; contractor: { id: string; email: string | null; phone: string | null }; request: { number: number } | null }>,
+  tz: string,
+): Promise<{ reach: Map<string, QuoteReach>; replies: Map<string, QuoteReply[]> }> {
+  const reach = new Map<string, QuoteReach>();
+  const replies = new Map<string, QuoteReply[]>();
+  const sent = rows.filter((r) => r.sentAt);
+  if (!sent.length) return { reach, replies };
+  const since = new Date(Math.min(...sent.map((r) => r.sentAt!.getTime())) - 2 * 60_000);
+  const emails = [...new Set(sent.map((r) => r.contractor.email?.trim().toLowerCase()).filter((x): x is string => Boolean(x)))];
+  const phoneOf = new Map(sent.map((r) => [r.contractor.id, r.contractor.phone ? toE164(r.contractor.phone) : null]));
+  const phones = [...new Set([...phoneOf.values()].filter((x): x is string => Boolean(x)))];
+  const contractorIds = [...new Set(sent.map((r) => r.contractor.id))];
+  const [mails, textsOut, textsIn, letters, asks] = await Promise.all([
+    emails.length ? db.emailLog.findMany({ where: { to: { in: emails }, createdAt: { gte: since } }, orderBy: { createdAt: "asc" }, take: 500, select: { to: true, subject: true, status: true, providerId: true, createdAt: true } }).catch(() => []) : Promise.resolve([]),
+    phones.length ? db.smsMessage.findMany({ where: { organizationId, direction: "OUT", kind: "sub-quote", to: { in: phones }, createdAt: { gte: since } }, orderBy: { createdAt: "asc" }, take: 500, select: { to: true, status: true, error: true, createdAt: true } }).catch(() => []) : Promise.resolve([]),
+    phones.length ? db.smsMessage.findMany({ where: { organizationId, direction: "IN", from: { in: phones }, createdAt: { gte: since } }, orderBy: { createdAt: "desc" }, take: 100, select: { from: true, body: true, createdAt: true } }).catch(() => []) : Promise.resolve([]),
+    db.inboundEmail.findMany({ where: { organizationId, quoteId: { in: sent.map((r) => r.id) } }, orderBy: { receivedAt: "desc" }, take: 50, select: { quoteId: true, subject: true, text: true, receivedAt: true } }).catch(() => []),
+    db.projectSubQuote.findMany({ where: { organizationId, contractorId: { in: contractorIds }, sentAt: { not: null } }, select: { id: true, contractorId: true, sentAt: true } }).catch(() => []),
+  ]);
+  // The first send is the one within a few minutes of the quote's own sentAt; a Resend and the reminder come later.
+  const near = (at: Date, from: Date) => at.getTime() >= from.getTime() - 2 * 60_000 && at.getTime() <= from.getTime() + 15 * 60_000;
+  for (const r of sent) {
+    const email = r.contractor.email?.trim().toLowerCase() ?? null;
+    const tag = r.request ? subjectTag(r.request.number) : null;
+    const mail = email ? mails.find((m) => m.to === email && near(m.createdAt, r.sentAt!) && (tag ? m.subject.includes(tag) : m.subject.startsWith("Quote request"))) : undefined;
+    const phone = phoneOf.get(r.contractor.id) ?? null;
+    const text = phone ? textsOut.find((t) => t.to === phone && near(t.createdAt, r.sentAt!)) : undefined;
+    reach.set(r.id, { email: emailReach(mail), text: textReach(text) });
+  }
+  const contractorOfPhone = new Map<string, string>();
+  for (const [cid, p] of phoneOf) if (p) contractorOfPhone.set(p, cid);
+  const texted = textsIn
+    .map((t) => ({ contractorId: contractorOfPhone.get(t.from ?? "") ?? "", at: t.createdAt.toISOString(), via: "text" as const, when: whenWords(t.createdAt, tz) ?? "", words: replyWords(t.body) }))
+    .filter((t) => t.contractorId && t.words);
+  for (const [quoteId, list] of attributeReplies(asks.map((a) => ({ id: a.id, contractorId: a.contractorId, sentAt: iso(a.sentAt) })), texted)) {
+    replies.set(quoteId, list.map(({ via, at, when, words }) => ({ via, at, when, words })));
+  }
+  for (const l of letters) {
+    if (!l.quoteId) continue;
+    const words = replyWords([l.subject, l.text].filter(Boolean).join(" — "));
+    if (!words) continue;
+    replies.set(l.quoteId, [...(replies.get(l.quoteId) ?? []), { via: "email", at: l.receivedAt.toISOString(), when: whenWords(l.receivedAt, tz) ?? "", words }]);
+  }
+  for (const [k, v] of replies) replies.set(k, [...v].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 3));
+  return { reach, replies };
+}
+
 export async function subsOf(organizationId: string, projectId: string): Promise<SubsRead> {
   const [tz, contractors, rows, requests, stages, subsLines, files, documents, base] = await Promise.all([
     tzOf(organizationId),
@@ -1296,6 +1362,7 @@ export async function subsOf(organizationId: string, projectId: string): Promise
     appBaseUrl(),
   ]);
   const today = localDayKey(new Date(), tz);
+  const trail = await trailFacts(organizationId, rows, tz).catch(() => ({ reach: new Map<string, QuoteReach>(), replies: new Map<string, QuoteReply[]>() }));
   const subsBudget = subsLines.length ? subsLines.reduce((n, l) => n + Math.max(0, l.amount), 0) : null;
   const totalWeight = stages.reduce((n, s) => n + Math.max(0, s.weight), 0);
   const weightOf = new Map(stages.map((s) => [s.id, s.weight]));
@@ -1357,6 +1424,10 @@ export async function subsOf(organizationId: string, projectId: string): Promise
       contract: quoteContractOf(r),
       paidOut: r2(r.payments.reduce((n, p) => n + p.amount, 0)),
       invoiceCount: r.invoices.length,
+      reach: trail.reach.get(l.id) ?? { email: null, text: null },
+      replies: trail.replies.get(l.id) ?? [],
+      when: { sent: whenWords(r.sentAt ?? r.askedAt, tz), viewed: whenWords(r.viewedAt, tz), quoted: whenWords(r.quotedAt, tz), awarded: whenWords(r.awardedAt, tz), reminded: whenWords(r.remindedAt, tz) },
+      remindedAt: iso(r.remindedAt),
     };
   });
   const fileById = new Map(files.map((f) => [f.id, f]));
@@ -1404,6 +1475,7 @@ export async function subsOf(organizationId: string, projectId: string): Promise
     files: files.map((f) => ({ id: f.id, name: f.name, kind: FILE_KIND_LABEL[fileKindOf(f.kind)] })),
     subsBudget,
     flags: quoteFlags(likes, today),
+    emailReplies: inboundConfig().enabled,
   };
 }
 

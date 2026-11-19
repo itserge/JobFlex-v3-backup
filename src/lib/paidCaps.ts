@@ -15,6 +15,7 @@ import { DAY, HOUR, RateLimitError, enforceRateLimit, retryInWords } from "@/lib
 import { planLapsed } from "@/lib/planStatus";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { hasFullAccess } from "@/lib/fullAccess";
+import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
 
 export type PaidRefusal = { ok: false; error: string; capped: true };
 
@@ -125,7 +126,11 @@ export async function planEndedRefusal(organizationId: string, what: string): Pr
 /** Whether a text may still leave the company's own number: not after its
  *  plan ended. The dispatcher runs in crons and webhooks too, with no session,
  *  so there it is the company's plan that answers; a text a platform admin
- *  sends from the dashboard of their company is sent. */
+ *  sends from the dashboard of their company is sent. A company a platform
+ *  admin works in texts from crons and webhooks as well (lib/platformAdminSeat,
+ *  2026-11-19 — a sub's text back was held as "plan-ended" on its way to the
+ *  owner's phone). */
 export async function orgMayText(organizationId: string): Promise<boolean> {
+  if (await companyHasPlatformAdmin(organizationId)) return true;
   return !(await planEnded(organizationId));
 }
