@@ -7,6 +7,7 @@ import "server-only";
 // the link's own actions and routes refuse. Asked as nobody (lib/customPageAccess linkPaused): the visitor has no
 // session, and a signed-in visitor's session never opens it. The feature behind each link is the paid feature it
 // belongs to (lib/customPlan PAID_FEATURES).
+// A company a JobFlex platform admin works in is never paused (2026-11-19, lib/customPageAccess linkPaused).
 import { db } from "@/lib/db";
 import { linkPaused } from "@/lib/customPageAccess";
 import type { PaidFeatureId } from "@/lib/customPlan";
