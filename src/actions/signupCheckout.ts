@@ -90,7 +90,7 @@ import { isToolId, toolPlanBySlug, type ToolId } from "@/lib/toolPlans/shared";
 import { writeToolsRecord } from "@/lib/toolPlans/billing";
 import { firstTouchCookie, recordAcquisition } from "@/lib/ads/acquisition";
 import { bindOrgPixel, signupPixel } from "@/lib/ads/visitorPixel";
-import { COMP_OFFER, COMP_OFFER_CLOSED, COMP_PLAN_SLUG, compEndsAt, compKey, newCompRecord } from "@/lib/compPlan/shared";
+import { COMP_OFFER, COMP_OFFER_CLOSED, COMP_OFFER_COOKIE, COMP_PLAN_SLUG, compEndsAt, compKey, newCompRecord } from "@/lib/compPlan/shared";
 import { compOfferOpen, compSignupRefusal, markCompSignup } from "@/lib/compPlan/server";
 import { sendCompWelcome } from "@/lib/email/compWelcome";
 
@@ -1345,6 +1345,35 @@ export async function finishComplimentarySignup(
     return { ok: true, email: created.email, ticket: created.ticket };
   } catch (err) {
     console.error("[signup] complimentary sign-up failed:", err);
+    return { ok: false, error: "Something went wrong on our side. Try again in a minute." };
+  }
+}
+
+/**
+ * "TAKE THE COMPLIMENTARY PLAN INSTEAD" (owner, 2026-11-19 — he came from the offer's page and found himself on the
+ * ordinary sign-up's plan step). The bar the sign-up page shows a visitor whose browser carries the offer's mark
+ * (components/v3/comp-landing/comp-offer-bar) presses this over the sign-up already proven there — by its emailed
+ * code or by Google: the pending sign-up is given the offer and finished as a complimentary account, with no plan
+ * and no card. Asked of the request, never of the form: the mark is this browser's cookie, and the offer must be
+ * open. Everything else — the proven address, one plan a mailbox — is finishComplimentarySignup's.
+ */
+export async function claimComplimentaryFromSignup(
+  token: string,
+): Promise<{ ok: true; email: string; ticket: string | null } | { ok: false; error: string; done?: boolean; email?: string; closed?: boolean }> {
+  try {
+    if (typeof token !== "string" || token.length < 10 || token.length > 80) return { ok: false, error: "This sign-up timed out. Start again with your email." };
+    const jar = await cookies();
+    if (jar.get(COMP_OFFER_COOKIE)?.value !== COMP_OFFER) return { ok: false, error: "Open the Complimentary plan's page and start there." };
+    if (!(await compOfferOpen())) return { ok: false, closed: true, error: COMP_OFFER_CLOSED };
+    const rec = await loadPending(token);
+    if (!rec) return finishComplimentarySignup(token);
+    if (!rec.email || !rec.emailVerifiedAt) return { ok: false, error: "Confirm your email first." };
+    if (rec.offer !== COMP_OFFER) {
+      await db.syncState.update({ where: { key: key(token) }, data: { cursor: JSON.stringify({ ...rec, offer: COMP_OFFER, cardless: undefined, autoPlan: undefined }) } });
+    }
+    return finishComplimentarySignup(token);
+  } catch (err) {
+    console.error("[signup] complimentary claim failed:", err);
     return { ok: false, error: "Something went wrong on our side. Try again in a minute." };
   }
 }

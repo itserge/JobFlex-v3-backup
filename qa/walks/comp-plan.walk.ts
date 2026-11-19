@@ -36,6 +36,8 @@ const DEV_LOG = process.env.QA_DEV_LOG || "";
 /** The Stripe stand-in's file (the dev server's STRIPE_MOCK_FILE): with it the walk also buys a paid plan from the
  *  builder and lets it end; without it that part is skipped and said so. */
 const MOCK = process.env.QA_STRIPE_MOCK || "";
+/** The folder the dev server keeps its letters in (EMAIL_DEV_OUTBOX): with it the walk also presses the code letter's own button. */
+const OUTBOX = process.env.EMAIL_DEV_OUTBOX || "";
 const shot = async (page: Page, name: string, full = false) => {
   if (!SHOTS) return;
   await page.waitForTimeout(1200);
@@ -98,6 +100,11 @@ async function main() {
     check("the page says the plan: Thanksgiving, free for 2 years, no card", /Thanksgiving Complimentary plan/.test(land) && /Free for 2 years/i.test(land) && /No card/.test(land), land.slice(0, 200));
     check("it says you can run your business on it, and lists what it holds", /Even on this plan, you can run your business/.test(land) && ["Proposals", "Clients", "Calendar", "Your company", "Financials", "Tutorials"].every((w) => land.includes(w)));
     check("it says what is locked and that a paid plan can be left", /with a padlock/.test(land) && /back on your Complimentary plan/.test(land));
+    const formText = (await page.locator("[data-comp-form]").textContent()) ?? "";
+    check("the sign-up says what it is: Complimentary sign-up, its stamp, no card and no plan to pick, and its button", /Complimentary sign-up/.test(formText) && /Complimentary · \$0/.test(formText) && /No card\. No plan to pick\./.test(formText) && /Create my Complimentary account/.test((await page.locator("[data-comp-go]").textContent()) ?? ""), formText.slice(0, 200));
+    check("the bar's one button is the complimentary sign-up, and there is no Pricing link", /Complimentary plan/.test((await page.locator("[data-comp-nav-cta]").textContent()) ?? "") && (await page.locator('header a[href*="/pricing"]').count()) === 0);
+    check("the page wears the landing's own design (its root, its bar, its hero)", (await page.locator(".jf-lp header.lp-nav").count()) === 1 && (await page.locator(".jf-lp section.lp-hero .lp-bg--ridge").count()) === 1);
+    check("the visit is marked as the offer's, for half an hour", (await ctx.cookies()).some((c) => c.name === "jf_offer" && c.value === "thanksgiving"));
     const robots = await page.locator('meta[name="robots"]').getAttribute("content");
     check("the page is kept out of search (noindex)", /noindex/.test(robots ?? ""), robots);
     await shot(page, "comp-01-landing", true);
@@ -335,6 +342,91 @@ async function main() {
       const linkSub = linkUser?.memberships[0] ? await prisma.subscription.findUnique({ where: { organizationId: linkUser.memberships[0].organizationId } }) : null;
       check("the offer's own sign-up, reopened at the sign-up page, never sees a plan step: its account opens on the plan", linkSub?.plan === "COMPLIMENTARY" && linkSub.status === "FREE", linkSub);
       await lCtx.close();
+    }
+
+    // ── the code letter's own button, opened in another browser (the mail app's) ──
+    if (!OUTBOX) console.log("skip the letter's button — no EMAIL_DEV_OUTBOX (the folder the dev server keeps its letters in)");
+    else {
+      const bCtx = await browser.newContext({ viewport: DESK });
+      const bPage = watch(await bCtx.newPage());
+      const bMail = `compbutton${stamp}@example.com`;
+      await bPage.goto(`${BASE}/thanksgiving`, NAV);
+      await hydrated(bPage, "[data-comp-form] [data-comp-go]");
+      await bPage.locator("[data-comp-company]").fill(`Button Co ${stamp}`);
+      await bPage.locator("[data-comp-email]").fill(bMail);
+      await bPage.locator("[data-comp-go]").click();
+      await bPage.locator("[data-comp-code-input]").waitFor({ timeout: 60_000 });
+      const code = await codeFor(bMail);
+      let link = "";
+      for (let i = 0; i < 40 && !link; i++) {
+        const file = fs.readdirSync(OUTBOX).filter((f) => f.includes(`${code}-is-your-JobFlex-code`)).sort().pop();
+        const html = file ? fs.readFileSync(path.join(OUTBOX, file), "utf8") : "";
+        const at = html.indexOf("/auth/register/code?k=");
+        if (at >= 0) link = html.slice(at, html.indexOf('"', at)).replace(/&amp;/g, "&");
+        else await new Promise((r) => setTimeout(r, 500));
+      }
+      const mailCtx = await browser.newContext({ viewport: DESK });
+      const mailTab = watch(await mailCtx.newPage());
+      if (link) {
+        await mailTab.goto(`${BASE}${link}`, NAV);
+        await mailTab.waitForURL(/\/dashboard/, { timeout: 180_000 }).catch(() => {});
+      }
+      const bUser = await prisma.user.findUnique({ where: { email: bMail }, select: { memberships: { select: { organizationId: true } } } });
+      const bSub = bUser?.memberships[0] ? await prisma.subscription.findUnique({ where: { organizationId: bUser.memberships[0].organizationId } }) : null;
+      check("the letter's button, in a browser that never saw the page, opens the app on the complimentary plan — not the plan step", !!link && /\/dashboard/.test(mailTab.url()) && bSub?.plan === "COMPLIMENTARY" && bSub.status === "FREE", { link: !!link, url: mailTab.url(), bSub });
+      await mailCtx.close();
+      await bCtx.close();
+    }
+
+    // ── the ordinary sign-up page, reached by a visitor who came for the complimentary plan ──
+    {
+      const { randomUUID, createHash, randomBytes } = await import("node:crypto");
+      const plainPending = async (mail: string) => {
+        const token = randomUUID();
+        await prisma.syncState.create({ data: { key: `signup:${token}`, cursor: JSON.stringify({ trialOffer: { variant: "b", days: 7 }, name: `Plan Step Co ${stamp}`, businessName: `Plan Step Co ${stamp}`, email: mail, tradeTypes: [], signupVariant: "e", attribution: null, customPages: [], hashedPassword: null, viaGoogle: false, image: null, createdAt: Date.now(), emailVerifiedAt: Date.now(), personNameUnset: true, signupMode: "passwordless" }) } });
+        return token;
+      };
+      // No mark: the sign-up page is exactly as it was — its plan step, no bar.
+      const plain = await browser.newContext({ viewport: DESK });
+      const reg = watch(await plain.newPage());
+      const noMarkMail = `compnomark${stamp}@example.com`;
+      await reg.goto(`${BASE}/auth/register?signup=${await plainPending(noMarkMail)}`, NAV);
+      await reg.waitForTimeout(6000);
+      check("without the offer's mark the sign-up page has no complimentary bar and stays on its plan step", (await reg.locator("[data-comp-bar]").count()) === 0 && /\/auth\/register/.test(reg.url()) && (await prisma.user.count({ where: { email: noMarkMail } })) === 0);
+      await plain.close();
+
+      // The owner's case: he came from the offer's page and found himself on the plan step. With the visit's mark the
+      // plan step carries the bar, and its one button finishes this same sign-up as a complimentary account.
+      const marked = await browser.newContext({ viewport: DESK });
+      await marked.addCookies([{ name: "jf_offer", value: "thanksgiving", url: BASE }]);
+      const step = watch(await marked.newPage());
+      await step.goto(`${BASE}/auth/register`, NAV);
+      await hydrated(step, '[data-comp-bar="link"] [data-comp-bar-go]');
+      check("on the sign-up page's first step the bar points back to the complimentary sign-up", /Here for the Complimentary plan\?/.test((await step.locator("[data-comp-bar]").textContent()) ?? "") && ((await step.locator("[data-comp-bar-go]").getAttribute("href")) ?? "").startsWith("/thanksgiving"));
+      await shot(step, "comp-17-signup-page-bar");
+      const stepMail = `compstep${stamp}@example.com`;
+      await step.goto(`${BASE}/auth/register?signup=${await plainPending(stepMail)}`, NAV);
+      await hydrated(step, '[data-comp-bar="claim"] [data-comp-bar-go]');
+      check("on the plan step the bar offers the complimentary account in one button", /Skip the plan and the card/.test((await step.locator("[data-comp-bar]").textContent()) ?? "") && /Create my Complimentary account/.test((await step.locator("[data-comp-bar-go]").textContent()) ?? ""));
+      await shot(step, "comp-18-plan-step-bar");
+      await step.locator("[data-comp-bar-go]").click();
+      await step.waitForURL(/\/dashboard/, { timeout: 180_000 });
+      const stepUser = await prisma.user.findUnique({ where: { email: stepMail }, select: { memberships: { select: { organizationId: true } } } });
+      const stepSub = stepUser?.memberships[0] ? await prisma.subscription.findUnique({ where: { organizationId: stepUser.memberships[0].organizationId } }) : null;
+      check("pressing it makes the account on the complimentary plan — no plan picked, no card page", stepSub?.plan === "COMPLIMENTARY" && stepSub.status === "FREE" && !stepSub.externalCustomerId, stepSub);
+      await marked.close();
+
+      // A new Google address that lands on the sign-up page inside the visit goes back to the offer's page.
+      const g2 = await browser.newContext({ viewport: DESK });
+      await g2.addCookies([{ name: "jf_offer", value: "thanksgiving", url: BASE }]);
+      const gp = watch(await g2.newPage());
+      const handle = randomBytes(24).toString("base64url");
+      const g2Mail = `compgoogle2${stamp}@example.com`;
+      await prisma.syncState.create({ data: { key: `google-signup:${createHash("sha256").update(handle).digest("hex")}`, cursor: JSON.stringify({ email: g2Mail, name: "Sam Cedar", image: null, at: Date.now() }) } });
+      await gp.goto(`${BASE}/auth/register?gsu=${handle}`, NAV);
+      await gp.locator("[data-comp-google]").waitFor({ timeout: 120_000 }).catch(() => {});
+      check("a new Google address sent to the sign-up page comes back to the offer's page, at its company step", /\/thanksgiving/.test(gp.url()) && ((await gp.locator("[data-comp-google]").textContent().catch(() => "")) ?? "").includes(g2Mail), gp.url());
+      await g2.close();
     }
 
     // ── Admin → Trials: the offer's panel ──

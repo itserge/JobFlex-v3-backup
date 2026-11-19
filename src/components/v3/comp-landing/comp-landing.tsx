@@ -4,15 +4,23 @@
 // one job: a contractor reads what the plan is and claims it without leaving — company name and email, the six-digit
 // code we email (or Google), and the account opens on the complimentary plan. No card, no plan step.
 //
+// IN THE LANDING'S OWN DESIGN (owner, 2026-11-19, the same day: "use our original landing page JobFlex design … it's
+// different colors"). The `jf-lp` root and its tokens, the landing's bar and mark, the black hero on the ridge
+// photograph, white type with the turn in sky, white sections with blue eyebrows and ink-framed plates, the blue
+// primary with its ink line — one site with `/` and /pricing. The first build wore a warm brown and orange of its own.
+//
+// THE SIGN-UP SAYS WHAT IT IS (owner: "a complimentary button sign up that visually shows sign up for a
+// complimentary"): the form is titled "Complimentary sign-up", wears a green COMPLIMENTARY stamp, says "no card, no
+// plan to pick" and its button reads "Create my Complimentary account"; the bar's button and the last screen's say
+// the same. The page marks the browser for half an hour (COMP_OFFER_COOKIE) so a Google sign-in started anywhere in
+// the visit comes back here, and the ordinary sign-up page offers the way back (comp-offer-bar).
+//
 // What it says is the product's own: the list of what the plan holds and what a paid plan adds (lib/compPlan/shared
 // COMP_INCLUDES / COMP_PAID_ADDS), the day the two years would end for a sign-up today, the trial a first paid plan
-// carries. Nothing here is a promise the app does not keep.
-//
-// The form: the email-code sign-up's own actions (actions/signupOtp) carrying the offer, then
+// carries. The form: the email-code sign-up's own actions (actions/signupOtp) carrying the offer, then
 // actions/signupCheckout finishComplimentarySignup. An address that already has an account is signed in instead.
 
 import * as React from "react";
-import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
 import { signIn } from "next-auth/react";
@@ -21,11 +29,13 @@ import { finishComplimentarySignup } from "@/actions/signupCheckout";
 import { useInAppBrowser } from "@/components/auth/use-in-app-browser";
 import { rememberFbclidForGoogle, writeLandingCookies } from "@/components/v3/landing-e/landing-variant-effects";
 import type { UtmParams } from "@/components/v3/landing-e/landing-variants";
-import { COMP_INCLUDES, COMP_OFFER, COMP_OFFER_CLOSED, COMP_OFFER_COOKIE, COMP_PAID_ADDS, COMP_PLAN_NAME, COMP_PROPOSALS_MONTH, COMP_YEARS } from "@/lib/compPlan/shared";
+import { Logo } from "@/components/v3/landing-e/logo";
+import { COMP_INCLUDES, COMP_LANDING_PATH, COMP_OFFER, COMP_OFFER_CLOSED, COMP_OFFER_COOKIE, COMP_OFFER_COOKIE_S, COMP_PAID_ADDS, COMP_PLAN_NAME, COMP_PROPOSALS_MONTH, COMP_YEARS } from "@/lib/compPlan/shared";
 import type { InAppBrowser } from "@/lib/inAppBrowser";
 import { trackMetaLeadOnce } from "@/lib/metaLead";
 import { trackTraffic, trafficIdentity } from "@/lib/traffic-client";
 import { TRAFFIC_EVENTS } from "@/lib/traffic-contract";
+import "@/components/v3/landing-e/landing-e.css";
 import s from "./comp-landing.module.css";
 
 export interface CompLandingProps {
@@ -60,42 +70,62 @@ const FAQ: ReadonlyArray<{ q: string; a: (p: CompLandingProps) => string }> = [
   { q: `What happens after ${COMP_YEARS} years?`, a: () => "Your account and everything in it stays. You pick a paid plan to keep working the same way, or stay on the smaller Free plan. Nothing is ever charged to a card you did not give us." },
 ];
 
+/** The visit is the complimentary offer's (half an hour, renewed by every look at the page): a Google sign-in started
+ *  anywhere in it comes back here (lib/googleSignup), and the ordinary sign-up page offers the way back. */
+function markOfferVisit() {
+  try {
+    document.cookie = `${COMP_OFFER_COOKIE}=${COMP_OFFER}; path=/; max-age=${COMP_OFFER_COOKIE_S}; samesite=lax`;
+  } catch {
+    /* cookies blocked: the page's own form still carries the offer */
+  }
+}
+
 export function CompLanding(props: CompLandingProps) {
   const { open, utm } = props;
   React.useEffect(() => {
+    if (open) markOfferVisit();
     writeLandingCookies(undefined, utm ?? undefined);
     trackTraffic(TRAFFIC_EVENTS.landingView, { industry: "default", variant: "thanksgiving", ...(utm ?? {}) });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per page load
   }, []);
-  const toForm = () => {
+  const toForm = (e?: React.MouseEvent) => {
+    e?.preventDefault();
     document.getElementById("claim")?.scrollIntoView({ behavior: "smooth", block: "center" });
     window.setTimeout(() => (document.querySelector("[data-comp-first-field]") as HTMLInputElement | null)?.focus({ preventScroll: true }), 350);
   };
 
   return (
-    <div className={s.page} data-comp-landing="">
-      <header className={s.bar}>
-        <div className={s.barIn}>
-          <Link href="/" className={s.brand} aria-label="JobFlex home">
-            <Image src="/jobflex-mark.png" alt="" width={36} height={36} className={s.mark} priority />
-            <span>JobFlex</span>
+    <div className="jf-lp min-h-full bg-white" data-comp-landing="">
+      {/* The landing's bar (landing-e/nav): the mark, Sign in, and the one action — which here is the complimentary
+          sign-up, said in words. No Pricing link: the plan is on no price list. */}
+      <header className="lp-nav relative z-50 lg:sticky lg:top-0">
+        <div className="mx-auto flex h-[64px] max-w-[86rem] items-center justify-between px-5 sm:px-6 lg:h-[80px]">
+          <Link href={COMP_LANDING_PATH as Route} aria-label="JobFlex" className={s.brand}>
+            <Logo className="lp-brand--lg" />
           </Link>
-          <nav className={s.nav} aria-label="JobFlex">
-            <Link href={"/auth/login" as Route}>Sign in</Link>
-          </nav>
+          <div className="flex shrink-0 items-center gap-1 lg:gap-6">
+            <a href="/auth/login" className="inline-flex min-h-[44px] items-center whitespace-nowrap px-2 text-[14.5px] font-medium lg:text-[15px]">
+              Sign in
+            </a>
+            {open ? (
+              <a href="#claim" onClick={toForm} className={`lp-btn-dark ${s.navCta}`} data-comp-nav-cta="">
+                <span className={s.wide}>Get the {COMP_PLAN_NAME} plan</span>
+                <span className={s.narrow}>Get it free</span>
+              </a>
+            ) : null}
+          </div>
         </div>
       </header>
 
       <main>
-        <section className={s.hero}>
-          <div className={s.heroIn}>
+        {/* The same column as the sections under it (the pricing page's wrap), so the headline and they share an edge. */}
+        <section id="hero" className="lp-hero px-5 sm:px-6">
+          <div className="lp-bg lp-bg--ridge" aria-hidden />
+          <div className={`relative z-[1] mx-auto lp-wrap ${s.heroIn}`}>
             <div className={s.pitch}>
-              <p className={s.kick}>
-                <span className={s.leaf} aria-hidden="true" />
-                Thanksgiving offer · for contractors
-              </p>
+              <p className="lp-eyebrow text-lp-sky">Thanksgiving offer · for contractors</p>
               <h1 className={s.h1}>
-                Run your business on JobFlex. <em>Free for {COMP_YEARS} years.</em>
+                Run your business on JobFlex. <span className="text-lp-sky">Free for {COMP_YEARS} years.</span>
               </h1>
               <p className={s.sub}>
                 The <b>{props.title}</b> is our thank-you to the trades: proposals, clients, calendar, your logo on everything you send, and your numbers. No card. No bill.
@@ -122,8 +152,9 @@ export function CompLanding(props: CompLandingProps) {
           </div>
         </section>
 
-        <section className={s.band}>
-          <div className={s.in}>
+        <section className="px-5 sm:px-6">
+          <div className={`mx-auto lp-wrap ${s.band}`}>
+            <p className="lp-eyebrow text-lp-blue">What you get</p>
             <h2 className={s.h2}>Even on this plan, you can run your business</h2>
             <p className={s.lead}>Everything a working contractor touches every day — and none of it expires for {COMP_YEARS} years.</p>
             <ul className={s.cards}>
@@ -138,59 +169,61 @@ export function CompLanding(props: CompLandingProps) {
           </div>
         </section>
 
-        <section className={s.bandPaper}>
-          <div className={s.in}>
+        <section className={`px-5 sm:px-6 ${s.tint}`}>
+          <div className={`mx-auto lp-wrap ${s.band}`}>
+            <p className="lp-eyebrow text-lp-blue">How it works</p>
             <h2 className={s.h2}>From sign-up to a sent proposal</h2>
-            <ol className={s.steps}>
-              <li>
-                <b>Claim your plan</b>
-                <span>Company name and email. We send a six-digit code — that is the whole sign-up.</span>
-              </li>
-              <li>
-                <b>Add your logo and address</b>
-                <span>They go on every proposal your clients see.</span>
-              </li>
-              <li>
-                <b>Send your first proposal</b>
-                <span>Line by line, with your prices. Your client reads it and accepts online.</span>
-              </li>
-            </ol>
-            <div className={s.sample} aria-label="A sample proposal">
-              <div className={s.sampleHead}>
-                <span>Proposal · sample</span>
-                <i>Accepted</i>
-              </div>
-              <div className={s.sampleBody}>
-                <b>Kitchen remodel — cabinets, counters, tile</b>
-                <dl>
-                  <div>
-                    <dt>Demolition and haul-away</dt>
-                    <dd>$1,850</dd>
-                  </div>
-                  <div>
-                    <dt>Cabinets, installed</dt>
-                    <dd>$9,400</dd>
-                  </div>
-                  <div>
-                    <dt>Quartz counters, 42 sq ft</dt>
-                    <dd>$4,620</dd>
-                  </div>
-                  <div className={s.sampleTotal}>
-                    <dt>Total</dt>
-                    <dd>$15,870</dd>
-                  </div>
-                </dl>
+            <div className={s.how}>
+              <ol className={s.steps}>
+                <li>
+                  <b>Claim your plan</b>
+                  <span>Company name and email. We send a six-digit code — that is the whole sign-up.</span>
+                </li>
+                <li>
+                  <b>Add your logo and address</b>
+                  <span>They go on every proposal your clients see.</span>
+                </li>
+                <li>
+                  <b>Send your first proposal</b>
+                  <span>Line by line, with your prices. Your client reads it and accepts online.</span>
+                </li>
+              </ol>
+              <div className={s.sample} aria-label="A sample proposal">
+                <div className={s.sampleHead}>
+                  <span>Proposal · sample</span>
+                  <i>Accepted</i>
+                </div>
+                <div className={s.sampleBody}>
+                  <b>Kitchen remodel — cabinets, counters, tile</b>
+                  <dl>
+                    <div>
+                      <dt>Demolition and haul-away</dt>
+                      <dd>$1,850</dd>
+                    </div>
+                    <div>
+                      <dt>Cabinets, installed</dt>
+                      <dd>$9,400</dd>
+                    </div>
+                    <div>
+                      <dt>Quartz counters, 42 sq ft</dt>
+                      <dd>$4,620</dd>
+                    </div>
+                    <div className={s.sampleTotal}>
+                      <dt>Total</dt>
+                      <dd>$15,870</dd>
+                    </div>
+                  </dl>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section className={s.band}>
-          <div className={s.in}>
+        <section className="px-5 sm:px-6">
+          <div className={`mx-auto lp-wrap ${s.band}`}>
+            <p className="lp-eyebrow text-lp-blue">When you grow</p>
             <h2 className={s.h2}>The rest of JobFlex is there when you want it</h2>
-            <p className={s.lead}>
-              You see every other tool in your menu with a padlock. Open one and it shows you what it does and a short film of it working.
-            </p>
+            <p className={s.lead}>You see every other tool in your menu with a padlock. Open one and it shows you what it does and a short film of it working.</p>
             <ul className={s.adds}>
               {COMP_PAID_ADDS.map((row) => (
                 <li key={row}>{row}</li>
@@ -210,9 +243,10 @@ export function CompLanding(props: CompLandingProps) {
           </div>
         </section>
 
-        <section className={s.bandPaper}>
-          <div className={s.in}>
-            <h2 className={s.h2}>Questions</h2>
+        <section className={`px-5 sm:px-6 ${s.tint}`}>
+          <div className={`mx-auto lp-wrap ${s.band}`}>
+            <p className="lp-eyebrow text-lp-blue">Questions</p>
+            <h2 className={s.h2}>Asked before signing up</h2>
             <div className={s.faq}>
               {FAQ.map((row) => (
                 <details key={row.q} className={s.qa}>
@@ -221,31 +255,49 @@ export function CompLanding(props: CompLandingProps) {
                 </details>
               ))}
             </div>
-            {open ? (
-              <div className={s.again}>
-                <button type="button" className={s.go} onClick={toForm} data-comp-landing-again="">
-                  Claim my {COMP_PLAN_NAME} plan
-                </button>
-                <span>No card. Free until {props.freeUntil}.</span>
-              </div>
-            ) : null}
           </div>
         </section>
-      </main>
 
-      <footer className={s.foot}>
-        <div className={s.footIn}>
-          <nav className={s.footNav} aria-label="More">
-            <Link href={"/security" as Route}>Security</Link>
-            <Link href={"/privacy" as Route}>Privacy</Link>
-            <Link href={"/terms" as Route}>Terms</Link>
-          </nav>
-          <p className={s.fine}>
-            The {COMP_PLAN_NAME} plan is free for {COMP_YEARS} years from the day a new company signs up on this page, one plan a company, one user. JobFlex may close the offer to new sign-ups at any time; a plan already claimed runs its full {COMP_YEARS} years.
-          </p>
-        </div>
-      </footer>
+        {/* The last screen, as the landing's own: black, the fact in white, the turn in sky, one blue button. */}
+        <section className="relative overflow-hidden bg-lp-base px-5 text-white sm:px-6">
+          <div className={`relative z-[1] mx-auto flex max-w-[86rem] flex-col items-center text-center ${s.final}`}>
+            <p className="lp-eyebrow text-lp-sky">{props.title}</p>
+            <p className={s.finalLine}>{COMP_YEARS} years of JobFlex. $0. No card.</p>
+            <p className={`${s.finalLine} text-lp-sky`}>Today, it&rsquo;s your turn.</p>
+            {open ? (
+              <a href="#claim" onClick={toForm} className={`lp-btn-lime ${s.finalBtn}`} data-comp-landing-again="">
+                Create my {COMP_PLAN_NAME} account
+                <span aria-hidden>→</span>
+              </a>
+            ) : null}
+          </div>
+          <footer className="relative z-[1] border-t border-white/[0.07]">
+            <div className={`mx-auto lp-wrap ${s.foot}`}>
+              <div className={s.footRow}>
+                <Logo dark />
+                <nav aria-label="Footer" className={s.footNav}>
+                  <Link href={"/security" as Route}>Security</Link>
+                  <Link href={"/privacy" as Route}>Privacy</Link>
+                  <Link href={"/terms" as Route}>Terms</Link>
+                </nav>
+              </div>
+              <p className={s.fine}>
+                The {COMP_PLAN_NAME} plan is free for {COMP_YEARS} years from the day a new company signs up on this page, one plan a company, one user. JobFlex may close the offer to new sign-ups at any time; a plan already claimed runs its full {COMP_YEARS} years.
+              </p>
+            </div>
+          </footer>
+        </section>
+      </main>
     </div>
+  );
+}
+
+/** The green stamp the Subscription page wears on this plan: here it says what the form signs up for. */
+function Stamp() {
+  return (
+    <span className={s.stamp} aria-hidden="true">
+      {COMP_PLAN_NAME} · $0
+    </span>
   );
 }
 
@@ -338,6 +390,7 @@ function ClaimForm(props: CompLandingProps) {
     setBusy(true);
     setError(null);
     setSignInFor(null);
+    markOfferVisit();
     try {
       const res = await startOtpSignup({ company: c, email: em, ...carried() });
       if (!res.ok) {
@@ -418,15 +471,12 @@ function ClaimForm(props: CompLandingProps) {
   function onGoogle() {
     if (busy) return;
     setBusy(true);
-    try {
-      // Half an hour: a new Google address comes back to this page (lib/googleSignup googleSignupReturnUrl).
-      document.cookie = `${COMP_OFFER_COOKIE}=${COMP_OFFER}; path=/; max-age=1800; samesite=lax`;
-    } catch {
-      /* cookies blocked: Google returns to the ordinary sign-up */
-    }
+    // The visit's mark, and the address Google's own return remembers: either brings a new address back to this page
+    // (lib/googleSignup googleSignupReturnUrl). An address that has an account is signed in and sent on to the app.
+    markOfferVisit();
     writeLandingCookies(undefined, utm ?? undefined);
     rememberFbclidForGoogle(fbclid);
-    void signIn("google", { callbackUrl: "/dashboard" });
+    void signIn("google", { callbackUrl: `${COMP_LANDING_PATH}?from=google` });
   }
 
   async function onGoogleCompany(e: React.FormEvent) {
@@ -478,6 +528,7 @@ function ClaimForm(props: CompLandingProps) {
   if (screen === "working" || screen === "done") {
     return (
       <div className={s.form} role="status" aria-live="polite" data-comp-working="">
+        <Stamp />
         <h2 className={s.formTitle}>{screen === "done" ? "You're in." : "Setting up your shop…"}</h2>
         <p className={s.formSub}>{screen === "done" ? "Opening your dashboard." : `Your ${COMP_PLAN_NAME} plan is being turned on. One moment.`}</p>
         <span className={s.spin} aria-hidden="true" />
@@ -488,9 +539,10 @@ function ClaimForm(props: CompLandingProps) {
   if (screen === "code") {
     return (
       <div className={s.form} data-comp-code="">
+        <Stamp />
         <h2 className={s.formTitle}>Check your email</h2>
         <p className={s.formSub}>
-          We sent a six-digit code to <b>{email}</b>. Type it here to open your account.
+          We sent a six-digit code to <b>{email}</b>. Type it here and your {COMP_PLAN_NAME} account opens — no card, no plan to pick.
         </p>
         <label className={s.label} htmlFor="comp-code">
           Six-digit code
@@ -544,9 +596,10 @@ function ClaimForm(props: CompLandingProps) {
   if (google) {
     return (
       <form className={s.form} onSubmit={(e) => void onGoogleCompany(e)} noValidate data-comp-google="">
-        <h2 className={s.formTitle}>One last thing</h2>
+        <Stamp />
+        <h2 className={s.formTitle}>{COMP_PLAN_NAME} sign-up</h2>
         <p className={s.formSub}>
-          Signed in with Google as <b>{google.email}</b>. What is your company called?
+          Signed in with Google as <b>{google.email}</b>. One last thing: what is your company called?
         </p>
         <label className={s.label} htmlFor="comp-company-g">
           Company name
@@ -554,17 +607,20 @@ function ClaimForm(props: CompLandingProps) {
         <input id="comp-company-g" className={s.input} value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="organization" maxLength={120} placeholder="Ridgeline Remodeling" data-comp-first-field="" />
         {errorLine}
         <button type="submit" className={s.go} disabled={busy} aria-busy={busy} data-comp-google-go="">
-          {busy ? "One moment…" : `Start my ${COMP_PLAN_NAME} plan`}
+          {busy ? "One moment…" : `Create my ${COMP_PLAN_NAME} account`}
         </button>
-        <p className={s.small}>No card. Free until {props.freeUntil}.</p>
+        <p className={s.small}>No card. No plan to pick. Free until {props.freeUntil}.</p>
       </form>
     );
   }
 
   return (
     <form className={s.form} onSubmit={(e) => void onStart(e)} noValidate data-comp-form="">
-      <h2 className={s.formTitle}>Claim your {COMP_PLAN_NAME} plan</h2>
-      <p className={s.formSub}>Free until {props.freeUntil}. No card.</p>
+      <Stamp />
+      <h2 className={s.formTitle}>{COMP_PLAN_NAME} sign-up</h2>
+      <p className={s.formSub}>
+        Free until {props.freeUntil}. <b>No card. No plan to pick.</b>
+      </p>
       <label className={s.label} htmlFor="comp-company">
         Company name
       </label>
@@ -575,7 +631,7 @@ function ClaimForm(props: CompLandingProps) {
       <input id="comp-email" className={s.input} type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" maxLength={200} placeholder="you@yourcompany.com" data-comp-email="" />
       {errorLine}
       <button type="submit" className={s.go} disabled={busy} aria-busy={busy} data-comp-go="">
-        {busy ? "Sending your code…" : "Get my free plan"}
+        {busy ? "Sending your code…" : `Create my ${COMP_PLAN_NAME} account`}
       </button>
       <p className={s.small}>We email you a six-digit code to confirm it&apos;s you. That&apos;s the whole sign-up.</p>
       {inApp ? null : (
@@ -590,7 +646,7 @@ function ClaimForm(props: CompLandingProps) {
               <path fill="#FBBC05" d="M5.84 14.1a6.6 6.6 0 0 1 0-4.2V7.06H2.18a11 11 0 0 0 0 9.88l3.66-2.84z" />
               <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1A11 11 0 0 0 2.18 7.06l3.66 2.84C6.71 7.3 9.14 5.38 12 5.38z" />
             </svg>
-            Continue with Google
+            Get the {COMP_PLAN_NAME} plan with Google
           </button>
         </>
       )}
