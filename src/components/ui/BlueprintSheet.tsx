@@ -51,7 +51,8 @@ interface BlueprintSheetProps {
   children?: React.ReactNode;
   /** Sits in the footer band; a row of buttons, usually. */
   footer?: React.ReactNode;
-  /** Desktop box width. The phone ignores it — the sheet is the screen's width. On the side it is held to 640px. */
+  /** Desktop box width. The phone ignores it — the sheet is the screen's width. On the side the panel is drawn 10%
+   *  bigger and this width × 1.1, held to 704px and 37% of the window, never under 640px (blueprint-sheet.css). */
   width?: string;
   /** Extra class on the box, for a caller that needs one more hook. */
   className?: string;
