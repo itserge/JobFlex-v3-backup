@@ -33,6 +33,16 @@
 // often turned off the street, and the deck then lands on the box around the
 // house rather than on its wall. Picking a side, reading the lot or turning it
 // starts the deck over on its wall.
+//
+// THE HOUSE AND THE PROPERTY LINES BY HAND TOO (2026-11-19 — owner: "make the
+// existing house on the site map movable as well … and boundary lines, if
+// somebody knows exact boundary lines, so they can adjust it"). The house is
+// dragged (moveHouse: a footprint is shifted whole, a typed box by its two
+// setbacks) and the deck goes with it. The lot's corners are dragged, a corner
+// added on a line or taken away, a line's length typed from the survey or the
+// plat (the lot then keeps its own outline: SitePlanLotParcel `byHand`, with
+// source "measured" when it began as the typed rectangle); the sheet says the
+// lines were drawn or adjusted by the contractor.
 
 import type { DeckStructure } from "./structure";
 import { structureLevels } from "./structure";
@@ -56,6 +66,8 @@ export interface SitePlanLotParcel {
   /** The assessor's parcel number, when the record names one. */
   apn: string | null;
   areaSqFt: number;
+  /** The lines moved by hand (a survey, the plat): said so on the sheet. With source "measured", drawn from the typed lot. */
+  byHand?: boolean;
 }
 export type SitePlanLot = SitePlanLotTyped | SitePlanLotParcel;
 
@@ -192,7 +204,7 @@ export function normalizeSitePlan(raw: unknown, fallback: SitePlan = BASE_SITE_P
   let lot: SitePlanLot = fallback.lot;
   if (lotR.kind === "parcel") {
     const ring = ringOf(lotR.ring, 5000);
-    if (ring.length >= 3) lot = { kind: "parcel", ring, source: str(lotR.source, 20) || "parcel", apn: str(lotR.apn, 60) || null, areaSqFt: Math.round(Math.abs(polygonArea(ring))) };
+    if (ring.length >= 3) lot = { kind: "parcel", ring, source: str(lotR.source, 20) || "parcel", apn: str(lotR.apn, 60) || null, areaSqFt: Math.round(Math.abs(polygonArea(ring))), ...(lotR.byHand === true ? { byHand: true } : {}) };
   } else if (lotR.kind === "typed") {
     lot = { kind: "typed", widthFt: r1(clamp(num(lotR.widthFt, 75), SITE_LIMITS.lotFt.min, SITE_LIMITS.lotFt.max)), depthFt: r1(clamp(num(lotR.depthFt, 130), SITE_LIMITS.lotFt.min, SITE_LIMITS.lotFt.max)) };
   }
@@ -409,10 +421,7 @@ function sideOf(a: XY, b: XY): SiteDistance["side"] {
 export function siteLayout(plan: SitePlan, s: DeckStructure): SiteLayout {
   const d = s.design;
   // The lot.
-  let lot: XY[];
-  if (plan.lot.kind === "parcel") lot = plan.lot.ring.map((p) => [p[0], p[1]] as XY);
-  else lot = [[0, 0], [plan.lot.widthFt, 0], [plan.lot.widthFt, plan.lot.depthFt], [0, plan.lot.depthFt]];
-  if (polygonArea(lot) < 0) lot = [...lot].reverse();
+  const lot = lotRingOf(plan);
   const lotEdges = lot.map((a, i) => {
     const b = lot[(i + 1) % lot.length];
     return { a, b, ft: r1(Math.hypot(b[0] - a[0], b[1] - a[1])), side: sideOf(a, b) };
@@ -473,6 +482,7 @@ export function siteLayout(plan: SitePlan, s: DeckStructure): SiteLayout {
   // The checks a zoning reviewer makes.
   const checks: SiteCheck[] = [];
   const inside = (p: XY) => pointInPolygon(p, lot);
+  if (house.some((p) => !inside(p) && minEdgeFt(p, lot) > 1)) checks.push({ id: "site-house-outside", level: "warn", text: "Part of the house falls outside the lot as drawn — drag the house to where it stands, or adjust the property lines." });
   if (all.length && !all.every(inside)) checks.push({ id: "site-outside", level: "warn", text: "Part of the deck falls outside the lot as drawn — check the lot, the house's place on it, or the deck's size." });
   const rearD = distances.find((x) => x.side === "rear");
   if (plan.setbackRearFt != null && rearD) checks.push(rearD.ft + 0.05 >= plan.setbackRearFt ? { id: "site-rear", level: "ok", text: `${rearD.ft} ft to the rear lot line — the zoning setback is ${plan.setbackRearFt} ft.` } : { id: "site-rear", level: "warn", text: `Only ${rearD.ft} ft to the rear lot line; the zoning setback is ${plan.setbackRearFt} ft. A smaller deck, or a variance from the zoning office.` });
@@ -677,6 +687,89 @@ export function deckMoveWords(move: DeckMove | null): string {
   if (shift) parts.push(`moved ${shift}`);
   if (Math.abs(move.turnDeg) >= 0.5) parts.push(`turned ${Math.round(Math.abs(move.turnDeg))}° ${move.turnDeg > 0 ? "clockwise" : "counter-clockwise"}`);
   return parts.join(", ") || "moved less than a foot";
+}
+
+/* ------------------------------------------------------------------ */
+/*  The house and the property lines, by hand                          */
+/* ------------------------------------------------------------------ */
+
+/** The lot's outline in the site frame, counter-clockwise (the typed lot as its rectangle). */
+export function lotRingOf(plan: SitePlan): XY[] {
+  const ring: XY[] = plan.lot.kind === "parcel" ? plan.lot.ring.map((p) => [p[0], p[1]] as XY) : [[0, 0], [plan.lot.widthFt, 0], [plan.lot.widthFt, plan.lot.depthFt], [0, plan.lot.depthFt]];
+  return polygonArea(ring) < 0 ? ring.reverse() : ring;
+}
+
+/** How far a corner may go from the street corner: the stored outline keeps points inside ±5,000 ft. */
+const RING_LIMIT = 4900;
+const corner = (x: number, y: number): XY => [r1(clamp(x, -RING_LIMIT, RING_LIMIT)), r1(clamp(y, -RING_LIMIT, RING_LIMIT))];
+
+/** The plan with the lot drawn by hand: its own outline from now on, the record's parcel number kept. */
+export function withLotRing(plan: SitePlan, ring: readonly XY[]): SitePlan {
+  const pts = ring.map((p) => corner(p[0], p[1]));
+  if (pts.length < 3) return plan;
+  const was = plan.lot;
+  return {
+    ...plan,
+    lot: { kind: "parcel", ring: pts, source: was.kind === "parcel" ? was.source : "measured", apn: was.kind === "parcel" ? was.apn : null, areaSqFt: Math.round(Math.abs(polygonArea(pts))), byHand: true },
+  };
+}
+
+/** One corner of the lot moved. */
+export function moveLotCorner(ring: readonly XY[], i: number, dxFt: number, dyFt: number): XY[] {
+  return ring.map((p, k) => (k === i ? corner(p[0] + dxFt, p[1] + dyFt) : p));
+}
+
+/** A corner added on line `edge` (from corner `edge` to the next), at `at`. */
+export function addLotCorner(ring: readonly XY[], edge: number, at: XY): XY[] {
+  const out = [...ring];
+  out.splice(edge + 1, 0, corner(at[0], at[1]));
+  return out;
+}
+
+/** A corner taken away — never below three. */
+export function removeLotCorner(ring: readonly XY[], i: number): XY[] | null {
+  if (ring.length <= 3 || i < 0 || i >= ring.length) return null;
+  return ring.filter((_, k) => k !== i);
+}
+
+/** Line `i` (from corner i to the next) made `ft` long, as the survey or the plat says: the corner at its end moves
+ *  along the line, and the next line follows it. */
+export function setLotLineFt(ring: readonly XY[], i: number, ft: number): XY[] | null {
+  if (!(ft >= 1) || ring.length < 3 || i < 0 || i >= ring.length) return null;
+  const a = ring[i];
+  const j = (i + 1) % ring.length;
+  const b = ring[j];
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len < 0.01) return null;
+  const k = ft / len;
+  return ring.map((p, n) => (n === j ? corner(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k) : p));
+}
+
+/** The house moved on the lot, the deck with it: the county's footprint shifted whole, a typed house by its setbacks. */
+export function moveHouse(plan: SitePlan, dxFt: number, dyFt: number): SitePlan {
+  const h = plan.house;
+  if (h.footprint && h.footprint.length >= 3) {
+    const footprint = h.footprint.map((p) => corner(p[0] + dxFt, p[1] + dyFt));
+    const b = boxOf(footprint);
+    return { ...plan, house: { ...h, footprint, frontFt: r1(clamp(b.y0, SITE_LIMITS.offsetFt.min, SITE_LIMITS.offsetFt.max)), leftFt: r1(clamp(b.x0, SITE_LIMITS.offsetFt.min, SITE_LIMITS.offsetFt.max)) } };
+  }
+  return { ...plan, house: { ...h, leftFt: r1(clamp(h.leftFt + dxFt, SITE_LIMITS.offsetFt.min, SITE_LIMITS.offsetFt.max)), frontFt: r1(clamp(h.frontFt + dyFt, SITE_LIMITS.offsetFt.min, SITE_LIMITS.offsetFt.max)) } };
+}
+
+/** Where the lot's lines come from, in words: the panel's line, the sheet's lot line and its site note. */
+export function lotWords(lot: SitePlanLot): { panel: string; sheet: string; note: string } {
+  if (lot.kind === "typed") return { panel: "", sheet: `${lot.widthFt} ft × ${lot.depthFt} ft, as measured`, note: "Lot as measured by the contractor — not a boundary survey." };
+  const sf = lot.areaSqFt.toLocaleString("en-US");
+  const parcel = lot.apn ? `parcel ${lot.apn}` : "";
+  if (lot.source === "measured") return { panel: `Drawn by you · ${sf} sq ft.`, sheet: `${sf} sq ft, as drawn by the contractor`, note: "Lot as drawn by the contractor — not a boundary survey." };
+  if (lot.byHand) {
+    return {
+      panel: `From the county's parcel record, adjusted by you${parcel ? ` · ${parcel}` : ""} · ${sf} sq ft.`,
+      sheet: `${sf} sq ft, from the county's parcel record, adjusted by the contractor`,
+      note: `Property lines from the county's parcel map${parcel ? ` (${parcel})` : ""}, adjusted by the contractor — not a boundary survey; distances are approximate.`,
+    };
+  }
+  return { panel: `From the county's parcel record${parcel ? ` · ${parcel}` : ""} · ${sf} sq ft.`, sheet: `${sf} sq ft, from the county's parcel record`, note: `Property lines from the county's parcel map${parcel ? ` (${parcel})` : ""} — not a boundary survey; distances are approximate.` };
 }
 
 export function pointInPolygon(p: XY, ring: readonly XY[]): boolean {
