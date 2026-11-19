@@ -101,9 +101,10 @@ export default async function RoofEstimatorPage({ searchParams }: { searchParams
     /* no company yet: the roof's own address decides */
   }
 
-  // The roof diagram card (2026-11-12, owner: "only at admin account"): platform admins see the facets and lines
-  // drawn under a measurement; everyone else gets the roof estimator exactly as before. The action and the picture
-  // route behind the card ask the same question again on their own.
+  // The admin-only card under a measurement (2026-11-12, owner: "only at admin account"). It was the roof diagram;
+  // since 2026-11-19 it is the roof report's test card (owner: "forget about roof diagram … professional roof report
+  // without diagram"). Everyone else gets the roof estimator exactly as before. The route behind the card asks the
+  // same question again on its own.
   const roofDiagramPreview = await requirePlatformAdmin().then(() => true, () => false);
 
   return (

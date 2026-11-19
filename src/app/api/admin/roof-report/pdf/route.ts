@@ -1,9 +1,11 @@
 // GET /api/admin/roof-report/pdf?id=<measurementId>&copy=contractor|homeowner
 //
 // The roof report as a PDF (2026-11-13, owner: "lets do … but show it only for admin for testing"): one saved roof
-// measurement, its facet drawing and its aerial photo, laid out as the sample report (lib/roofReport,
-// lib/pdf/RoofReportPdf). Platform admins only while it is tested: 401 without a session, 403 for anyone else. Nothing
-// is ordered — the report reads what the measurement and its height map already left behind.
+// measurement laid out as the report (lib/roofReport, lib/pdf/RoofReportPdf). Since 2026-11-19 it carries no drawing
+// (owner: "forget about roof diagram … just good polished pic of the roof"): the cover's aerial photo, the
+// measurements, and — in the contractor's copy — the material list priced for the state. Platform admins only while
+// it is tested: 401 without a session, 403 for anyone else. Nothing is ordered: the report reads what the measurement
+// left behind; the photo is EagleView's own when the measurement has one, else one Google lookup.
 
 import { createElement } from "react";
 import { renderToStream } from "@react-pdf/renderer";
