@@ -464,17 +464,24 @@ monthly" is one 12px line (weight 600) under the price.
   [blueprint-sheet.css](src/components/ui/blueprint-sheet.css)). On the
   desk's project page every sheet, and the two house dialogs, open as a
   panel on the window's right edge: under the top bar, as tall as the
-  window, the sheet's own width held to 640px, a 2px ink rule on its left
-  and no dimmed ground. Where the window keeps 700px for the page beside it
-  the app's layout narrows by the panel's width and the page's side margins
-  tighten to 44px, so nothing is covered; narrower, the panel lies over the
-  right of the page with a soft shadow. It slides in from the right in
-  260ms. Its head carries "» Hide" (mono caps, a hairline frame) beside ✕:
-  Hide tucks it into a tab on the right edge — the title running down it in
-  11px/900 caps, a 2px ink frame open to the edge, a 3px ink shadow — with
-  everything typed in it kept; the tab opens it again; ✕ or Escape closes
-  it. The corner help button steps aside while a panel is shown. A phone
-  keeps the bottom sheet.
+  window, a 2px ink rule on its left and no dimmed ground. It is drawn 10%
+  bigger than a centred sheet (owner, 2026-11-19: "make bigger font on that
+  sidebar … barely you can read. Like 10%"; zoom 1.1 on the box and the
+  tab — it sits outside the shell's FLUID SCALE, so at 1:1 it read ~16%
+  smaller than the page), and 10% wider where the window has room: the
+  sheet's own width × 1.1, held to 704px and to 37% of the window, never
+  under 640px. Where the window keeps 700px for the page beside it the
+  app's layout narrows by the panel's width, the page's side margins
+  tighten to 44px, and the top bar's search yields (its words end in "…")
+  so New Estimate and the bell stay in sight; nothing is covered.
+  Narrower, the panel lies over the right of the page with a soft shadow.
+  It slides in from the right in 260ms. Its head carries "» Hide" (mono
+  caps, a hairline frame) beside ✕: Hide tucks it into a tab on the right
+  edge — the title running down it in 11px/900 caps (× 1.1), a 2px ink
+  frame open to the edge, a 3px ink shadow — with everything typed in it
+  kept; the tab opens it again; ✕ or Escape closes it. The corner help
+  button steps aside while a panel is shown. A phone keeps the bottom
+  sheet.
 - The project Overview card (`project-overview-card.tsx`) leads every
   project page on the phone, and follows the control panel's tiles on the
   desk: a status band with a 10px left rule in the
@@ -703,7 +710,9 @@ monthly" is one 12px line (weight 600) under the price.
   [subs-find.tsx](src/components/v3/subs-section/subs-find.tsx)). The project
   card opens with three boxes in a row (stacked on a phone): a 24px numbered
   disc, the step in 14.5px 900 ("Find subs", "Ask for a price", "Pick the
-  best"), one muted line of counts in words, and ONE button. The step the
+  best"), one muted line of counts in words, and ONE button (its words break
+  onto a balanced second line when the box is narrow, as beside a working
+  panel, rather than run out of the box). The step the
   office is at has the 2px ink frame, the 3px hard shadow, a blue disc and the
   primary button; finished steps have an emerald frame and a tick; the rest a
   1.5px hairline. A price in within two days wears a small blue "new" plate.
