@@ -10,6 +10,7 @@
 // the signals that need no page views, and says so.
 
 import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
+import { compOnlyOrgIds } from "@/lib/compPlan/server";
 import { db } from "@/lib/db";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { scoreTrial, sortAssessments, TRIAL_WINDOW_DAYS, WATCH_DAYS, type TrialAssessment, type ViewIn } from "@/lib/trialWatch";
@@ -113,7 +114,8 @@ export async function getTrialWatch(): Promise<TrialWatchData> {
   await requirePlatformAdmin();
   const since = new Date(Date.now() - TRIAL_WINDOW_DAYS * 86_400_000);
   const orgs = await db.organization.findMany({
-    where: { createdAt: { gte: since }, ...countedOrgs(await statsHiddenIds()) },
+    // A company that only ever held the complimentary plan took no trial (lib/compPlan): not watched as one.
+    where: { createdAt: { gte: since }, ...countedOrgs([...(await statsHiddenIds()), ...(await compOnlyOrgIds())]) },
     orderBy: { createdAt: "desc" },
     take: 300,
     select: {

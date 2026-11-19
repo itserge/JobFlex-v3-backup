@@ -18,6 +18,7 @@
 // over the stored selection, so a doctored request buys nothing cheaper.
 
 import { classicEquivalent, isToolsOnlyPageId, type ToolsOnlyPageId } from "@/lib/toolPlans/shared";
+import { COMP_CLOSED_PAGES, COMP_MARK, COMP_OPEN_PAGES, compClosedPageForPath } from "@/lib/compPlan/shared";
 
 /** Base price of the custom plan, per month, in cents. */
 export const CUSTOM_BASE_CENTS = 2000;
@@ -322,17 +323,30 @@ export function toolsBlockedHrefs(owned: ReadonlySet<string> | readonly string[]
   return [...new Set(all.filter((p) => p.href && !has(p.id)).map((p) => p.href as string)), TOOLS_MARK];
 }
 
+/** WHAT THE COMPLIMENTARY PLAN BLOCKS (lib/compPlan, owner 2026-11-19): every gated page with a page of its own but
+ *  the ones the plan opens (Calendar, Company), the base pages it closes (CRM, Projects, Jobs…), and COMP_MARK — the
+ *  menu draws these rows with a padlock and a closed address shows the tool's preview. */
+export function compBlockedHrefs(): string[] {
+  const open = new Set<string>(COMP_OPEN_PAGES);
+  const gated: Array<{ id: string; href: string | null }> = [...CUSTOM_PAGES, ...PAID_FEATURES, ...TOOLS_PAGES];
+  return [...new Set([...gated.filter((p) => p.href && !open.has(p.id)).map((p) => p.href as string), ...COMP_CLOSED_PAGES.map((p) => p.href)]), COMP_MARK];
+}
+
 /** Whether a path opens a page in the blocked list (the hrefs
  *  blockedCustomHrefs returns). The path is resolved to its page first —
  *  aliases and handheld URLs included, longest prefix wins — so an alias is
- *  blocked exactly when the page it opens is. */
+ *  blocked exactly when the page it opens is. A complimentary company's list (COMP_MARK) also closes base pages
+ *  no other plan gates, resolved the same way (lib/compPlan compClosedPageForPath). */
 export function isCustomBlockedPath(
   blocked: readonly string[] | null | undefined,
   pathname: string,
 ): boolean {
   if (!blocked?.length) return false;
   const page = pageForPath(pathname);
-  return Boolean(page?.href && blocked.includes(page.href));
+  if (page?.href && blocked.includes(page.href)) return true;
+  if (!blocked.includes(COMP_MARK)) return false;
+  const closed = compClosedPageForPath(pathname);
+  return Boolean(closed && blocked.includes(closed.href));
 }
 
 /* WHAT THE CUSTOM PLAN TICKS on the compare matrix (subscription page).

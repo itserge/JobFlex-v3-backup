@@ -23,6 +23,8 @@ import { readCustomPages } from "@/lib/customPageAccess";
 import { estimatesSoFar as estimatesSoFarOf } from "@/lib/onboarding/progress";
 import { actorsOf, whoOfEvent } from "@/lib/activityLog";
 import { isOrgNameUnset } from "@/lib/orgName";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_OPEN_PAGES } from "@/lib/compPlan/shared";
 import {
   BOARD_STATUSES,
   activityIcon,
@@ -191,7 +193,9 @@ export async function buildDashboardData(opts: { showTour?: boolean } = {}): Pro
         select: { landingIndustry: true, tradeTypesJson: true },
       }),
       readCustomPages(organizationId).catch(() => null),
-    ]).then(([org, pages]) => (org ? { ...org, pages } : null)),
+      // The complimentary plan (lib/compPlan, 2026-11-19) opens no estimator: the card's button is the manual builder.
+      compPlanOnSafe(organizationId),
+    ]).then(([org, pages, comp]) => (org ? { ...org, pages: comp ? [...COMP_OPEN_PAGES] : pages, comp: !!comp } : null)),
     estimatesSoFarOf(organizationId),
     // Owners/admins see the Lead Center nudge until the org is matchable
     // (geocoded address + at least one trade). Everyone else never sees it.
@@ -403,8 +407,15 @@ export async function buildDashboardData(opts: { showTour?: boolean } = {}): Pro
     // failed, which the owner cannot know any other way.
     // `needsCompany` still only rides along in the sentence; it does not raise
     // the banner on its own.
-    leadProfile:
-      needsTrades || needsAddress || needsName ? { needsCompany, needsAddress, needsTrades, needsName } : null,
+    // On the complimentary plan Leads is closed (lib/compPlan): the Lead Center's nag stays down; a company with no
+    // name is still asked for one.
+    leadProfile: firstRunOrg?.comp
+      ? needsName
+        ? { needsCompany: false, needsAddress: false, needsTrades: false, needsName }
+        : null
+      : needsTrades || needsAddress || needsName
+        ? { needsCompany, needsAddress, needsTrades, needsName }
+        : null,
     firstRun:
       // `?tour=show` (2026-10-26): the card — and its "Show me how" — for a
       // company that has estimates already, so the tour can be started there.

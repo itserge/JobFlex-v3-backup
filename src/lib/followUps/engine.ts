@@ -10,6 +10,7 @@
 // we still owe them something) and lib/followUps/agent `decide` says: close it unsent, wait, hand it to a person
 // (ASK: a prepared draft · SUGGEST: a reminder), or send it — with the standard words or ones written for this
 // client (lib/followUps/writer). A person pressing Send is never second-guessed beyond the proposal's status.
+import { compPlanOnSafe } from "@/lib/compPlan/server";
 import { db } from "@/lib/db";
 import { appBaseUrl } from "@/lib/appUrl";
 import { sendOrgEmail } from "@/lib/email/orgSend";
@@ -45,6 +46,9 @@ const AI_PER_RUN = 15;
 export async function scheduleFollowUpsFor(proposalId: string, newStatus: string) {
   const proposal = await db.proposal.findUnique({ where: { id: proposalId } });
   if (!proposal) return { scheduled: 0 };
+  // THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): the CRM, where these rules are read and switched off,
+  // is closed on it — so nothing is queued to go to its clients by itself. A paid plan queues them from the next send.
+  if (await compPlanOnSafe(proposal.organizationId)) return { scheduled: 0 };
 
   const rules = await db.followUpRule.findMany({
     where: {

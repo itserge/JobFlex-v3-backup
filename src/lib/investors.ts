@@ -17,6 +17,9 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
 import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
+// The complimentary plan (lib/compPlan, 2026-11-19): a company that only ever held it took no trial — it is no row of
+// the sign-ups list, no trial in "how each trial ended"; the day it starts a paid plan it counts like any other.
+import { compOnlyOrgIds } from "@/lib/compPlan/server";
 import { signupState, type SignupState } from "@/lib/traffic-live";
 import { TRAFFIC_SINCE, TRAFFIC_SINCE_MS, TRAFFIC_TZ } from "@/lib/traffic-visitor";
 import { fetchInvestorVisitors } from "@/lib/traffic-server";
@@ -390,7 +393,7 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     console.warn("[investors] usage read failed:", err instanceof Error ? err.message : err);
     return null;
   });
-  const [entries, settings, hidden, metaStatus, insights] = await Promise.all([readAdSpend(), readInvestorSettings(), statsHiddenIds(), readMetaStatus(), readMetaInsights()]);
+  const [entries, settings, hidden, metaStatus, insights] = await Promise.all([readAdSpend(), readInvestorSettings(), statsHiddenIds().then(async (ids) => [...ids, ...(await compOnlyOrgIds())]), readMetaStatus(), readMetaInsights()]);
   const today = todayIn(TRAFFIC_TZ);
   // Every day on this page is a day on the page's clock (the ad spend's days are): a signup at 6 PM in Seattle is that day's.
   const dayIn = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TRAFFIC_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);

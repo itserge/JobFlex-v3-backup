@@ -42,6 +42,7 @@ import { OTP_DRAFT_COOKIE, draftRestore } from "@/lib/signupOtp";
 import { pixelLive } from "@/lib/ads/pixelPick";
 import { keptPixel } from "@/lib/ads/visitorPixel";
 import { MetaPixelHint } from "@/components/meta-pixel-hint";
+import { COMP_LANDING_PATH, COMP_OFFER } from "@/lib/compPlan/shared";
 import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "@/lib/disposableEmail";
 import { customPlanOffered } from "@/lib/customPlanFlag";
 import type { AutoPlanOffer } from "@/lib/signupAutoPlan";
@@ -256,6 +257,9 @@ export default async function RegisterPage({
   const step1Prefill = e1 ? { company: typeof sp.company === "string" ? sp.company.slice(0, 120) : "", email: typeof sp.email === "string" ? sp.email.slice(0, 200) : "" } : null;
   const pendingToken = typeof sp.signup === "string" ? sp.signup : (otpRestore?.signupToken ?? null);
   const pending = pendingToken ? await readPendingSignup(pendingToken) : null;
+  // THE COMPLIMENTARY PLAN (lib/compPlan, 2026-11-19): a sign-up that started on its page has no plan step and takes
+  // no card — a reload, a link opened later or this browser's proven draft goes back to that page, which finishes it.
+  if (pending?.offer === COMP_OFFER && pendingToken) redirect(`${COMP_LANDING_PATH}?signup=${encodeURIComponent(pendingToken)}`);
   const toolsMain = toolsOn ? (urlTool ?? mainToolFor({ tool: pending?.landingTool ?? null })) : null;
   /* THE PICK THE VISITOR BUILT (owner, 2026-11-12 — lib/toolPlans/cards): the link's `?tools=` from the landing's
      builder ("deck,fence"; "none": nothing ticked), or our own return's `?tool=` (the checkout that did not open, a

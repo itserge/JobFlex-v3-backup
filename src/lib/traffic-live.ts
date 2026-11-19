@@ -814,7 +814,8 @@ export function signupPlanLabel(sub: { plan: string; subStatus: string; trialEnd
     case "UNPAID": return `${pretty || "Paid plan"} · unpaid, closed`;
     case "CANCELED": return `${pretty || "Paid plan"} · canceled`;
     case "EXPIRED": return `${pretty || "Paid plan"} · expired`;
-    case "FREE": return "Free plan";
+    // The complimentary plan (lib/compPlan, 2026-11-19): the row its sign-up starts with is FREE — named for the plan.
+    case "FREE": return plan.toUpperCase() === "COMPLIMENTARY" ? "Complimentary plan · no card" : "Free plan";
     default: return pretty ? `${pretty} · ${status.toLowerCase().replace(/_/g, " ")}` : status ? status.toLowerCase().replace(/_/g, " ") : "no subscription row yet";
   }
 }

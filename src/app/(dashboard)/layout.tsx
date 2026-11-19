@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import { FREE_PLAN_NAME, onFreePlan } from "@/lib/freePlan";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_PLAN_NAME } from "@/lib/compPlan/shared";
 import type { Route } from "next";
 import { cookies, headers } from "next/headers";
 import { auth } from "@/lib/auth";
@@ -138,7 +140,8 @@ export default async function DashboardLayout({ children }: { children: React.Re
   // An ended subscription is the Free plan (lib/freePlan).
   const planName =
     onFreePlan(subscription)
-      ? FREE_PLAN_NAME
+      ? // The complimentary plan (lib/compPlan) is named for what it is.
+        (await compPlanOnSafe(activeOrgId)) ? COMP_PLAN_NAME : FREE_PLAN_NAME
       : subscription?.plan
         ? await getPlanDisplayName(subscription.plan)
         : undefined;

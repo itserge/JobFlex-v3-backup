@@ -90,6 +90,9 @@ import { isToolId, toolPlanBySlug, type ToolId } from "@/lib/toolPlans/shared";
 import { writeToolsRecord } from "@/lib/toolPlans/billing";
 import { firstTouchCookie, recordAcquisition } from "@/lib/ads/acquisition";
 import { bindOrgPixel, signupPixel } from "@/lib/ads/visitorPixel";
+import { COMP_OFFER, COMP_OFFER_CLOSED, COMP_PLAN_SLUG, compEndsAt, compKey, newCompRecord } from "@/lib/compPlan/shared";
+import { compOfferOpen, compSignupRefusal, markCompSignup } from "@/lib/compPlan/server";
+import { sendCompWelcome } from "@/lib/email/compWelcome";
 
 const pendingSchema = z.object({
   analytics: trafficIdentitySchema.optional().catch(undefined),
@@ -180,6 +183,9 @@ export type PendingRecord = z.infer<typeof pendingSchema> extends infer T
        *  request when the sign-up started (or the code draft's, from the browser that started it) — the company keeps
        *  it, and its StartTrial goes to it alone. */
       metaPixel?: string | null;
+      /** THE OFFER THE SIGN-UP STARTED ON (lib/compPlan COMP_OFFER, 2026-11-19): written by lib/signupOtp from a
+       *  draft the offer's landing page started; finishComplimentarySignup refuses a record without it. */
+      offer?: string;
     }
   : never;
 
@@ -279,6 +285,8 @@ export async function readPendingSignup(token: string): Promise<{
   attribution: { kind: "promo" | "ref"; code: string } | null;
   /** The Meta Pixel the sign-up is bound to (the register page names it to the browser — components/meta-pixel-hint). */
   metaPixel: string | null;
+  /** The offer the sign-up started on (lib/compPlan COMP_OFFER), or null. */
+  offer: string | null;
 } | null> {
   const rec = await loadPending(token);
   return rec
@@ -293,6 +301,7 @@ export async function readPendingSignup(token: string): Promise<{
         customPages: normalizeCustomPages(rec.customPages),
         attribution: rec.attribution ?? null,
         metaPixel: rec.metaPixel ?? null,
+        offer: rec.offer ?? null,
       }
     : null;
 }
@@ -887,7 +896,8 @@ const CARDLESS_SESSION = "cardless";
 /** What the account is created WITH: the Stripe side of a paid checkout, of
  *  a card-less trial, or nothing at all (the non-production skip). */
 type AccountBilling = {
-  flow: "checkout" | "cardless" | "skip";
+  /** "complimentary" (lib/compPlan, 2026-11-19): no Stripe at all — the account starts on the complimentary plan. */
+  flow: "checkout" | "cardless" | "skip" | "complimentary";
   /** The Stripe Checkout session (paid flow), or the marker the done record
    *  replays against (card-less: "cardless"); null on the skip. */
   sessionId: string | null;
@@ -1042,7 +1052,7 @@ async function createAccountFromPending(
 
       // Straight to Professional (lib/signupAutoPlan): the dashboard's welcome card says the plan can change any time.
       // Not on the new plans: their own welcome page says it (lib/toolPlans/view toolsWelcomeDue).
-      if (rec.autoPlan && !toolsPlan) {
+      if (rec.autoPlan && !toolsPlan && billing.flow !== "complimentary") {
         await tx.syncState.upsert({ where: { key: autoPlanWelcomeKey(org.id) }, create: { key: autoPlanWelcomeKey(org.id), cursor: JSON.stringify({ at: new Date().toISOString() }) }, update: {} });
       }
       // No code at sign-up: the address waits for a sign-in that proves it (lib/accountClaim).
@@ -1053,6 +1063,14 @@ async function createAccountFromPending(
       const spotTool = parseSpotlightTool(rec.landingTool);
       if (spotTool) {
         await tx.syncState.upsert({ where: { key: SPOTLIGHT_KEY(org.id) }, create: { key: SPOTLIGHT_KEY(org.id), cursor: spotTool }, update: { cursor: spotTool } });
+      }
+
+      // THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): its Subscription row and its two-year mark are
+      // written WITH the account, in this transaction. A company with no subscription row opens everything
+      // (lib/planStatus: "no subscription is not a lapse"), so the row must never be a separate write that can fail.
+      if (billing.flow === "complimentary") {
+        await tx.subscription.create({ data: { organizationId: org.id, plan: COMP_PLAN_SLUG, status: "FREE", provider: "MANUAL" } });
+        await tx.syncState.create({ data: { key: compKey(org.id), cursor: JSON.stringify(newCompRecord(new Date(), rec.offer ?? COMP_OFFER)) } });
       }
 
       return { orgId: org.id, userId: user.id };
@@ -1082,11 +1100,11 @@ async function createAccountFromPending(
   await ensureDefaultFollowUpRules(orgId).catch((err) => console.warn("[signup] follow-up defaults:", err));
 
   // Sent after the response, so it reads the subscription row written below.
-  trackActivation("organization_created", orgId, { flow: billing.flow === "cardless" ? "cardless" : "checkout" });
+  trackActivation("organization_created", orgId, { flow: billing.flow === "cardless" ? "cardless" : billing.flow === "complimentary" ? "complimentary" : "checkout" });
   // The team's "Sign-ups" alert texts (lib/adminAlerts) — after the response; the
   // name is read back so the passwordless stand-in name is what the text carries.
   {
-    const signupFlow = billing.flow === "cardless" ? "cardless" : "checkout";
+    const signupFlow = billing.flow === "cardless" ? "cardless" : billing.flow === "complimentary" ? "complimentary" : "checkout";
     const alertOrgId = orgId;
     after(async () => {
       const org = await db.organization.findUnique({ where: { id: alertOrgId }, select: { name: true } }).catch(() => null);
@@ -1241,7 +1259,7 @@ async function createAccountFromPending(
   const ticket = await mintSigninTicket(userId);
   // Not for the QA Lab's own accounts (@qa.jobflex.test, lib/qaTestMode).
   if (sessionId && rec.analytics && !isQaSignup(rec)) {
-    after(() => captureSignupOutcome(rec.analytics, billing.flow === "cardless" && stripeSubscriptionId ? stripeSubscriptionId : sessionId, analyticsOutcome, planSlug, analyticsLive, rec.landingIndustry ?? null, rec.utm ?? null, rec.signupVariant ?? null, rec.signupMode ?? null));
+    after(() => captureSignupOutcome(rec.analytics, billing.flow === "cardless" && stripeSubscriptionId ? stripeSubscriptionId : billing.flow === "complimentary" ? `${COMP_SESSION}:${orgId}` : sessionId, analyticsOutcome, billing.flow === "complimentary" ? COMP_PLAN_SLUG.toLowerCase() : planSlug, analyticsLive, rec.landingIndustry ?? null, rec.utm ?? null, rec.signupVariant ?? null, rec.signupMode ?? null));
   }
   // The welcome email (landing-e pass A; every signup since 2026-09-16). Sent
   // after the response; a failure is logged, never shown — the account
@@ -1259,6 +1277,11 @@ async function createAccountFromPending(
       cardless: billing.flow === "cardless",
       pages: planSlug === CUSTOM_PLAN_SLUG ? chosen : null,
     };
+    // The complimentary plan has its own letter (lib/email/compWelcome): no trial, no first charge — the day it ends.
+    if (billing.flow === "complimentary") {
+      const endsAt = compEndsAt(new Date());
+      after(() => sendCompWelcome({ to: welcome.to, name: welcome.name, nameIsCompany: welcome.nameIsCompany, endsAt }).catch((e) => console.warn("[signup] complimentary welcome failed:", e)));
+    } else
     // A sign-up by text: the welcome waits for the address to be proven (actions/phoneSetup sends it then).
     if (phone) {
       const { to: _to, firstChargeAt, ...rest } = welcome;
@@ -1267,6 +1290,63 @@ async function createAccountFromPending(
     } else after(() => sendWelcomeFirstEstimate(welcome).catch((e) => console.warn("[signup] welcome email failed:", e)));
   }
   return { ok: true, email: rec.email, ticket, orgId, userId };
+}
+
+/** The done record's "session" for a complimentary sign-up — there is no Checkout. */
+const COMP_SESSION = "complimentary";
+
+const COMP_ALREADY = "That email already has an account. Sign in to open it.";
+
+/**
+ * THE COMPLIMENTARY PLAN'S SIGN-UP (owner, 2026-11-19 — lib/compPlan): the account, on the complimentary plan, with
+ * no Stripe customer and no card. The way in is the offer's landing page alone: the pending sign-up must carry the
+ * offer (set by the code draft that page starts, or its Google return — lib/signupOtp) and a proven address (the
+ * emailed code, or Google). Refused once the offer is closed (Admin → Trials), for a throwaway inbox and for a mailbox
+ * that already holds a complimentary plan. Every refusal is returned, never thrown.
+ */
+export async function finishComplimentarySignup(
+  token: string,
+): Promise<{ ok: true; email: string; ticket: string | null } | { ok: false; error: string; done?: boolean; email?: string; closed?: boolean }> {
+  try {
+    if (typeof token !== "string" || token.length < 10 || token.length > 80) return { ok: false, error: "This sign-up timed out. Start again with your email." };
+    const rec = await loadPending(token);
+    if (!rec) {
+      const done = await loadDone(token);
+      if (done && done.sessionId === COMP_SESSION) return { ok: false, done: true, email: done.email, error: "This sign-up is finished. Sign in to open your shop." };
+      return { ok: false, error: "This sign-up timed out. Start again with your email." };
+    }
+    if (rec.offer !== COMP_OFFER) return { ok: false, error: "This sign-up did not start on the offer's page. Open the offer's page and start there." };
+    if (!rec.email || !rec.emailVerifiedAt) return { ok: false, error: "Confirm your email first." };
+    if (!(await compOfferOpen())) return { ok: false, closed: true, error: COMP_OFFER_CLOSED };
+    if (isDisposableEmail(rec.email)) return { ok: false, error: DISPOSABLE_EMAIL_MESSAGE };
+    if (await addressTaken(rec.email, true)) return { ok: false, done: true, email: rec.email, error: COMP_ALREADY };
+    const refusal = await compSignupRefusal(rec.email);
+    if (refusal) return { ok: false, error: refusal };
+    const created = await createAccountFromPending(token, rec, {
+      flow: "complimentary",
+      sessionId: COMP_SESSION,
+      stripeCustomerId: null,
+      stripeSubscriptionId: null,
+      stripeSubscription: null,
+      planSlug: null,
+      trialEnd: null,
+      periodEnd: null,
+      paidCustomPages: null,
+      analyticsOutcome: "complimentary",
+      analyticsLive: true,
+    });
+    if (!created.ok) {
+      // Two presses at once: the loser finds the winner's account.
+      const registered = await db.user.findUnique({ where: { email: rec.email }, select: { id: true } }).catch(() => null);
+      if (registered) return { ok: false, done: true, email: rec.email, error: COMP_ALREADY };
+      return created;
+    }
+    await markCompSignup(rec.email, created.orgId);
+    return { ok: true, email: created.email, ticket: created.ticket };
+  } catch (err) {
+    console.error("[signup] complimentary sign-up failed:", err);
+    return { ok: false, error: "Something went wrong on our side. Try again in a minute." };
+  }
 }
 
 /** A number that found an account between its code and the card page's return. */
