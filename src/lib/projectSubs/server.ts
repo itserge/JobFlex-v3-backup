@@ -44,6 +44,8 @@ import {
   tradesOf,
   type QuoteLike,
 } from "./shared";
+import { dropTextConsent, hasTextConsent, recordSubTextConsent } from "@/lib/sms/consent";
+import { toE164 } from "@/lib/phone";
 import { lapsedOrgIds } from "@/lib/customPageAccess";
 
 /** The bell's kind for a sub's move (a quote in, revised, declined, an invoice) — not in the trail-only set, so it
@@ -819,6 +821,9 @@ export async function remindDue(now = new Date()): Promise<number> {
 // ── the contractor's page ────────────────────────────────────────────────────
 
 export type QuoteView = {
+  /** The sub's own mobile, masked ("•••-0188"), and whether they agreed to texts from this company (2026-11-18,
+   *  lib/sms/consent): the page's "Text me about this job" tick. Null with no mobile on file. */
+  texts: { phone: string; agreed: boolean } | null;
   company: string;
   phone: string | null;
   project: string;
@@ -876,7 +881,8 @@ export async function quoteView(token: string): Promise<QuoteView | null> {
       revisionNote: true,
       invoiceAmount: true,
       invoiceUrl: true,
-      contractor: { select: { name: true } },
+      organizationId: true,
+      contractor: { select: { name: true, phone: true, textsOptOut: true } },
       stage: { select: { name: true } },
       request: { select: { id: true, number: true, title: true, description: true, materials: true, labor: true, startsAt: true, endsAt: true, instructions: true, fileIdsJson: true, documents: { where: { kind: "PLAN" }, select: DOC_SELECT } } },
       versions: { orderBy: { version: "asc" }, select: VERSION_SELECT },
@@ -902,7 +908,11 @@ export async function quoteView(token: string): Promise<QuoteView | null> {
   const today = localDayKey(new Date(), q.project.organization.timezone || "America/New_York");
   const closed = linkClosed(q.status, isoDay(q.expiresAt), today);
   const href = (id: string) => `/api/q/${token}/file/${id}`;
+  // "Text me about this job" (2026-11-18): only a sub with a mobile on file is asked, the number shown masked.
+  const mobile = toE164(q.contractor.phone ?? "");
+  const texts = mobile && !q.contractor.textsOptOut ? { phone: `•••-${mobile.slice(-4)}`, agreed: await hasTextConsent(q.organizationId, mobile).catch(() => false) } : null;
   return {
+    texts,
     company: q.project.organization.name ?? "The company",
     phone: q.project.organization.phone,
     project: `${q.project.name}${q.project.number ? ` (#${q.project.number})` : ""}`,
@@ -1022,6 +1032,8 @@ export type QuoteRow = QuoteLike & {
   revisionNote: string | null;
   declineReason: string | null;
   quotedAt: string | null;
+  /** When they passed on it (or it went to another sub), for the project's panel (2026-11-18). */
+  declinedAt: string | null;
   awardedAt: string | null;
   invoiceAmount: number | null;
   invoiceUrl: string | null;
@@ -1101,6 +1113,7 @@ const QUOTE_SELECT = {
   revisionNote: true,
   declineReason: true,
   quotedAt: true,
+  declinedAt: true,
   awardedAt: true,
   invoiceAmount: true,
   invoiceUrl: true,
@@ -1182,6 +1195,7 @@ export async function subsOf(organizationId: string, projectId: string): Promise
       revisionNote: r.revisionNote,
       declineReason: r.declineReason,
       quotedAt: iso(r.quotedAt),
+      declinedAt: iso(r.declinedAt),
       awardedAt: iso(r.awardedAt),
       invoiceAmount: r.invoiceAmount,
       invoiceUrl: r.invoiceUrl,
@@ -1352,4 +1366,16 @@ export async function companyQuotes(organizationId: string): Promise<{ today: st
       versions: r.versions.map(versionRow),
     })),
   };
+}
+
+/** The sub ticks (or unticks) "Text me about this job" on their own page (2026-11-18): their yes to this company's
+ *  texts, kept as lib/sms/consent keeps a client's. Only for the mobile on file — the page never takes a number. */
+export async function quoteTexts(token: string, yes: boolean): Promise<{ ok: true; agreed: boolean } | { ok: false; error: string }> {
+  const q = await db.projectSubQuote.findUnique({ where: { publicToken: token }, select: { organizationId: true, projectId: true, contractor: { select: { id: true, name: true, phone: true, textsOptOut: true } } } });
+  if (!q) return { ok: false, error: "This link is not active any more." };
+  const mobile = toE164(q.contractor.phone ?? "");
+  if (!mobile || q.contractor.textsOptOut) return { ok: false, error: "There is no mobile number on file for you — ask the company to add it." };
+  if (yes) await recordSubTextConsent(q.organizationId, mobile, { source: "sub-page", name: q.contractor.name, projectId: q.projectId, contractorId: q.contractor.id });
+  else await dropTextConsent(q.organizationId, mobile, { name: q.contractor.name, contractorId: q.contractor.id });
+  return { ok: true, agreed: yes };
 }

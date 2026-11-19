@@ -12,8 +12,8 @@
 // says how the request reaches them ("no email — you text them the link"); an empty list offers "Find subs near
 // the job"; the dates are date pickers; Send says how many it goes to.
 
-import { useMemo, useRef, useState } from "react";
-import { addProjectContractor, askProjectQuotes, keepRequestDrawing } from "@/actions/projectSubs";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { addProjectContractor, askProjectQuotes, findContractorEmail, keepRequestDrawing } from "@/actions/projectSubs";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import type { PdStage, PdSubs } from "@/components/v3/project-detail-blueprint/project-detail-data";
 import { replyByDefault, scopeFor, tradeForStage } from "@/lib/projectSubs/shared";
@@ -109,6 +109,51 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
   const [note, setNote] = useState<string | null>(null);
   const [pct, setPct] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  // A TICKED SUB WITH NO EMAIL (2026-11-18 — owner: "there is no emails … add it"): their website is read for it
+  // (and the web searched) the moment they are ticked, once each; a found address is kept on their card and the
+  // request then reaches them by email.
+  const triedEmail = useRef<Set<string>>(new Set());
+  const [looking, setLooking] = useState<Set<string>>(new Set());
+  // The parent hands a new setter on every render: kept in a ref, so a re-render never cancels a lookup half-way
+  // (that left "looking for their email…" on the row for good).
+  const putContractors = useRef(setContractors);
+  useEffect(() => {
+    putContractors.current = setContractors;
+  }, [setContractors]);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const pickedKey = draft ? [...draft.picked].sort().join(",") : "";
+  useEffect(() => {
+    const ids = pickedKey ? pickedKey.split(",") : [];
+    const need = contractors.filter((c) => ids.includes(c.id) && !c.email?.trim() && !triedEmail.current.has(c.id));
+    if (!need.length) return;
+    for (const c of need) triedEmail.current.add(c.id);
+    void (async () => {
+      for (const c of need) {
+        if (!mounted.current) return;
+        setLooking((cur) => new Set(cur).add(c.id));
+        try {
+          const r = await findContractorEmail(c.id);
+          if (mounted.current && r.ok && r.found) putContractors.current((cur) => cur.map((x) => (x.id === r.row.id ? r.row : x)));
+        } catch {
+          /* they stay "no email" */
+        } finally {
+          if (mounted.current)
+            setLooking((cur) => {
+              const next = new Set(cur);
+              next.delete(c.id);
+              return next;
+            });
+        }
+      }
+    })();
+  }, [pickedKey, contractors]);
 
   const stage = draft ? stages.find((x) => x.id === draft.stageId) ?? null : null;
   const trade = stage ? tradeForStage(stage.name) : draft?.trade || null;
@@ -328,9 +373,15 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
                         </span>
                         <span className={r.personSub}>{[c.trade, c.email, c.phone].filter(Boolean).join(" · ") || "no trade, phone or email yet"}</span>
                       </span>
-                      <span className={`${r.reach} ${reach === "email" || reach === "email and phone" ? r.reachOk : reach === "phone only" ? r.reachWait : r.reachBad}`} data-subs-ask-reach>
-                        {reach === "phone only" ? "no email — you text them the link" : reach === "no phone or email" ? "no way to reach them yet" : `gets it by ${reach === "email and phone" ? "email" : reach}`}
-                      </span>
+                      {looking.has(c.id) ? (
+                        <span className={`${r.reach} ${r.reachWait}`} data-subs-ask-reach="looking">
+                          looking for their email…
+                        </span>
+                      ) : (
+                        <span className={`${r.reach} ${reach === "email" || reach === "email and phone" ? r.reachOk : reach === "phone only" ? r.reachWait : r.reachBad}`} data-subs-ask-reach={reach === "email" || reach === "email and phone" ? "email" : "none"}>
+                          {reach === "phone only" ? "no email found — you text them the link" : reach === "no phone or email" ? "no way to reach them yet" : `gets it by ${reach === "email and phone" ? "email" : reach}`}
+                        </span>
+                      )}
                     </label>
                   );
                 })}

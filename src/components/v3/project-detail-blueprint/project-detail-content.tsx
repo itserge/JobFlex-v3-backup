@@ -528,7 +528,7 @@ export function ProjectDetailContent({
         <div style={{ ["--space" as string]: SPACES[space].color } as React.CSSProperties}>
           <ControlTiles tiles={tiles} onOpen={(id) => show(id, true)} title={`Every part of this ${what}`} verdict={overview && !toolsLocked ? { tone: overview.tone, word: overview.word, line: overview.line } : null} />
         </div>
-        {overview && !toolsLocked ? <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} /> : null}
+        {overview && !toolsLocked ? <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} clientId={project.client?.id ?? null} /> : null}
       </Section>
 
       {present.includes("stages") ? (

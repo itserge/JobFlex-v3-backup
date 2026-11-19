@@ -30,6 +30,7 @@ import { DocUploadError, uploadSubDocument } from "@/lib/subDocs/client";
 import { RequestSheet, newRequestDraft, planFilesOf, requestDraftFor, type RequestDraft } from "./request-sheet";
 import { SubsFindSheet } from "@/components/v3/subs-section/subs-find-sheet";
 import { flowWords, freshQuote, groupWords, ownText, smsHref, subsFlow } from "@/lib/projectSubs/flow";
+import { PersonMessageSheet, type MessageOpen } from "./person-message-sheet";
 import f from "./project-subs-flow.module.css";
 import { FILE_KIND_LABEL } from "@/lib/projectClient/shared";
 import { PLAN_SEND_EVENT, type PlanSendDetail } from "@/lib/projectPlans/shared";
@@ -104,6 +105,8 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
   const planIds = () => planFilesOf(subs.files).map((p) => p.id);
   const [ask, setAsk] = useState<RequestDraft | null>(() => (askSub && canManage && subs.contractors.some((c) => c.id === askSub) ? requestDraftFor(stages, subs.contractors.find((c) => c.id === askSub)?.trade ?? null, [askSub], planIds()) : null));
   const [finding, setFinding] = useState(false);
+  // Email or text a sub from here (2026-11-18, ./person-message-sheet).
+  const [message, setMessage] = useState<MessageOpen | null>(null);
   // "Now" for the two-day "new" mark: read once when the card mounts (a render must not read the clock).
   const [now] = useState(() => Date.now());
   // Plans the Plans card sent before the page's own read has them (an upload a moment ago): shown in the sheet too.
@@ -457,10 +460,16 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         {/* The sub's link, spelled out — on the section's list. The project card keeps Copy link alone: a
                             row of buttons with a long address in the middle was the hardest thing on the card to read. */}
                         {!flow && !["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? <span className={s.link} data-subs-link>{q.link}</span> : null}
+                        {q.contractorPhone || q.contractorEmail ? (
+                          <button type="button" className={s.btnSm} onClick={() => setMessage({ to: { kind: "sub", contractorId: q.contractorId, name: q.contractorName }, channel: q.contractorEmail ? "email" : "sms" })} data-subs-message>
+                            Message
+                          </button>
+                        ) : null}
                         <button type="button" className={s.btnSm} onClick={() => void navigator.clipboard?.writeText(q.link).then(() => setNote("Link copied."))} data-subs-copy>
                           Copy link
                         </button>
-                        {["ASKED", "VIEWED", "REVISION"].includes(q.status) && smsHref(q.contractorPhone, "x") ? (
+                        {/* Only for a sub with no email: everyone else is reached from Message, from JobFlex. */}
+                        {["ASKED", "VIEWED", "REVISION"].includes(q.status) && !q.contractorEmail?.trim() && smsHref(q.contractorPhone, "x") ? (
                           <a
                             className={s.btnSm}
                             href={smsHref(q.contractorPhone, ownText({ project: projectName, work: g.stageName === "The project" ? q.contractorTrade : g.stageName, link: q.link, dueBy: q.dueBy ? longDay(q.dueBy) : null })) ?? undefined}
@@ -515,6 +524,7 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
       </section>
 
       <RequestSheet projectId={projectId} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={sheetFiles} onFind={() => { setAsk(null); setFinding(true); }} onSent={(words) => { setAsk(null); setNote(words); startTransition(() => router.refresh()); }} onClose={() => setAsk(null)} />
+      <PersonMessageSheet open={message} projectId={projectId} projectName={projectName} onClose={() => setMessage(null)} />
       <SubsFindSheet
         open={finding}
         onClose={() => setFinding(false)}

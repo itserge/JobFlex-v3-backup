@@ -59,6 +59,11 @@
 //   Ask the plan (json_schema "plan_skim" / "plan_pick" / "plan_sheet" / "plan_answer", 2026-11-18, the project's
 //   building plans): the index, the sheets that say the asked thing, a schedule's rows off the sheet's own text (or
 //   the marks counted on a plan), and one list where the schedule's number wins and a different count is a check.
+//   A sub's email (2026-11-18, lib/subFinder/email): the two fake electricians' websites are served here under
+//   /site/… (one prints its address only on the contact page, behind Cloudflare's protection; the other in its footer),
+//   and the Responses API with web_search answers "public contact email" asks — Brightline's, with a directory page
+//   that really prints it; an address printed nowhere for Ridge Framing. The stand sets SUB_EMAIL_ALLOW_HOST to this
+//   fake's host so the app may open it.
 //   NODE_PATH="" npx --no-install tsx qa/fixtures/assistant-fake-openai.ts     (FAKE_OPENAI_PORT, default 4601)
 import http from "node:http";
 import { readBudgetText } from "../../src/lib/projectBudgetImport";
@@ -1246,12 +1251,45 @@ function fakeRegister(dataset: string, where: string): Array<Record<string, stri
   });
 }
 /** GOOGLE'S FAKE (part 3): three electricians near Kirkland — two the register knows, one it does not. */
+// ── A CONTRACTOR'S WEBSITE AND THE WEB SEARCH FOR AN EMAIL (2026-11-18, lib/subFinder/email) ────────────────────
+//   /site/xyz-electric/         a home page with NO address on it, only a link to its contact page
+//   /site/xyz-electric/contact  the address behind Cloudflare's "email protection" (office@xyzelectric.example)
+//   /site/cascade-electric/     the address in the footer's words, a free-mail one (cascade.electric.wa@gmail.com)
+//   /site/directory/brightline  a directory page that prints Brightline's address — the page the web search names
+//   The Responses API with web_search, asked for a contact email: Brightline's, with that page as the source; for
+//   "Ridge Framing" an address printed nowhere (the app must not take it); anyone else: none.
+const cfEncode = (email: string, key = 0x5a) => key.toString(16).padStart(2, "0") + [...email].map((ch) => (ch.charCodeAt(0) ^ key).toString(16).padStart(2, "0")).join("");
+function fakeSite(path: string): string | null {
+  const page = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title><script>var t="tracking@sentry.io";</script></head><body><h1>${title}</h1>${body}</body></html>`;
+  if (/^\/site\/xyz-electric\/?$/.test(path)) return page("XYZ Electric LLC", `<p>Licensed electricians in Kirkland. Call (206) 555-0144.</p><nav><a href="/site/xyz-electric/services">Services</a> <a href="/site/xyz-electric/contact">Contact us</a></nav><img src="/img/logo@2x.png">`);
+  if (/^\/site\/xyz-electric\/contact\/?$/.test(path)) return page("Contact XYZ Electric", `<p>Write to <a href="/cdn-cgi/l/email-protection" class="__cf_email__" data-cfemail="${cfEncode("office@xyzelectric.example")}">[email&#160;protected]</a> or call.</p><p>Site by support@wix.com</p>`);
+  if (/^\/site\/cascade-electric\/?$/.test(path)) return page("Cascade Electric", `<p>Family owned since 1998.</p><footer>Estimates: cascade.electric.wa&#64;gmail&#46;com · (425) 555-0133</footer>`);
+  if (/^\/site\/directory\/brightline\/?$/.test(path)) return page("Brightline Electric Co — Kirkland Trades Directory", `<p>Brightline Electric Co, 8 Market St, Kirkland. Email: hello@brightline-electric.example</p>`);
+  return null;
+}
+function fakeEmailSearch(raw: string) {
+  const ask = (() => {
+    try {
+      return String((JSON.parse(raw) as { input?: unknown }).input ?? "");
+    } catch {
+      return "";
+    }
+  })();
+  const answer = /Brightline/i.test(ask)
+    ? { email: "hello@brightline-electric.example", source: `http://127.0.0.1:${PORT}/site/directory/brightline` }
+    : /Ridge Framing/i.test(ask)
+      ? { email: "ridge@made-up-nowhere.example", source: `http://127.0.0.1:${PORT}/site/cascade-electric/` }
+      : { email: null, source: null };
+  const text = JSON.stringify(answer);
+  return { id: `resp_fake_${Date.now()}`, object: "response", created_at: Math.floor(Date.now() / 1000), status: "completed", model: "fake-assistant", output: [{ type: "web_search_call", id: "ws_1", status: "completed" }, { type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }], output_text: text, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } };
+}
+
 function fakePlaces(body: { textQuery?: string }) {
   const electric = /electric/i.test(body.textQuery ?? "");
   const place = (id: string, name: string, address: string, phone: string, website: string | null, rating: number, count: number, lat: number, lng: number) => ({ id, displayName: { text: name, languageCode: "en" }, formattedAddress: address, nationalPhoneNumber: phone, ...(website ? { websiteUri: website } : {}), rating, userRatingCount: count, businessStatus: "OPERATIONAL", location: { latitude: lat, longitude: lng } });
   return {
     places: electric
-      ? [place("pl_xyz", "XYZ Electric LLC", "4410 Rainier Ave S, Kirkland, WA 98034", "(206) 555-0144", "https://xyzelectric.example", 4.8, 57, 47.6815, -122.2087), place("pl_cascade", "Cascade Electric", "120 Central Way, Kirkland, WA 98033", "(425) 555-0133", "https://cascade-electric.example", 4.5, 21, 47.6768, -122.2059), place("pl_bright", "Brightline Electric Co", "8 Market St, Kirkland, WA 98033", "(425) 555-0188", null, 4.9, 12, 47.6792, -122.2101)]
+      ? [place("pl_xyz", "XYZ Electric LLC", "4410 Rainier Ave S, Kirkland, WA 98034", "(206) 555-0144", `http://127.0.0.1:${PORT}/site/xyz-electric/`, 4.8, 57, 47.6815, -122.2087), place("pl_cascade", "Cascade Electric", "120 Central Way, Kirkland, WA 98033", "(425) 555-0133", `http://127.0.0.1:${PORT}/site/cascade-electric/`, 4.5, 21, 47.6768, -122.2059), place("pl_bright", "Brightline Electric Co", "8 Market St, Kirkland, WA 98033", "(425) 555-0188", null, 4.9, 12, 47.6792, -122.2101)]
       : [place("pl_ridge", "Ridge Framing LLC", "77 Lakeview Dr, Kirkland, WA 98034", "(425) 555-0111", null, 4.6, 9, 47.69, -122.21), place("pl_nwp", "Northwest Plumbing", "15 Main St, Bellevue, WA 98004", "(425) 555-0122", "https://nwplumbing.example", 4.2, 33, 47.61, -122.2)],
   };
 }
@@ -1264,6 +1302,14 @@ http
       if (req.url?.includes("/audio/speech")) {
         res.setHeader("content-type", "audio/mpeg");
         res.end(SILENT_MP3);
+        return;
+      }
+      // A contractor's own website, for the email reader (2026-11-18).
+      if ((req.method ?? "GET").toUpperCase() === "GET" && req.url?.startsWith("/site/")) {
+        const html = fakeSite(req.url.split("?")[0]);
+        res.statusCode = html ? 200 : 404;
+        res.setHeader("content-type", "text/html; charset=utf-8");
+        res.end(html ?? "<h1>Not found</h1>");
         return;
       }
       res.setHeader("content-type", "application/json");
@@ -1339,6 +1385,11 @@ http
         return;
       }
       // The permit set's "Find them for me" (2026-11-09): the Responses API with web search.
+      // A sub's contact email, searched for on the web (2026-11-18).
+      if (req.url?.includes("/responses") && (req.method ?? "GET").toUpperCase() === "POST" && /web_search/.test(raw) && /public contact email/.test(raw)) {
+        res.end(JSON.stringify(fakeEmailSearch(raw)));
+        return;
+      }
       if (req.url?.includes("/responses") && (req.method ?? "GET").toUpperCase() === "POST" && /web_search/.test(raw)) {
         res.end(JSON.stringify(fakeWebSearch()));
         return;

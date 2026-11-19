@@ -159,10 +159,14 @@ export async function POST(req: Request) {
   const workerExact = worker ?? (await db.workerProfile.findFirst({ where: { organizationId, phone: { in: variants(from) } }, select: { id: true, displayName: true, phone: true } }));
   const clientExact = client ?? (await db.client.findFirst({ where: { organizationId, phone: { in: variants(from) } }, select: { id: true, name: true, phone: true } }));
 
+  // A subcontractor on the company's list (2026-11-18): their answer is filed under their name, not a bare number.
+  const sub = workerExact || member || extra || clientExact ? null : await db.contractor.findFirst({ where: { organizationId, phone: { in: variants(from) } }, select: { name: true } }).catch(() => null);
+
   const who = workerExact ? { name: workerExact.displayName, what: "crew", href: "/dashboard/workers" }
     : member ? { name: member.user?.name ?? member.user?.email ?? "A teammate", what: "office", href: "/dashboard/settings" }
     : extra ? { name: extra.name, what: "office", href: "/dashboard/settings" }
     : clientExact ? { name: clientExact.name, what: "client", href: `/dashboard/clients/${clientExact.id}` }
+    : sub ? { name: sub.name, what: "sub", href: "/dashboard/inbox" }
     : { name: from, what: "", href: "/dashboard/settings" };
 
   await db.activityEvent.create({
@@ -176,12 +180,12 @@ export async function POST(req: Request) {
   }).catch(() => null);
   // THE INBOX (Smart CRM part 2, 2026-11-08): a client's text — or an unknown number's — moves its thread and is
   // read by the AI after the answer is out. Crew and office texts are not client threads.
-  if (who.what === "client" || who.what === "") {
+  if (who.what === "client" || who.what === "sub" || who.what === "") {
     const orgIdHere = organizationId;
     const sidHere = sid;
     after(async () => {
       const { fileInboundText } = await import("@/lib/inbox/server");
-      await fileInboundText(orgIdHere, { clientId: clientExact?.id ?? null, name: clientExact?.name ?? from, phone: from }, body, sidHere).catch((err) => console.warn("[inbox] text not filed:", err instanceof Error ? err.message : err));
+      await fileInboundText(orgIdHere, { clientId: clientExact?.id ?? null, name: clientExact?.name ?? sub?.name ?? from, phone: from }, body, sidHere).catch((err) => console.warn("[inbox] text not filed:", err instanceof Error ? err.message : err));
     });
   }
   // The office hears it now; the sender is not texted their own words back.

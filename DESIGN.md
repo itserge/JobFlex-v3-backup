@@ -751,6 +751,33 @@ monthly" is one 12px line (weight 600) under the price.
   The footer counts ("Build 7 stages"). On the Stages card each stage's meta
   line begins "budget $20,000 · spent $4,200" in the same mono as its dates.
 
+- Message a person from JobFlex, and what the subs did (owner, 2026-11-18 —
+  "it redirects me to the phone SMS … it should be working all from one
+  place", "the finder … no emails", "in control panel show what responded,
+  what sent, if somebody sent the quote, if anything was updated";
+  [person-message-sheet.tsx](src/components/v3/project-links/person-message-sheet.tsx),
+  [person-message.module.css](src/components/v3/project-links/person-message.module.css),
+  [project-overview-card.tsx](src/components/v3/project-links/project-overview-card.tsx)).
+  The Message sheet (680px, the request sheet's 14.5px fields) opens with
+  two large tabs side by side — "Email" and "Text", each with the address or
+  number it goes to in mono under it; the picked one inks in with a 3px blue
+  hard shadow. What stands in a text's way is one box in a 1.5px warning
+  frame: a sentence, then — for a sub who has not agreed — a framed tick row
+  "[Name] told me it's OK to text them" and the link "text them from your
+  own phone". Under it the message box with a live count for a text; the
+  footer's primary button says what it does ("Send the text"). After a send,
+  an emerald-edged line says where the answer will come. On the People list
+  Call stays a link to the phone; Text and Email are buttons. In the finder,
+  a result's email shows under its phone in mono and its tag reads "email
+  found on their site" in emerald while "looking for their email…" is amber.
+  The project panel's Subcontractors block is a fold like People: the head
+  carries the counts in words; each line is the day in mono, the sub's name
+  in 800 with the work muted, their move under it with a small blue "NEW"
+  plate for what the sub did in two days and "— your move" in the panel's
+  red, and Message at the right; a new line tints 6% blue. On the sub's own
+  quote page "Text me about this job" is a tick under everything else, the
+  number masked, the STOP words in the line.
+
 ## Mobile and motion
 
 Use the existing viewport switch at **≤768px** and its dynamically imported

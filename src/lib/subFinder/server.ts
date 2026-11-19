@@ -133,7 +133,16 @@ export async function saveFound(organizationId: string, actorId: string | null, 
     where: { organizationId, OR: [...(result.placeId ? [{ placeId: result.placeId }] : []), ...(result.license ? [{ license: { equals: result.license.number } }] : []), ...(result.savedId ? [{ id: result.savedId }] : [])] },
     select: { id: true },
   });
-  if (existing) return { row: await updateContractor(organizationId, existing.id, {}), existed: true };
+  if (existing) {
+    // Already on the list: what the card lacks — the email read off their site, their website — is filled in, nothing
+    // the office typed is overwritten (2026-11-18).
+    const have = await db.contractor.findUnique({ where: { id: existing.id }, select: { email: true, website: true, phone: true } });
+    const patch: { email?: string; website?: string; phone?: string } = {};
+    if (!have?.email?.trim() && result.email?.trim()) patch.email = result.email.trim();
+    if (!have?.website?.trim() && result.website?.trim()) patch.website = result.website.trim();
+    if (!have?.phone?.trim() && result.phone?.trim()) patch.phone = result.phone.trim();
+    return { row: await updateContractor(organizationId, existing.id, patch), existed: true };
+  }
   const input = contractorFromResult(result, trade);
   const row = await addContractor(organizationId, actorId, input);
   if (result.placeId) await db.contractor.update({ where: { id: row.id }, data: { placeId: result.placeId } });

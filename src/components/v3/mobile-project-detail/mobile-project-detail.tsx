@@ -662,7 +662,7 @@ export function MobileProjectDetail({
           ) : null}
           {overview && !toolsLocked ? (
             <div className="mpd-budget">
-              <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} subsHref={`/mobile-project-subs-v1/${project.id}`} />
+              <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} clientId={project.client?.id ?? null} subsHref={`/mobile-project-subs-v1/${project.id}`} />
             </div>
           ) : null}
 

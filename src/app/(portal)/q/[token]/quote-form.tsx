@@ -8,7 +8,7 @@
 // through this page's own token), then the price is saved with it (actions/projectSubs quoteSave).
 
 import { useRef, useState } from "react";
-import { invoiceSave, quoteSave } from "@/actions/projectSubs";
+import { invoiceSave, quoteSave, quoteTextsSave } from "@/actions/projectSubs";
 import type { QuoteView } from "@/lib/projectSubs/server";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument } from "@/lib/subDocs/client";
@@ -28,6 +28,28 @@ export function QuoteForm({ token, view }: { token: string; view: QuoteView }) {
   const [done, setDone] = useState<{ kind: "quoted" | "passed" | "invoiced"; version: number | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  // "Text me about this job" (2026-11-18): the sub's own yes to this company's texts, kept the moment it is ticked.
+  const [texts, setTexts] = useState(view.texts?.agreed ?? false);
+  const [textsBusy, setTextsBusy] = useState(false);
+  const [textsErr, setTextsErr] = useState<string | null>(null);
+  async function tickTexts(yes: boolean) {
+    // The tick moves at once and goes back only when the save fails.
+    setTexts(yes);
+    setTextsBusy(true);
+    setTextsErr(null);
+    try {
+      const r = await quoteTextsSave(token, yes);
+      if (!r.ok) {
+        setTexts(!yes);
+        setTextsErr(r.error);
+      } else setTexts(r.agreed);
+    } catch {
+      setTexts(!yes);
+      setTextsErr("That didn't go through — try again.");
+    } finally {
+      setTextsBusy(false);
+    }
+  }
   const [head, ...lines] = view.scope.split("\n");
   const asking = view.canQuote;
   const awarded = view.canInvoice;
@@ -261,6 +283,18 @@ export function QuoteForm({ token, view }: { token: string; view: QuoteView }) {
       ) : (
         <p className="by-closed">{view.paid ? `${view.company} has paid your invoice${view.invoiceAmount != null ? ` of ${money(view.invoiceAmount)}` : ""}. Thank you.` : "This request is closed. Thank you."}</p>
       )}
+      {view.texts && !view.closed ? (
+        <div className="qt-texts" data-quote-texts data-quote-texts-on={texts ? "1" : "0"} data-quote-texts-busy={textsBusy ? "1" : "0"}>
+          <label>
+            <input type="checkbox" checked={texts} disabled={textsBusy} onChange={(e) => void tickTexts(e.target.checked)} data-quote-texts-tick />
+            <span>
+              <b>Text me about this job</b> at {view.texts.phone} — when it is awarded, changed or paid. From {view.company}, a few texts at most. Reply STOP any time; message and data rates may apply.
+            </span>
+          </label>
+          {texts ? <p className="qt-texts-on">You will get texts from {view.company} about this job.</p> : null}
+          {textsErr ? <p className="by-err">{textsErr}</p> : null}
+        </div>
+      ) : null}
     </div>
   );
 }
