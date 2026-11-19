@@ -5,6 +5,7 @@
 import { cookies } from "next/headers";
 import { keptAdTool } from "@/lib/planSpotlight";
 import { z } from "zod";
+import { COMP_OFFER } from "@/lib/compPlan/shared";
 import { TRADE_TYPES } from "@/lib/tradeTypes";
 import { trafficIdentitySchema } from "@/lib/traffic-capture-server";
 import { signupTrialOffer } from "@/lib/trialOfferServer";
@@ -60,6 +61,8 @@ const carriedSchema = z.object({
     .nullish()
     .catch(null),
   fbclid: z.string().regex(/^[\w-]{1,500}$/).optional().catch(undefined),
+  /** The offer the form is on (lib/compPlan COMP_OFFER — the Thanksgiving page); any other word is dropped. */
+  offer: z.literal(COMP_OFFER).optional().catch(undefined),
 });
 /* STEP 1 ASKS FOR THE COMPANY NAME (owner, 2026-11-18): `company`, two characters at least — the person's own name
    is asked in the app (lib/ownerName). A tab opened before that still sends `name` and no `company`: it is served the
@@ -125,6 +128,7 @@ export async function startOtpSignup(raw: unknown): Promise<Sent | Refused> {
       utm: data.utm,
       attribution: data.attribution ?? null,
       fbclid: data.fbclid,
+      ...(data.offer ? { offer: data.offer } : {}),
       // The Meta Pixel this browser is bound to (lib/ads/visitorPixel) — read off the request, never from the form.
       metaPixel: await signupPixel({ industry: data.industry, tool: data.tool }),
       analytics: data.analytics,
@@ -270,7 +274,7 @@ export async function verifyOtpCode(draftToken: string, code: string): Promise<O
 }
 
 /** The email's button (/auth/register/code?k=…), in whatever browser opened it. */
-export async function confirmOtpLink(secret: string): Promise<OtpOutcome & { query?: string }> {
+export async function confirmOtpLink(secret: string): Promise<OtpOutcome & { query?: string; offer?: string }> {
   try {
     return await verifyLink(secret);
   } catch (err) {
@@ -381,6 +385,7 @@ export async function startOtpGoogleSignup(raw: unknown): Promise<{ ok: true; si
         attribution: data.attribution ?? null,
         analytics: data.analytics,
         trialOffer: offered,
+        ...(data.offer ? { offer: data.offer } : {}),
       },
       { viaGoogle: true, image: g.image, autoPlan: (await readSignupPlan()).mode === "auto" },
     );

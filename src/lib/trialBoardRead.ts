@@ -9,6 +9,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { toolPlanBySlug } from "@/lib/toolPlans/shared";
 import { statsHiddenIds } from "@/lib/statsHidden";
+import { compOnlyOrgIds } from "@/lib/compPlan/server";
 import { cardlessKey, type CardlessRecord } from "@/lib/trialState";
 import { valueSignups } from "@/lib/trialProjectionRead";
 import { TIER_LABEL } from "@/lib/trialProjection";
@@ -49,7 +50,8 @@ const countBy = (rows: ReadonlyArray<{ organizationId: string; _count: { _all: n
 
 export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
   const since = new Date(Math.max(now - WINDOW_DAYS * DAY_MS, TRAFFIC_SINCE_MS));
-  const hidden = new Set(await safe(statsHiddenIds(), []));
+  // A company that only ever held the complimentary plan took no trial (lib/compPlan): not on the board.
+  const hidden = new Set([...(await safe(statsHiddenIds(), [])), ...(await compOnlyOrgIds())]);
   const found = await db.organization.findMany({
     // The window's accounts, and every trial still running however old it is.
     where: { deletedAt: null, OR: [{ createdAt: { gte: since } }, { subscription: { is: { status: "TRIALING" } } }] },

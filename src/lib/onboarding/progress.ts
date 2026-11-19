@@ -8,6 +8,8 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { firstEstimateTarget } from "@/lib/firstEstimate";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_OPEN_PAGES } from "@/lib/compPlan/shared";
 import { readCustomPages } from "@/lib/customPageAccess";
 import { parseTradeTypes } from "@/lib/tradeTypes";
 import { canUseDeckEstimator } from "@/lib/deck/access";
@@ -41,10 +43,13 @@ export async function estimatesSoFar(organizationId: string): Promise<number> {
 /** The estimator this company came to price. A deck shop gets the Deck Studio
  *  only with the whole studio (trial, add-on, grant, admin); otherwise Smart Proposal. */
 export async function tourPathFor(user: { id: string; email?: string | null }, organizationId: string): Promise<TourPathId> {
-  const [org, pages] = await Promise.all([
+  const [org, customPages, comp] = await Promise.all([
     db.organization.findUnique({ where: { id: organizationId }, select: { landingIndustry: true, tradeTypesJson: true } }),
     readCustomPages(organizationId).catch(() => null),
+    compPlanOnSafe(organizationId),
   ]);
+  // The complimentary plan (lib/compPlan, 2026-11-19) opens no estimator: its first estimate is the manual builder.
+  const pages = comp ? [...COMP_OPEN_PAGES] : customPages;
   const trades = parseTradeTypes(org?.tradeTypesJson);
   const landing = org?.landingIndustry ?? null;
   const target = firstEstimateTarget(trades, landing, pages);

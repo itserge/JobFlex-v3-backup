@@ -789,6 +789,33 @@ monthly" is one 12px line (weight 600) under the price.
   The footer counts ("Build 7 stages"). On the Stages card each stage's meta
   line begins "budget $20,000 · spent $4,200" in the same mono as its dates.
 
+- The Complimentary plan: its landing page, the locked-page preview and its
+  card on Subscription (owner, 2026-11-19 — "a complimentary plan … only from
+  the advertisement landing page … the rest keep locked with preview";
+  [comp-landing.tsx](src/components/v3/comp-landing/comp-landing.tsx),
+  [comp-preview.tsx](src/components/v3/upgrade-gate/comp-preview.tsx),
+  [comp-plan.tsx](src/components/v3/comp-plan/comp-plan.tsx)). The landing
+  page (/thanksgiving) is the app's look in a warm key: a brown-black hero
+  (#14110d) with cream type and ONE burnt-orange accent (#c2410c; #ea7a2c on
+  the dark), closed by a 3px orange rule. The headline is 900 weight with
+  "Free for 2 years." in the accent; under it three fact tiles ($0 · No card
+  · 2 minutes). The claim form is a white card with a 2px ink frame on a 6px
+  ORANGE hard shadow — the only orange shadow on the page — fields 50px tall
+  at 16px (a phone never zooms in), one orange primary button on an ink
+  shadow, Google under an "or" rule (never drawn inside Instagram or
+  Facebook's browser). On a phone the form follows the headline in the first
+  screen; from 920px it sits to the right. Below: white and paper bands
+  ruled 1.5px ink — six numbered cards of what the plan holds, three numbered
+  steps beside a sample proposal, the paid tools as padlocked rows, a dashed
+  "back on your Complimentary plan" promise, questions as fold-open rows. A
+  closed page's preview is the offer card, a little wider (580px): the kicker
+  "COMPLIMENTARY PLAN · PREVIEW", the tool's name beside a small padlock, one
+  sentence, three blue-ticked lines set left, its tutorial as a framed row
+  with an orange play plate, the price line in 800, the trial promise in
+  mono, and "See plans". On Subscription the plan's card carries an orange
+  "COMPLIMENTARY PLAN" plate, "Free until <day>", two columns — "What you
+  have" green-ticked, "What a paid plan adds" with blue plus marks — and the
+  dashed promise box; under it "Choose a paid plan" and the plan builder.
 - Message a person from JobFlex, and what the subs did (owner, 2026-11-18 —
   "it redirects me to the phone SMS … it should be working all from one
   place", "the finder … no emails", "in control panel show what responded,

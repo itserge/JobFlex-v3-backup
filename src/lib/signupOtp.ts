@@ -111,6 +111,9 @@ export interface OtpDraft {
   metaPixel?: string | null;
   analytics?: unknown;
   trialOffer?: TrialOffer;
+  /** THE OFFER THE SIGN-UP STARTED ON (lib/compPlan COMP_OFFER, 2026-11-19): set only by the offer's landing page
+   *  (/thanksgiving). The pending sign-up takes it; a sign-up without it can never finish as a complimentary plan. */
+  offer?: string;
   /** The salted hash of the live code; null once used, burned or replaced by nothing. A texted code is Twilio's to
    *  hold: its `hash` is "verify" and only the clock and the tries are kept here. */
   code: { salt: string; hash: string; exp: number; tries: number } | null;
@@ -362,7 +365,7 @@ export async function linkDraftPixel(secret: string | null | undefined): Promise
 }
 
 /** The email's "Continue in browser" button, opened in any browser. */
-export async function verifyLink(secret: string): Promise<OtpOutcome & { query?: string }> {
+export async function verifyLink(secret: string): Promise<OtpOutcome & { query?: string; offer?: string }> {
   if (!secret || secret.length < 20 || secret.length > 200) return { ok: false, error: "That link is not valid." };
   const hash = hashToken(secret);
   const row = await db.syncState.findUnique({ where: { key: linkKey(hash) } }).catch(() => null);
@@ -371,7 +374,8 @@ export async function verifyLink(secret: string): Promise<OtpOutcome & { query?:
   if (!d || d.linkHash !== hash) return { ok: false, error: GONE, gone: true };
   if (!d.code || Date.now() > d.code.exp) return { ok: false, error: `That link expired — it lasts ${OTP_MINUTES} minutes. Ask for a new code.`, expired: true };
   const res = await finalize(row.cursor, d, "link");
-  return res.ok && res.kind === "signup" ? { ...res, query: carriedQuery(d) } : res;
+  // `offer`: the sign-up started on the complimentary plan's page (lib/compPlan) — the button's page sends it back there.
+  return res.ok && res.kind === "signup" ? { ...res, query: carriedQuery(d), ...(d.offer ? { offer: d.offer } : {}) } : res;
 }
 
 /** The trade and campaign, back on the register address the button opens. */
@@ -509,7 +513,7 @@ export async function nextForUser(userId: string): Promise<string> {
  * written before that (no company) keeps the old way: the business is named after the person (`nameUnset`, lib/orgName).
  */
 export async function writeVerifiedPending(
-  d: Pick<OtpDraft, "email" | "name" | "industry" | "tool" | "utm" | "attribution" | "analytics" | "trialOffer"> & Partial<Pick<OtpDraft, "channel" | "phone" | "metaPixel" | "company">>,
+  d: Pick<OtpDraft, "email" | "name" | "industry" | "tool" | "utm" | "attribution" | "analytics" | "trialOffer"> & Partial<Pick<OtpDraft, "channel" | "phone" | "metaPixel" | "company" | "offer">>,
   opts: { viaGoogle: boolean; image: string | null; autoPlan?: boolean; unproven?: boolean },
 ): Promise<string> {
   const token = randomUUID();
@@ -545,6 +549,7 @@ export async function writeVerifiedPending(
     // request's binding or landing (Google, the short sign-up: the same browser).
     metaPixel: d.metaPixel ?? (await signupPixel({ industry: d.industry, tool: d.tool })),
     ...(opts.autoPlan ? { autoPlan: true } : {}),
+    ...(d.offer ? { offer: d.offer } : {}),
   } as PendingRecord;
   await db.syncState.upsert({
     where: { key: `signup:${token}` },

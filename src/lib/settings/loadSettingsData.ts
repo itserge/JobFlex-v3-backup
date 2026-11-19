@@ -28,6 +28,8 @@ import { getOrgPlanContext } from "@/lib/planCatalogServer";
 import { getOrgLimitUsage } from "@/lib/limitsEngine";
 import { readCustomPages } from "@/lib/customPageAccess";
 import { CUSTOM_PLAN_SLUG, customPriceCents } from "@/lib/customPlan";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_PLAN_NAME } from "@/lib/compPlan/shared";
 import { planLapsed } from "@/lib/planStatus";
 import { planTermState } from "@/lib/planChange";
 import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
@@ -152,7 +154,9 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
   // Ended (CANCELED) reads as the Free plan (lib/freePlan); a grant is not one.
   const granted = sub?.provider === "MANUAL";
   const onFree = onFreePlan(sub);
-  const planName = onFree ? FREE_PLAN_NAME : wasName;
+  // The complimentary plan (lib/compPlan, 2026-11-19): named for what it is — never "Free", which is what comes after it.
+  const onComp = onFree ? !!(await compPlanOnSafe(organizationId)) : false;
+  const planName = onComp ? COMP_PLAN_NAME : onFree ? FREE_PLAN_NAME : wasName;
   const seatStatus = usage.find((u) => u.resource === "teamSeats");
   const seatsUsed = seatStatus?.used ?? 0;
   const seats =
@@ -216,7 +220,7 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
     },
     billing: {
       planName,
-      planBadge: onFree ? { label: FREE_PLAN_NAME, tone: "bg-off" } : statusBadge(sub?.status ?? null),
+      planBadge: onComp ? { label: COMP_PLAN_NAME, tone: "bg-off" } : onFree ? { label: FREE_PLAN_NAME, tone: "bg-off" } : statusBadge(sub?.status ?? null),
       nextBill: nextBillAt ? longDate(nextBillAt) : "",
       seats,
       billingEmail: org.billingEmail ?? "",

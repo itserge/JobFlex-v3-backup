@@ -58,6 +58,10 @@ export async function googleSignupReturnUrl(handle: string): Promise<string> {
     // The ad's click id, left by the landing's Google button (FBCLID_COOKIE).
     const fbclid = pickFbclid({ fbclid: jar.get(FBCLID_COOKIE)?.value });
     if (fbclid) q.set("fbclid", fbclid);
+    // THE COMPLIMENTARY PLAN'S PAGE (lib/compPlan, 2026-11-19): a Google button pressed there leaves a short-lived
+    // cookie, and the new address comes back to that page — which finishes the sign-up with no plan step and no card.
+    const { COMP_LANDING_PATH, COMP_OFFER, COMP_OFFER_COOKIE } = await import("@/lib/compPlan/shared");
+    if (jar.get(COMP_OFFER_COOKIE)?.value === COMP_OFFER) return `${COMP_LANDING_PATH}?${q.toString()}`;
   } catch {
     /* no request cookies here — the register page reads the same cookies itself */
   }

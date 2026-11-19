@@ -15,6 +15,7 @@ import { initSubscriptionContent } from "./subscription-behavior";
 import { SubscriptionSprite } from "./subscription-sprite";
 // Type-only: erased at compile, so the loader's server imports never reach
 // this client bundle.
+import { CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
 import { BillingRecovery } from "../payment-ribbon/billing-recovery";
 import type { SubscriptionViewProps } from "@/app/(dashboard)/dashboard/subscription/subscription-load";
 import { FreeSwitchNotice } from "@/components/billing/FreeSwitch";
@@ -209,6 +210,14 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
               </svg>
               Upgrade your plan
             </a>
+          ) : props.compPlan ? (
+            /* The complimentary plan (lib/compPlan): the paid plans are on this page, below. */
+            <a className={cx("btn", "btn-primary")} href="#plans" data-comp-upgrade-jump="">
+              <svg className={cx("ic")}>
+                <use href="#i-arrow" />
+              </svg>
+              See paid plans
+            </a>
           ) : (
             <Link className={cx("btn", "btn-primary")} href={UPGRADE}>
               <svg className={cx("ic")}>
@@ -337,9 +346,13 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
         </div>
       </section>
 
-      {/* THE NEW PLANS (Base + Tools, part 3b): the plan, its tools and Upgrade your plan, in place of the Classic
-          add-on cards and plan cards. A Classic shop (tools null) gets exactly what it had. */}
-      {props.tools ? (
+      {/* THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): what it holds, until when, and what a paid plan
+          adds; no add-on cards — an add-on rides a paid plan. */}
+      {props.compPlan ? (
+        <div className={cx(RV)}>
+          <CompPlanCard view={props.compPlan} />
+        </div>
+      ) : props.tools ? (
         <div className={cx(RV)}>
           <ToolsSubscriptionSection model={props.tools} />
         </div>
@@ -357,8 +370,13 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
         <FreeSwitchNotice className={cx(RV)} planName={props.planName} at={freeSwitch.at} canKeep />
       ) : null}
 
-      {/* PLANS — the upgrade page's cards, embedded (Classic only) */}
-      {props.tools ? null : (
+      {/* PLANS — the upgrade page's cards, embedded (Classic only). A complimentary company with the new plans on
+          sale builds its plan here instead (components/v3/comp-plan). */}
+      {props.compPlan?.model === "tools" && props.compPlan.catalog ? (
+        <div className={cx(RV)}>
+          <CompUpgradeBuilder catalog={props.compPlan.catalog} trialDays={props.compPlan.trialDays} />
+        </div>
+      ) : props.tools ? null : (
       <section className={cx("plans-embed", RV)} id="plans">
         <UpgradeContent
           embedded

@@ -50,6 +50,8 @@ import {
 import { DEFAULT_CATALOG, money as toolMoney, toolOffering, type ToolId, type ToolPlanId } from "@/lib/toolPlans/shared";
 import "./upgrade-gate.css";
 import { BillingRecovery } from "../payment-ribbon/billing-recovery";
+import { COMP_MARK, compClosedPageForPath } from "@/lib/compPlan/shared";
+import { CompPreviewCard } from "./comp-preview";
 
 function money(cents: number): string {
   const d = cents / 100;
@@ -87,7 +89,9 @@ export function UpgradeGate({
   // card-less trial run out (lib/planStatus) — every add-on is closed for that
   // reason, and the way back is a plan, not one page.
   const ended = Boolean(locked?.includes(PLAN_ENDED_MARK));
-  const canAdd = Boolean(page && isOwner && locked && !ended && !tools);
+  // THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): the closed page's preview, not a "not included" card.
+  const comp = Boolean(locked?.includes(COMP_MARK));
+  const canAdd = Boolean(page && isOwner && locked && !ended && !tools && !comp);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -124,6 +128,13 @@ export function UpgradeGate({
       setErr(e instanceof Error ? e.message : "Couldn't add the page.");
       setBusy(false);
     }
+  }
+
+  if (comp) {
+    // A gated page by its own name (the blueprint estimator is itself here, not Smart Proposal's twin), else one of
+    // the base pages the plan closes.
+    const closed = found || featureId ? null : compClosedPageForPath(pathname);
+    return <CompPreviewCard href={found?.href ?? closed?.href ?? null} label={found?.label ?? closed?.label ?? "This page"} isOwner={isOwner} />;
   }
 
   if (ended) {

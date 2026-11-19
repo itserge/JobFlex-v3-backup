@@ -985,6 +985,8 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
                     ? "Draw the fence line on the map — footage, posts, gates and a priced proposal in about two minutes."
                     : data.firstRun.trade === "hvac"
                       ? "Type an address — the house, the load, the unit that fits and a priced proposal in about two minutes."
+                    : data.firstRun.href === "/dashboard/manual-blueprint"
+                      ? "Add your lines and your prices — a clean proposal your client reads and accepts online."
                     : "Type the job the way you'd say it to a customer — the estimate writes itself in about two minutes."}
               </div>
               <Link className={styles.firstRunBtn} href={data.firstRun.href as Route} data-cta="first-run">
