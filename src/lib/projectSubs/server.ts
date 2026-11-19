@@ -46,7 +46,7 @@ import {
   type QuoteLike,
 } from "./shared";
 // The smart ask (2026-11-19): the letter and the text written from the company, the job and the work.
-import { askLetter, askTextBody, askTextFor, greetingFor, letterEmailHtml, type AskFrom, type AskJob, type AskWork } from "./askWords";
+import { askLetter, askTextBody, askTextFor, greetingFor, letterEmailHtml, parseSavedAsk, reminderNote, resendNote, savedAskJson, savedAskPrefix, type AskFrom, type AskJob, type AskWork } from "./askWords";
 import { parseTradeTypes } from "@/lib/tradeTypes";
 import { dropTextConsent, hasTextConsent, recordSubTextConsent } from "@/lib/sms/consent";
 import { toE164 } from "@/lib/phone";
@@ -389,14 +389,14 @@ function scopeHtml(scope: string): string {
   return `<p><b>${esc(head)}</b></p>${lines.length ? `<ul>${lines.map((l) => `<li>${esc(l.replace(/^-\s*/, ""))}</li>`).join("")}</ul>` : ""}`;
 }
 
-type AskMail = { company: string; to: string; project: string; requestNo: string; scope: string; description: string | null; materials: string | null; labor: string | null; dates: string | null; replyBy: string | null; attachments: number; link: string; phone: string | null; letter?: { greeting: string; words: string } | null };
+type AskMail = { company: string; to: string; project: string; requestNo: string; scope: string; description: string | null; materials: string | null; labor: string | null; dates: string | null; replyBy: string | null; attachments: number; link: string; phone: string | null; letter?: { greeting: string; words: string; note?: string | null } | null };
 
 function askHtml(i: AskMail): string {
   const para = (label: string, text: string | null) => (text ? `<p><b>${esc(label)}:</b> ${esc(text).replace(/\n/g, "<br>")}</p>` : "");
   const request = `${scopeHtml(i.scope)}${para("Details", i.description)}${para("Materials", i.materials)}${para("Labor", i.labor)}${i.dates ? `<p><b>When:</b> ${esc(i.dates)}</p>` : ""}${i.attachments ? `<p>${i.attachments} ${i.attachments === 1 ? "file is" : "files are"} attached to the request — the drawings and photos open from the page.</p>` : ""}${i.replyBy ? `<p>Please reply by ${esc(i.replyBy)}.</p>` : ""}<p><a href="${esc(i.link)}" style="display:inline-block;padding:10px 16px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:4px">Open the request and send your price</a></p><p>The link opens a short page: the scope and the files, your price with your estimate attached (a PDF or a picture), a note, and later your invoice. No sign-in.</p>`;
   // The smart ask (2026-11-19): the office's own letter first — the greeting, who they are, what they need, the name
   // under it — then the request itself under a rule: the work, the details, the files, the day and the button.
-  if (i.letter?.words.trim()) return letterEmailHtml(i.letter.greeting, i.letter.words, i.requestNo, request);
+  if (i.letter?.words.trim()) return letterEmailHtml(i.letter.greeting, i.letter.words, i.requestNo, request, i.letter.note ?? null);
   return `<p>Hello ${esc(i.to)},</p><p>${esc(i.company)} would like your quote for this work on ${esc(i.project)} (${esc(i.requestNo)}):</p>${request}${i.phone ? `<p>Questions: ${esc(i.phone)}</p>` : ""}`;
 }
 
@@ -445,21 +445,26 @@ export async function tellOffice(organizationId: string, projectId: string, line
 type OrgRow = { id: string; name: string | null; phone: string | null; gmailSettingsJson: string | null; gmailTokensJson: string | null; billingEmail: string | null; deletedAt: Date | null };
 type SendWhat = "ask" | "award" | "revision" | "reminder";
 
-/** THE SMART ASK on a new request (2026-11-19): the office's letter and text, the work's title for the subject, and
- *  which ways it goes out. */
+/** THE SMART ASK (2026-11-19): the office's letter and text, the work's title for the subject, and which ways it goes
+ *  out — on the request, on **Resend** and on the reminder the day before the reply-by day. */
 type AskWords = { letter: string; textBody: string; title: string; channels: { email: boolean; text: boolean } };
 
-async function sendAsk(org: OrgRow, project: { id: string; name: string; number: number | null }, c: { name: string; contactName?: string | null; email: string | null; phone: string | null; textsOptOut?: boolean }, q: { scope: string; dueBy: Date | null; publicToken: string; revisionNote?: string | null; request?: { number: number; description: string | null; materials: string | null; labor: string | null; startsAt: Date | null; endsAt: Date | null; attachments: number } | null }, what: SendWhat, words: AskWords | null = null): Promise<{ link: string; email: SendState; text: SendState }> {
+/** Where a request's words are kept (lib/projectSubs/askWords SavedAsk — no schema change). */
+const savedAskKey = (organizationId: string, requestId: string) => `${savedAskPrefix(organizationId)}${requestId}`;
+
+async function sendAsk(org: OrgRow, project: { id: string; name: string; number: number | null }, c: { name: string; contactName?: string | null; email: string | null; phone: string | null; textsOptOut?: boolean }, q: { scope: string; dueBy: Date | null; publicToken: string; revisionNote?: string | null; request?: { number: number; description: string | null; materials: string | null; labor: string | null; startsAt: Date | null; endsAt: Date | null; attachments: number } | null }, what: SendWhat, words: AskWords | null = null): Promise<{ link: string; email: SendState; text: SendState; textWhy: string | null }> {
   const base = await appBaseUrl();
   const link = `${base}/q/${q.publicToken}`;
   const company = org.name ?? "Our company";
   const label = `${project.name}${project.number ? ` (#${project.number})` : ""}`;
   const dates = q.request?.startsAt || q.request?.endsAt ? [q.request?.startsAt ? `starts ${dayWords(q.request.startsAt)}` : null, q.request?.endsAt ? `done by ${dayWords(q.request.endsAt)}` : null].filter(Boolean).join(", ") : null;
-  // The office's own words go on the first ask only; a reminder, an award and a revision keep the house wording.
-  const mine = what === "ask" && words ? words : null;
+  // The office's own words go on the ask, on Resend and on the reminder, the ways they picked with them; an award
+  // and a revision keep the house wording.
+  const mine = (what === "ask" || what === "reminder") && words ? words : null;
   const greeting = greetingFor({ name: c.name, contactName: c.contactName ?? null });
   let email: SendState = "none";
   let text: SendState = "none";
+  let textWhy: string | null = null;
   // Part 2: when replies by email are on, the letter's Reply-To is the request's own address (the token in it names
   // this recipient row) and the subject carries [RFQ-n] as the fallback — the sub's answer, estimate attached, lands
   // on the quote by itself (lib/subInbound). Off, the company's own reply-to stays.
@@ -467,13 +472,15 @@ async function sendAsk(org: OrgRow, project: { id: string; name: string; number:
   const tag = q.request ? ` ${subjectTag(q.request.number)}` : "";
   if (c.email && (mine?.channels.email ?? true)) {
     try {
-      const ask = () => askHtml({ company, to: c.name, project: label, requestNo: q.request ? requestNo(q.request.number) : "quote request", scope: q.scope, description: q.request?.description ?? null, materials: q.request?.materials ?? null, labor: q.request?.labor ?? null, dates, replyBy: dayWords(q.dueBy), attachments: q.request?.attachments ?? 0, link, phone: org.phone, letter: mine ? { greeting, words: mine.letter } : null });
+      const ask = (note: string | null = null) => askHtml({ company, to: c.name, project: label, requestNo: q.request ? requestNo(q.request.number) : "quote request", scope: q.scope, description: q.request?.description ?? null, materials: q.request?.materials ?? null, labor: q.request?.labor ?? null, dates, replyBy: dayWords(q.dueBy), attachments: q.request?.attachments ?? 0, link, phone: org.phone, letter: mine ? { greeting, words: mine.letter, note } : null });
       const hint = replyTo ? `<p>${esc(REPLY_HINT)}</p>` : "";
       const html =
         what === "ask"
           ? ask() + hint
           : what === "reminder"
-            ? `<p><b>A reminder:</b> ${esc(company)} would like your quote${q.dueBy ? ` by ${esc(dayWords(q.dueBy) ?? "")}` : " soon"}.</p>` + ask() + hint
+            ? mine?.letter.trim()
+              ? ask(reminderNote(isoDay(q.dueBy))) + hint
+              : `<p><b>A reminder:</b> ${esc(company)} would like your quote${q.dueBy ? ` by ${esc(dayWords(q.dueBy) ?? "")}` : " soon"}.</p>` + ask() + hint
             : what === "award"
               ? awardHtml({ company, to: c.name, project: label, scope: q.scope, amount: null, link, phone: org.phone })
               : revisionHtml({ company, to: c.name, project: label, note: q.revisionNote ?? null, link, phone: org.phone }) + hint;
@@ -485,7 +492,9 @@ async function sendAsk(org: OrgRow, project: { id: string; name: string; number:
               ? `Quote request — ${mine.title} — ${company}${tag}`
               : `Quote request — ${company} — ${project.name}${tag}`
             : what === "reminder"
-              ? `Reminder: your quote is due — ${company} — ${project.name}${tag}`
+              ? mine
+                ? `Reminder: your quote is due — ${mine.title} — ${company}${tag}`
+                : `Reminder: your quote is due — ${company} — ${project.name}${tag}`
               : what === "award"
                 ? `You've got the work — ${company} — ${project.name}${tag}`
                 : `Revised quote, please — ${company} — ${project.name}${tag}`,
@@ -505,15 +514,71 @@ async function sendAsk(org: OrgRow, project: { id: string; name: string; number:
           ? askTextFor(company, greeting, mine.textBody, link)
           : askText(company, project.name, dayWords(q.dueBy), link)
         : what === "reminder"
-          ? `Reminder — ${askText(company, project.name, dayWords(q.dueBy), link)}`
+          ? mine?.textBody.trim()
+            ? askTextFor(company, greeting, mine.textBody, link, { reminder: true })
+            : `Reminder — ${askText(company, project.name, dayWords(q.dueBy), link)}`
           : what === "award"
             ? awardText(company, project.name, link)
             : revisionText(company, project.name, q.revisionNote ?? null, link);
     const r = await sendText({ organizationId: org.id, to: c.phone, body, kind: "sub-quote" });
     text = r.ok && (r.status === "SENT" || r.status === "HELD") ? "sent" : r.ok ? "none" : "failed";
+    textWhy = r.ok ? (r.status === "SKIPPED" ? r.why : null) : r.reason;
   }
-  return { link, email, text };
+  return { link, email, text, textWhy };
 }
+
+/** The words a request goes with on **Resend** and on the reminder the day before its reply-by day: what the office
+ *  sent (kept since 2026-11-19), else — a request sent before that — the same smart words written now from the
+ *  company, the job and the work, signed by whoever sent the request. A part kept empty is written fresh too. */
+async function requestWordsOf(
+  organizationId: string,
+  r: { id: string; projectId: string; title: string; trade: string | null; createdById: string | null; startsAt: Date | null; dueBy: Date | null; fileIdsJson: string | null; documents: Array<{ id: string }>; stage: { name: string; startsAt: Date | null } | null },
+): Promise<AskWords> {
+  const row = await db.syncState.findUnique({ where: { key: savedAskKey(organizationId, r.id) }, select: { cursor: true } }).catch(() => null);
+  const saved = parseSavedAsk(row?.cursor);
+  const channels = saved?.channels ?? { email: true, text: true };
+  if (saved?.letter.trim() && saved.textBody.trim()) return { letter: saved.letter, textBody: saved.textBody, title: r.title, channels };
+  const ctx = await askContextOf(organizationId, r.projectId, r.createdById).catch(() => null);
+  if (!ctx) return { letter: saved?.letter ?? "", textBody: saved?.textBody ?? "", title: r.title, channels };
+  let fileIds: string[] = [];
+  try {
+    const parsed = JSON.parse(r.fileIdsJson ?? "[]") as unknown;
+    fileIds = Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    fileIds = [];
+  }
+  const plans = fileIds.length ? await db.projectFile.count({ where: { id: { in: fileIds }, projectId: r.projectId, kind: "PLAN" } }).catch(() => 0) : 0;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const stageStart = isoDay(r.stage?.startsAt);
+  const work: AskWork = {
+    trade: r.trade ?? (r.stage ? tradeForStage(r.stage.name) : null),
+    stage: r.stage?.name ?? null,
+    startsAt: isoDay(r.startsAt) ?? (stageStart && stageStart >= todayIso ? stageStart : null),
+    dueBy: isoDay(r.dueBy),
+    plans,
+    files: Math.max(0, fileIds.length - plans) + r.documents.length,
+  };
+  return { letter: saved?.letter.trim() ? saved.letter : askLetter(ctx.from, ctx.job, work), textBody: saved?.textBody.trim() ? saved.textBody : askTextBody(ctx.from, ctx.job, work), title: r.title, channels };
+}
+
+/** What requestWordsOf reads off a SubRequest. */
+const REQUEST_WORDS_SELECT = {
+  id: true,
+  projectId: true,
+  title: true,
+  trade: true,
+  createdById: true,
+  number: true,
+  description: true,
+  materials: true,
+  labor: true,
+  startsAt: true,
+  endsAt: true,
+  dueBy: true,
+  fileIdsJson: true,
+  documents: { where: { kind: "PLAN" }, select: { id: true } },
+  stage: { select: { name: true, startsAt: true } },
+} as const;
 
 /** Send a request for quotes: one SubRequest, one recipient row per contractor, each with its own link; the drawings
  *  uploaded for it are tied to it. The Operator's ask (scope + day only) comes through here too. */
@@ -574,7 +639,11 @@ export async function askQuotes(organizationId: string, actorId: string | null, 
       textBody ??= askTextBody(ctx.from, ctx.job, work);
     }
   }
-  const words: AskWords | null = letter || textBody ? { letter: letter ?? "", textBody: textBody ?? "", title: request.title, channels } : null;
+  const words: AskWords = { letter: letter ?? "", textBody: textBody ?? "", title: request.title, channels };
+  // Kept, so Resend and the reminder the day before go with the same words and the same ways.
+  const savedKey = savedAskKey(organizationId, request.id);
+  const savedCursor = savedAskJson(words);
+  await db.syncState.upsert({ where: { key: savedKey }, create: { key: savedKey, cursor: savedCursor }, update: { cursor: savedCursor } }).catch((err) => console.warn(`[projectSubs] the request's words were not kept: ${err instanceof Error ? err.message : String(err)}`));
   const topQ = await db.projectSubQuote.aggregate({ where: { projectId: project.id }, _max: { number: true } });
   let number = topQ._max.number ?? 0;
   const asked: AskResult["asked"] = [];
@@ -584,8 +653,8 @@ export async function askQuotes(organizationId: string, actorId: string | null, 
       data: { organizationId, projectId: project.id, stageId: stage?.id ?? null, contractorId: c.id, requestId: request.id, number, scope, dueBy, sentAt: now, expiresAt: new Date(`${linkExpiry(input.dueBy, todayIso)}T23:59:59.000Z`), createdById: actorId },
       select: { id: true, number: true, scope: true, dueBy: true, publicToken: true },
     });
-    const sent = await sendAsk(project.organization, project, c, { ...q, request: { ...request, attachments } }, "ask", words ?? { letter: "", textBody: "", title: request.title, channels });
-    asked.push({ quoteId: q.id, number: q.number, contractor: c.name, ...sent });
+    const sent = await sendAsk(project.organization, project, c, { ...q, request: { ...request, attachments } }, "ask", words);
+    asked.push({ quoteId: q.id, number: q.number, contractor: c.name, link: sent.link, email: sent.email, text: sent.text });
   }
   await logActivity({
     organizationId,
@@ -628,7 +697,7 @@ async function quoteOf(organizationId: string, quoteId: string) {
       publicToken: true,
       currentVersionId: true,
       revisionNote: true,
-      contractor: { select: { id: true, name: true, email: true, phone: true, textsOptOut: true } },
+      contractor: { select: { id: true, name: true, contactName: true, email: true, phone: true, textsOptOut: true } },
       stage: { select: { name: true } },
       project: { select: { id: true, name: true, number: true, clientId: true, organization: { select: ORG_SELECT } } },
     },
@@ -717,14 +786,28 @@ export async function markQuotePaid(organizationId: string, quoteId: string, amo
   return { projectId: q.projectId, expenseId };
 }
 
-/** The request (or the award, or the revision ask) sent again. */
-export async function resendQuote(organizationId: string, quoteId: string): Promise<{ projectId: string; email: SendState; text: SendState }> {
+/** The request (or the award, or the revision ask) sent again — the request with the words and the ways it first
+ *  went with (requestWordsOf). `note`: when it reached nobody, the line that says why. */
+export async function resendQuote(organizationId: string, quoteId: string): Promise<{ projectId: string; email: SendState; text: SendState; note: string | null }> {
   const q = await quoteOf(organizationId, quoteId);
   const what: SendWhat = q.status === "AWARDED" || q.status === "INVOICED" ? "award" : q.status === "REVISION" ? "revision" : "ask";
-  const request = q.requestId ? await db.subRequest.findUnique({ where: { id: q.requestId }, select: { number: true, description: true, materials: true, labor: true, startsAt: true, endsAt: true, fileIdsJson: true, documents: { where: { kind: "PLAN" }, select: { id: true } } } }) : null;
-  const attachments = request ? (JSON.parse(request.fileIdsJson ?? "[]") as string[]).length + request.documents.length : 0;
-  const r = await sendAsk(q.project.organization, q.project, q.contractor, { ...q, request: request ? { ...request, attachments } : null }, what);
-  return { projectId: q.projectId, email: r.email, text: r.text };
+  const request = q.requestId ? await db.subRequest.findFirst({ where: { id: q.requestId, organizationId }, select: REQUEST_WORDS_SELECT }) : null;
+  const attachments = request ? fileCount(request.fileIdsJson) + request.documents.length : 0;
+  const words = what === "ask" && request ? await requestWordsOf(organizationId, request).catch(() => null) : null;
+  const r = await sendAsk(q.project.organization, q.project, q.contractor, { ...q, request: request ? { ...request, attachments } : null }, what, words);
+  const reached = r.email === "sent" || r.text === "sent";
+  const note = reached ? null : resendNote(q.contractor.name, { email: Boolean(q.contractor.email?.trim()), phone: Boolean(q.contractor.phone?.trim()), noTexts: q.contractor.textsOptOut }, words?.channels ?? { email: true, text: true }, { email: r.email, text: r.text, textWhy: r.textWhy });
+  return { projectId: q.projectId, email: r.email, text: r.text, note };
+}
+
+/** How many of the project's Files a request names (SubRequest.fileIdsJson); 0 when it reads wrong. */
+function fileCount(json: string | null): number {
+  try {
+    const parsed = JSON.parse(json ?? "[]") as unknown;
+    return Array.isArray(parsed) ? parsed.length : 0;
+  } catch {
+    return 0;
+  }
 }
 
 // ── versions ─────────────────────────────────────────────────────────────────
@@ -853,10 +936,12 @@ export async function remindDue(now = new Date()): Promise<number> {
   const rows = await db.projectSubQuote.findMany({
     // No reminder goes to a sub for a company on the Free plan (owner, 2026-11-09).
     where: { status: { in: ["ASKED", "VIEWED"] }, remindedAt: null, dueBy: { not: null }, organizationId: { notIn: await lapsedOrgIds() } },
-    select: { id: true, dueBy: true, scope: true, publicToken: true, contractor: { select: { name: true, email: true, phone: true, textsOptOut: true } }, request: { select: { number: true, description: true, materials: true, labor: true, startsAt: true, endsAt: true, fileIdsJson: true, documents: { where: { kind: "PLAN" }, select: { id: true } } } }, project: { select: { id: true, name: true, number: true, organization: { select: ORG_SELECT } } } },
+    select: { id: true, organizationId: true, dueBy: true, scope: true, publicToken: true, contractor: { select: { name: true, contactName: true, email: true, phone: true, textsOptOut: true } }, request: { select: REQUEST_WORDS_SELECT }, project: { select: { id: true, name: true, number: true, organization: { select: ORG_SELECT } } } },
     take: 100,
   });
   let n = 0;
+  // One request's words serve all its subs; a request whose words cannot be read keeps the house wording.
+  const wordsOf = new Map<string, AskWords | null>();
   for (const q of rows) {
     if (q.project.organization.deletedAt) continue;
     const tz = q.project.organization.timezone || "America/New_York";
@@ -866,13 +951,10 @@ export async function remindDue(now = new Date()): Promise<number> {
       await db.projectSubQuote.update({ where: { id: q.id }, data: { remindedAt: now } });
       continue;
     }
-    let fileIds = 0;
-    try {
-      fileIds = (JSON.parse(q.request?.fileIdsJson ?? "[]") as string[]).length;
-    } catch {
-      fileIds = 0;
-    }
-    await sendAsk(q.project.organization, q.project, q.contractor, { ...q, request: q.request ? { ...q.request, attachments: fileIds + q.request.documents.length } : null }, "reminder");
+    // The office's own words and ways (requestWordsOf) — a request sent by email only is reminded by email only.
+    if (q.request && !wordsOf.has(q.request.id)) wordsOf.set(q.request.id, await requestWordsOf(q.organizationId, q.request).catch(() => null));
+    const words = q.request ? (wordsOf.get(q.request.id) ?? null) : null;
+    await sendAsk(q.project.organization, q.project, q.contractor, { ...q, request: q.request ? { ...q.request, attachments: fileCount(q.request.fileIdsJson) + q.request.documents.length } : null }, "reminder", words);
     await db.projectSubQuote.update({ where: { id: q.id }, data: { remindedAt: now } });
     n += 1;
   }

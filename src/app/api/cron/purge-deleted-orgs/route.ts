@@ -6,6 +6,7 @@ import { cancelSubscriptionNow } from "@/lib/accountDeletion";
 import { releaseNumbersForPurge } from "@/lib/sms/registration";
 import { alertNumberLeft } from "@/lib/adminAlerts";
 import { SubscriptionStatus } from "@/lib/prismaEnums";
+import { savedAskPrefix } from "@/lib/projectSubs/askWords";
 
 export const runtime = "nodejs";
 
@@ -68,6 +69,8 @@ export async function GET(req: Request) {
     try {
       await db.organization.delete({ where: { id: org.id } });
       purged += 1;
+      // The words its requests to subs went with (lib/projectSubs/askWords, kept in SyncState) go with it.
+      await db.syncState.deleteMany({ where: { key: { startsWith: savedAskPrefix(org.id) } } }).catch(() => null);
     } catch (err) {
       console.error("[cron/purge-deleted-orgs] delete failed", org.id, err);
     }

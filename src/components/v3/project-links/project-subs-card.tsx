@@ -15,7 +15,7 @@
 // the stages are laid out (the trade stands in for the stage). A sub with a phone and no email gets "Text from my
 // phone" — the office's own Messages with the request written out. A price in within two days wears "new".
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
 import { addQuoteVersion, awardProjectQuote, declineProjectQuote, draftSubcontract, markProjectQuotePaid, requestQuoteRevision, resendProjectQuote } from "@/actions/projectSubs";
@@ -101,7 +101,11 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  // The card's one line of news. A row's own button (Resend, Copy link, a revision asked) puts it under that row —
+  // often far below the card's top, where it went unseen (2026-11-19); everything else on top.
+  const [news, setNews] = useState<{ text: string; at: string | null } | null>(null);
+  const note = news && news.at === null ? news.text : null;
+  const setNote = useCallback((text: string | null, at: string | null = null) => setNews(text ? { text, at } : null), []);
   const planIds = () => planFilesOf(subs.files).map((p) => p.id);
   const [ask, setAsk] = useState<RequestDraft | null>(() => (askSub && canManage && subs.contractors.some((c) => c.id === askSub) ? requestDraftFor(stages, subs.contractors.find((c) => c.id === askSub)?.trade ?? null, [askSub], planIds()) : null));
   const [finding, setFinding] = useState(false);
@@ -135,17 +139,18 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
     };
     window.addEventListener(PLAN_SEND_EVENT, on);
     return () => window.removeEventListener(PLAN_SEND_EVENT, on);
-  }, [canManage, projectId, stages]);
+  }, [canManage, projectId, stages, setNote]);
 
-  async function run(key: string, fn: () => Promise<string | null | void>) {
+  /** `at`: the quote row the news belongs under (see `news`). */
+  async function run(key: string, fn: () => Promise<string | null | void>, at: string | null = null) {
     setBusy(key);
     setNote(null);
     try {
       const words = await fn();
-      if (typeof words === "string") setNote(words);
+      if (typeof words === "string") setNote(words, at);
       startTransition(() => router.refresh());
     } catch (err) {
-      setNote(err instanceof Error ? err.message : "That didn't go through.");
+      setNote(err instanceof Error ? err.message : "That didn't go through.", at);
     } finally {
       setBusy(null);
     }
@@ -453,7 +458,7 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                           </>
                         ) : null}
                         {!["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? (
-                          <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => void run(`resend:${q.id}`, async () => { const r = await resendProjectQuote(q.id); return r.text === "sent" || r.email === "sent" ? `Sent to ${q.contractorName} again.` : `${q.contractorName} has no phone or email on file — copy the link.`; })} data-subs-resend>
+                          <button type="button" className={s.btnSm} disabled={busy !== null} onClick={() => void run(`resend:${q.id}`, async () => { const r = await resendProjectQuote(q.id); const how = [r.email === "sent" ? "email" : null, r.text === "sent" ? "text" : null].filter(Boolean).join(" and "); return how ? `Sent to ${q.contractorName} again by ${how}.` : (r.note ?? `${q.contractorName} has no phone or email on file — copy the link.`); }, q.id)} data-subs-resend>
                             Resend
                           </button>
                         ) : null}
@@ -465,7 +470,7 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                             Message
                           </button>
                         ) : null}
-                        <button type="button" className={s.btnSm} onClick={() => void navigator.clipboard?.writeText(q.link).then(() => setNote("Link copied."))} data-subs-copy>
+                        <button type="button" className={s.btnSm} onClick={() => void navigator.clipboard?.writeText(q.link).then(() => setNote("Link copied.", q.id))} data-subs-copy>
                           Copy link
                         </button>
                         {/* Only for a sub with no email: everyone else is reached from Message, from JobFlex. */}
@@ -482,11 +487,16 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         ) : null}
                       </div>
                     ) : null}
+                    {news && news.at === q.id ? (
+                      <p className={s.note} role="status" data-subs-note data-subs-row-note>
+                        {news.text}
+                      </p>
+                    ) : null}
                     {revising?.id === q.id ? (
                       <div className={s.form} style={{ marginTop: 8 }} data-subs-revise-form>
                         <textarea className={s.input} rows={2} maxLength={1000} value={revising.note} onChange={(e) => setRevising({ id: q.id, note: e.target.value })} placeholder="What should change — the scope, the price, the exclusions." data-subs-revise-note />
                         <div className={s.stageActs} style={{ justifyContent: "flex-start" }}>
-                          <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null} onClick={() => void run(`revise:${q.id}`, async () => { const r = await requestQuoteRevision({ quoteId: q.id, note: revising.note.trim() || null }); setRevising(null); return r.email === "sent" || r.text === "sent" ? `${q.contractorName} was asked for a revised quote.` : `Marked for revision — ${q.contractorName} has no phone or email on file, copy the link.`; })} data-subs-revise-send>
+                          <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null} onClick={() => void run(`revise:${q.id}`, async () => { const r = await requestQuoteRevision({ quoteId: q.id, note: revising.note.trim() || null }); setRevising(null); return r.email === "sent" || r.text === "sent" ? `${q.contractorName} was asked for a revised quote.` : `Marked for revision — ${q.contractorName} has no phone or email on file, copy the link.`; }, q.id)} data-subs-revise-send>
                             Send
                           </button>
                           <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => setRevising(null)}>
