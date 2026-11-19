@@ -110,6 +110,7 @@ export function browserErrorWords(app?: string | null): string {
 /** Element id → the box's name on the admin's screen. */
 export const SIGNUP_FIELDS: Readonly<Record<string, string>> = {
   name: "Name",
+  company: "Company name",
   email: "Email",
   password: "Password",
   pw: "Password",

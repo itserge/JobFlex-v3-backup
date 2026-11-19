@@ -22,6 +22,7 @@ import { signOutEverywhereFor } from "@/lib/sessions";
 import { mergeMatrixSave, parseNotificationPrefs } from "@/lib/notificationPrefsShared";
 import { accountDeletionPlan, removeUserRow, retireOrganization, unwindOrganization } from "@/lib/accountDeletion";
 import { refusal, refused, type ActionResult } from "@/lib/actionResult";
+import { clearOwnerNameDue } from "@/lib/ownerName";
 
 const SETTINGS_PATH = "/dashboard/settings";
 
@@ -46,10 +47,14 @@ const profileSchema = z.object({
 export async function updateProfile(raw: unknown) {
   const user = await requireUser();
   const data = profileSchema.parse(raw);
+  const before = await db.user.findUnique({ where: { id: user.id }, select: { name: true } });
   await db.user.update({
     where: { id: user.id },
     data: { name: orNull(data.name), phone: orNull(data.phone) },
   });
+  // A name of one's own typed here (not the company's stand-in saved back as it was): the dashboard stops asking for
+  // it (lib/ownerName).
+  if (data.name.length >= 2 && data.name !== (before?.name ?? "").trim()) await clearOwnerNameDue(db, user.id).catch(() => {});
   revalidatePath(SETTINGS_PATH);
   return { ok: true };
 }

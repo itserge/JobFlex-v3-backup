@@ -2,9 +2,9 @@
 
 // STEP 1 OF THE PASSWORDLESS SIGN-UP (owner, 2026-10-10; lib/signupOtp).
 //
-//   form  — "7-DAY FREE TRIAL": Google on top, then name and email; the
-//           trial's terms under Continue, in the words of signupTrialMode and
-//           the trial offer this visitor was assigned.
+//   form  — "7-DAY FREE TRIAL": Google on top, then the company name and the
+//           email; the trial's terms under Continue, in the words of
+//           signupTrialMode and the trial offer this visitor was assigned.
 //   code  — "We sent a 6-digit code to your email" (owner, 2026-10-12): the
 //           address and Use a different email, six squares that are one
 //           field (OtpCodeField: numeric keypad, the phone's one-time-code
@@ -12,7 +12,18 @@
 //           under the squares only for an error; at the foot Resend after
 //           30 s and "Check spam". Top-anchored under the stepper, so the
 //           heading, squares and Continue clear a phone's keyboard.
-//   google— back from Google: nothing left to ask, the plan step follows.
+//   google— back from Google: Google named the person; the one field left is
+//           the company name (owner, 2026-11-18), then the plan step / Stripe.
+//           A company typed on the form before Google was tapped is not asked
+//           again: it goes straight on.
+//
+// THE COMPANY NAME, NOT THE PERSON'S (owner, 2026-11-18): step 1 asks for the
+// company name (two characters at least) and an email or a phone; the person's
+// own name is asked in the app (lib/ownerName). Continue with a box empty or
+// wrong sends nothing: the first such box is brought to the middle of the
+// screen (above a phone's keyboard; at once under prefers-reduced-motion),
+// framed in red with one line under it, and given the caret; the red goes as
+// soon as it is typed in (components/auth/reveal-field).
 //
 // BY TEXT (owner, 2026-11-12): under the name, one contact field with an
 // Email | Phone switch (Email first, as before). Phone takes a US mobile, says
@@ -24,7 +35,7 @@
 //
 // NOTHING IS LOST on the way to the mail app and back (Meta's in-app browser
 // throws pages away): the draft lives on the server, its token in a cookie
-// and in the address (?d=), the name, email and screen in session- and
+// and in the address (?d=), the company name, email and screen in session- and
 // localStorage; the page reopens on the screen it was left on. The code is
 // never kept on this side. While the code screen waits it asks the server how
 // the draft stands — the email's button may have been pressed in another
@@ -39,6 +50,7 @@
 // stylesheet only restyles the fields (white inputs, larger labels — owner's
 // brief, section H) inside `.otp`, so the password sign-up is untouched.
 import * as React from "react";
+import { flushSync } from "react-dom";
 import type { AdTool } from "@/lib/planSpotlight";
 import Link from "next/link";
 import type { Route } from "next";
@@ -70,8 +82,15 @@ import { markQaVisitor } from "@/lib/qaEmail";
 import { trackMetaLeadOnce } from "@/lib/metaLead";
 import { autoPlanAmount, type AutoPlanOffer } from "@/lib/signupAutoPlan";
 import { CARD_HOLD_NOTICE } from "@/lib/signupCardHoldWords";
+import { revealField } from "@/components/auth/reveal-field";
 
 type Screen = "form" | "code" | "google" | "done";
+/** The boxes step 1 checks before it sends anything (their element ids). */
+type FieldId = "company" | "email" | "mobile";
+type FieldErrors = Partial<Record<FieldId, string>>;
+const COMPANY_MIN = 2;
+const COMPANY_MISSING = "Enter your company name";
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** How the code travels (lib/signupOtp): email, or a text to a US mobile. */
 type Channel = "email" | "sms";
 const STORE_KEY = "jf_otp_signup";
@@ -82,7 +101,10 @@ const SERVER_TROUBLE = "Something went wrong on our side. Try again in a minute.
 interface Stored {
   v: 1;
   at: number;
-  name: string;
+  /** The person's name, kept before 2026-11-18; read no more. */
+  name?: string;
+  /** The company name (2026-11-18). */
+  company?: string;
   email: string;
   screen: "form" | "code";
   draft: string | null;
@@ -127,8 +149,8 @@ function setDraftInUrl(draft: string | null) {
 }
 
 export function PasswordlessStep({
-  name,
-  setName,
+  company,
+  setCompany,
   email,
   setEmail,
   restore,
@@ -149,8 +171,9 @@ export function PasswordlessStep({
   onGoogle,
   onVerified,
 }: {
-  name: string;
-  setName: (v: string) => void;
+  /** The company name step 1 asks for (owner, 2026-11-18 — not the person's name). */
+  company: string;
+  setCompany: (v: string) => void;
   email: string;
   setEmail: (v: string) => void;
   restore: OtpRestore | null;
@@ -190,6 +213,11 @@ export function PasswordlessStep({
   const [resendAt, setResendAt] = React.useState(restore?.resendAt ?? 0);
   const [burned, setBurned] = React.useState(restore?.burned ?? false);
   const [err, setErr] = React.useState<string | null>(initialError);
+  /* The boxes found empty or wrong by Continue: red, with their line, until typed in. */
+  const [fieldErr, setFieldErr] = React.useState<FieldErrors>({});
+  const clearField = (id: FieldId) => setFieldErr((f) => (f[id] ? { ...f, [id]: undefined } : f));
+  /* Back from Google, the company name is sent: on the Google screen's Continue, or by itself when it was typed. */
+  const [googleBusy, setGoogleBusy] = React.useState(false);
   const [codeErr, setCodeErr] = React.useState<string | null>(restore?.burned ? "That code can't be used any more. Send a new code." : null);
   const [note, setNote] = React.useState<string | null>(null);
   /* Read out, not shown: a new code went out (the countdown starting again is the visible sign). */
@@ -227,8 +255,8 @@ export function PasswordlessStep({
   /* This browser's copy of the fields and the screen (never the code). */
   React.useEffect(() => {
     if (screen === "google" || screen === "done") return;
-    writeStored({ name, email, screen: screen === "code" ? "code" : "form", draft: screen === "code" ? draft : null, channel, phone });
-  }, [name, email, screen, draft, channel, phone]);
+    writeStored({ company, email, screen: screen === "code" ? "code" : "form", draft: screen === "code" ? draft : null, channel, phone });
+  }, [company, email, screen, draft, channel, phone]);
 
   /* Each screen once for the analyst: step 1 is register-content's event; the code screen is its own. */
   const codeSeen = React.useRef(false);
@@ -280,7 +308,7 @@ export function PasswordlessStep({
         setPhone(typingUsPhone(st.phone));
       }
       setSentTo(st.phone ? prettyUsPhone(st.phone) : st.email);
-      if (st.name && !name) setName(st.name);
+      if (st.company && !company) setCompany(st.company);
       setResendAt(st.resendAt);
       setBurned(st.burned);
       setScreen("code");
@@ -321,7 +349,7 @@ export function PasswordlessStep({
   /* The fields the server restored win; otherwise what this browser kept. */
   React.useEffect(() => {
     if (restore) {
-      if (restore.name) setName(restore.name);
+      if (restore.company) setCompany(restore.company);
       if (restore.email) setEmail(restore.email);
       if (restore.stage === "code") setDraftInUrl(restore.draft);
       // Its pending signup ran out (lib/signupOtp draftRestore deleted the
@@ -332,10 +360,11 @@ export function PasswordlessStep({
       }
       return;
     }
+    // Back from Google: the Google screen reads the company typed before (below).
     if (google) return;
     const kept = readStored();
     if (!kept) return;
-    if (kept.name && !name) setName(kept.name);
+    if (kept.company && !company) setCompany(kept.company);
     if (kept.email && !email) setEmail(kept.email);
     // This browser's copy, read once after hydration (the server never saw it): the number and the switch.
     // eslint-disable-next-line react-hooks/set-state-in-effect -- storage is outside React, read once as the page opens
@@ -345,15 +374,43 @@ export function PasswordlessStep({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the page opens
   }, []);
 
-  /* Back from Google: Google proved the address and named the person. */
+  /* Back from Google: Google proved the address and named the person; the company name is the one thing left (owner,
+     2026-11-18) — the Google screen's one field. Typed on the form before Google was tapped (this browser's copy), it
+     is not asked again: sent at once. */
   const googleRan = React.useRef(false);
+  const googleSending = React.useRef(false);
   React.useEffect(() => {
     if (!google || googleRan.current) return;
     googleRan.current = true;
     setScreen("google");
+    const typed = (readStored()?.company ?? "").trim();
+    if (typed && !company.trim()) setCompany(typed);
+    const ready = (company.trim() || typed).trim();
+    if (ready.length >= COMPANY_MIN) startGoogle(ready);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Google identity
+  }, [google]);
+
+  function onGoogleContinue(e: React.FormEvent) {
+    e.preventDefault();
+    if (googleSending.current) return;
+    const c = company.trim();
+    if (c.length < COMPANY_MIN) {
+      flushSync(() => setFieldErr({ company: COMPANY_MISSING }));
+      track("error", "biz_missing");
+      revealField(document.getElementById("company"));
+      return;
+    }
+    startGoogle(c);
+  }
+
+  function startGoogle(companyName: string) {
+    if (!google || googleSending.current) return;
+    googleSending.current = true;
+    setGoogleBusy(true);
+    setErr(null);
     void startOtpGoogleSignup({
       handle: google.handle,
-      name,
+      company: companyName,
       analytics: analytics(),
       displayedTrialDays: trialDays === 3 || trialDays === 7 ? trialDays : undefined,
       industry: industry ?? undefined,
@@ -368,17 +425,26 @@ export function PasswordlessStep({
           proceed(res.signupToken, "google");
           return;
         }
+        googleSending.current = false;
+        setGoogleBusy(false);
+        // The server's own check of the company name: the field again, red, on the Google screen.
+        if (res.company) {
+          setFieldErr({ company: COMPANY_MISSING });
+          track("error", "biz_missing", res.error);
+          return;
+        }
         setScreen("form");
         setErr(res.error);
         track("error", res.taken ? "email_taken_google" : /expired/i.test(res.error) ? "google_expired" : "google_rejected", res.error);
       })
       .catch(() => {
+        googleSending.current = false;
+        setGoogleBusy(false);
         setScreen("form");
         setErr(SERVER_TROUBLE);
         signupProblem("google_failed", { message: SERVER_TROUBLE });
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per Google identity
-  }, [google]);
+  }
 
   /* Opened in the system browser by the in-app hand-off with `google=1`:
      Google starts at once. The mark is taken off the address first, so Back
@@ -398,20 +464,40 @@ export function PasswordlessStep({
     onGoogle();
   }
 
+  /* THE BOXES, CHECKED BEFORE ANYTHING IS SENT (owner, 2026-11-18): every empty or wrong one is framed in red with its
+     line; the first is brought to the middle of the screen and given the caret — inside the tap, so a phone's keyboard
+     comes up for it. Nothing goes to the server and the button stays as it is. True: all good. */
+  function checkFields(): boolean {
+    const errs: FieldErrors = {};
+    if (company.trim().length < COMPANY_MIN) errs.company = COMPANY_MISSING;
+    if (byText) {
+      if (!phone.trim()) errs.mobile = "Enter your mobile number";
+      else if (!usMobileE164(phone)) errs.mobile = PHONE_INVALID;
+    } else {
+      const em = email.trim();
+      if (!em) errs.email = "Enter your email";
+      else if (!EMAIL_RE.test(em)) errs.email = "Enter a valid email address";
+    }
+    const first = (["company", byText ? "mobile" : "email"] as FieldId[]).find((id) => errs[id]);
+    if (!first) {
+      if (Object.keys(fieldErr).length) setFieldErr({});
+      return true;
+    }
+    // Drawn now, so the field is measured with its line under it.
+    flushSync(() => {
+      setFieldErr(errs);
+      setErr(null);
+    });
+    track("error", first === "company" ? "biz_missing" : first === "mobile" ? (phone.trim() ? "phone_invalid" : "missing") : email.trim() ? "email_invalid" : "missing");
+    revealField(document.getElementById(first));
+    return false;
+  }
+
   /* BY TEXT: the number checked here, then the server texts the code (or offers sign-in for a number it knows). */
   async function onContinueByText() {
-    const n = name.trim();
+    const c = company.trim();
     const e164 = usMobileE164(phone);
-    if (!n || !phone.trim()) {
-      setErr("Enter your name and mobile number.");
-      track("error", "missing");
-      return;
-    }
-    if (!e164) {
-      setErr(PHONE_INVALID);
-      track("error", "phone_invalid");
-      return;
-    }
+    if (!e164) return;
     setErr(null);
     setPhoneTaken(null);
     setBusy(true);
@@ -420,7 +506,7 @@ export function PasswordlessStep({
     try {
       markQaVisitor(e164); // a QA Lab number: no analytics from this browser (lib/qaEmail)
       const res = await startPhoneSignup({
-        name: n,
+        company: c,
         phone: e164,
         analytics: analytics(),
         displayedTrialDays: trialDays === 3 || trialDays === 7 ? trialDays : undefined,
@@ -470,22 +556,13 @@ export function PasswordlessStep({
   async function onContinue(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
+    if (!checkFields()) return;
     if (byText) {
       await onContinueByText();
       return;
     }
-    const n = name.trim();
+    const c = company.trim();
     const em = email.trim();
-    if (!n || !em) {
-      setErr("Enter your name and email.");
-      track("error", "missing");
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
-      setErr("Enter a valid email address.");
-      track("error", "email_invalid");
-      return;
-    }
     setErr(null);
     setBusy(true);
     // In the tap, so the phone's keyboard is up (numeric) when the code field takes over.
@@ -497,7 +574,7 @@ export function PasswordlessStep({
         /* No code with a card (lib/signupAutoPlan): straight on to the card page. The server says so itself; if the
            rule changed meanwhile it answers needsCode and the code goes out as before. */
         const q = await startQuickSignup({
-          name: n,
+          company: c,
           email: em,
           analytics: analytics(),
           displayedTrialDays: trialDays === 3 || trialDays === 7 ? trialDays : undefined,
@@ -521,7 +598,7 @@ export function PasswordlessStep({
         }
       }
       const res = await startOtpSignup({
-        name: n,
+        company: c,
         email: em,
         analytics: analytics(),
         displayedTrialDays: trialDays === 3 || trialDays === 7 ? trialDays : undefined,
@@ -645,6 +722,8 @@ export function PasswordlessStep({
     if (next === channel) return;
     setChannel(next);
     setErr(null);
+    // The other box's red goes with it; the company name's stays until it is typed in.
+    setFieldErr((f) => ({ company: f.company }));
     setPhoneTaken(null);
     track("channel", next);
     window.setTimeout(() => document.getElementById(next === "sms" ? "mobile" : "email")?.focus(), 30);
@@ -675,6 +754,37 @@ export function PasswordlessStep({
       `${trialDays}-day free trial · ${requiresCard ? "Card required" : "No card needed"} · Cancel anytime`
     );
 
+  /* A box's red frame and its one line (owner, 2026-11-18): aria-invalid draws the frame (passwordless.module.css),
+     the line sits under the input inside its label, and goes with the red as soon as the box is typed in. */
+  const invalidProps = (id: FieldId) => (fieldErr[id] ? { "aria-invalid": true as const, "aria-describedby": `${id}Err` } : {});
+  const fieldLine = (id: FieldId) =>
+    fieldErr[id] ? (
+      <span className={css.fieldErr} id={`${id}Err`}>
+        {fieldErr[id]}
+      </span>
+    ) : null;
+  const companyField = (
+    <label className="fld">
+      <span className="fld-lbl">Company name</span>
+      <input
+        className="fld-in"
+        id="company"
+        name="company"
+        placeholder="Your business name"
+        autoComplete="organization"
+        autoCapitalize="words"
+        maxLength={120}
+        value={company}
+        {...invalidProps("company")}
+        onChange={(e) => {
+          setCompany(e.target.value);
+          clearField("company");
+        }}
+      />
+      {fieldLine("company")}
+    </label>
+  );
+
   // The keyboard bridge stays put across the screens: the form hands the focus to it, the code field takes it.
   const view = (() => {
     /* Proven. Straight to Professional with a card: the server is opening Stripe's card page (./checkout) — said in
@@ -694,9 +804,29 @@ export function PasswordlessStep({
       return (
         <div className={css.otp} data-otp-screen="google">
           <h1 className="auth-h1">Start Your Free Trial</h1>
-          <p className="auth-lede" role="status">
-            Signed in with Google as <b>{google?.email}</b>. {auto ? (requiresCard ? `Opening the card page for ${auto.name}…` : `Starting your ${auto.name} trial…`) : "Setting up your plan…"}
+          <p className="auth-lede" role="status" id="googleLede">
+            Signed in with Google as <b>{google?.email}</b>.{" "}
+            {googleBusy
+              ? auto
+                ? requiresCard
+                  ? `Opening the card page for ${auto.name}…`
+                  : `Starting your ${auto.name} trial…`
+                : "Setting up your plan…"
+              : "One more thing — the name of your company."}
           </p>
+          {/* THE ONE FIELD GOOGLE DOES NOT GIVE (owner, 2026-11-18): the company name, then the card page. */}
+          <form id="googleForm" className={`${css.form} ${css.googleForm}`} noValidate onSubmit={onGoogleContinue}>
+            {companyField}
+            <button className="btn" type="submit" id="googleNext" disabled={googleBusy}>
+              {googleBusy ? "One moment…" : "Continue"}
+              <svg className="ic" aria-hidden="true">
+                <use href="#i-arrow-r" />
+              </svg>
+            </button>
+            <div className={err ? "err" : "err is-hidden"} id="err1" role="alert">
+              {err}
+            </div>
+          </form>
         </div>
       );
     }
@@ -837,10 +967,8 @@ export function PasswordlessStep({
               {Object.entries(utm ?? {}).map(([k, v]) => (v ? <input key={k} type="hidden" name={k} value={v} /> : null))}
             </>
           ) : null}
-          <label className="fld">
-            <span className="fld-lbl">Your name</span>
-            <input className="fld-in" id="name" name="name" placeholder="First and last" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
+          {/* THE COMPANY NAME, NOT THE PERSON'S (owner, 2026-11-18): the person's own name is asked in the app. */}
+          {companyField}
           {/* ONE CONTACT FIELD, TWO WAYS (owner, 2026-11-12): Email first, as before; Phone texts the code. The switch is
               offered only while the trial takes a card (Stripe's card page asks a sign-up by text for its email). */}
           {requiresCard ? (
@@ -865,12 +993,15 @@ export function PasswordlessStep({
                 autoComplete="tel-national"
                 inputMode="tel"
                 value={phone}
-                aria-describedby="phoneConsent"
+                aria-describedby={fieldErr.mobile ? "mobileErr phoneConsent" : "phoneConsent"}
+                aria-invalid={fieldErr.mobile ? true : undefined}
                 onChange={(e) => {
                   setPhone(typingUsPhone(e.target.value));
+                  clearField("mobile");
                   if (phoneTaken) setPhoneTaken(null);
                 }}
               />
+              {fieldLine("mobile")}
               <span className={css.consent} id="phoneConsent">
                 {PHONE_CONSENT_LINE}
               </span>
@@ -878,7 +1009,22 @@ export function PasswordlessStep({
           ) : (
             <label className="fld">
               <span className="fld-lbl">Email</span>
-              <input className="fld-in" type="email" id="email" name="email" placeholder="you@yourshop.com" autoComplete="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <input
+                className="fld-in"
+                type="email"
+                id="email"
+                name="email"
+                placeholder="you@yourshop.com"
+                autoComplete="email"
+                inputMode="email"
+                value={email}
+                {...invalidProps("email")}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  clearField("email");
+                }}
+              />
+              {fieldLine("email")}
             </label>
           )}
           {/* The number already signs in to an account: no text went out — one number, one account. */}

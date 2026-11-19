@@ -2,7 +2,7 @@ import "server-only";
 import type { AdTool } from "@/lib/planSpotlight";
 // PASSWORDLESS SIGN-UP AND SIGN-IN BY EMAIL CODE (owner, 2026-10-10).
 //
-// Step 1 asks for a name and an email. The address is proven by a six-digit
+// Step 1 asks for the company name and an email (2026-11-18; the person's name is asked in the app). The address is proven by a six-digit
 // code emailed to it — or by the email's "Continue in browser" button, which
 // does the same in whatever browser opens it — and then:
 //   · a NEW address becomes a pending signup exactly like a Google one
@@ -93,8 +93,11 @@ export interface OtpDraft {
   channel?: OtpChannel;
   /** The US mobile (E.164) a texted code proves. */
   phone?: string;
-  /** "" on a sign-in. */
+  /** The person's own name: "" on a sign-in, and on a sign-up since 2026-11-18 — step 1 asks for the company name
+   *  instead (`company`) and the app asks for the person's (lib/ownerName). A draft from before has it and no company. */
   name: string;
+  /** The company name typed on step 1 (owner, 2026-11-18): the organization's name, and the Stripe customer's. */
+  company?: string;
   createdAt: number;
   industry?: TradeType;
   /** The tool the ad sold (lib/planSpotlight keptAdTool): a Classic key, or one of the new plans' keys. */
@@ -498,23 +501,28 @@ export async function nextForUser(userId: string): Promise<string> {
 /**
  * The pending signup a proven address becomes — the same `signup:<token>`
  * intent actions/signupCheckout writes for a password or Google sign-up, read
- * by the plan step, /api/checkout/signup and the account creation. The
- * business is named after the person for now (`nameUnset`), and its trade is
+ * by the plan step, /api/checkout/signup and the account creation. Its trade is
  * the one the landing was opened on, or none.
+ *
+ * THE NAMES (owner, 2026-11-18): the business is the company name step 1 asked for; the person's name is Google's,
+ * or — not asked at sign-up — the company's for now (`personNameUnset`: the app asks for it, lib/ownerName). A draft
+ * written before that (no company) keeps the old way: the business is named after the person (`nameUnset`, lib/orgName).
  */
 export async function writeVerifiedPending(
-  d: Pick<OtpDraft, "email" | "name" | "industry" | "tool" | "utm" | "attribution" | "analytics" | "trialOffer"> & Partial<Pick<OtpDraft, "channel" | "phone" | "metaPixel">>,
+  d: Pick<OtpDraft, "email" | "name" | "industry" | "tool" | "utm" | "attribution" | "analytics" | "trialOffer"> & Partial<Pick<OtpDraft, "channel" | "phone" | "metaPixel" | "company">>,
   opts: { viaGoogle: boolean; image: string | null; autoPlan?: boolean; unproven?: boolean },
 ): Promise<string> {
   const token = randomUUID();
-  const name = d.name.trim() || d.email.split("@")[0] || "My shop";
+  const company = (d.company ?? "").trim();
+  const person = d.name.trim();
+  const name = person || company || d.email.split("@")[0] || "My shop";
   // A texted code proved a number, not an inbox: the intent has no email until Stripe's card page gives one.
   const byText = isSmsDraft(d);
   const record: PendingRecord = {
     trialOffer: d.trialOffer ? storedTrialOffer(d.trialOffer) : { variant: "b", days: 7 },
     analytics: d.analytics as PendingRecord["analytics"],
     name,
-    businessName: name,
+    businessName: company || name,
     email: d.email,
     tradeTypes: d.industry ? [d.industry] : [],
     landingIndustry: d.industry,
@@ -529,7 +537,7 @@ export async function writeVerifiedPending(
     createdAt: Date.now(),
     // The short sign-up with a card proves nothing about the address (lib/accountClaim); a texted code proves the number.
     ...(byText ? { phone: d.phone, phoneVerifiedAt: Date.now() } : opts.unproven ? { quick: true } : { emailVerifiedAt: Date.now() }),
-    nameUnset: true,
+    ...(company ? (person ? {} : { personNameUnset: true }) : { nameUnset: true }),
     signupMode: "passwordless",
     // The first ad this browser came from (lib/ads/acquisition), read off the request — never from the draft.
     firstTouch: await firstTouchCookie(),
@@ -565,6 +573,8 @@ export async function newAccountBrake(): Promise<string | null> {
 export interface OtpRestore {
   draft: string;
   name: string;
+  /** The company name step 1 took (2026-11-18); "" on a draft from before. */
+  company: string;
   email: string;
   /** A sign-up by text: the number (E.164) the code went to; "" otherwise. */
   phone: string;
@@ -588,7 +598,7 @@ export async function draftRestore(token: string | null, cookieToken: string | n
   const own = cookieToken === t;
   if (d.verifiedAt) {
     if (!own || !d.signupToken) return null;
-    const at = { draft: t, name: d.name, email: d.email, phone: d.phone ?? "", resendAt: 0, expiresAt: 0, now: Date.now(), burned: true, metaPixel: d.metaPixel ?? null };
+    const at = { draft: t, name: d.name, company: d.company ?? "", email: d.email, phone: d.phone ?? "", resendAt: 0, expiresAt: 0, now: Date.now(), burned: true, metaPixel: d.metaPixel ?? null };
     const state = await pendingStateOf(d);
     if (state === "taken") return { ...at, stage: "taken", signupToken: null };
     if (state === "expired") {
@@ -597,7 +607,7 @@ export async function draftRestore(token: string | null, cookieToken: string | n
     }
     return { ...at, stage: "verified", signupToken: d.signupToken };
   }
-  return { draft: t, name: d.name, email: d.email, phone: d.phone ?? "", stage: "code", ...draftClock(d), now: Date.now(), burned: !d.code, signupToken: null, metaPixel: d.metaPixel ?? null };
+  return { draft: t, name: d.name, company: d.company ?? "", email: d.email, phone: d.phone ?? "", stage: "code", ...draftClock(d), now: Date.now(), burned: !d.code, signupToken: null, metaPixel: d.metaPixel ?? null };
 }
 
 /** How the pending signup a proven draft became stands: the address has an

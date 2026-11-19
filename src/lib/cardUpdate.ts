@@ -21,6 +21,7 @@ import { invoiceSubscriptionId } from "@/lib/stripeCompat";
 import { syncSubscriptionFromStripe } from "@/lib/stripeSync";
 import type { ShopOnJobflex } from "@/lib/email/build/billing";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
+import { mailNameOf } from "@/lib/ownerName";
 
 export const CARD_UPDATE_PURPOSE = "card-update";
 
@@ -122,10 +123,11 @@ export async function ownerContact(orgId: string): Promise<{ email: string; name
   const owner = await db.membership.findFirst({
     where: { organizationId: orgId, role: "OWNER", organization: { deletedAt: null } },
     orderBy: { createdAt: "asc" },
-    select: { user: { select: { email: true, name: true } }, organization: { select: { billingEmail: true } } },
+    select: { user: { select: { id: true, email: true, name: true } }, organization: { select: { billingEmail: true } } },
   });
   const email = owner?.organization.billingEmail || owner?.user.email;
-  return email ? { email, name: owner?.user.name ?? null } : null;
+  // A company name standing in for the person's (lib/ownerName) is no greeting: the letter says "Hi there".
+  return email ? { email, name: await mailNameOf(owner?.user.id, owner?.user.name) } : null;
 }
 
 /**

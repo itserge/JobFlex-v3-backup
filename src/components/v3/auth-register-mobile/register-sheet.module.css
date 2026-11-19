@@ -189,7 +189,7 @@
   }
 
   /* Step 1, the passwordless form: the trial, Google, the email and Start first; the price plate after them.
-     Visual order only — the fields keep their order (name, email) for the keyboard and a screen reader. */
+     Visual order only — the fields keep their order (company name, email) for the keyboard and a screen reader. */
   .root .layer .sheet .body :global([data-otp-screen="form"]) {
     display: flex;
     flex-direction: column;
@@ -223,8 +223,8 @@
   .root .layer .sheet .body :global(.auth-body:has(#step1:not(.is-hidden)) > .stepper) {
     display: none;
   }
-  /* At rest the name waits under the fold, so Start sits right under the email. */
-  .root[data-live][data-sheet="peek"] .sheet .body :global(#step1Form .fld:has(> #name)) {
+  /* At rest the company name waits under the fold, so Start sits right under the email. */
+  .root[data-live][data-sheet="peek"] .sheet .body :global(#step1Form .fld:has(> #company)) {
     display: none;
   }
   /* What follows Start would show a sliver of its first line in the foot's padding at the screen's edge. */

@@ -89,7 +89,7 @@ const STEP1_REFUSALS: Record<string, string> = {
   taken: "That email already has an account. Sign in instead.",
   disposable: DISPOSABLE_EMAIL_MESSAGE,
   busy: "Too many sign-ups from this network just now. Try again in a little while.",
-  invalid: "Enter your name and a valid email address.",
+  invalid: "Enter your company name and a valid email address.",
   trouble: "Something went wrong on our side. Try again in a minute.",
 };
 
@@ -212,7 +212,7 @@ export default async function RegisterPage({
      Google button from the first paint (lib/inAppBrowser). */
   const inAppBrowser = detectInAppBrowser((await headers()).get("user-agent"));
   /* STRAIGHT TO PROFESSIONAL (owner, 2026-10-15, lib/signupAutoPlan): the
-     short sign-up — name and email, or Google — and the card page for the
+     short sign-up — company name and email, or Google — and the card page for the
      plan, no company screen and no plan cards. It is the passwordless form
      (the code only when no card is taken), whatever the steps switch says. */
   // The plan is picked here by the same rule the form uses (lib/signupAutoPlanServer), so step 1 can name it and its
@@ -220,7 +220,7 @@ export default async function RegisterPage({
   const autoPlan: AutoPlanOffer | null = setup
     ? null
     : await autoPlanOffer({ asked: typeof sp.plan === "string" ? sp.plan : null, edition: sp.edition === "deck" ? "deck" : null, tool: spotlight, mainTool: urlTool });
-  /* NO PASSWORD SIGN-UP (owner, 2026-11-15): step 1 is always the passwordless form — name and email or a phone with
+  /* NO PASSWORD SIGN-UP (owner, 2026-11-15): step 1 is always the passwordless form — company name and email or a phone with
      a code, or Google — then Stripe. Nothing chooses it: not the plan above (a catalogue that cannot be read leaves
      `autoPlan` without a price, never a different form — lib/signupAutoPlanServer), not Admin → Trials, not `?flow=`
      or the old `jf_signup_flow` cookie. It reopens where it was left (lib/signupOtp): the draft named by ?d= or this
@@ -251,9 +251,9 @@ export default async function RegisterPage({
       redirect(`/auth/register/checkout?${q.toString()}`);
     }
   }
-  /* Step 1 sent without JavaScript and refused (./checkout POST): the reason, and the name and email back in place. */
+  /* Step 1 sent without JavaScript and refused (./checkout POST): the reason, and the company name and email back in place. */
   const e1 = typeof sp.e1 === "string" ? STEP1_REFUSALS[sp.e1] : undefined;
-  const step1Prefill = e1 ? { name: typeof sp.name === "string" ? sp.name.slice(0, 120) : "", email: typeof sp.email === "string" ? sp.email.slice(0, 200) : "" } : null;
+  const step1Prefill = e1 ? { company: typeof sp.company === "string" ? sp.company.slice(0, 120) : "", email: typeof sp.email === "string" ? sp.email.slice(0, 200) : "" } : null;
   const pendingToken = typeof sp.signup === "string" ? sp.signup : (otpRestore?.signupToken ?? null);
   const pending = pendingToken ? await readPendingSignup(pendingToken) : null;
   const toolsMain = toolsOn ? (urlTool ?? mainToolFor({ tool: pending?.landingTool ?? null })) : null;

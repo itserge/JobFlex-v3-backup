@@ -11,7 +11,7 @@
 //   GET  ?signup=<token>&plan=<slug>&interval=MONTH|YEAR&reason=plan_pick   a plan card pressed
 //   GET  … the same, &reason=card_declined                       "Try another card": the bank refused the $1 card
 //                                                                check (lib/signupCardHold) — the same plan again
-//   POST name, email (+ the landing's trade, tool, utm_*)        step 1 sent without JavaScript: the short sign-up
+//   POST company, email (+ the landing's trade, tool, utm_*)     step 1 sent without JavaScript: the short sign-up
 //                                                                (actions/signupOtp startQuickSignup), then as step1
 //
 // Stripe's back arrow (cancel_url) opens the plan cards (`?signup=<token>&checkout=cancelled`). When Stripe has not made
@@ -135,7 +135,8 @@ export async function POST(req: Request) {
     const v = form?.get(k);
     return typeof v === "string" && v.trim() ? v.trim() : undefined;
   };
-  const name = field("name") ?? "";
+  // The company name (owner, 2026-11-18 — the person's name is asked in the app); "" is refused by startQuickSignup.
+  const company = field("company") ?? "";
   const email = field("email") ?? "";
   const utm = Object.fromEntries(
     (["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"] as const).flatMap((k) => (field(k) ? [[k, field(k)!]] : [])),
@@ -144,7 +145,7 @@ export async function POST(req: Request) {
   const days = Number(field("trialDays"));
   const host = new URL(req.url).hostname;
   const quick = await startQuickSignup({
-    name,
+    company,
     email,
     analytics: identityFromCookie((await cookies()).get(`ph_${process.env.NEXT_PUBLIC_POSTHOG_KEY}_posthog`)?.value, host),
     displayedTrialDays: days === 3 || days === 7 ? days : undefined,
@@ -158,7 +159,7 @@ export async function POST(req: Request) {
     // The rule changed under the form (the code is asked for again): step 1 as the page now draws it.
     if (quick.needsCode) return go("/auth/register");
     const e1 = quick.taken ? "taken" : /temporary|throwaway|disposable/i.test(quick.error) ? "disposable" : /Too many/.test(quick.error) ? "busy" : /valid email|name/i.test(quick.error) ? "invalid" : "trouble";
-    return go(register({ e1, ...(name ? { name } : {}), ...(email ? { email } : {}) }));
+    return go(register({ e1, ...(company ? { company } : {}), ...(email ? { email } : {}) }));
   }
   return handOff(req, quick.signupToken, "step1", { plan: field("plan") ?? null, interval: null, edition: field("edition") ?? null, tool: field("tool") ?? null });
 }

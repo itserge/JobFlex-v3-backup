@@ -88,6 +88,8 @@ export async function releaseUnprovenEmail(tx: Tx, email: string, exceptUserId?:
 /** The welcome email's facts, kept at the account's creation for the moment the address is proven. */
 export type WelcomeLater = {
   name: string;
+  /** `name` is the company's (the person's was not asked at sign-up, lib/ownerName). */
+  nameIsCompany?: boolean;
   tradeTypes: string[];
   landingIndustry: string | null;
   firstChargeAt: string;

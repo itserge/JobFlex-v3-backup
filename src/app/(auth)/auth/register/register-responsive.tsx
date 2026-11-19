@@ -114,7 +114,7 @@ function RegisterSwitch({
   inAppBrowser: InAppBrowser | null;
   requiresCard: boolean;
   initialError: string | null;
-  prefill?: { name: string; email: string } | null;
+  prefill?: { company: string; email: string } | null;
 }) {
   const isHandheld = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   return (
@@ -182,8 +182,8 @@ export function RegisterResponsive({
   requiresCard?: boolean;
   /** Step 1's error on arrival — a refused Google address (lib/disposableEmail). */
   initialError?: string | null;
-  /** Step 1's name and email, back after a refusal of the form sent without JavaScript. */
-  prefill?: { name: string; email: string } | null;
+  /** Step 1's company name and email, back after a refusal of the form sent without JavaScript. */
+  prefill?: { company: string; email: string } | null;
 }) {
   return (
     <RegisterSwitch setup={setup} google={google} industry={industry} spotlight={spotlight} spotlightNarrow={spotlightNarrow} spotlightUrl={spotlightUrl} toolsMain={toolsMain} toolsPicks={toolsPicks}

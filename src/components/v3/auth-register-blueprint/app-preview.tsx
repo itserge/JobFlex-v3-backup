@@ -142,9 +142,11 @@ export function SignupAppPreview({ trade, name = null, now = new Date() }: { tra
   const pack = previewPackFor(trade);
   const cal = previewCalendar(now, pack);
   const g = trendGeometry(pack.trend);
-  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
-  const greet = first ? `Welcome, ${first}` : "Welcome";
-  const shownName = (name ?? "").trim() || "Your name";
+  // The name the account will carry: the company typed on step 1 (owner, 2026-11-18 — the person's own name is asked
+  // in the app, and until then the app says the company), or Google's. Greeted whole, as the app does.
+  const whole = (name ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+  const greet = whole ? `Welcome, ${whole}` : "Welcome";
+  const shownName = whole || "Your company";
   const initials = (name ?? "").trim() ? (name ?? "").trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") : "You";
   return (
     <div className={css.root} inert aria-hidden="true" data-signup-preview="">

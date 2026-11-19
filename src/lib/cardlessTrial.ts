@@ -37,6 +37,7 @@ import { emptyToolsRecord, isToolsSlug, toolPlanBySlug, YEAR_MONTHS, type ToolId
 import { recordBill } from "@/lib/toolPlans/cards";
 import { readToolCatalog } from "@/lib/toolPlans/prices";
 import { readToolsRecord } from "@/lib/toolPlans/billing";
+import { mailNameOf } from "@/lib/ownerName";
 
 export type CardlessStart =
   | {
@@ -344,10 +345,11 @@ async function ownerContact(orgId: string): Promise<{ email: string; name: strin
   const owner = await db.membership.findFirst({
     where: { organizationId: orgId, role: "OWNER", organization: { deletedAt: null } },
     orderBy: { createdAt: "asc" },
-    select: { user: { select: { email: true, name: true } }, organization: { select: { billingEmail: true } } },
+    select: { user: { select: { id: true, email: true, name: true } }, organization: { select: { billingEmail: true } } },
   });
   const email = owner?.organization.billingEmail || owner?.user.email;
-  return email ? { email, name: owner?.user.name ?? null } : null;
+  // A company name standing in for the person's (lib/ownerName) is no greeting: the letter says "Hi there".
+  return email ? { email, name: await mailNameOf(owner?.user.id, owner?.user.name) } : null;
 }
 
 /**

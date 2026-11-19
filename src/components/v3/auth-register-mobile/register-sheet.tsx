@@ -13,7 +13,7 @@
 // send the form's once-per-load events twice.
 //
 // BEFORE THE SCRIPT (`live` false: the server's answer, and the moment before hydration). The sheet stands open with
-// the whole form in it, the name included, so step 1 posts to ./checkout without JavaScript (app/(auth)/auth/register/
+// the whole form in it, the company name included, so step 1 posts to ./checkout without JavaScript (app/(auth)/auth/register/
 // page.tsx STEP1_PRELUDE). Once live it settles to rest — unless something was typed or a field holds the focus.
 //
 // AT REST about 45% of the screen: the handle, "7-day free trial", Google, the email and Start, measured to the
@@ -143,16 +143,11 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
       const t = e.target instanceof Element ? e.target : null;
       const submit = t?.closest<HTMLElement>(`${STEP1_FORM} [type="submit"]`);
       if (!submit) return;
-      /* Start before the name (it is hidden at rest): open — now, so the field is drawn — and put the caret where
-         the form would have asked for it, inside the tap so a phone raises its keyboard. Anything else goes through
-         to the form as pressed. */
+      /* Start before the company name (it is hidden at rest): open — now, so the field is drawn — and let the press
+         go on to the form, whose check (passwordless-step checkFields, 2026-11-18) frames an empty or wrong box in red,
+         brings it to the middle of the sheet above the keyboard and gives it the caret, inside this tap so a phone
+         raises its keyboard. A form that is right goes on as pressed. */
       flushSync(open);
-      const name = bodyRef.current?.querySelector<HTMLInputElement>(`${STEP1_FORM} #name`);
-      if (name && !name.value.trim()) {
-        e.preventDefault();
-        e.stopPropagation();
-        name.focus({ preventScroll: true });
-      }
     },
     [live, shown, open],
   );

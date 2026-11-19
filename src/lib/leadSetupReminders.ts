@@ -22,6 +22,7 @@ import { planLapsed } from "@/lib/planStatus";
 import { readOptOut } from "@/lib/adminMail/optout";
 import { readMailBlock } from "@/lib/mailBlock";
 import { jobflexOptOut, withOptOut } from "@/lib/email/optOutFooter";
+import { mailNameOf } from "@/lib/ownerName";
 
 const PREFIX = "leadSetupReminder:";
 const DAY_MS = 86_400_000;
@@ -56,7 +57,7 @@ export async function runLeadSetupReminderSweep(now = new Date()): Promise<{ sca
     select: {
       id: true, name: true, address: true, lat: true, lng: true, tradeTypesJson: true, createdAt: true,
       subscription: { select: { status: true, canceledAt: true, currentPeriodEnd: true, trialEndsAt: true, plan: true } },
-      memberships: { where: { role: "OWNER" }, take: 1, select: { user: { select: { email: true, name: true } } } },
+      memberships: { where: { role: "OWNER" }, take: 1, select: { user: { select: { id: true, email: true, name: true } } } },
     },
     take: 2000,
   });
@@ -90,7 +91,7 @@ export async function runLeadSetupReminderSweep(now = new Date()): Promise<{ sca
         continue;
       }
       const doc = withOptOut(
-        buildLeadSetupReminder({ name: to.name, business: org.name, needsAddress: need.needsAddress, needsTrades: need.needsTrades, needsName: need.needsName, href: `${base}/dashboard/company${need.needsName ? "#company-name" : ""}`, nth: stage + 1 }),
+        buildLeadSetupReminder({ name: await mailNameOf(to.id, to.name), business: org.name, needsAddress: need.needsAddress, needsTrades: need.needsTrades, needsName: need.needsName, href: `${base}/dashboard/company${need.needsName ? "#company-name" : ""}`, nth: stage + 1 }),
         foot,
       );
       const { subject, html, text } = renderEmail(doc);

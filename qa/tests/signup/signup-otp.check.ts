@@ -132,9 +132,9 @@ async function toCode(v: V, email: string, query = "") {
   await page.locator("#nextBtn").waitFor({ timeout: 120000 });
   await page.waitForTimeout(800);
   const g = await page.locator("#googleBtn").boundingBox();
-  const f = await page.locator("#name").boundingBox();
+  const f = await page.locator("#company").boundingBox();
   const trial = (await page.locator("#otpTrial").innerText().catch(() => "")).trim();
-  await page.fill("#name", "Otp Check");
+  await page.fill("#company", "Otp Check Co");
   await page.fill("#email", email);
   await page.click("#nextBtn");
   v.step("code screen");

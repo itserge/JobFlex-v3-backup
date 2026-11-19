@@ -68,3 +68,15 @@
 .layer .quiet[disabled] { color: var(--ink-muted); cursor: default; }
 .layer .quiet:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .layer .hint { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--ink-soft); }
+
+/* A box left empty or wrong (2026-11-18): framed in rose with its one line under it, the focus offset rose too; both go
+   as it is typed in. A refusal about no box stays in .err at the foot. */
+.layer .in[aria-invalid="true"]:focus { box-shadow: 4px 4px 0 var(--rose); }
+.layer .fieldErr { display: block; margin: 7px 0 0; font-size: 12.5px; font-weight: 700; line-height: 1.4; color: var(--rose); }
+
+/* The phone's keyboard up (phone-setup-sheet sets --pss-vh to where it begins): the layer ends there, the sheet stands
+   on it and scrolls inside, so the box with the caret and its line stay above the keys. */
+@media (max-width: 768px) {
+  .layer.layer { height: var(--pss-vh, 100%); }
+  .layer .box { max-height: min(var(--msheet-max-h), var(--pss-vh, 100dvh)); }
+}

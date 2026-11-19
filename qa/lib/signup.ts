@@ -9,7 +9,7 @@ import { prisma } from "./db";
 
 export async function startSignup(page: Page, email: string, name = "QA Lab"): Promise<{ askedAt: number; draft: string | null }> {
   await open(page, "/auth/register?flow=otp", { settleMs: 1200 });
-  await page.fill("#name", name);
+  await page.fill("#company", name);
   await page.fill("#email", email);
   const askedAt = Date.now();
   await page.click("#nextBtn");

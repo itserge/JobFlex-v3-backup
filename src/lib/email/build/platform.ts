@@ -102,13 +102,16 @@ export interface WelcomeFirstEstimateInput {
   /** A card-less trial: the box and the closing line say there is no card,
    *  and when to add one to keep the workspace. */
   cardless?: boolean;
+  /** `name` is the company's (owner, 2026-11-18: step 1 asks for the company, the app for the person — lib/ownerName):
+   *  greeted whole ("Hi Reyes & Sons Roofing"), never its first word. */
+  nameIsCompany?: boolean;
 }
 
 /** landing-e pass A (2026-09-11): the welcome for the test variant. One
  *  button — the trade's first estimate — and the trial's terms in the box:
  *  the assigned trial length, the date of the first charge, cancel from the Subscription page. */
 export function buildWelcomeFirstEstimate(i: WelcomeFirstEstimateInput): EmailDoc {
-  const first = i.name.trim().split(/\s+/)[0] || "there";
+  const first = (i.nameIsCompany ? i.name.trim() : i.name.trim().split(/\s+/)[0]) || "there";
   const job =
     i.trade === "roofing"
       ? "Type an address, and the roof is measured from the aerial: squares, pitch, waste, a priced proposal — two minutes, no ladder."

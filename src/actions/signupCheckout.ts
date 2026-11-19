@@ -63,6 +63,7 @@ import { addressTaken, keepWelcomeLater, markEmailUnproven, releaseUnprovenEmail
 import { isQaPhone } from "@/lib/qaEmail";
 import { CARD_DECLINED_LINE } from "@/lib/signupCardHoldWords";
 import { orgNameUnsetKey } from "@/lib/orgName";
+import { markOwnerNameDue } from "@/lib/ownerName";
 import { signupNetworkBrake } from "@/lib/signupBrake";
 import type { SignupModeLabel } from "@/lib/signupMode";
 import { sendWelcomeFirstEstimate } from "@/lib/email/welcome";
@@ -157,6 +158,10 @@ export type PendingRecord = z.infer<typeof pendingSchema> extends infer T
       /** The business name is the person's name for now (no company name was
        *  asked): the org is marked `orgNameUnset:<orgId>` (lib/orgName). */
       nameUnset?: boolean;
+      /** STEP 1 ASKS FOR THE COMPANY NAME (owner, 2026-11-18): `businessName` is the company typed there, and the
+       *  person's own name was not asked — `name` is the company's for now, and the account's User is marked
+       *  `ownerNameDue:<userId>` (lib/ownerName) so the first dashboard open asks "Your name". Google gives the name. */
+      personNameUnset?: boolean;
       /** Which of the owner's three sign-ups this came through (lib/signupMode). */
       signupMode?: SignupModeLabel;
       /** A SIGN-UP BY TEXT (owner, 2026-11-12, lib/signupOtp channel "sms"): the US mobile (E.164) a texted code
@@ -1031,6 +1036,9 @@ async function createAccountFromPending(
       if (rec.nameUnset) {
         await tx.syncState.upsert({ where: { key: orgNameUnsetKey(org.id) }, create: { key: orgNameUnsetKey(org.id), cursor: "1" }, update: { cursor: "1" } });
       }
+      // The company name was asked and the person's was not (owner, 2026-11-18): the company stands in for the
+      // person's name until the first dashboard open asks for it (lib/ownerName).
+      if (rec.personNameUnset) await markOwnerNameDue(tx, user.id);
 
       // Straight to Professional (lib/signupAutoPlan): the dashboard's welcome card says the plan can change any time.
       // Not on the new plans: their own welcome page says it (lib/toolPlans/view toolsWelcomeDue).
@@ -1132,6 +1140,22 @@ async function createAccountFromPending(
     }
   }
 
+  // THE STRIPE CUSTOMER IS THE COMPANY (owner, 2026-11-18): Checkout made the customer with the card holder's name or
+  // none; it is given the company name step 1 asked for (the card-less trial names it so at creation,
+  // lib/cardlessTrial). After the response, best-effort — the account already exists.
+  if (stripeCustomerId && billing.flow === "checkout" && rec.businessName.trim()) {
+    const customerId = stripeCustomerId;
+    const companyName = rec.businessName.trim().slice(0, 256);
+    after(async () => {
+      try {
+        const { stripe } = await getStripeClient();
+        await stripe.customers.update(customerId, { name: companyName });
+      } catch (err) {
+        console.warn("[signup] Stripe customer not named after the company:", err);
+      }
+    });
+  }
+
   // LEAD CENTER ELIGIBILITY. The matcher hard-filters on a geocoded address
   // (lib/leadCenter/matching), so the pin has to be placed by the action that
   // CREATES the shop. This path never did it — only the legacy free-signup
@@ -1226,6 +1250,8 @@ async function createAccountFromPending(
     const welcome = {
       to: rec.email,
       name: rec.name,
+      // The person's name was not asked (2026-11-18): the letter greets the company by its whole name.
+      nameIsCompany: Boolean(rec.personNameUnset),
       tradeTypes: rec.tradeTypes ?? [],
       landingIndustry: rec.landingIndustry ?? null,
       firstChargeAt: trialEnd ?? new Date(Date.now() + storedTrialOffer(rec.trialOffer).days * 24 * 60 * 60 * 1000),

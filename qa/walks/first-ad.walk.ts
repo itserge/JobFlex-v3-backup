@@ -84,7 +84,7 @@ async function main() {
   await page.goto(`${BASE}/auth/register?flow=otp`, NAV);
   await page.locator("#nextBtn").waitFor({ timeout: 120_000 });
   await page.waitForTimeout(1200);
-  await page.fill("#name", "First Ad");
+  await page.fill("#company", "First Ad Co");
   await page.fill("#email", email);
   await page.click("#nextBtn");
   const coded = await page.locator("#otpCode").waitFor({ timeout: 60_000 }).then(() => true).catch(() => false);

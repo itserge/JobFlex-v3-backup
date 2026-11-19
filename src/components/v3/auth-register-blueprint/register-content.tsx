@@ -19,7 +19,7 @@
 // characters they encode, and the donor's three inert `href="…html"` links
 // become the app routes they name.
 //
-// BEHAVIOUR. NO PASSWORD ANYWHERE ON THIS PAGE (owner, 2026-11-15): step 1 is always ./passwordless-step — name and
+// BEHAVIOUR. NO PASSWORD ANYWHERE ON THIS PAGE (owner, 2026-11-15): step 1 is always ./passwordless-step — company name and
 // email or a phone with a code, or Google — then Stripe. The password sign-up (password + confirm, a company screen,
 // a two-step fold) and its card-less "check your email" plan step were removed; step 2 is the company screen of a
 // signed-in Google owner whose org is not set up (setup mode) and nothing else.
@@ -212,8 +212,8 @@ export function RegisterContent({
   /* THE NEW PLANS (Base + Tools, part 4 — the Plans switch on): the ad's tool the card page opens with (the register
      page's read of the link, its trade, the 30-day memory). Null otherwise; the plan step asks the server again. */
   toolsMain?: ToolId | null;
-  /* Step 1's name and email, back after the server refused a step 1 sent without JavaScript (?e1=). */
-  prefill?: { name: string; email: string } | null;
+  /* Step 1's company name and email, back after the server refused a step 1 sent without JavaScript (?e1=). */
+  prefill?: { company: string; email: string } | null;
   /* THE SIGN-UP SCREEN "inside the app" (owner, 2026-10-22, lib/signupView): the page's paper and photo give way to
      a picture of the app (app-preview.tsx, drawn by the page behind this) and the column becomes a card in the middle
      of it — a sheet on a phone. `data-appview` on the root; the rules are at the end of auth-register.module.css.
@@ -647,8 +647,10 @@ export function RegisterContent({
     return map;
   }, [plans]);
 
-  const [name, setName] = React.useState(setup?.name ?? googlePrefill?.name ?? prefill?.name ?? "");
+  const [name, setName] = React.useState(setup?.name ?? googlePrefill?.name ?? "");
   const [biz, setBiz] = React.useState(setup?.businessName ?? "");
+  /* Step 1's company name (owner, 2026-11-18 — step 1 asks for the company, the app for the person's own name). */
+  const [company, setCompany] = React.useState(prefill?.company ?? "");
   const [email, setEmail] = React.useState(setup?.email ?? googlePrefill?.email ?? prefill?.email ?? "");
   /* THE FORM BEFORE THE JAVASCRIPT (2026-10-04; the inline prelude in
      app/(auth)/auth/register/page.tsx). On a phone the fields are drawn ~3 s
@@ -672,7 +674,7 @@ export function RegisterContent({
       pre.values = {};
       // On the next tick, not in the effect itself: the fields are restored once the form is live.
       window.setTimeout(() => {
-        if (v.name) setName(v.name);
+        if (v.company) setCompany(v.company);
         if (v.email) setEmail(v.email);
       }, 0);
     }
@@ -1096,7 +1098,7 @@ export function RegisterContent({
       setGate({ kind: "taken", email: st.email, phone: st.phone });
       return true;
     }
-    if (st.name) setName(st.name);
+    if (st.company) setCompany(st.company);
     if (st.email) setEmail(st.email);
     rememberOtpDraft(null);
     setGate({ kind: "expired" });
@@ -1373,8 +1375,8 @@ export function RegisterContent({
     }
   }
 
-  /* Back to step 1 from the gate: a fresh email step (remounted), the name
-     and email still in the fields, no draft, no intent in the address. */
+  /* Back to step 1 from the gate: a fresh email step (remounted), the company
+     name and email still in the fields, no draft, no intent in the address. */
   const [otpEpoch, setOtpEpoch] = React.useState(0);
   function otpStartAgain(keepFields: boolean) {
     if (gate?.kind === "taken" && otpRestore?.draft) void forgetOtpDraft(otpRestore.draft);
@@ -1388,7 +1390,7 @@ export function RegisterContent({
       /* step 1 works without it */
     }
     if (!keepFields) {
-      setName("");
+      setCompany("");
       setEmail("");
     }
     setGate(null);
@@ -1552,8 +1554,8 @@ export function RegisterContent({
               <>
                 <PasswordlessStep
                   key={otpEpoch}
-                  name={name}
-                  setName={setName}
+                  company={company}
+                  setCompany={setCompany}
                   email={email}
                   setEmail={setEmail}
                   restore={otpEpoch ? null : otpRestore}
@@ -1860,7 +1862,7 @@ export function RegisterContent({
                       <b>{gate.phone ? prettyUsPhone(gate.phone) : gate.email}</b> already has a JobFlex account. Sign in to open it — nothing was charged here.
                     </>
                   ) : (
-                    "Nothing was charged. Your name and email are kept — we'll send a new code, then pick your plan."
+                    "Nothing was charged. Your company name and email are kept — we'll send a new code, then pick your plan."
                   )}
                 </p>
                 <div className="pw-confirm-row">

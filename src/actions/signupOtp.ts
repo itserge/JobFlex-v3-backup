@@ -61,10 +61,23 @@ const carriedSchema = z.object({
     .catch(null),
   fbclid: z.string().regex(/^[\w-]{1,500}$/).optional().catch(undefined),
 });
-const startSchema = carriedSchema.extend({
-  name: z.string().trim().min(1, "Enter your name.").max(120, "That name is too long."),
-  email: z.string().trim().toLowerCase().email("Enter a valid email address.").max(200),
-});
+/* STEP 1 ASKS FOR THE COMPANY NAME (owner, 2026-11-18): `company`, two characters at least — the person's own name
+   is asked in the app (lib/ownerName). A tab opened before that still sends `name` and no `company`: it is served the
+   old way (the business named after the person, lib/orgName). */
+const COMPANY_REQUIRED = "Enter your company name.";
+const companySchema = z.string().trim().min(2, COMPANY_REQUIRED).max(120, "That company name is too long.");
+const namesShape = {
+  company: companySchema.optional(),
+  name: z.string().trim().max(120, "That name is too long.").optional(),
+};
+function needsCompany(v: { company?: string; name?: string }, ctx: z.RefinementCtx) {
+  if (!v.company && !v.name) ctx.addIssue({ code: "custom", message: COMPANY_REQUIRED, path: ["company"] });
+}
+/** The draft's two names: the company typed now, or — a tab from before — the person's name and no company. */
+const draftNames = (v: { company?: string; name?: string }) => (v.company ? { name: "", company: v.company } : { name: v.name ?? "" });
+const startSchema = carriedSchema
+  .extend({ ...namesShape, email: z.string().trim().toLowerCase().email("Enter a valid email address.").max(200) })
+  .superRefine(needsCompany);
 
 type Sent = { ok: true; draft: string; email: string; resendAt: number; expiresAt: number };
 type Refused = { ok: false; error: string; resendAt?: number };
@@ -88,7 +101,7 @@ async function draftCookie(): Promise<string | null> {
 export async function startOtpSignup(raw: unknown): Promise<Sent | Refused> {
   try {
     const parsed = startSchema.safeParse(raw);
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || "Check your name and email." };
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || "Check your company name and email." };
     const data = parsed.data;
     if (isDisposableEmail(data.email)) return { ok: false, error: DISPOSABLE_EMAIL_MESSAGE };
     const offered = await signupTrialOffer();
@@ -105,7 +118,7 @@ export async function startOtpSignup(raw: unknown): Promise<Sent | Refused> {
       v: 1,
       kind: "signup",
       email: data.email,
-      name: data.name,
+      ...draftNames(data),
       createdAt: reuse && prev ? prev.createdAt : Date.now(),
       industry: data.industry,
       tool: keptAdTool(data.tool),
@@ -136,7 +149,7 @@ export async function startOtpSignup(raw: unknown): Promise<Sent | Refused> {
 }
 
 /**
- * STEP 1 BY TEXT (owner, 2026-11-12): the name and a US mobile; the code is texted by Twilio Verify (lib/signupOtp,
+ * STEP 1 BY TEXT (owner, 2026-11-12): the company name (2026-11-18; the person's name before) and a US mobile; the code is texted by Twilio Verify (lib/signupOtp,
  * channel "sms"). A number that already has an account gets no text — sign-in is offered instead (one number, one
  * account: lib/phoneLogin). Only while the trial takes a card: the card page is where a sign-up by text gives the
  * email its account needs.
@@ -144,12 +157,10 @@ export async function startOtpSignup(raw: unknown): Promise<Sent | Refused> {
 export async function startPhoneSignup(raw: unknown): Promise<Texted | TextRefused> {
   try {
     const parsed = carriedSchema
-      .extend({
-        name: z.string().trim().min(1, "Enter your name.").max(120, "That name is too long."),
-        phone: z.string().trim().max(40),
-      })
+      .extend({ ...namesShape, phone: z.string().trim().max(40) })
+      .superRefine(needsCompany)
       .safeParse(raw);
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || "Check your name and number." };
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || "Check your company name and number." };
     const data = parsed.data;
     const phone = usMobileE164(data.phone);
     if (!phone) return { ok: false, error: PHONE_INVALID };
@@ -170,7 +181,7 @@ export async function startPhoneSignup(raw: unknown): Promise<Texted | TextRefus
       channel: "sms",
       phone,
       email: "",
-      name: data.name,
+      ...draftNames(data),
       createdAt: reuse && prev ? prev.createdAt : Date.now(),
       industry: data.industry,
       tool: keptAdTool(data.tool),
@@ -274,13 +285,13 @@ export async function confirmOtpLink(secret: string): Promise<OtpOutcome & { que
  *  cookie: the address bar alone is not enough. */
 export async function otpDraftStatus(draftToken: string): Promise<
   | { stage: "gone" }
-  | { stage: "code"; email: string; phone: string; name: string; resendAt: number; expiresAt: number; burned: boolean }
+  | { stage: "code"; email: string; phone: string; name: string; company: string; resendAt: number; expiresAt: number; burned: boolean }
   | { stage: "verified"; email: string; phone?: string; signupToken?: string; ticket?: string; next?: string }
 > {
   try {
     const d = await loadDraft(draftToken);
     if (!d) return { stage: "gone" };
-    if (!d.verifiedAt) return { stage: "code", email: d.email, phone: d.phone ?? "", name: d.name, ...draftClock(d), burned: !d.code };
+    if (!d.verifiedAt) return { stage: "code", email: d.email, phone: d.phone ?? "", name: d.name, company: d.company ?? "", ...draftClock(d), burned: !d.code };
     const own = (await draftCookie()) === draftToken;
     if (!own) return { stage: "verified", email: d.email, phone: d.phone };
     if (d.signupToken) return { stage: "verified", email: d.email, phone: d.phone, signupToken: d.signupToken };
@@ -304,7 +315,7 @@ export async function otpDraftStatus(draftToken: string): Promise<
  *  `?signup=`) learns only whether its own intent is still alive. An expired
  *  draft is deleted; the browser drops its cookie. */
 export async function otpPendingState(signupToken: string): Promise<
-  { state: "live" } | { state: "expired"; name: string; email: string; phone?: string } | { state: "taken"; email: string; phone?: string }
+  { state: "live" } | { state: "expired"; name: string; company: string; email: string; phone?: string } | { state: "taken"; email: string; phone?: string }
 > {
   try {
     const own = await draftCookie();
@@ -314,11 +325,11 @@ export async function otpPendingState(signupToken: string): Promise<
       if (state === "taken") return { state, email: d.email, phone: d.phone };
       if (state === "expired") {
         await deleteDraft(own);
-        return { state, name: d.name, email: d.email, phone: d.phone };
+        return { state, name: d.name, company: d.company ?? "", email: d.email, phone: d.phone };
       }
       return { state };
     }
-    return (await pendingSignupLive(signupToken)) ? { state: "live" } : { state: "expired", name: "", email: "" };
+    return (await pendingSignupLive(signupToken)) ? { state: "live" } : { state: "expired", name: "", company: "", email: "" };
   } catch {
     // A hiccup here must not block a sale: the payment path asks again.
     return { state: "live" };
@@ -336,12 +347,14 @@ export async function forgetOtpDraft(draftToken: string | null): Promise<{ ok: t
   return { ok: true };
 }
 
-/** Back from Google in the passwordless sign-up: Google proved the address and
- *  gave the name, so there is nothing left to ask — straight to the plan. */
-export async function startOtpGoogleSignup(raw: unknown): Promise<{ ok: true; signupToken: string } | { ok: false; error: string; taken?: boolean }> {
+/** Back from Google in the passwordless sign-up: Google proved the address and gave the person's name; the company
+ *  name is the one thing still asked (owner, 2026-11-18 — the one field on the Google screen), then the plan. A tab
+ *  from before sends no `company`: the business is named after the person, as it was. */
+export async function startOtpGoogleSignup(raw: unknown): Promise<{ ok: true; signupToken: string } | { ok: false; error: string; taken?: boolean; company?: boolean }> {
   try {
-    const parsed = carriedSchema.extend({ handle: z.string().min(20).max(80), name: z.string().trim().max(120).optional() }).safeParse(raw);
+    const parsed = carriedSchema.extend({ handle: z.string().min(20).max(80), name: z.string().trim().max(120).optional(), company: z.string().trim().max(120).optional() }).safeParse(raw);
     if (!parsed.success) return { ok: false, error: "Your Google sign-in expired. Continue with Google again." };
+    if (parsed.data.company !== undefined && parsed.data.company.length < 2) return { ok: false, error: COMPANY_REQUIRED, company: true };
     const data = parsed.data;
     const g = await readGoogleSignup(data.handle);
     if (!g) return { ok: false, error: "Your Google sign-in expired. Continue with Google again." };
@@ -359,7 +372,9 @@ export async function startOtpGoogleSignup(raw: unknown): Promise<{ ok: true; si
     const signupToken = await writeVerifiedPending(
       {
         email: g.email,
-        name: g.name || data.name || "",
+        // Google's name is the person's; with a company typed the form carries no name of the person's own.
+        name: g.name || (data.company ? "" : data.name || ""),
+        ...(data.company ? { company: data.company } : {}),
         industry: data.industry,
         tool: keptAdTool(data.tool),
         utm: data.utm,
@@ -377,7 +392,7 @@ export async function startOtpGoogleSignup(raw: unknown): Promise<{ ok: true; si
 }
 
 /**
- * THE SHORT SIGN-UP WITH A CARD (owner, 2026-10-15, lib/signupAutoPlan): name and email — no password, no code; the
+ * THE SHORT SIGN-UP WITH A CARD (owner, 2026-10-15, lib/signupAutoPlan): the company name (2026-11-18) and email — no password, no code; the
  * card at Stripe is the proof a real person is signing up, and the next screen is Stripe's card page for the plan.
  * Only while the plan rule is "auto" AND a card is required (asked here, never taken from the browser): without a
  * card the emailed code is the only check, so it stays. The address is unproven — the account waits for a sign-in
@@ -386,7 +401,7 @@ export async function startOtpGoogleSignup(raw: unknown): Promise<{ ok: true; si
 export async function startQuickSignup(raw: unknown): Promise<{ ok: true; signupToken: string; email: string } | { ok: false; error: string; taken?: boolean; needsCode?: boolean }> {
   try {
     const parsed = startSchema.safeParse(raw);
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || "Check your name and email." };
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || "Check your company name and email." };
     const data = parsed.data;
     const [plan, trial] = await Promise.all([readSignupPlan(), signupTrialMode()]);
     if (plan.mode !== "auto" || trial !== "card") return { ok: false, needsCode: true, error: "The sign-up just changed — we'll email you a code instead." };
@@ -407,7 +422,7 @@ export async function startQuickSignup(raw: unknown): Promise<{ ok: true; signup
     const signupToken = await writeVerifiedPending(
       {
         email: data.email,
-        name: data.name,
+        ...draftNames(data),
         industry: data.industry,
         tool: keptAdTool(data.tool),
         utm: data.utm,

@@ -7,6 +7,7 @@
 import type Stripe from "stripe";
 import { db } from "@/lib/db";
 import { FREE_SWITCH_META } from "@/lib/freePlan";
+import { mailNameOf } from "@/lib/ownerName";
 import {
   readScheduledSwitch,
   rebookScheduledSwitch,
@@ -73,7 +74,7 @@ export async function sendFreeSwitchEmail(
   const owner = await db.membership.findFirst({
     where: { organizationId, role: "OWNER", organization: { deletedAt: null } },
     orderBy: { createdAt: "asc" },
-    select: { user: { select: { email: true, name: true } }, organization: { select: { billingEmail: true } } },
+    select: { user: { select: { id: true, email: true, name: true } }, organization: { select: { billingEmail: true } } },
   });
   const email = owner?.organization.billingEmail || owner?.user.email;
   if (!email) return;
@@ -87,7 +88,7 @@ export async function sendFreeSwitchEmail(
   const base = (await appBaseUrl()).replace(/\/$/, "");
   const planName = await getPlanDisplayName(plan).catch(() => plan);
   const { subject, html } = renderEmail(
-    buildFreeSwitchBooked({ name: owner?.user.name ?? null, planName, switchAt: endsAt, href: `${base}/dashboard/subscription`, ...opts }),
+    buildFreeSwitchBooked({ name: await mailNameOf(owner?.user.id, owner?.user.name), planName, switchAt: endsAt, href: `${base}/dashboard/subscription`, ...opts }),
   );
   // The confirmation of their own cancel: a receipt, so it reaches an address on the do-not-email list too.
   await sendEmail({ mailClass: "transactional", to: email, subject, html, kind: "receipt" });
