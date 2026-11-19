@@ -163,3 +163,20 @@
   .w.w .btnGo, .w.w .btnAlt { min-height: 38px; }
   .w.w .notNow { min-height: 38px; }
 }
+
+/* WHAT THE SUBS DID (2026-11-18): one ruled line a sub — the day, the name and the work, their latest move in words,
+   "new" within two days, Message at the right. */
+.w.w .subMoves { list-style: none; margin: 8px 0 0; padding: 0; display: grid; }
+.w.w .subMove { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 2px; border-bottom: 1px dashed var(--ink-line); }
+.w.w .subMove:last-child { border-bottom: none; }
+.w.w .subFresh { background: rgba(43, 85, 168, 0.06); }
+.w.w .subWhen { font-family: var(--font-mono); font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+.w.w .subMain { min-width: 0; font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.w.w .subMain b { font-weight: 800; }
+.w.w .subWork { color: var(--ink-muted); }
+.w.w .subWhat { display: block; color: var(--ink); }
+.w.w .subNew { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 3px; background: var(--accent); color: #fff; font-family: var(--font-mono); font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; vertical-align: 1px; }
+@media (max-width: 768px) {
+  .w.w .subMove { grid-template-columns: 46px minmax(0, 1fr); }
+  .w.w .subMove .contactBtn { grid-column: 2; justify-self: start; min-height: 40px; }
+}

@@ -16,6 +16,7 @@ import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import { openAssistant } from "@/components/v3/assistant/events";
 import { SPACES, type SpaceId } from "@/lib/projectSpaces";
 import { dollars, shortDay, visibleItems, type OvAct, type OvCard, type OvItem, type Overview, type Snoozes } from "@/lib/projectOverview/shared";
+import { PersonMessageSheet, type MessageOpen, type MessageTarget } from "./person-message-sheet";
 import s from "./project-overview.module.css";
 
 /** Bring a card on the page into view and flash it in the workspace's colour. */
@@ -43,6 +44,7 @@ export function ProjectOverviewCard({
   snoozes = {},
   canManage,
   subsHref,
+  clientId = null,
 }: {
   projectId: string;
   projectName: string;
@@ -52,12 +54,18 @@ export function ProjectOverviewCard({
   canManage: boolean;
   /** The subs section's address on this device: the phone has its own (mobile-project-subs-v1). */
   subsHref?: string;
+  /** The project's client, for "message them from JobFlex" beside their name (2026-11-18). */
+  clientId?: string | null;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [sure, setSure] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // "Message them from JobFlex" (2026-11-18): the client and the subs on the People list.
+  const [message, setMessage] = useState<MessageOpen | null>(null);
+  const targetOf = (p: { key: string; name: string }): MessageTarget | null =>
+    p.key === "client" && clientId ? { kind: "client", clientId, name: p.name } : p.key.startsWith("sub:") ? { kind: "sub", contractorId: p.key.slice(4), name: p.name } : null;
   const [note, setNote] = useState<{ text: string; key: string } | null>(null);
   const [sent, setSent] = useState<string | null>(null);
   const [allNow, setAllNow] = useState(false);
@@ -300,13 +308,29 @@ export function ProjectOverviewCard({
                     <span className={s.personName}>{p.name}</span>
                     <span className={`${s.personLine} ${p.waits === "you" ? s.waitsYou : p.waits === "them" ? s.waitsThem : ""}`}>{p.line}</span>
                     <span className={s.contact}>
-                      {p.phone ? (
+                      {/* Call is the phone's own. Text and Email to the client or a sub are written and sent HERE
+                          (owner, 2026-11-18: "all from one place") — the sheet below; crew, the lender and a supplier
+                          keep the device's links for now. */}
+                      {p.phone ? <a href={`tel:${p.phone}`} className={s.contactBtn}>Call</a> : null}
+                      {targetOf(p) && canManage ? (
                         <>
-                          <a href={`tel:${p.phone}`} className={s.contactBtn}>Call</a>
-                          <a href={`sms:${p.phone}`} className={s.contactBtn}>Text</a>
+                          {p.phone ? (
+                            <button type="button" className={s.contactBtn} onClick={() => setMessage({ to: targetOf(p)!, channel: "sms" })} data-ov-text>
+                              Text
+                            </button>
+                          ) : null}
+                          {p.email ? (
+                            <button type="button" className={s.contactBtn} onClick={() => setMessage({ to: targetOf(p)!, channel: "email" })} data-ov-email>
+                              Email
+                            </button>
+                          ) : null}
                         </>
-                      ) : null}
-                      {p.email ? <a href={`mailto:${p.email}`} className={s.contactBtn}>Email</a> : null}
+                      ) : (
+                        <>
+                          {p.phone ? <a href={`sms:${p.phone}`} className={s.contactBtn}>Text</a> : null}
+                          {p.email ? <a href={`mailto:${p.email}`} className={s.contactBtn}>Email</a> : null}
+                        </>
+                      )}
                     </span>
                   </li>
                 ))}
@@ -355,6 +379,49 @@ export function ProjectOverviewCard({
             ) : null}
           </details>
         </div>
+
+        {/* WHAT THE SUBS DID (owner, 2026-11-18: "show what responded, what sent, if somebody sent the quote, if
+            anything was updated"): each sub's latest move, newest first, "new" within two days, and Message. */}
+        {overview.subs ? (
+          <details className={s.fold} open data-ov-subs>
+            <summary className={s.blockHead}>
+              <h4 className={s.blockTitle}>Subcontractors</h4>
+              <span className={s.blockSub} data-ov-subs-counts>
+                {[
+                  `${overview.subs.counts.asked} asked`,
+                  overview.subs.counts.opened ? `${overview.subs.counts.opened} opened it` : null,
+                  overview.subs.counts.quoted ? `${overview.subs.counts.quoted} quoted` : null,
+                  overview.subs.counts.replied ? `${overview.subs.counts.replied} texted back` : null,
+                  overview.subs.counts.declined ? `${overview.subs.counts.declined} passed` : null,
+                  overview.subs.counts.waiting ? `waiting on ${overview.subs.counts.waiting}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </summary>
+            <ul className={s.subMoves}>
+              {overview.subs.moves.map((m) => (
+                <li key={m.key} className={`${s.subMove} ${m.fresh ? s.subFresh : ""}`} data-ov-sub-move={m.kind} data-ov-sub-fresh={m.fresh ? "1" : "0"}>
+                  <span className={s.subWhen}>{shortDay(m.at.slice(0, 10))}</span>
+                  <span className={s.subMain}>
+                    <b>{m.name}</b>
+                    {m.work ? <span className={s.subWork}> · {m.work}</span> : null}
+                    <span className={s.subWhat}>
+                      {m.fresh ? <span className={s.subNew}>new</span> : null}
+                      {m.what}
+                      {m.waits === "you" ? <span className={s.waitsYou}> — your move</span> : null}
+                    </span>
+                  </span>
+                  {canManage && (m.phone || m.email) ? (
+                    <button type="button" className={s.contactBtn} onClick={() => setMessage({ to: { kind: "sub", contractorId: m.contractorId, name: m.name }, channel: m.email ? "email" : "sms" })} data-ov-sub-message>
+                      Message
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
 
         {/* HISTORY */}
         {overview.history.length ? (
@@ -410,6 +477,7 @@ export function ProjectOverviewCard({
           </label>
         </div>
       </BlueprintSheet>
+      <PersonMessageSheet open={message} projectId={projectId} projectName={projectName} onClose={() => setMessage(null)} />
     </div>
   );
 }

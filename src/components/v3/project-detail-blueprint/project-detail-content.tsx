@@ -422,7 +422,7 @@ export function ProjectDetailContent({
           <BillingRecovery isOwner={isOwner} pageLabel="Project stages & buying" blocked />
         </div>
       ) : null}
-      {overview && !toolsLocked ? <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} /> : null}
+      {overview && !toolsLocked ? <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} clientId={project.client?.id ?? null} /> : null}
 
       {/* KPI */}
       <div className={cx("kpi-grid", "kpi-grid--pd")}>
