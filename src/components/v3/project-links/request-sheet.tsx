@@ -11,22 +11,45 @@
 // IT WORKS in three lines; the form is four numbered questions (what work, who, what they read, by when); each sub
 // says how the request reaches them ("no email — you text them the link"); an empty list offers "Find subs near
 // the job"; the dates are date pickers; Send says how many it goes to.
+//
+// THE SMART ASK (2026-11-19 — owner: "if the remodeler or a home builder has a plan, then I click the check mark, and
+// it sends with the plan … make smart messaging like pre-filled, and use the contractor's company who they are and
+// what they need, the quote, and also text and email should have an option … So make it smart"):
+//   · the building plans are one tick, "Send the building plans with it" — and a project with none uploads them here
+//     (they land on the Building plans card too, lib/projectPlans);
+//   · "The message they get" is written for the person (lib/projectSubs/askWords): who the company is and where, what
+//     the job is and where, the trade it needs ("a roofer"), when it starts, the plans, the reply-by day, their name and
+//     phone under it — each sub's own greeting on top. The text is the short form, ending with each sub's own link.
+//     Any word can change; what the person typed stays when they change the work, and "Write it again" starts over;
+//   · Email and Text are two ticks. A text leaves the company's number only for a sub who said yes to texts (lib/sms):
+//     each ticked sub's line says how it reaches them, and "they told me it's OK to text them" is recorded right
+//     there (actions/projectMessage setSubTexts, the message window's own yes).
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { addProjectContractor, askProjectQuotes, findContractorEmail, keepRequestDrawing } from "@/actions/projectSubs";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { addProjectContractor, askProjectQuotes, findContractorEmail, keepRequestDrawing, requestAskContext } from "@/actions/projectSubs";
+import { setSubTexts, subChannels } from "@/actions/projectMessage";
+import { addProjectPlan } from "@/actions/projectPlans";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import type { PdStage, PdSubs } from "@/components/v3/project-detail-blueprint/project-detail-data";
 import { replyByDefault, scopeFor, tradeForStage } from "@/lib/projectSubs/shared";
+import { askLetter, askTextBody, greetingFor, TEXT_BODY_ROOM, type AskFrom, type AskJob, type AskWork } from "@/lib/projectSubs/askWords";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument } from "@/lib/subDocs/client";
+import { PLAN_ACCEPT, planRefusal } from "@/lib/projectPlans/shared";
+import { PlanUploadError, uploadProjectPlan } from "@/lib/projectPlans/client";
 import { FILE_KIND_LABEL } from "@/lib/projectClient/shared";
 import { TRADE_TYPES } from "@/lib/tradeTypes";
 import { reachWords } from "@/lib/projectSubs/flow";
+import { textBlock, type TextState } from "@/lib/projectMessage/shared";
 import s from "./project-hub.module.css";
 import r from "./request-sheet.module.css";
 
 type ContractorRow = PdSubs["contractors"][number];
+type FileRow = PdSubs["files"][number];
 const todayIso = () => new Date().toISOString().slice(0, 10);
+/** A stage's day when it is still ahead — the letter says when the work starts; a day gone by says nothing. */
+const ahead = (iso: string | null | undefined) => (iso && iso.slice(0, 10) >= todayIso() ? iso.slice(0, 10) : "");
 
 export type RequestDraft = {
   stageId: string;
@@ -47,6 +70,15 @@ export type RequestDraft = {
   fileIds: Set<string>;
   drawings: Array<{ id: string; name: string; bytes: number | null }>;
   adding: { name: string; trade: string; phone: string; email: string } | null;
+  /** The smart ask (2026-11-19): the letter and the text as they stand, and whether the person changed them (then a
+   *  new work or day leaves them as they are). */
+  letter: string;
+  letterMine: boolean;
+  textBody: string;
+  textMine: boolean;
+  /** How it goes out. */
+  byEmail: boolean;
+  byText: boolean;
 };
 
 /** The project's building plans among its files (2026-11-18): a sub prices the work off them, so a new request
@@ -66,13 +98,19 @@ export function newRequestDraft(stages: PdStage[], stageId: string, fileIds: Ite
     description: "",
     materials: "",
     labor: "",
-    startsAt: "",
+    startsAt: ahead(st?.startsAt),
     endsAt: "",
     instructions: "",
     trade: "",
     fileIds: new Set(fileIds),
     drawings: [],
     adding: null,
+    letter: "",
+    letterMine: false,
+    textBody: "",
+    textMine: false,
+    byEmail: true,
+    byText: true,
   };
 }
 
@@ -86,10 +124,26 @@ export function requestDraftFor(stages: PdStage[], trade: string | null, contrac
   const files = [...fileIds];
   const base = newRequestDraft(stages, st?.id ?? "", files);
   if (st || !trade) return { ...base, stageId: st?.id ?? base.stageId, picked: new Set(contractorIds) };
-  return { ...base, stageId: "", trade, title: trade, scope: scopeForTrade(trade, files.length > 0), picked: new Set(contractorIds) };
+  return { ...base, stageId: "", trade, title: trade, scope: scopeForTrade(trade, files.length > 0), startsAt: "", picked: new Set(contractorIds) };
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** How one ticked sub gets it, from the two ticks, their email and their texts' state. `yes`: the line offers to record
+ *  that they agreed to texts. */
+function reachOf(c: ContractorRow, d: RequestDraft, text: TextState | undefined): { words: string; tone: "ok" | "wait" | "bad"; goes: "email" | "text" | "none"; yes: boolean } {
+  const hasEmail = Boolean(c.email?.trim());
+  const emailGo = d.byEmail && hasEmail;
+  const textGo = d.byText && text === "ok";
+  const yes = d.byText && text === "no-consent";
+  if (emailGo && textGo) return { words: "gets it by email and text", tone: "ok", goes: "email", yes };
+  if (emailGo) return { words: yes ? "gets it by email · no yes to texts yet" : "gets it by email", tone: "ok", goes: "email", yes };
+  if (textGo) return { words: "gets it by text", tone: "ok", goes: "text", yes };
+  const reach = reachWords(c);
+  if (hasEmail && !d.byEmail) return { words: yes ? "Email is off, and no yes to texts yet" : "Email is off — nothing goes to them", tone: "bad", goes: "none", yes };
+  if (reach === "phone only") return { words: "no email found — you text them the link", tone: "wait", goes: "none", yes };
+  return { words: "no way to reach them yet", tone: "bad", goes: "none", yes };
+}
 
 export function RequestSheet({ projectId, draft, setDraft, stages, contractors, setContractors, files, onSent, onClose, onFind }: {
   projectId: string;
@@ -105,22 +159,22 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
    *  the work's trade; the ones ticked there come back as a new request. */
   onFind?: (trade: string | null) => void;
 }) {
+  const router = useRouter();
+  const [, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [pct, setPct] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const planRef = useRef<HTMLInputElement | null>(null);
 
-  // A TICKED SUB WITH NO EMAIL (2026-11-18 — owner: "there is no emails … add it"): their website is read for it
-  // (and the web searched) the moment they are ticked, once each; a found address is kept on their card and the
-  // request then reaches them by email.
-  const triedEmail = useRef<Set<string>>(new Set());
-  const [looking, setLooking] = useState<Set<string>>(new Set());
-  // The parent hands a new setter on every render: kept in a ref, so a re-render never cancels a lookup half-way
-  // (that left "looking for their email…" on the row for good).
+  // The parent hands new setters on every render: kept in refs, so a re-render never cancels a lookup half-way
+  // (that left "looking for their email…" on the row for good) and the letter's writer does not run on every render.
   const putContractors = useRef(setContractors);
+  const putDraft = useRef(setDraft);
   useEffect(() => {
     putContractors.current = setContractors;
-  }, [setContractors]);
+    putDraft.current = setDraft;
+  }, [setContractors, setDraft]);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -128,6 +182,12 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
       mounted.current = false;
     };
   }, []);
+
+  // A TICKED SUB WITH NO EMAIL (2026-11-18 — owner: "there is no emails … add it"): their website is read for it
+  // (and the web searched) the moment they are ticked, once each; a found address is kept on their card and the
+  // request then reaches them by email.
+  const triedEmail = useRef<Set<string>>(new Set());
+  const [looking, setLooking] = useState<Set<string>>(new Set());
   const pickedKey = draft ? [...draft.picked].sort().join(",") : "";
   useEffect(() => {
     const ids = pickedKey ? pickedKey.split(",") : [];
@@ -155,6 +215,46 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
     })();
   }, [pickedKey, contractors]);
 
+  // TEXTS (2026-11-19): whether the company's number may text each ticked sub with a mobile — asked once each, the
+  // moment they are ticked (actions/projectMessage subChannels).
+  const triedText = useRef<Set<string>>(new Set());
+  const [texts, setTexts] = useState<Record<string, TextState>>({});
+  useEffect(() => {
+    const ids = pickedKey ? pickedKey.split(",") : [];
+    const need = contractors.filter((c) => ids.includes(c.id) && c.phone?.trim() && !triedText.current.has(c.id));
+    if (!need.length) return;
+    for (const c of need) triedText.current.add(c.id);
+    for (const c of need) {
+      subChannels(c.id)
+        .then((ch) => {
+          if (mounted.current && ch) setTexts((cur) => ({ ...cur, [c.id]: ch.text }));
+        })
+        .catch(() => undefined);
+    }
+  }, [pickedKey, contractors]);
+
+  // What the letter is written from — the company, the person, the job — asked once, when the sheet first opens.
+  const open = draft !== null;
+  const [ctx, setCtx] = useState<{ from: AskFrom; job: AskJob } | null>(null);
+  const askedCtx = useRef(false);
+  useEffect(() => {
+    if (!open || askedCtx.current) return;
+    askedCtx.current = true;
+    requestAskContext(projectId)
+      .then((c) => {
+        if (mounted.current) setCtx(c);
+      })
+      .catch(() => undefined);
+  }, [open, projectId]);
+
+  // Plans uploaded here, shown before the page's own read brings them back.
+  const [newPlans, setNewPlans] = useState<FileRow[]>([]);
+  const plans = useMemo(() => {
+    const mine = planFilesOf(files);
+    return [...mine, ...newPlans.filter((p) => !mine.some((f) => f.id === p.id))];
+  }, [files, newPlans]);
+  const otherFiles = files.filter((f) => !plans.some((p) => p.id === f.id));
+
   const stage = draft ? stages.find((x) => x.id === draft.stageId) ?? null : null;
   const trade = stage ? tradeForStage(stage.name) : draft?.trade || null;
   const ordered = useMemo(() => {
@@ -163,11 +263,33 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
     return [...mine, ...rest];
   }, [contractors, trade]);
 
+  // THE LETTER AND THE TEXT, written from the work, the day and the files going — again whenever one of those
+  // changes, unless the person has made the words their own.
+  const plansTicked = draft ? plans.filter((f) => draft.fileIds.has(f.id)).length : 0;
+  const filesTicked = draft ? otherFiles.filter((f) => draft.fileIds.has(f.id)).length + draft.drawings.length : 0;
+  const stageName = stage?.name ?? null;
+  const dueBy = draft?.dueBy ?? null;
+  const startsAt = draft?.startsAt ?? null;
+  const written = useMemo(() => {
+    if (!ctx) return null;
+    const work: AskWork = { trade, stage: stageName, startsAt: startsAt && DAY.test(startsAt) ? startsAt : null, dueBy: dueBy && DAY.test(dueBy) ? dueBy : null, plans: plansTicked, files: filesTicked };
+    return { letter: askLetter(ctx.from, ctx.job, work), text: askTextBody(ctx.from, ctx.job, work) };
+  }, [ctx, trade, stageName, startsAt, dueBy, plansTicked, filesTicked]);
+  useEffect(() => {
+    if (!written) return;
+    putDraft.current((cur) => {
+      if (!cur) return cur;
+      const letter = cur.letterMine ? cur.letter : written.letter;
+      const textBody = cur.textMine ? cur.textBody : written.text;
+      return letter === cur.letter && textBody === cur.textBody ? cur : { ...cur, letter, textBody };
+    });
+  }, [written]);
+
   function pickStage(stageId: string) {
     setDraft((cur) => {
       if (!cur) return cur;
       const st = stages.find((x) => x.id === stageId);
-      return { ...cur, stageId, trade: "", title: st?.name ?? cur.title, scope: st ? scopeFor(st.name, st.tasks.map((t) => t.title)) : cur.scope, picked: new Set() };
+      return { ...cur, stageId, trade: "", title: st?.name ?? cur.title, scope: st ? scopeFor(st.name, st.tasks.map((t) => t.title)) : cur.scope, startsAt: ahead(st?.startsAt), picked: new Set() };
     });
   }
 
@@ -204,15 +326,69 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
     }
   }
 
+  /** The building plans, uploaded right here (2026-11-19): kept on the project's Building plans like any other, and
+   *  ticked for this request. */
+  async function addPlans(list: File[]) {
+    if (!list.length) return;
+    setBusy("plans");
+    setNote(null);
+    let added = 0;
+    try {
+      for (const f of list) {
+        const no = planRefusal(f.name, f.type, f.size);
+        if (no) {
+          setNote(no);
+          continue;
+        }
+        setPct(1);
+        try {
+          const up = await uploadProjectPlan(projectId, f, setPct);
+          const res = await addProjectPlan({ projectId, name: up.name, url: up.url, contentType: up.contentType, bytes: up.bytes });
+          if (!res.ok) throw new PlanUploadError(res.error);
+          const row = res.plans.find((p) => p.id === res.id);
+          setNewPlans((cur) => [...cur, { id: res.id, name: row?.name ?? up.name, kind: FILE_KIND_LABEL.PLAN }]);
+          setDraft((cur) => (cur ? { ...cur, fileIds: new Set([...cur.fileIds, res.id]) } : cur));
+          added += 1;
+        } catch (err) {
+          setNote(err instanceof PlanUploadError || err instanceof Error ? err.message : "The upload failed.");
+        }
+      }
+    } finally {
+      setBusy(null);
+      setPct(null);
+      if (planRef.current) planRef.current.value = "";
+    }
+    if (added) startTransition(() => router.refresh());
+  }
+
+  /** "They told me it's OK to text them" — kept with the person's name and the day, as in the message window. */
+  async function sayYes(c: ContractorRow) {
+    setBusy(`yes:${c.id}`);
+    setNote(null);
+    try {
+      const res = await setSubTexts({ contractorId: c.id, yes: true, projectId });
+      if (!res.ok) setNote(res.error);
+      else if (res.channels) {
+        const now = res.channels.text;
+        setTexts((cur) => ({ ...cur, [c.id]: now }));
+      }
+    } catch (err) {
+      setNote(err instanceof Error ? err.message : "That didn't go through.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function send() {
     if (!draft) return;
     const ids = [...draft.picked];
     if (!ids.length) return setNote("Pick at least one contractor.");
     if (!draft.scope.trim()) return setNote("Say what the work is.");
+    if (!draft.byEmail && !draft.byText) return setNote("Tick Email or Text — how it goes out.");
     setBusy("send");
     setNote(null);
     try {
-      const r = await askProjectQuotes({
+      const res = await askProjectQuotes({
         projectId,
         stageId: draft.stageId || null,
         contractorIds: ids,
@@ -228,12 +404,26 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
         instructions: draft.instructions.trim() || null,
         fileIds: [...draft.fileIds],
         documentIds: draft.drawings.map((d) => d.id),
+        letter: draft.letter.trim() || null,
+        textBody: draft.textBody.trim() || null,
+        channels: { email: draft.byEmail, text: draft.byText },
       });
-      const reached = (a: (typeof r.asked)[number]) => a.text === "sent" || a.email === "sent";
-      const how = (a: (typeof r.asked)[number]) => (a.text === "sent" && a.email === "sent" ? "text and email sent" : a.text === "sent" ? "text sent" : a.email === "sent" ? "email sent" : a.text === "failed" || a.email === "failed" ? "the send failed" : "not sent — no email on file");
-      const missed = r.asked.filter((a) => !reached(a));
+      const reached = (a: (typeof res.asked)[number]) => a.text === "sent" || a.email === "sent";
+      const how = (a: (typeof res.asked)[number]) =>
+        a.text === "sent" && a.email === "sent"
+          ? "text and email sent"
+          : a.text === "sent"
+            ? "text sent"
+            : a.email === "sent"
+              ? "email sent"
+              : a.text === "failed" || a.email === "failed"
+                ? "the send failed"
+                : !draft.byEmail
+                  ? "not sent — no yes to texts yet"
+                  : "not sent — no email on file";
+      const missed = res.asked.filter((a) => !reached(a));
       onSent(
-        `RFQ-${r.requestNumber}: ${r.asked.map((a) => `${a.contractor} (${how(a)})`).join(", ")}.${missed.length ? ` ${missed.length === 1 ? `${missed[0].contractor} still needs the link` : `${missed.length} of them still need the link`} — press "Text from my phone" or "Copy link" on ${missed.length === 1 ? "their" : "each"} row below.` : " You get a text and an email when a price comes in."}`,
+        `RFQ-${res.requestNumber}: ${res.asked.map((a) => `${a.contractor} (${how(a)})`).join(", ")}.${missed.length ? ` ${missed.length === 1 ? `${missed[0].contractor} still needs the link` : `${missed.length} of them still need the link`} — press "Text from my phone" or "Copy link" on ${missed.length === 1 ? "their" : "each"} row below.` : " You get a text and an email when a price comes in."}`,
       );
     } catch (err) {
       setNote(err instanceof Error ? err.message : "That didn't go through.");
@@ -243,9 +433,7 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
   }
 
   const set = <K extends keyof RequestDraft>(k: K, v: RequestDraft[K]) => setDraft((cur) => (cur ? { ...cur, [k]: v } : cur));
-  const plans = planFilesOf(files);
-  const otherFiles = files.filter((f) => !plans.includes(f));
-  const fileTick = (f: PdSubs["files"][number], plan: boolean) => (
+  const fileTick = (f: FileRow, plan: boolean) => (
     <label key={f.id} className={s.check} {...(plan ? { "data-subs-ask-plan": f.id } : { "data-subs-ask-file": "" })}>
       <input
         type="checkbox"
@@ -263,6 +451,17 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
       <span>{plan ? f.name : `${f.name} · ${f.kind}`}</span>
     </label>
   );
+  const allPlans = plans.length > 0 && plansTicked === plans.length;
+  const tickPlans = (on: boolean) =>
+    setDraft((cur) => {
+      if (!cur) return cur;
+      const next = new Set(cur.fileIds);
+      for (const p of plans) {
+        if (on) next.add(p.id);
+        else next.delete(p.id);
+      }
+      return { ...cur, fileIds: next };
+    });
 
   const pickedCount = draft?.picked.size ?? 0;
   const toggle = (id: string, on: boolean) =>
@@ -273,6 +472,13 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
       else next.delete(id);
       return { ...cur, picked: next };
     });
+
+  // The greeting the first ticked sub gets, to show the letter as they read it (each gets their own).
+  const firstPicked = draft ? contractors.find((c) => draft.picked.has(c.id)) ?? null : null;
+  const greeting = firstPicked ? greetingFor({ name: firstPicked.name, contactName: firstPicked.contactName ?? null }) : "Hi Mike,";
+  // A reason texts cannot go from the company's number at all (no number, not on the plan, texting off here).
+  const textStop = Object.values(texts).find((t) => t === "no-number" || t === "not-on-plan" || t === "off") ?? null;
+  const textLong = (draft?.textBody.length ?? 0) > TEXT_BODY_ROOM;
 
   return (
     <BlueprintSheet
@@ -287,8 +493,8 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
             <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null || !pickedCount || !draft.scope.trim()} onClick={() => void send()} data-subs-ask-send>
-              {busy === "send" ? "Sending…" : !pickedCount ? "Tick who to ask first" : !draft.scope.trim() ? "Pick the work first" : `Send to ${pickedCount} sub${pickedCount === 1 ? "" : "s"}`}
+            <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null || !pickedCount || !draft.scope.trim() || (!draft.byEmail && !draft.byText)} onClick={() => void send()} data-subs-ask-send>
+              {busy === "send" ? "Sending…" : !pickedCount ? "Tick who to ask first" : !draft.scope.trim() ? "Pick the work first" : !draft.byEmail && !draft.byText ? "Tick Email or Text" : `Send to ${pickedCount} sub${pickedCount === 1 ? "" : "s"}`}
             </button>
           </>
         ) : undefined
@@ -301,7 +507,7 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
             <li>
               <span className={r.howNo}>1</span>
               <span>
-                <b>You send.</b> Each sub gets an email with their own link — and a text, if they have agreed to texts.
+                <b>You send.</b> Each sub gets your message with their own link — by email, and by text if they said yes to texts.
               </span>
             </li>
             <li>
@@ -329,7 +535,7 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
                 const v = e.target.value;
                 if (v.startsWith("stage:")) return pickStage(v.slice(6));
                 const t = v.startsWith("trade:") ? v.slice(6) : "";
-                setDraft((cur) => (cur ? { ...cur, stageId: "", trade: t, title: t || cur.title, scope: t ? scopeForTrade(t, cur.fileIds.size > 0) : cur.scope } : cur));
+                setDraft((cur) => (cur ? { ...cur, stageId: "", trade: t, title: t || cur.title, scope: t ? scopeForTrade(t, cur.fileIds.size > 0) : cur.scope, startsAt: t ? "" : cur.startsAt } : cur));
               }}
               aria-label="The work"
               data-subs-ask-stage
@@ -362,27 +568,38 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
             {ordered.length ? (
               <div className={r.people}>
                 {ordered.map((c) => {
-                  const reach = reachWords(c);
+                  const on = draft.picked.has(c.id);
+                  const reach = reachOf(c, draft, texts[c.id]);
                   return (
-                    <label key={c.id} className={`${r.person} ${draft.picked.has(c.id) ? r.personOn : ""}`} data-subs-ask-contractor>
-                      <input type="checkbox" checked={draft.picked.has(c.id)} onChange={(e) => toggle(c.id, e.target.checked)} />
-                      <span className={r.personMain}>
-                        <span className={r.personName}>
-                          {c.name}
-                          {c.company ? <span className={r.personSub}> · {c.company}</span> : null}
+                    <div key={c.id} className={r.personWrap}>
+                      <label className={`${r.person} ${on ? r.personOn : ""}`} data-subs-ask-contractor>
+                        <input type="checkbox" checked={on} onChange={(e) => toggle(c.id, e.target.checked)} />
+                        <span className={r.personMain}>
+                          <span className={r.personName}>
+                            {c.name}
+                            {c.company ? <span className={r.personSub}> · {c.company}</span> : null}
+                          </span>
+                          <span className={r.personSub}>{[c.trade, c.email, c.phone].filter(Boolean).join(" · ") || "no trade, phone or email yet"}</span>
                         </span>
-                        <span className={r.personSub}>{[c.trade, c.email, c.phone].filter(Boolean).join(" · ") || "no trade, phone or email yet"}</span>
-                      </span>
-                      {looking.has(c.id) ? (
-                        <span className={`${r.reach} ${r.reachWait}`} data-subs-ask-reach="looking">
-                          looking for their email…
-                        </span>
-                      ) : (
-                        <span className={`${r.reach} ${reach === "email" || reach === "email and phone" ? r.reachOk : reach === "phone only" ? r.reachWait : r.reachBad}`} data-subs-ask-reach={reach === "email" || reach === "email and phone" ? "email" : "none"}>
-                          {reach === "phone only" ? "no email found — you text them the link" : reach === "no phone or email" ? "no way to reach them yet" : `gets it by ${reach === "email and phone" ? "email" : reach}`}
-                        </span>
-                      )}
-                    </label>
+                        {looking.has(c.id) ? (
+                          <span className={`${r.reach} ${r.reachWait}`} data-subs-ask-reach="looking">
+                            looking for their email…
+                          </span>
+                        ) : (
+                          <span className={`${r.reach} ${reach.tone === "ok" ? r.reachOk : reach.tone === "wait" ? r.reachWait : r.reachBad}`} data-subs-ask-reach={reach.goes}>
+                            {reach.words}
+                          </span>
+                        )}
+                      </label>
+                      {on && reach.yes ? (
+                        <label className={r.yes} data-subs-ask-yes={c.id}>
+                          <input type="checkbox" checked={busy === `yes:${c.id}`} disabled={busy !== null} onChange={() => void sayYes(c)} data-subs-ask-yes-tick />
+                          <span>
+                            <b>{c.contactName?.trim() || c.name} told me it&apos;s OK to text them.</b> Saved with your name and today&apos;s date — they can also tick it on their quote page.
+                          </span>
+                        </label>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>
@@ -429,20 +646,41 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
 
           <section className={r.part}>
             <h4 className={r.partHead}>
-              <span className={r.partNo}>3</span>What they will read
-              <span className={r.partSub}>change any word</span>
+              <span className={r.partNo}>3</span>The work they price
+              <span className={r.partSub}>a list on their page · change any word</span>
             </h4>
-            <textarea className={r.input} rows={6} maxLength={2000} value={draft.scope} onChange={(e) => set("scope", e.target.value)} aria-label="The scope they read" data-subs-ask-scope />
-            {plans.length ? (
-              <div className={r.plans} data-subs-ask-plans>
-                <span className={r.lab}>Building plans they get</span>
-                <div className={s.checks}>{plans.map((f) => fileTick(f, true))}</div>
-              </div>
-            ) : (
-              <p className={r.hint} data-subs-ask-noplans>
-                No building plans on this project yet — upload them on the Building plans card and they go with every request.
-              </p>
-            )}
+            <textarea className={r.input} rows={5} maxLength={2000} value={draft.scope} onChange={(e) => set("scope", e.target.value)} aria-label="The scope they read" data-subs-ask-scope />
+            {/* THE BUILDING PLANS — one tick sends them all with it (owner: "if [they have] a plan, then I click the
+                check mark, and it sends with the plan"); none yet, they are uploaded right here. */}
+            <div className={`${r.plans} ${allPlans ? r.plansOn : ""}`} data-subs-ask-plans>
+              {plans.length ? (
+                <>
+                  <label className={r.planAll} data-subs-ask-plans-all>
+                    <input type="checkbox" checked={allPlans} onChange={(e) => tickPlans(e.target.checked)} data-subs-ask-plans-tick />
+                    <span>
+                      <b>Send the building plans with it</b>
+                      <span className={r.planCount}>
+                        {plansTicked === plans.length ? (plans.length === 1 ? "1 file" : `all ${plans.length} files`) : `${plansTicked} of ${plans.length} files`}
+                      </span>
+                    </span>
+                  </label>
+                  <div className={s.checks}>{plans.map((f) => fileTick(f, true))}</div>
+                  <button type="button" className={`bps-btn bps-btn--ghost bps-btn--sm ${r.planMore}`} disabled={busy !== null} onClick={() => planRef.current?.click()} data-subs-ask-plans-upload>
+                    {busy === "plans" ? `Uploading… ${pct ?? 0}%` : "+ Upload another plan"}
+                  </button>
+                </>
+              ) : (
+                <div className={r.planNone} data-subs-ask-noplans>
+                  <span>
+                    <b>No building plans on this project yet.</b> Upload them here — they go with this request, and stay on the project&apos;s Building plans.
+                  </span>
+                  <button type="button" className="bps-btn bps-btn--primary bps-btn--sm" disabled={busy !== null} onClick={() => planRef.current?.click()} data-subs-ask-plans-upload>
+                    {busy === "plans" ? `Uploading… ${pct ?? 0}%` : "Upload the plans"}
+                  </button>
+                </div>
+              )}
+              <input ref={planRef} type="file" accept={PLAN_ACCEPT} multiple style={{ display: "none" }} onChange={(e) => void addPlans(e.target.files ? [...e.target.files] : [])} data-subs-ask-plans-file />
+            </div>
           </section>
 
           <section className={r.part}>
@@ -450,6 +688,85 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
               <span className={r.partNo}>4</span>When do you need the price?
             </h4>
             <input className={r.input} style={{ maxWidth: 220 }} type="date" value={draft.dueBy} onChange={(e) => set("dueBy", e.target.value)} aria-label="Reply by" data-subs-ask-due />
+          </section>
+
+          {/* THE MESSAGE — written for them from the company, the job and the work (lib/projectSubs/askWords); any word
+              changes. Email and Text are the two ways out. */}
+          <section className={r.part} data-subs-ask-message>
+            <h4 className={r.partHead}>
+              <span className={r.partNo}>5</span>The message they get
+              <span className={r.ways}>
+                <label className={`${r.way} ${draft.byEmail ? r.wayOn : ""}`}>
+                  <input type="checkbox" checked={draft.byEmail} onChange={(e) => set("byEmail", e.target.checked)} data-subs-ask-by-email />
+                  Email
+                </label>
+                <label className={`${r.way} ${draft.byText ? r.wayOn : ""}`}>
+                  <input type="checkbox" checked={draft.byText} onChange={(e) => set("byText", e.target.checked)} data-subs-ask-by-text />
+                  Text
+                </label>
+              </span>
+            </h4>
+            {!draft.byEmail && !draft.byText ? <p className="bps-err">Tick Email or Text — how it goes out.</p> : null}
+            {draft.byEmail ? (
+              <div className={r.letter} data-subs-ask-letter-box>
+                <div className={r.letterHead}>
+                  <span className={r.lab}>By email</span>
+                  {written && draft.letterMine && draft.letter !== written.letter ? (
+                    <button type="button" className={r.again} onClick={() => setDraft((cur) => (cur ? { ...cur, letter: written.letter, letterMine: false } : cur))} data-subs-ask-letter-again>
+                      Write it again
+                    </button>
+                  ) : null}
+                </div>
+                <p className={r.greet}>
+                  {greeting} <span>— each sub&apos;s own name</span>
+                </p>
+                <textarea
+                  className={`${r.input} ${r.letterText}`}
+                  rows={14}
+                  maxLength={4000}
+                  value={draft.letter}
+                  placeholder="Writing your message…"
+                  onChange={(e) => setDraft((cur) => (cur ? { ...cur, letter: e.target.value, letterMine: true } : cur))}
+                  aria-label="The letter they get by email"
+                  data-subs-ask-letter
+                />
+                <p className={r.hint}>Under it, they get the work above, the details and the files, and the button to send their price.</p>
+              </div>
+            ) : null}
+            {draft.byText ? (
+              <div className={r.letter} data-subs-ask-text-box>
+                <div className={r.letterHead}>
+                  <span className={r.lab}>By text</span>
+                  <span className={`${r.count} ${textLong ? r.countOver : ""}`} data-subs-ask-text-count>
+                    {draft.textBody.length} of {TEXT_BODY_ROOM}
+                  </span>
+                  {written && draft.textMine && draft.textBody !== written.text ? (
+                    <button type="button" className={r.again} onClick={() => setDraft((cur) => (cur ? { ...cur, textBody: written.text, textMine: false } : cur))} data-subs-ask-text-again>
+                      Write it again
+                    </button>
+                  ) : null}
+                </div>
+                <div className={r.textWrap}>
+                  <span className={r.greet}>{greeting}</span>
+                  <textarea
+                    className={`${r.input} ${r.textText}`}
+                    rows={3}
+                    maxLength={600}
+                    value={draft.textBody}
+                    placeholder="Writing your text…"
+                    onChange={(e) => setDraft((cur) => (cur ? { ...cur, textBody: e.target.value, textMine: true } : cur))}
+                    aria-label="The text they get"
+                    data-subs-ask-text
+                  />
+                  <span className={r.tail}>+ their own link</span>
+                </div>
+                <p className={r.hint}>
+                  {textLong ? "Longer than one text — it will be cut at a word, before their link. " : ""}
+                  Goes from your company&apos;s texting number, only to subs who said yes to texts.
+                  {textStop ? ` ${textBlock(textStop, "")?.words ?? ""}` : ""}
+                </p>
+              </div>
+            ) : null}
           </section>
 
           <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => set("more", !draft.more)} data-subs-ask-more>
@@ -492,7 +809,7 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
                 {otherFiles.length ? (
                   <div className={s.checks}>{otherFiles.map((f) => fileTick(f, false))}</div>
                 ) : (
-                  <p className={r.hint}>{plans.length ? "No other files on the project — the building plans are ticked above." : "No files on the project yet — the Building plans card and the Client's page card keep them."}</p>
+                  <p className={r.hint}>{plans.length ? "No other files on the project — the building plans are above." : "No files on the project yet — the Building plans card and the Client's page card keep them."}</p>
                 )}
                 {draft.drawings.map((d) => (
                   <div key={d.id} className={s.check} data-subs-ask-drawing>

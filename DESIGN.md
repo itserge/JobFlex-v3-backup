@@ -712,9 +712,9 @@ monthly" is one 12px line (weight 600) under the price.
   a sub with no email). The request sheet is 780px and set in 14.5px, never
   the sheet's 12.5: it opens with HOW IT WORKS — three numbered lines on
   `--bps-paper` in a 1.5px frame ("You send.", "They answer.", "You hear.") —
-  then four numbered questions as 16px 900 heads with a 26px ringed number
-  ("What work is it?", "Who do you ask?", "What they will read", "When do you
-  need the price?"), 46px-tall inputs, the subs as 15px rows with a tick and a
+  then five numbered parts as 16px 900 heads with a 26px ringed number
+  ("What work is it?", "Who do you ask?", "The work they price", "When do you
+  need the price?", "The message they get"), 46px-tall inputs, the subs as 15px rows with a tick and a
   mono tag saying how the request reaches each ("gets it by email" emerald,
   "no email — you text them the link" amber), date pickers for dates, and a
   footer whose primary button counts ("Send to 3 subs", or "Tick who to ask
@@ -728,6 +728,35 @@ monthly" is one 12px line (weight 600) under the price.
   the step, a line and its button. Rules of a module used inside a project
   page start with the class THREE times (`.tab.tab.tab`): the page's own reset
   is two classes strong and a single class loses to it.
+
+- The smart ask in the request sheet (owner, 2026-11-19 — "if the remodeler
+  or a home builder has a plan, then I click the check mark, and it sends
+  with the plan … make smart messaging like pre-filled, and use the
+  contractor's company who they are and what they need, the quote, and also
+  text and email should have an option";
+  [request-sheet.tsx](src/components/v3/project-links/request-sheet.tsx),
+  [askWords.ts](src/lib/projectSubs/askWords.ts)). Part 3 is "The work they
+  price" (the list on the sub's page) and under it the building plans as one
+  tick, "Send the building plans with it" in 15px 900 with a mono count
+  ("all 2 files"), the plans listed under it — the frame takes a 4px emerald
+  inset rule while they all go; with none on the project the frame says so in
+  one line and offers "Upload the plans" (primary, small), which keeps them on
+  the Building plans card too. Part 5, "The message they get", carries two
+  inked ticks at its head, EMAIL and TEXT (mono caps, ink fill while on). Each
+  way is a `--bps-paper` frame with a mono label: the email shows the first
+  ticked sub's greeting in 15px 700 ("Hello Glass Bros," — "each sub's own
+  name" in mono) over the letter, a white 14-row textarea written from the
+  company (who it is and where), the job (a new home or a remodel, and where),
+  the trade as a person ("a roofer"), the start, the plans, the reply-by day
+  and the name and phone under it; the text shows the greeting, a 3-row box
+  and "+ their own link", with a mono count against the room one text leaves
+  ("191 of 247", red when over). Words the person typed stay when the work or
+  the day changes, and a blue underlined "Write it again" starts over. A sub
+  row's mono tag says how it reaches them ("gets it by email and text", "gets
+  it by email · no yes to texts yet"); a ticked sub with a mobile and no yes
+  gets a dashed amber line under their row — a tick and "Mike told me it's
+  OK to text them." in bold — that records the yes (the message window's
+  own). With both ways unticked the footer says "Tick Email or Text".
 
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the
