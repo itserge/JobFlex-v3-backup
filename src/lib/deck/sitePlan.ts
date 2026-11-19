@@ -23,6 +23,16 @@
 // north wherever it really is and the assessor's building footprint for the
 // house. Every figure stays the contractor's to type over: the plan is drawn
 // from what they confirm.
+//
+// MOVED BY HAND (2026-11-18 — a contractor: "is there a way to be able to move
+// the deck location on the site map"). The wall and the studio place the deck
+// first; the contractor may then drag it anywhere on the lot and turn it
+// (SitePlan.deckMove: a turn about the deck's own middle, then a shift, feet in
+// the site frame). An attached deck let go near a wall of the house is laid
+// flush against that wall, turned to it (snapDeck) — the county's footprint is
+// often turned off the street, and the deck then lands on the box around the
+// house rather than on its wall. Picking a side, reading the lot or turning it
+// starts the deck over on its wall.
 
 import type { DeckStructure } from "./structure";
 import { structureLevels } from "./structure";
@@ -67,6 +77,8 @@ export interface SitePlan {
   deckSide: DeckSide;
   /** A deck that stands away from the house: how far from that wall. */
   deckGapFt: number;
+  /** Where the contractor moved the deck by hand, from where the wall put it; null = where the wall put it. */
+  deckMove: DeckMove | null;
   street: string;
   /** Where north points on the sheet, degrees clockwise from straight up. */
   northDeg: number;
@@ -86,6 +98,14 @@ export interface SitePlan {
 }
 
 export type DeckSide = "rear" | "left" | "right" | "front";
+
+/** The deck moved by hand: turned `turnDeg` (clockwise on the sheet) about its own middle, then shifted. Feet, in the
+ *  site frame — X to the right as seen from the street, Y toward the back of the lot. */
+export interface DeckMove {
+  xFt: number;
+  yFt: number;
+  turnDeg: number;
+}
 export const DECK_SIDES: readonly DeckSide[] = ["rear", "left", "right", "front"];
 export const DECK_SIDE_LABEL: Record<DeckSide, string> = { rear: "Back", left: "Left side", right: "Right side", front: "Front" };
 
@@ -95,6 +115,7 @@ export const SITE_LIMITS = {
   offsetFt: { min: 0, max: 1000 },
   gapFt: { min: 0, max: 500 },
   setbackFt: { min: 0, max: 200 },
+  moveFt: { min: -2000, max: 2000 },
 } as const;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
@@ -125,6 +146,7 @@ export function defaultSitePlan(s: DeckStructure, address: string | null): SiteP
     house: { widthFt: "auto", depthFt: Math.max(HOUSE_BODY_FT, 30), frontFt: 25, leftFt: r1((lotW - wall) / 2), footprint: null },
     deckSide: "rear",
     deckGapFt: s.design.placement === "detached" ? 10 : 0,
+    deckMove: null,
     street: streetFrom(address),
     northDeg: 0,
     setbackRearFt: null,
@@ -150,6 +172,7 @@ export const BASE_SITE_PLAN: SitePlan = {
   house: { widthFt: "auto", depthFt: 30, frontFt: 25, leftFt: 20, footprint: null },
   deckSide: "rear",
   deckGapFt: 0,
+  deckMove: null,
   street: "",
   northDeg: 0,
   setbackRearFt: null,
@@ -192,6 +215,7 @@ export function normalizeSitePlan(raw: unknown, fallback: SitePlan = BASE_SITE_P
     },
     deckSide: DECK_SIDES.includes(r.deckSide as DeckSide) ? (r.deckSide as DeckSide) : fallback.deckSide,
     deckGapFt: r1(clamp(num(r.deckGapFt, fallback.deckGapFt), SITE_LIMITS.gapFt.min, SITE_LIMITS.gapFt.max)),
+    deckMove: normalizeDeckMove(r.deckMove),
     street: str(r.street, 80) || fallback.street,
     northDeg: ((Math.round(num(r.northDeg, 0)) % 360) + 360) % 360,
     setbackRearFt: setback(r.setbackRearFt),
@@ -202,6 +226,24 @@ export function normalizeSitePlan(raw: unknown, fallback: SitePlan = BASE_SITE_P
     jurisdiction: normalizeJurisdiction(r.jurisdiction),
     sheets: normalizeSheetPrefs(r.sheets),
   };
+}
+
+/** "−180 … 180", to a tenth of a degree. */
+export const normDeg = (deg: number): number => {
+  let d = ((deg % 360) + 360) % 360;
+  if (d > 180) d -= 360;
+  return Math.round(d * 10) / 10 || 0;
+};
+
+/** A stored move read back: numbers held to their limits; no move at all reads as null. */
+export function normalizeDeckMove(raw: unknown): DeckMove | null {
+  const m = obj(raw);
+  const x = num(m.xFt, NaN);
+  const y = num(m.yFt, NaN);
+  const t = num(m.turnDeg, 0);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const move = { xFt: r1(clamp(x, SITE_LIMITS.moveFt.min, SITE_LIMITS.moveFt.max)), yFt: r1(clamp(y, SITE_LIMITS.moveFt.min, SITE_LIMITS.moveFt.max)), turnDeg: normDeg(t) };
+  return move.xFt === 0 && move.yFt === 0 && move.turnDeg === 0 ? null : move;
 }
 
 /* ------------------------------------------------------------------ */
@@ -344,6 +386,14 @@ export interface SiteLayout {
   houseFrontFt: number;
   checks: SiteCheck[];
   bounds: { x0: number; y0: number; x1: number; y1: number };
+  /** The way the deck faces, as seen from the street: the wall it was put on, or the one it was moved round to. */
+  deckSide: DeckSide;
+  /** Moved by hand (SitePlan.deckMove). */
+  moved: boolean;
+  /** The deck's house-side edge (its ledger), where it stands now; null for a structure with no deck under it. */
+  ledger: [XY, XY] | null;
+  attached: boolean;
+  deckTurnDeg: number;
 }
 
 /** Which way a lot edge faces, by its outward normal in the site frame (the lot counter-clockwise). */
@@ -380,45 +430,27 @@ export function siteLayout(plan: SitePlan, s: DeckStructure): SiteLayout {
   const houseBox = boxOf(house);
   const houseWallFt = r1(houseBox.x1 - houseBox.x0);
 
-  // The deck on the wall the contractor picked, turned onto it — never mirrored (see the frame at the top). Standing in
-  // that yard, facing the house: x runs from the deck's left end along the wall, y out from it.
-  const hb = houseBox;
-  const side = plan.deckSide;
-  const wallLen = side === "rear" || side === "front" ? hb.x1 - hb.x0 : hb.y1 - hb.y0;
-  const gap = d.placement === "detached" ? plan.deckGapFt : 0;
-  // The deck stays on the wall even when the assessor's footprint is narrower than the studio's wall. Where it runs
-  // PAST a corner of the house (2026-11-14) it stands as far past that corner as the studio drew it: its left end left
-  // of the house's left corner, or — only its right end past — its right end beyond the house's right corner.
-  const past = deckPast(d.house);
-  const leftOffset = past.leftFt > 0 ? -past.leftFt : past.rightFt > 0 ? wallLen + past.rightFt - d.shape.widthFt : clamp(d.house.leftFt, 0, Math.max(0, wallLen - d.shape.widthFt));
-  const toSite = (x: number, y: number): XY => {
-    const a = leftOffset + x / 12;
-    const o = gap + y / 12;
-    if (side === "front") return [r1(hb.x0 + a), r1(hb.y0 - o)];
-    if (side === "left") return [r1(hb.x0 - o), r1(hb.y1 - a)];
-    if (side === "right") return [r1(hb.x1 + o), r1(hb.y0 + a)];
-    return [r1(hb.x1 - a), r1(hb.y1 + o)];
-  };
-  const deck: XY[][] = [];
-  for (const lv of structureLevels(s)) {
-    for (const z of lv.frame.zones) {
-      const x0 = z.zone.x0 + lv.offsetXIn, x1 = z.zone.x1 + lv.offsetXIn, y0 = z.zone.y0 + lv.offsetYIn, y1 = z.zone.y1 + lv.offsetYIn;
-      deck.push([toSite(x0, y0), toSite(x1, y0), toSite(x1, y1), toSite(x0, y1)]);
-    }
-  }
-  const stairs = s.stairs.filter((st) => st.footprint.length >= 3).map((st) => st.footprint.map((p) => toSite(p.x, p.y)));
-  const roof = s.roof && s.roof.eaveRing.length >= 3 ? s.roof.eaveRing.map((p) => toSite(p.x, p.y)) : null;
-  // A structure with no deck under it (a gazebo or a pergola on its own slab) is drawn by its roof.
-  if (!deck.length && roof) deck.push(roof);
+  // The deck where the wall puts it, then where the contractor moved it by hand.
+  const at = deckOnWall(plan, s, houseBox);
+  const move = plan.deckMove;
+  const place = moverOf(move, at.pivot);
+  const deck = at.deck.map((r) => r.map(place));
+  const stairs = at.stairs.map((r) => r.map(place));
+  const roof = at.roof ? at.roof.map(place) : null;
+  const ledger = at.ledger ? ([place(at.ledger[0]), place(at.ledger[1])] as [XY, XY]) : null;
+  const out = turnVec(at.out, move?.turnDeg ?? 0);
+  const deckSide = sideFacing(out);
   const deckPts = [...deck.flat(), ...stairs.flat()];
+  const hb = houseBox;
   const deckBox = deckPts.length ? boxOf(deckPts) : { x0: hb.x1 - 1, y0: hb.y1, x1: hb.x1, y1: hb.y1 + 1 };
   const all = [...deckPts, ...(roof ?? [])];
 
   // How far the deck keeps from each line: the nearest of its corners to each line that faces that way.
   const distances: SiteDistance[] = [];
-  // Only the lines the deck faces: never one with the house standing in between.
+  // Only the lines the deck faces: never one with the house standing in between. A deck moved round to another wall
+  // faces that wall's way.
   const facing: Record<DeckSide, Array<SiteDistance["side"]>> = { rear: ["rear", "left", "right"], front: ["front", "left", "right"], left: ["left", "rear", "front"], right: ["right", "rear", "front"] };
-  for (const side of facing[plan.deckSide]) {
+  for (const side of facing[deckSide]) {
     let best: SiteDistance | null = null;
     for (const e of lotEdges.filter((le) => le.side === side)) {
       for (const p of all) {
@@ -451,9 +483,200 @@ export function siteLayout(plan: SitePlan, s: DeckStructure): SiteLayout {
       checks.push(sd.ft + 0.05 >= plan.setbackSideFt ? { id: `site-${side}`, level: "ok", text: `${sd.ft} ft to the ${side} lot line — the side setback is ${plan.setbackSideFt} ft.` } : { id: `site-${side}`, level: "warn", text: `Only ${sd.ft} ft to the ${side} lot line; the side setback is ${plan.setbackSideFt} ft.` });
     }
   }
+  // Moved by hand (or a county footprint turned off the street): an attached deck must still stand against the
+  // house, and no deck stands on the house.
+  if (at.attached && ledger) {
+    const off = deckOffWall(ledger, house);
+    if (!off.flush) {
+      const where = off.ft >= 1.5 ? `draws it ${Math.round(off.ft)} ft from the wall` : "does not draw it flat against a wall";
+      checks.push({ id: "site-off-wall", level: "warn", text: `The deck is attached to the house, but the site plan ${where}. Drag it against the wall, or press “Against the nearest wall”.` });
+    }
+  }
+  const main = deck[0];
+  if (main && main.length >= 3) {
+    const c: XY = [main.reduce((a, p) => a + p[0], 0) / main.length, main.reduce((a, p) => a + p[1], 0) / main.length];
+    if (pointInPolygon(c, house) && minEdgeFt(c, house) > 0.5) checks.push({ id: "site-on-house", level: "warn", text: "The site plan draws the deck over the house. Drag it out to where it will be built." });
+  }
   const bounds = boxOf([...lot, ...house, ...all]);
-  const main = s.frame ? `${Math.round(d.shape.widthFt * 10) / 10} × ${Math.round(d.shape.depthFt * 10) / 10} ft` : s.roof ? `${Math.round((boxOf(roof ?? deck[0]).x1 - boxOf(roof ?? deck[0]).x0) * 10) / 10} ft across` : "";
-  return { lot, lotKind: plan.lot.kind, lotEdges, house, houseBox, houseWallFt, deck, stairs, roof, deckBox, deckWords: main, distances, houseFrontFt, checks, bounds };
+  const across = (ring: XY[]) => {
+    // Across the roof as drawn, before any turn: its own width.
+    const b = boxOf(ring);
+    return Math.round((b.x1 - b.x0) * 10) / 10;
+  };
+  const words = s.frame ? `${Math.round(d.shape.widthFt * 10) / 10} × ${Math.round(d.shape.depthFt * 10) / 10} ft` : at.roof ? `${across(at.roof)} ft across` : at.deck[0] ? `${across(at.deck[0])} ft across` : "";
+  return { lot, lotKind: plan.lot.kind, lotEdges, house, houseBox, houseWallFt, deck, stairs, roof, deckBox, deckWords: words, distances, houseFrontFt, checks, bounds, deckSide, moved: !!move, ledger, attached: at.attached, deckTurnDeg: move?.turnDeg ?? 0 };
+}
+
+/* ------------------------------------------------------------------ */
+/*  The deck on its wall, and moved by hand                             */
+/* ------------------------------------------------------------------ */
+
+/** Which way each wall's deck faces, out from the house (the site frame). */
+const OUT: Record<DeckSide, XY> = { rear: [0, 1], front: [0, -1], left: [-1, 0], right: [1, 0] };
+
+/** A direction turned `turnDeg` clockwise on the sheet. */
+function turnVec(v: XY, turnDeg: number): XY {
+  const a = (-turnDeg * Math.PI) / 180;
+  return [v[0] * Math.cos(a) - v[1] * Math.sin(a), v[0] * Math.sin(a) + v[1] * Math.cos(a)];
+}
+
+/** The side of the house a deck facing `out` is on. */
+function sideFacing(out: XY): DeckSide {
+  if (Math.abs(out[1]) >= Math.abs(out[0])) return out[1] >= 0 ? "rear" : "front";
+  return out[0] >= 0 ? "right" : "left";
+}
+
+/** A point of the deck, moved: turned about the deck's own middle, then shifted. */
+function moverOf(move: DeckMove | null, pivot: XY): (p: XY) => XY {
+  if (!move) return (p) => p;
+  return (p) => {
+    const q = turnVec([p[0] - pivot[0], p[1] - pivot[1]], move.turnDeg);
+    return [r1(pivot[0] + q[0] + move.xFt), r1(pivot[1] + q[1] + move.yFt)];
+  };
+}
+
+/** The deck where its wall and the studio put it, before any move by hand: its outlines, its middle (what a turn
+ *  turns about), its house-side edge and the way it faces. */
+function deckOnWall(plan: SitePlan, s: DeckStructure, hb: { x0: number; y0: number; x1: number; y1: number }) {
+  const d = s.design;
+  // The deck on the wall the contractor picked, turned onto it — never mirrored (see the frame at the top). Standing in
+  // that yard, facing the house: x runs from the deck's left end along the wall, y out from it.
+  const side = plan.deckSide;
+  const wallLen = side === "rear" || side === "front" ? hb.x1 - hb.x0 : hb.y1 - hb.y0;
+  const gap = d.placement === "detached" ? plan.deckGapFt : 0;
+  // The deck stays on the wall even when the assessor's footprint is narrower than the studio's wall. Where it runs
+  // PAST a corner of the house (2026-11-14) it stands as far past that corner as the studio drew it: its left end left
+  // of the house's left corner, or — only its right end past — its right end beyond the house's right corner.
+  const past = deckPast(d.house);
+  const leftOffset = past.leftFt > 0 ? -past.leftFt : past.rightFt > 0 ? wallLen + past.rightFt - d.shape.widthFt : clamp(d.house.leftFt, 0, Math.max(0, wallLen - d.shape.widthFt));
+  const toSite = (x: number, y: number): XY => {
+    const a = leftOffset + x / 12;
+    const o = gap + y / 12;
+    if (side === "front") return [r1(hb.x0 + a), r1(hb.y0 - o)];
+    if (side === "left") return [r1(hb.x0 - o), r1(hb.y1 - a)];
+    if (side === "right") return [r1(hb.x1 + o), r1(hb.y0 + a)];
+    return [r1(hb.x1 - a), r1(hb.y1 + o)];
+  };
+  const deck: XY[][] = [];
+  let ledger: [XY, XY] | null = null;
+  for (const lv of structureLevels(s)) {
+    const zones = lv.frame.zones.map((z) => ({ x0: z.zone.x0 + lv.offsetXIn, x1: z.zone.x1 + lv.offsetXIn, y0: z.zone.y0 + lv.offsetYIn, y1: z.zone.y1 + lv.offsetYIn }));
+    for (const z of zones) deck.push([toSite(z.x0, z.y0), toSite(z.x1, z.y0), toSite(z.x1, z.y1), toSite(z.x0, z.y1)]);
+    // The first level's house-side edge: the zones that start nearest the house, end to end.
+    if (!ledger && zones.length) {
+      const yMin = Math.min(...zones.map((z) => z.y0));
+      const near = zones.filter((z) => z.y0 <= yMin + 0.5);
+      ledger = [toSite(Math.min(...near.map((z) => z.x0)), yMin), toSite(Math.max(...near.map((z) => z.x1)), yMin)];
+    }
+  }
+  const stairs = s.stairs.filter((st) => st.footprint.length >= 3).map((st) => st.footprint.map((p) => toSite(p.x, p.y)));
+  const roof = s.roof && s.roof.eaveRing.length >= 3 ? s.roof.eaveRing.map((p) => toSite(p.x, p.y)) : null;
+  // A structure with no deck under it (a gazebo or a pergola on its own slab) is drawn by its roof.
+  if (!deck.length && roof) deck.push(roof);
+  const pts = [...deck.flat(), ...stairs.flat()];
+  const box = pts.length ? boxOf(pts) : { x0: hb.x1 - 1, y0: hb.y1, x1: hb.x1, y1: hb.y1 + 1 };
+  const pivot: XY = [r1((box.x0 + box.x1) / 2), r1((box.y0 + box.y1) / 2)];
+  return { deck, stairs, roof, ledger, pivot, out: OUT[side], attached: d.placement === "attached" && !!s.frame };
+}
+
+/** The nearest distance from a point to any edge of a ring. */
+function minEdgeFt(p: XY, ring: readonly XY[]): number {
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i++) best = Math.min(best, pointSegmentFt(p, ring[i], ring[(i + 1) % ring.length]));
+  return best;
+}
+
+/** Whether a deck's house-side edge lies flat against the house: along a wall (within 8° of it, both ends within a
+ *  foot of its line — past the corner included, as a deck that runs past the house does), for at least a third of
+ *  its length; and how far its middle stands from the house. */
+export function deckOffWall(ledger: [XY, XY], house: readonly XY[]): { flush: boolean; ft: number } {
+  const [l0, l1] = ledger;
+  const lx = l1[0] - l0[0];
+  const ly = l1[1] - l0[1];
+  const L = Math.hypot(lx, ly);
+  const mid: XY = [(l0[0] + l1[0]) / 2, (l0[1] + l1[1]) / 2];
+  const ft = r1(minEdgeFt(mid, house));
+  if (L < 0.5) return { flush: ft <= 1, ft };
+  const ux = lx / L;
+  const uy = ly / L;
+  let overlap = 0;
+  for (let i = 0; i < house.length; i++) {
+    const a = house[i];
+    const b = house[(i + 1) % house.length];
+    const ex = b[0] - a[0];
+    const ey = b[1] - a[1];
+    const E = Math.hypot(ex, ey);
+    if (E < 1) continue;
+    if (Math.abs((ux * ex + uy * ey) / E) < Math.cos((8 * Math.PI) / 180)) continue;
+    // Each end of the deck's edge, square off the wall's line.
+    const off = (p: XY) => Math.abs(ex * (p[1] - a[1]) - ey * (p[0] - a[0])) / E;
+    if (off(l0) > 1 || off(l1) > 1) continue;
+    const sa = (a[0] - l0[0]) * ux + (a[1] - l0[1]) * uy;
+    const sb = (b[0] - l0[0]) * ux + (b[1] - l0[1]) * uy;
+    overlap += Math.max(0, Math.min(L, Math.max(sa, sb)) - Math.max(0, Math.min(sa, sb)));
+  }
+  return { flush: overlap >= Math.min(3, L / 3), ft };
+}
+
+/** The house's outline counter-clockwise, so the outside of every wall is to its right. */
+const ccw = (ring: readonly XY[]): XY[] => (polygonArea(ring) < 0 ? [...ring].reverse() : [...ring]);
+
+/**
+ * An attached deck laid flush against a wall of the house: turned so it faces straight out from that wall, its
+ * house-side edge on it, as far along it as it was let go. "drop" — the deck was just let go: only a wall within
+ * 5 ft, facing within 35° of the way the deck faces (else null: it stays where it was put). "nearest" — the button:
+ * the nearest wall facing within 60°. A wall shorter than 3 ft (a jog of the footprint) is passed over.
+ */
+export function snapDeck(plan: SitePlan, s: DeckStructure, move: DeckMove | null, mode: "drop" | "nearest"): DeckMove | null {
+  const L = siteLayout({ ...plan, deckMove: null }, s);
+  const at = deckOnWall(plan, s, L.houseBox);
+  if (!at.attached || !at.ledger) return null;
+  const place = moverOf(move, at.pivot);
+  const l0 = place(at.ledger[0]);
+  const l1 = place(at.ledger[1]);
+  const m: XY = [(l0[0] + l1[0]) / 2, (l0[1] + l1[1]) / 2];
+  const out = turnVec(at.out, move?.turnDeg ?? 0);
+  const house = ccw(L.house);
+  const maxTurn = mode === "drop" ? 35 : 60;
+  let best: { a: XY; b: XY; n: XY; u: number; score: number } | null = null;
+  for (let i = 0; i < house.length; i++) {
+    const a = house[i];
+    const b = house[(i + 1) % house.length];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 3) continue;
+    const n: XY = [dy / len, -dx / len];
+    const turnApart = (Math.acos(clamp(n[0] * out[0] + n[1] * out[1], -1, 1)) * 180) / Math.PI;
+    if (turnApart > maxTurn) continue;
+    const u = ((m[0] - a[0]) * dx + (m[1] - a[1]) * dy) / (len * len);
+    const along = (m[0] - a[0]) * n[0] + (m[1] - a[1]) * n[1];
+    let score: number;
+    if (mode === "drop") {
+      if (along < -5 || along > 5 || u < -0.2 || u > 1.2) continue;
+      score = Math.abs(along) + turnApart / 30;
+    } else score = pointSegmentFt(m, a, b) + turnApart / 30;
+    if (!best || score < best.score) best = { a, b, n, u: clamp(u, 0, 1), score };
+  }
+  if (!best) return null;
+  const turnDeg = normDeg((Math.atan2(at.out[1], at.out[0]) * 180) / Math.PI - (Math.atan2(best.n[1], best.n[0]) * 180) / Math.PI);
+  // Where the edge's middle goes: on the wall, as far along it as it was let go.
+  const target: XY = [best.a[0] + (best.b[0] - best.a[0]) * best.u, best.a[1] + (best.b[1] - best.a[1]) * best.u];
+  const m0: XY = [(at.ledger[0][0] + at.ledger[1][0]) / 2, (at.ledger[0][1] + at.ledger[1][1]) / 2];
+  const q = turnVec([m0[0] - at.pivot[0], m0[1] - at.pivot[1]], turnDeg);
+  return normalizeDeckMove({ xFt: target[0] - at.pivot[0] - q[0], yFt: target[1] - at.pivot[1] - q[1], turnDeg }) ?? { xFt: 0, yFt: 0, turnDeg: 0 };
+}
+
+/** The deck moved, in words: "moved 12 ft right and 4 ft back, turned 15°". */
+export function deckMoveWords(move: DeckMove | null): string {
+  if (!move) return "where the wall puts it";
+  const parts: string[] = [];
+  const xs = Math.round(Math.abs(move.xFt));
+  const ys = Math.round(Math.abs(move.yFt));
+  const shift = [xs ? `${xs} ft ${move.xFt > 0 ? "right" : "left"}` : "", ys ? `${ys} ft ${move.yFt > 0 ? "back" : "toward the street"}` : ""].filter(Boolean).join(" and ");
+  if (shift) parts.push(`moved ${shift}`);
+  if (Math.abs(move.turnDeg) >= 0.5) parts.push(`turned ${Math.round(Math.abs(move.turnDeg))}° ${move.turnDeg > 0 ? "clockwise" : "counter-clockwise"}`);
+  return parts.join(", ") || "moved less than a foot";
 }
 
 export function pointInPolygon(p: XY, ring: readonly XY[]): boolean {
@@ -502,5 +725,7 @@ export function turnLot(plan: SitePlan): SitePlan {
     lot: { ...plan.lot, ring: next },
     house: fb ? { ...plan.house, footprint, widthFt: r1(fb.x1 - fb.x0), depthFt: r1(fb.y1 - fb.y0), frontFt: r1(fb.y0), leftFt: r1(fb.x0) } : plan.house,
     northDeg,
+    // The lot turned: the deck starts over on its wall.
+    deckMove: null,
   };
 }

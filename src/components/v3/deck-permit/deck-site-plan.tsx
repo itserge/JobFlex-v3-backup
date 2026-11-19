@@ -4,6 +4,13 @@
 // the paper: the street, the property lines with their lengths, the house,
 // the new deck, its stairs and roof, the distance to every lot line, north,
 // the graphic scale. Feet in the SVG's own units, Y flipped.
+//
+// THE DECK MOVES BY HAND (2026-11-18 — a contractor: "is there a way to be able to move the deck location on the site
+// map"). With `onMoveDeck`, the deck (its levels, stairs and roof) is dragged on the sheet itself, mouse, pen or
+// finger: it follows the pointer while held (the distances hide until it is let go, since they are measured from where
+// it stands), and the shift in feet goes to the page, which keeps it and lines an attached deck up against a wall it
+// is let go near (lib/deck/sitePlan snapDeck) — unless Alt (Option) is held. Clicked, the arrow keys move it a foot,
+// with Shift five. The page passes none while the plan set is being edited, and the print never shows a handle.
 import * as React from "react";
 import type { SiteLayout, SitePlan, XY } from "@/lib/deck/sitePlan";
 import { ftIn } from "@/lib/deck/codeTables";
@@ -12,7 +19,21 @@ import s from "./deck-permit.module.css";
 const ft = (n: number) => ftIn(Math.round(n * 12));
 const pts = (ring: readonly XY[]) => ring.map(([x, y]) => `${x},${-y}`).join(" ");
 
-export function SitePlanSvg({ layout, plan, scaleFtPerIn, storeys, label }: { layout: SiteLayout; plan: SitePlan; scaleFtPerIn: number; storeys: 1 | 2; label: string }) {
+type Drag = { id: number; x0: number; y0: number; ftPerPx: number; dx: number; dy: number };
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+export function SitePlanSvg({ layout, plan, scaleFtPerIn, storeys, label, onMoveDeck }: {
+  layout: SiteLayout;
+  plan: SitePlan;
+  scaleFtPerIn: number;
+  storeys: 1 | 2;
+  label: string;
+  /** The deck moved by hand: feet in the site frame (X right, Y toward the back); `snap` — let go, and may be lined up against a wall. */
+  onMoveDeck?: (dxFt: number, dyFt: number, snap: boolean) => void;
+}) {
+  const svgRef = React.useRef<SVGSVGElement>(null);
+  const [drag, setDrag] = React.useState<Drag | null>(null);
+  const [focused, setFocused] = React.useState(false);
   const b = layout.bounds;
   const pad = scaleFtPerIn * 0.35;
   // Type a reviewer can read at any scale: ~7.5 pt on paper.
@@ -29,8 +50,59 @@ export function SitePlanSvg({ layout, plan, scaleFtPerIn, storeys, label }: { la
   const houseC = centre(layout.house);
   const north: XY = [b.x1 + F * 2.6, b.y1 - F * 2.2];
   const unit = scaleFtPerIn;
+
+  const onDown = (e: React.PointerEvent<SVGGElement>) => {
+    if (!onMoveDeck || e.button !== 0) return;
+    const r = svgRef.current?.getBoundingClientRect();
+    if (!r || !r.width) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    // Feet per screen pixel, measured as drawn — whatever the sheets' zoom.
+    setDrag({ id: e.pointerId, x0: e.clientX, y0: e.clientY, ftPerPx: w / r.width, dx: 0, dy: 0 });
+  };
+  const onDragMove = (e: React.PointerEvent<SVGGElement>) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    setDrag({ ...drag, dx: (e.clientX - drag.x0) * drag.ftPerPx, dy: -(e.clientY - drag.y0) * drag.ftPerPx });
+  };
+  const onUp = (e: React.PointerEvent<SVGGElement>) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    setDrag(null);
+    if (onMoveDeck && Math.hypot(d.dx, d.dy) >= 0.3) onMoveDeck(r1(d.dx), r1(d.dy), !e.altKey);
+  };
+  const onKey = (e: React.KeyboardEvent<SVGGElement>) => {
+    if (!onMoveDeck) return;
+    const step = e.shiftKey ? 5 : 1;
+    const by: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    const m = by[e.key];
+    if (!m) return;
+    e.preventDefault();
+    onMoveDeck(m[0], m[1], false);
+  };
+  const moving = !!drag;
+  const box = layout.deckBox;
+  const handle = onMoveDeck
+    ? {
+        tabIndex: 0,
+        role: "button",
+        "aria-roledescription": "movable deck",
+        "aria-label": "The new deck. Drag it to where it will be built. Arrow keys move it a foot; with Shift, five feet.",
+        onPointerDown: onDown,
+        onPointerMove: onDragMove,
+        onPointerUp: onUp,
+        onPointerCancel: () => setDrag(null),
+        onLostPointerCapture: () => setDrag(null),
+        onKeyDown: onKey,
+        onFocus: () => setFocused(true),
+        onBlur: () => setFocused(false),
+        className: `${s.siteDeckMove} ${moving ? s.siteDeckMoving : ""}`,
+        "data-site-deck": "",
+        style: { touchAction: "none" as const },
+      }
+    : { "data-site-deck": "" };
   return (
-    <svg className={s.siteSvg} width={`${w / scaleFtPerIn}in`} height={`${h / scaleFtPerIn}in`} viewBox={`${x0} ${-(y0 + h)} ${w} ${h}`} role="img" aria-label={label}>
+    <svg ref={svgRef} className={s.siteSvg} width={`${w / scaleFtPerIn}in`} height={`${h / scaleFtPerIn}in`} viewBox={`${x0} ${-(y0 + h)} ${w} ${h}`} role="img" aria-label={label}>
       <defs>
         <pattern id="siteHatch" width={F * 0.9} height={F * 0.9} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <line x1="0" y1="0" x2="0" y2={F * 0.9} stroke="#9a9690" strokeWidth={lw * 0.8} />
@@ -63,19 +135,26 @@ export function SitePlanSvg({ layout, plan, scaleFtPerIn, storeys, label }: { la
       <polygon points={pts(layout.house)} fill="url(#siteHatch)" className={s.siteHouse} strokeWidth={lw * 1.6} />
       <text x={houseC[0]} y={-houseC[1] + F * 0.2} fontSize={F * 1.05} textAnchor="middle" className={s.siteLabel}>EXISTING HOUSE</text>
       <text x={houseC[0]} y={-houseC[1] + F * 1.45} fontSize={F * 0.8} textAnchor="middle" className={s.siteNote}>{storeys === 2 ? "two stories" : "one story"}</text>
-      {/* The roof over the deck */}
-      {layout.roof ? <polygon points={pts(layout.roof)} className={s.siteRoof} strokeWidth={lw * 1.2} strokeDasharray={`${F * 0.6} ${F * 0.35}`} /> : null}
-      {/* The deck and its stairs */}
-      {layout.deck.map((r, i) => (
-        <polygon key={`d${i}`} points={pts(r)} className={s.siteDeck} strokeWidth={lw * 2} />
-      ))}
-      {layout.stairs.map((r, i) => (
-        <polygon key={`s${i}`} points={pts(r)} className={s.siteStair} strokeWidth={lw * 1.2} />
-      ))}
-      <text x={deckC[0]} y={-deckC[1] + F * 0.1} fontSize={F * 1.05} textAnchor="middle" className={s.siteLabel}>NEW DECK</text>
-      <text x={deckC[0]} y={-deckC[1] + F * 1.3} fontSize={F * 0.8} textAnchor="middle" className={s.siteNote}>{layout.deckWords}{layout.roof ? " · roof over" : ""}</text>
-      {/* The distances to the lot lines */}
-      {layout.distances.map((dd, i) => {
+      {/* The deck: the roof over it, its levels and stairs, its name — one piece, moved by hand on screen */}
+      <g {...handle} transform={drag ? `translate(${drag.dx} ${-drag.dy})` : undefined}>
+        {onMoveDeck && (focused || moving) ? <rect x={box.x0 - F * 0.5} y={-box.y1 - F * 0.5} width={box.x1 - box.x0 + F} height={box.y1 - box.y0 + F} className={s.siteDeckFocus} strokeWidth={lw * 1.4} strokeDasharray={`${F * 0.5} ${F * 0.3}`} /> : null}
+        {layout.roof ? <polygon points={pts(layout.roof)} className={s.siteRoof} strokeWidth={lw * 1.2} strokeDasharray={`${F * 0.6} ${F * 0.35}`} /> : null}
+        {layout.deck.map((r, i) => (
+          <polygon key={`d${i}`} points={pts(r)} className={s.siteDeck} strokeWidth={lw * 2} />
+        ))}
+        {layout.stairs.map((r, i) => (
+          <polygon key={`s${i}`} points={pts(r)} className={s.siteStair} strokeWidth={lw * 1.2} />
+        ))}
+        <text x={deckC[0]} y={-deckC[1] + F * 0.1} fontSize={F * 1.05} textAnchor="middle" className={s.siteLabel}>NEW DECK</text>
+        <text x={deckC[0]} y={-deckC[1] + F * 1.3} fontSize={F * 0.8} textAnchor="middle" className={s.siteNote}>{layout.deckWords}{layout.roof ? " · roof over" : ""}</text>
+        {moving ? (
+          <text x={deckC[0]} y={-box.y1 - F * 1.1} fontSize={F * 0.95} textAnchor="middle" className={s.siteDimText} data-site-drag-read>
+            {`${Math.abs(drag.dx) >= 0.5 ? `${Math.round(Math.abs(drag.dx))}′ ${drag.dx > 0 ? "→" : "←"}` : ""}${Math.abs(drag.dx) >= 0.5 && Math.abs(drag.dy) >= 0.5 ? "  " : ""}${Math.abs(drag.dy) >= 0.5 ? `${Math.round(Math.abs(drag.dy))}′ ${drag.dy > 0 ? "↑" : "↓"}` : ""}`}
+          </text>
+        ) : null}
+      </g>
+      {/* The distances to the lot lines (hidden while the deck is being moved: they are measured from where it stands) */}
+      {moving ? null : layout.distances.map((dd, i) => {
         const mx = (dd.from[0] + dd.to[0]) / 2;
         const my = (dd.from[1] + dd.to[1]) / 2;
         const vertical = Math.abs(dd.to[1] - dd.from[1]) > Math.abs(dd.to[0] - dd.from[0]);
@@ -89,7 +168,7 @@ export function SitePlanSvg({ layout, plan, scaleFtPerIn, storeys, label }: { la
         );
       })}
       {/* The house to the front line (not for a deck in front: the deck's own distance says it) */}
-      <g className={s.siteDim} display={plan.deckSide === "front" ? "none" : undefined}>
+      <g className={s.siteDim} display={layout.deckSide === "front" ? "none" : undefined}>
         <line x1={houseC[0]} y1={-layout.houseBox.y0} x2={houseC[0]} y2={0} strokeWidth={lw} strokeDasharray={`${F * 0.4} ${F * 0.25}`} />
         <text x={houseC[0] + F * 0.5} y={-layout.houseBox.y0 / 2} fontSize={F * 0.85} className={s.siteDimText}>{`${ft(layout.houseFrontFt)} TO FRONT P.L.`}</text>
       </g>
