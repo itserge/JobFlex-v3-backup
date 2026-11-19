@@ -33,7 +33,7 @@ export async function GET(req: Request) {
   try {
     const r = await loadRoofReport(id, copy);
     if (!r.ok) return Response.json({ error: r.reason }, { status: 404, headers: NO_STORE });
-    const stream = await renderToStream(createElement(RoofReportPdfDocument, { data: r.report.data, pictureSrc: r.report.pictureSrc }) as unknown as Parameters<typeof renderToStream>[0]);
+    const stream = await renderToStream(createElement(RoofReportPdfDocument, { data: r.report.data, pictures: r.report.pictures }) as unknown as Parameters<typeof renderToStream>[0]);
     const name = `roof-report-${(r.report.data.address.line1 || "roof").replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "")}-${copy}.pdf`;
     return new Response(stream as unknown as ReadableStream, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${name}"`, ...NO_STORE } });
   } catch (err) {

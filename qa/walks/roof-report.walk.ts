@@ -4,15 +4,17 @@
 //
 // The walk saves one measured roof for QA Co (a T-shaped hip house in Dallas, the answer EagleView would send) and
 // signs in as qa@acme.test, a platform admin:
-//   route      GET /api/admin/roof-report/pdf — the contractor's copy is a PDF of three pages, the homeowner's of two;
+//   route      GET /api/admin/roof-report/pdf — the contractor's copy is a PDF of five pages here (cover, at a glance,
+//              the roof's lines, three ways to roof it, material list and cost), the homeowner's of four (no list);
 //              a made-up id is a 404 in words; nobody signed in gets 401; an owner who is not a JobFlex admin gets 403;
 //   estimator  the roof estimator, with that roof opened from Recent measurements: the "Roof report" admin card
 //              stands under it with both copies' links, and the "Roof diagram" card is gone — so no drawing starts;
 //              with the admin flag off the card is not there at all;
 //   phone      the card on a phone; the console clean.
-// The stand has no Google key and no EagleView credentials, so the report prints WITHOUT a photo ("No aerial photo of
-// this address could be had today") — the path a refused or missing photo takes in production. The photo's own cut
-// and polish are checked in qa/tests/logic/roof-report.check.ts and on real pictures by hand.
+// The stand has no working Google key, no EagleView credentials and no height map of the made-up roof, so the report
+// prints WITHOUT its pictures ("No aerial photo of this address could be had today"; no marked face, no close-ups) —
+// the path a refused or missing photo takes in production. The pictures' cuts and the marked face are checked in
+// qa/tests/logic/roof-report.check.ts and on real roofs by hand.
 //
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — QA Co's owner) and a SQLite DATABASE_URL (the walk
 // adds one roof measurement to QA Co and removes it at the end; qa@acme.test's admin flag is put back as it was).
@@ -97,11 +99,11 @@ async function main() {
     const contractor = await ctx.request.get(pdfUrl("contractor"), { timeout: 180_000 });
     const cBody = await contractor.body();
     check("the contractor's copy comes as a PDF", contractor.status() === 200 && /application\/pdf/.test(contractor.headers()["content-type"] ?? "") && cBody.subarray(0, 4).toString() === "%PDF", [contractor.status(), contractor.headers()["content-type"], cBody.subarray(0, 120).toString()]);
-    check("…of three pages: the cover, the measurements, materials and cost", pagesOf(cBody) === 3, pagesOf(cBody));
+    check("…of five pages: the cover, at a glance, the roof's lines, three ways to roof it, material list and cost", pagesOf(cBody) === 5, pagesOf(cBody));
     check("…named after the address, never cached", /roof-report-418-pecan-hollow-dr-contractor\.pdf/.test(contractor.headers()["content-disposition"] ?? "") && /no-store/.test(contractor.headers()["cache-control"] ?? ""), contractor.headers()["content-disposition"]);
     const homeowner = await ctx.request.get(pdfUrl("homeowner"), { timeout: 180_000 });
     const hBody = await homeowner.body();
-    check("the homeowner's copy: two pages — no material cost in it", homeowner.status() === 200 && pagesOf(hBody) === 2 && hBody.length < cBody.length, [homeowner.status(), pagesOf(hBody)]);
+    check("the homeowner's copy: four pages — no material list, no money in it", homeowner.status() === 200 && pagesOf(hBody) === 4 && hBody.length < cBody.length, [homeowner.status(), pagesOf(hBody)]);
     const missing = await ctx.request.get(pdfUrl("contractor", "no-such-roof"));
     check("a roof that is not on file: 404, in words", missing.status() === 404 && /not on file/.test((await missing.json()).error ?? ""), missing.status());
     const anon = await browser.newContext();

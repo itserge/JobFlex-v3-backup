@@ -19,8 +19,8 @@
 
 import type { InstantStructure } from "@/lib/eagleview";
 import { isFlatRoof } from "@/lib/roofPackage/flatRule";
-import { estimateEdges, estimateValleys, type RoofFacts } from "@/lib/roofPackage/takeoff";
-import { reportMaterials, type ReportMaterials } from "./materials";
+import { estimateEdges, estimateValleys, outlineFeet, simplifyOutline, type RoofFacts } from "@/lib/roofPackage/takeoff";
+import { reportChoices, reportMaterials, type ReportMaterialChoice, type ReportMaterials } from "./materials";
 
 export type RoofReportCopy = "contractor" | "homeowner";
 
@@ -31,6 +31,15 @@ export interface RoofReportCompany {
   address: string | null;
   /** PNG/JPEG data URL, or null (no logo printed) */
   logoSrc: string | null;
+  /** the shop's own brand colour, already made readable (lib/brandColor); null: the report's own accent */
+  accent?: string | null;
+}
+
+/** One roof face as Google's 3D data reads it: how steep, which way it looks, how big. */
+export interface RoofFaceReading {
+  pitchDegrees: number;
+  azimuthDegrees: number;
+  areaMeters2: number;
 }
 
 export interface RoofReportInput {
@@ -50,6 +59,10 @@ export interface RoofReportInput {
   photo: { from: "eagleview" | "google" | null; date: string | null; widthFt: number | null };
   /** when the imagery behind the measurement was flown, when the answer said */
   imageryDate: string | null;
+  /** the roof's faces as Google's 3D data reads them, when a reading is on file — for "which way the roof faces" */
+  faces?: RoofFaceReading[] | null;
+  /** other buildings on the lot that the measurement saw and this report does not cover */
+  others?: { count: number; sqft: number | null } | null;
   company: RoofReportCompany;
   /** when the report is made */
   now: Date;
@@ -63,6 +76,94 @@ export interface WasteRow {
 }
 
 export type RoofLineKey = "eave" | "rake" | "ridge" | "hip" | "valley";
+
+/**
+ * THE ROOF AT A GLANCE (2026-11-19, owner on the first sample: "something else that would replace that we don't have
+ * diagram … make it smart and better"). What a drawing would have told the reader, said in figures that cannot be
+ * drawn wrong: how big the building is, how steep and how tall the roof, how cut-up, what shape it is in, which way
+ * its faces look.
+ */
+export interface RoofGlance {
+  /** the building's footprint as a box along its own walls, and the way round it */
+  dimensions: { lengthFt: number; widthFt: number; perimeterFt: number | null } | null;
+  pitch: { label: string; rise: number | null; degrees: number | null; words: string | null; note: string | null };
+  /** 1 simple … 4 very cut-up */
+  complexity: { level: 1 | 2 | 3 | 4; words: string; why: string; means: string } | null;
+  /** 1 poor … 4 excellent; null when the answer's word is not one of the four */
+  condition: { words: string; level: 1 | 2 | 3 | 4 | null } | null;
+  /** the pitched roof by the way its faces look: eight directions, north first, clockwise; shares add to 1 */
+  facing: Array<{ dir: string; words: string; share: number }> | null;
+  /** the roof by steepness, flattest first; shares add to 1 */
+  steepness: Array<{ words: string; range: string; share: number }> | null;
+  others: { count: number; sqft: number | null } | null;
+}
+
+/** How a roofer speaks of a pitch, and what it means for the job (the estimator's own steps — pitchLaborFactor). */
+export function pitchWords(rise: number | null): { words: string; note: string } | null {
+  if (rise == null || !Number.isFinite(rise)) return null;
+  if (rise < 2) return { words: "Flat", note: "Takes a membrane, not shingles" };
+  if (rise < 4) return { words: "Low slope", note: "Shingles need a full ice-and-water or double underlayment here" };
+  if (rise <= 7) return { words: "Walkable", note: "A crew works on it without roof jacks" };
+  if (rise <= 9) return { words: "Steep", note: "Roof jacks and harnesses; slower to lay" };
+  return { words: "Very steep", note: "Staging and harnesses throughout; the slowest to lay" };
+}
+
+/** The building as a box along its own walls: the smallest rectangle that holds the outline. Feet, longer side first. */
+export function buildingBox(outline: ReadonlyArray<{ lat: number; lng: number }> | null | undefined): { lengthFt: number; widthFt: number } | null {
+  if (!outline || outline.length < 4) return null;
+  const pts = simplifyOutline(outlineFeet(outline));
+  if (pts.length < 3) return null;
+  let best: { a: number; l: number; w: number } | null = null;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (len < 3) continue;
+    const ux = (q[0] - p[0]) / len, uy = (q[1] - p[1]) / len;
+    let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+    for (const [x, y] of pts) {
+      const u = x * ux + y * uy, v = -x * uy + y * ux;
+      minU = Math.min(minU, u); maxU = Math.max(maxU, u); minV = Math.min(minV, v); maxV = Math.max(maxV, v);
+    }
+    const l = maxU - minU, w = maxV - minV;
+    if (!best || l * w < best.a) best = { a: l * w, l, w };
+  }
+  if (!best) return null;
+  return { lengthFt: Math.round(Math.max(best.l, best.w)), widthFt: Math.round(Math.min(best.l, best.w)) };
+}
+
+const COMPASS: Array<[string, string]> = [["N", "North"], ["NE", "North-east"], ["E", "East"], ["SE", "South-east"], ["S", "South"], ["SW", "South-west"], ["W", "West"], ["NW", "North-west"]];
+const riseOfDegrees = (deg: number) => Math.tan((deg * Math.PI) / 180) * 12;
+
+/** The pitched roof by the way its faces look (a face under 2/12 looks nowhere). Null with too little to go on. */
+export function facingShares(faces: ReadonlyArray<RoofFaceReading> | null | undefined): RoofGlance["facing"] {
+  const pitched = (faces ?? []).filter((f) => f.areaMeters2 > 0 && Number.isFinite(f.azimuthDegrees) && riseOfDegrees(f.pitchDegrees) >= 2);
+  const total = pitched.reduce((a, f) => a + f.areaMeters2, 0);
+  if (pitched.length < 2 || !(total > 0)) return null;
+  const sums = COMPASS.map(() => 0);
+  for (const f of pitched) sums[Math.round((((f.azimuthDegrees % 360) + 360) % 360) / 45) % 8] += f.areaMeters2;
+  return COMPASS.map(([dir, words], i) => ({ dir, words, share: sums[i] / total }));
+}
+
+const STEEPNESS: Array<{ words: string; range: string; to: number }> = [
+  { words: "Flat", range: "under 2/12", to: 2 },
+  { words: "Low slope", range: "2 to 4/12", to: 4 },
+  { words: "Walkable", range: "4 to 7/12", to: 7.0001 },
+  { words: "Steep", range: "7 to 9/12", to: 9.0001 },
+  { words: "Very steep", range: "over 9/12", to: Infinity },
+];
+
+/** The roof by steepness, from the same reading. Null when it would say nothing (one band holds it all, or no faces). */
+export function steepnessShares(faces: ReadonlyArray<RoofFaceReading> | null | undefined): RoofGlance["steepness"] {
+  const all = (faces ?? []).filter((f) => f.areaMeters2 > 0 && Number.isFinite(f.pitchDegrees));
+  const total = all.reduce((a, f) => a + f.areaMeters2, 0);
+  if (all.length < 2 || !(total > 0)) return null;
+  const sums = STEEPNESS.map(() => 0);
+  for (const f of all) sums[STEEPNESS.findIndex((b) => riseOfDegrees(f.pitchDegrees) < b.to)] += f.areaMeters2;
+  const bands = STEEPNESS.map((b, i) => ({ words: b.words, range: b.range, share: sums[i] / total })).filter((b) => b.share >= 0.02);
+  if (bands.length < 2) return null;
+  const kept = bands.reduce((a, b) => a + b.share, 0);
+  return bands.map((b) => ({ ...b, share: b.share / kept }));
+}
 
 export interface RoofReportData {
   copy: RoofReportCopy;
@@ -83,6 +184,11 @@ export interface RoofReportData {
   waste: WasteRow[];
   /** the material list priced for the state — the contractor's copy only */
   materials: ReportMaterials | null;
+  /** the job's state, two letters, when known */
+  state: string | null;
+  /** the ways to roof this house, without a price — both copies */
+  choices: ReportMaterialChoice[];
+  glance: RoofGlance;
   facts: Array<{ label: string; value: string }>;
   eaves: Array<{ side: string; feet: number }>;
   checkOnSite: string[];
@@ -189,6 +295,31 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   const eaves = main?.eaveHeightFt ? Object.entries(main.eaveHeightFt).filter(([, v]) => typeof v === "number" && v > 0).map(([k, v]) => ({ side: SIDE_WORDS[k.toUpperCase()] ?? k, feet: r1(v) })) : [];
   const stories = storiesFromEave(eaveMax) ?? facts?.storeys ?? null;
 
+  // The roof at a glance.
+  const rise = Number(String(pitch).split("/")[0]);
+  const pw = pitchWords(Number.isFinite(rise) ? rise : null);
+  const faceCount = figures.facetCount ?? null;
+  const valleyCount = valleys?.count ?? 0;
+  const level = faceCount == null ? null : faceCount <= 4 && valleyCount === 0 ? 1 : faceCount <= 8 ? 2 : faceCount <= 16 ? 3 : 4;
+  const COMPLEX: Record<number, [string, string]> = {
+    1: ["Simple", "Few cuts: quick to lay, little waste"],
+    2: ["Moderate", "Some hips or valleys to cut and flash"],
+    3: ["Cut-up", "Many cuts and flashings: more waste, more time"],
+    4: ["Very cut-up", "Cuts and flashings everywhere: plan the most waste and time"],
+  };
+  const condWords = CLASS_WORDS(main?.conditionRating ?? null);
+  const condLevel = !condWords ? null : /excellent|new/i.test(condWords) ? 4 : /good/i.test(condWords) ? 3 : /fair|average|moderate/i.test(condWords) ? 2 : /poor|bad|severe/i.test(condWords) ? 1 : null;
+  const box = buildingBox(main?.outline ?? null);
+  const glance: RoofGlance = {
+    dimensions: box ? { ...box, perimeterFt: facts?.perimeterFt != null ? Math.round(facts.perimeterFt) : null } : null,
+    pitch: { label: pitch, rise: Number.isFinite(rise) ? rise : null, degrees: Number.isFinite(rise) ? Math.round(Math.atan(rise / 12) * (180 / Math.PI) * 10) / 10 : null, words: pw?.words ?? null, note: pw?.note ?? null },
+    complexity: level ? { level: level as 1 | 2 | 3 | 4, words: COMPLEX[level][0], means: COMPLEX[level][1], why: `${faceCount} roof faces${flat ? "" : valleyCount ? `, about ${valleyCount} valleys` : ", no valleys"}` } : null,
+    condition: condWords ? { words: condWords, level: condLevel as 1 | 2 | 3 | 4 | null } : null,
+    facing: flat ? null : facingShares(input.faces),
+    steepness: steepnessShares(input.faces),
+    others: input.others && input.others.count > 0 ? input.others : null,
+  };
+
   const checkOnSite: string[] = [];
   checkOnSite.push("How many layers come off, and the decking under them (soft spots, delamination).");
   if (lines.length && !flat) checkOnSite.push("The ridge, hip and valley lengths: they are estimated from the roof's outline, shape and number of faces. Tape the ones your order rests on.");
@@ -212,7 +343,8 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
     );
   }
   howMeasured.push(`Waste and squares: arithmetic on the area. ${suggested}% is suggested for this roof's shape and cuts.`);
-  if (input.photo.from) howMeasured.push(`The photo: ${input.photo.from === "eagleview" ? "EagleView's" : "Google's"} aerial picture${input.photo.date ? `, flown ${input.photo.date}` : ""}, cropped to the house and sharpened. Nothing is drawn on it.`);
+  if (input.photo.from) howMeasured.push(`The photos: ${input.photo.from === "eagleview" ? "EagleView's" : "Google's"} aerial picture${input.photo.date ? `, flown ${input.photo.date}` : ""}, cropped to the house and sharpened. Nothing is drawn on them.`);
+  if (glance.facing || glance.steepness) howMeasured.push("Which way the roof faces, and its steepness by area: Google's 3D reading of the roof's faces, as shares of the roof.");
   howMeasured.push("Measured from above: confirm on site before ordering.");
 
   const placeLine = [m.city, [m.state, m.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
@@ -230,6 +362,9 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
     linesEstimated: true,
     waste,
     materials: copy === "contractor" && facts ? reportMaterials(facts, input.state, suggested) : null,
+    state: input.state && /^[A-Za-z]{2}$/.test(input.state.trim()) ? input.state.trim().toUpperCase() : null,
+    choices: facts ? reportChoices(facts, input.state, suggested) : [],
+    glance,
     facts: facts2,
     eaves,
     checkOnSite,
