@@ -5,6 +5,9 @@
 // no way back to them. This is the house `mdl pmdl` dialog (the attach dialog's
 // frame) writing through the same `updateProject` the phone's list sheet uses.
 //
+// On a desk it opens as the working panel on the right, like every sheet on the
+// project page (2026-11-18, `data-side-dialog`, ui/side-panel-space).
+//
 // The dates are DAYS: the inputs carry "YYYY-MM-DD" read off the stored UTC
 // midnight, and the action's coercion writes the same midnight back — so the
 // day typed is the day kept, east or west of Greenwich.
@@ -15,6 +18,7 @@ import { listProjectClients, updateProject } from "@/actions/projects";
 import { KIND_HINT, KIND_LABEL, PROJECT_KINDS, kindOf, type ProjectKind, kindsSwap } from "@/lib/projectKind";
 import { FOR_WHOM, FOR_WHOM_HINT, FOR_WHOM_LABEL, MONEY_MODES, MONEY_MODE_HINT, MONEY_MODE_LABEL, parseMoneySettings, type ForWhom, type MoneyMode } from "@/lib/projectMoneyPlan/shared";
 import { closeMdl, openMdl } from "@/components/v3/blueprint-shell/mdl-motion";
+import { useSidePanelSpace } from "@/components/ui/side-panel-space";
 import { initDatePopovers } from "@/components/v3/shared/date-popover";
 import s from "./project-detail.module.css";
 
@@ -73,6 +77,8 @@ export function ProjectEditDialog({ project, open, onClose }: { project: Editabl
   const [moneyMode, setMoneyMode] = useState<MoneyMode>(money0.forWhom === "CLIENT" && money0.moneyMode === "NONE" ? "NONE" : money0.moneyMode);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // On a desk it is the working panel on the right (2026-11-18): it takes its room in the layout while open.
+  useSidePanelSpace(open, ref, ".mdl-box");
 
   useEffect(() => {
     const el = ref.current;
@@ -160,7 +166,7 @@ export function ProjectEditDialog({ project, open, onClose }: { project: Editabl
   if (project.client && clients && !clients.some((c) => c.id === project.client!.id)) clientList.unshift({ ...project.client, street: "" });
 
   return (
-    <div className={cx("mdl", "pmdl")} ref={ref} role="dialog" aria-modal="true" aria-labelledby="pdEditTitle" data-project-edit>
+    <div className={cx("mdl", "pmdl")} ref={ref} role="dialog" aria-modal="false" aria-labelledby="pdEditTitle" data-project-edit data-side-dialog="">
       <div className={cx("mdl-bg")} onClick={() => !saving && onClose()} />
       <div className={cx("mdl-box", "pd-edit-box")}>
         <div className={cx("mdl-head", "mdl-head--row")}>

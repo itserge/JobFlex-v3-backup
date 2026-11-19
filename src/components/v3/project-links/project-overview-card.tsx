@@ -18,18 +18,31 @@ import { SPACES, type SpaceId } from "@/lib/projectSpaces";
 import { dollars, shortDay, visibleItems, type OvAct, type OvCard, type OvItem, type Overview, type Snoozes } from "@/lib/projectOverview/shared";
 import s from "./project-overview.module.css";
 
-/** Bring a card on the page into view and flash it in the workspace's colour. */
+/** Bring a card on the page into view and flash it in the workspace's colour. On the desk the page shows one section at
+ *  a time (2026-11-18, project-detail-blueprint/project-sections): the card's section is opened first (`jf:project-show`),
+ *  and the card is brought into view once it is drawn. */
 function goTo(card: OvCard, stageId?: string) {
   const bySel = (sel: string) => document.querySelector<HTMLElement>(sel);
-  const el =
+  const find = () =>
     (stageId && card === "stages" ? bySel(`[data-stage-id="${CSS.escape(stageId)}"]`) : null) ??
     bySel(`[data-project-${card}]`) ??
     (card === "budget" ? bySel('section[aria-label="Budget"]') : null) ??
     (card === "phases" ? bySel("[data-project-phases]") : null);
-  if (!el) return false;
-  el.scrollIntoView({ behavior: "smooth", block: stageId && card === "stages" ? "center" : "start" });
-  const color = getComputedStyle(document.querySelector("[data-project-overview]") ?? document.body).getPropertyValue("--space").trim() || "#1854a0";
-  el.animate([{ boxShadow: `0 0 0 0 ${color}` }, { boxShadow: `0 0 0 6px ${color}55` }, { boxShadow: `0 0 0 0 ${color}00` }], { duration: 900, iterations: 2, delay: 350 });
+  if (!find()) return false;
+  document.dispatchEvent(new CustomEvent("jf:project-show", { detail: { card } }));
+  let tries = 0;
+  const bring = () => {
+    const el = find();
+    // still in a hidden section: wait for it to be drawn (a few frames at most)
+    if (!el || !el.getClientRects().length) {
+      if (++tries < 30) requestAnimationFrame(bring);
+      return;
+    }
+    el.scrollIntoView({ behavior: "smooth", block: stageId && card === "stages" ? "center" : "start" });
+    const color = getComputedStyle(document.querySelector("[data-project-overview]") ?? document.body).getPropertyValue("--space").trim() || "#1854a0";
+    el.animate([{ boxShadow: `0 0 0 0 ${color}` }, { boxShadow: `0 0 0 6px ${color}55` }, { boxShadow: `0 0 0 0 ${color}00` }], { duration: 900, iterations: 2, delay: 350 });
+  };
+  requestAnimationFrame(bring);
   return true;
 }
 

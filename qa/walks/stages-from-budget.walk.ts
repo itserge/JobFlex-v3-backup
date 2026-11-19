@@ -57,6 +57,14 @@ async function goto(page: Page, url: string, ready: string) {
   await hydrated(page, ready);
 }
 
+/** The desk's project page shows one part at a time (2026-11-18, project-detail-blueprint/project-sections): open the one
+ *  a card is in, by its tab. */
+async function part(page: Page, id: string) {
+  await hydrated(page, `[data-section-tab="${id}"]`);
+  await page.locator(`[data-section-tab="${id}"]`).click();
+  await page.locator(`[data-project-section="${id}"]`).waitFor({ timeout: 30_000 });
+}
+
 const TAG = `w${Date.now().toString(36)}`;
 const prisma = client();
 
@@ -81,11 +89,12 @@ async function main() {
   const project = await prisma.project.create({ data: { organizationId: org, name: `Oak build ${TAG}`, clientId: cl.id, kind: "REMODEL" } });
 
   const { ctx, page } = await open(browser);
-  await goto(page, `/dashboard/projects/${project.id}`, "[data-project-stages] [data-stages-from-budget]");
+  await goto(page, `/dashboard/projects/${project.id}?section=stages`, "[data-project-stages] [data-stages-from-budget]");
   const stagesCard = page.locator("[data-project-stages]");
   const budgetCard = page.locator('section[aria-label="Budget"]');
 
   // ── the upload is one press from the Budget card's head ──
+  await part(page, "money");
   await budgetCard.scrollIntoViewIfNeeded();
   const head = budgetCard.locator("[data-budget-upload-head]");
   check("the Budget card's head has Upload or paste a budget", (await head.count()) === 1 && /Upload or paste a budget/i.test((await head.textContent()) ?? ""));
@@ -97,6 +106,7 @@ async function main() {
   await head.click();
 
   // ── the Stages card offers the budget first ──
+  await part(page, "stages");
   await stagesCard.scrollIntoViewIfNeeded();
   const offer = stagesCard.locator("[data-stages-budget-offer]");
   check("the empty Stages card offers the budget before the templates", (await offer.count()) === 1 && /Have a budget or a cost list\?/.test((await offer.textContent()) ?? "") && /backfill/i.test((await offer.textContent()) ?? ""), await offer.textContent());
@@ -156,6 +166,7 @@ async function main() {
   await prisma.projectBudgetLine.create({ data: { projectId: project.id, category: "Drywall", amount: 12_000, position: 40 } });
   await prisma.project.update({ where: { id: project.id }, data: { budget: 182_650 } });
   await page.reload(NAV);
+  await part(page, "money");
   await hydrated(page, "[data-budget-build-stages]");
   await budgetCard.scrollIntoViewIfNeeded();
   const strip = budgetCard.locator("[data-budget-to-stages]");
@@ -175,7 +186,7 @@ async function main() {
   check("only the missing ones are added — no stage twice", after.length === 8 && after.filter((s) => /framing/i.test(s.name)).length === 1 && after.slice(6).map((s) => s.name).sort().join() === "Drywall,Permits & impact fees", after.map((s) => s.name));
   check("and the card says how many were there already", /2 stages built from the budget/.test((await stagesCard.locator("[data-stages-built]").textContent()) ?? "") && /already had a stage/.test((await stagesCard.locator("[data-stages-built]").textContent()) ?? ""), await stagesCard.locator("[data-stages-built]").textContent());
   await page.reload(NAV);
-  await hydrated(page, "[data-project-stages] [data-stages-from-budget]");
+  await part(page, "money");
   check("with a stage for every line the Budget card stops offering", (await budgetCard.locator("[data-budget-to-stages]").count()) === 0);
 
   // ── the phone ──

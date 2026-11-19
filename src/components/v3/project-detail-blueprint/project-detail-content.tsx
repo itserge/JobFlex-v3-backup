@@ -26,6 +26,21 @@
 // nav burger / backdrop (the shell owns the drawer), FLUID SCALE, the sidebar
 // cascade and the graph-paper parallax (shell-behavior.ts, same donor numbers).
 //
+// ── IN SECTIONS, WITH A CONTROL PANEL (2026-11-18) ─────────────────
+// The owner: "we just have one long page … you have to scroll a lot, let's
+// kind of organized with name over each section", then "a control panel
+// where you see everything what's going on … and it would get you where
+// needed to be changed something". The cards are seven named sections, one
+// shown at a time under a bar that sticks below the top bar: the Control
+// panel (the Overview card and a tile for every other section) and Stages,
+// Schedule, Client, On site, Buying & subs, Money (./project-sections). Every
+// section stays in the page while hidden, so a card's half-typed form and an
+// open panel survive a switch; `?section=` keeps the place across a reload,
+// `?askSub=` opens Buying & subs and `?view=calendar|gantt` the Schedule. And
+// every sheet on the page opens as the working panel on the right instead of
+// in the middle (ui/BlueprintSheet side mode, ui/side-panel-space) — the two
+// house dialogs (Edit project, Attach a proposal) too.
+//
 // ── THE FIXTURE IS GONE ────────────────────────────────────────────
 // The donor's six-job `JOBS` array, its three-job `AVAIL` array, its
 // "Maple Ridge — Phase 2" title, its "$86,500" budget and its hardcoded
@@ -65,7 +80,6 @@ import {
   changeOrderDoor,
   jobLabel,
   labelOf,
-  needsDates,
   monthKey,
   proposalLabel,
   proposalMeta,
@@ -100,6 +114,10 @@ import { ProjectOverviewCard } from "@/components/v3/project-links/project-overv
 import type { Overview, Snoozes } from "@/lib/projectOverview/shared";
 import { SPACES, spaceHref, type SpaceId } from "@/lib/projectSpaces";
 import { BillingRecovery } from "@/components/v3/payment-ribbon/billing-recovery";
+import { SheetsOnTheSide } from "@/components/ui/BlueprintSheet";
+import { useSidePanelSpace } from "@/components/ui/side-panel-space";
+import { controlTiles, sectionAbout, sectionOfCard, startSection, waitingBySection, type SectionId } from "./project-sections";
+import { ControlTiles, Section, SectionBar, SectionHead } from "./project-sections-ui";
 
 /** "New proposal" on a project opens the estimator picker filed under it, so
  *  any engine — Smart Proposal, roof, fence, HVAC, video or manual — can make
@@ -274,6 +292,9 @@ export function ProjectDetailContent({
     timers.current.add(id);
   }, []);
 
+  // On a desk the dialog is the working panel on the right: it takes its room in the layout while open.
+  useSidePanelSpace(attachOpen, attachRef, ".mdl-box");
+
   const closeAttach = useCallback(() => {
     if (attachRef.current) closeMdl(attachRef.current, after);
     setAttachOpen(false);
@@ -340,16 +361,90 @@ export function ProjectDetailContent({
     [project.id, router],
   );
 
-  // ================= KPI =================
-  // Donor: JOBS.length / st === 'sch' / st === 'prog', and a fixed "$86,500".
+  // The donor's KPI strip (Jobs · Scheduled · In progress · Cost budget) is gone (2026-11-18): the control panel's
+  // tiles say all four, with the rest of the project. The jobs count still decides the Repair button.
   const kJobs = shownJobs.length;
-  // Scheduled = on the calendar; an accepted job with no dates yet is counted apart.
-  const kSch = shownJobs.filter((j) => j.status === "SCHEDULED" && !!j.startsAt).length;
-  const kUndated = shownJobs.filter(needsDates).length;
-  const kProg = shownJobs.filter((j) => j.status === "IN_PROGRESS").length;
+
+  // ================= SECTIONS (2026-11-18) =================
+  const kind = kindOf(project.kind);
+  const showPhases = !!(phases && phases.phases.length);
+  const showLot = kind === "NEW_BUILD" && !!lot && !!timeline;
+  const present = useMemo<SectionId[]>(() => {
+    const out: SectionId[] = ["control"];
+    if (!toolsLocked || showPhases || showLot) out.push("stages");
+    out.push("schedule");
+    if (share || selections) out.push("client");
+    if (field || finish) out.push("site");
+    if (buying || subs) out.push("buying");
+    out.push("money");
+    return out;
+  }, [toolsLocked, showPhases, showLot, share, selections, field, finish, buying, subs]);
+  const [section, setSection] = useState<SectionId>(() => startSection({ section: search.get("section"), askSub: search.get("askSub"), view: search.get("view") }, present));
+  /** Show a section; the address keeps it, so a reload or a copied link opens the same part. */
+  const show = useCallback((id: SectionId, bringIntoView: boolean) => {
+    if (!present.includes(id)) return;
+    setSection(id);
+    try {
+      const u = new URL(window.location.href);
+      if (id === "control") u.searchParams.delete("section");
+      else u.searchParams.set("section", id);
+      window.history.replaceState(window.history.state, "", u.toString());
+    } catch {
+      /* the address is a convenience */
+    }
+    if (!bringIntoView) return;
+    // Scrolled down into another section (the bar is stuck under the top bar): start the new one at its top.
+    requestAnimationFrame(() => {
+      const bar = document.querySelector<HTMLElement>("[data-project-sections]");
+      const top = document.querySelector<HTMLElement>(".jf-blueprint .topbar")?.getBoundingClientRect().bottom ?? 0;
+      if (bar && bar.getBoundingClientRect().top <= top + 1) document.getElementById(`pd-sec-${id}`)?.scrollIntoView({ block: "start" });
+    });
+  }, [present]);
+
+  // The Overview's buttons and the cards' own links ask for a card by its name (`jf:project-show`): open its section
+  // first; the asker then brings the card into view.
+  useEffect(() => {
+    const onShow = (e: Event) => {
+      const id = sectionOfCard((e as CustomEvent<{ card?: string }>).detail?.card ?? "");
+      if (id) show(id, false);
+    };
+    document.addEventListener("jf:project-show", onShow);
+    return () => document.removeEventListener("jf:project-show", onShow);
+  }, [show]);
+
+  const waiting = useMemo(() => waitingBySection(toolsLocked ? null : overview, snoozes), [toolsLocked, overview, snoozes]);
+  const todayIso = timeline?.today ?? subs?.today ?? selections?.today ?? new Date().toISOString().slice(0, 10);
+  const tiles = useMemo(
+    () =>
+      controlTiles({
+        kind,
+        today: todayIso,
+        present,
+        waiting,
+        clientName: project.client?.name ?? null,
+        projectEnds: project.endsAt ? project.endsAt.toISOString().slice(0, 10) : null,
+        stages: toolsLocked ? undefined : stages,
+        phases,
+        plans: toolsLocked ? undefined : plans,
+        timeline,
+        jobs: shownJobs,
+        share,
+        selections,
+        field,
+        finish,
+        buying,
+        subs,
+        budget,
+        payments,
+        proposals,
+        money: overview?.money ?? null,
+      }),
+    [kind, todayIso, present, waiting, project.client, project.endsAt, toolsLocked, stages, phases, plans, timeline, shownJobs, share, selections, field, finish, buying, subs, budget, payments, proposals, overview],
+  );
+  const what = kind === "NEW_BUILD" ? "build" : kind === "JOB" ? "project" : "remodel";
 
   return (
-    <>
+    <SheetsOnTheSide>
       {/* PAGE HEAD — the client the project is for, and the door to a new
           proposal filed straight under it (2026-09-18). */}
       <div className={cx("page-head")}>
@@ -422,79 +517,91 @@ export function ProjectDetailContent({
           <BillingRecovery isOwner={isOwner} pageLabel="Project stages & buying" blocked />
         </div>
       ) : null}
-      {overview && !toolsLocked ? <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} /> : null}
 
-      {/* KPI */}
-      <div className={cx("kpi-grid", "kpi-grid--pd")}>
-        <div className={cx("kpi")}>
-          <div className={cx("kpi-lbl")}>Jobs</div>
-          <div className={cx("kpi-val")}>{kJobs}</div>
-        </div>
-        <div className={cx("kpi")}>
-          <div className={cx("kpi-lbl")}>Scheduled</div>
-          <div className={cx("kpi-val")}>{kSch}</div>
-          {kUndated > 0 && <div className={cx("kpi-sub")}>{kUndated} need{kUndated === 1 ? "s" : ""} dates</div>}
-        </div>
-        <div className={cx("kpi")}>
-          <div className={cx("kpi-lbl")}>In progress</div>
-          <div className={cx("kpi-val")}>{kProg}</div>
-        </div>
-        <div className={cx("kpi")}>
-          <div className={cx("kpi-lbl")}>Cost budget</div>
-          <div className={cx("kpi-val")}>{money(project.budget)}</div>
-        </div>
-      </div>
+      {/* THE SECTIONS (2026-11-18): one shown at a time, under a bar that sticks below the top bar. */}
+      <SectionBar sections={present} current={section} waiting={waiting} onPick={(id) => show(id, true)} />
 
-      {phases && phases.phases.length ? <ProjectPhasesStrip phases={phases} answers={buildWords} /> : null}
-      {kindOf(project.kind) === "NEW_BUILD" && lot && timeline ? <ProjectLotCard projectId={project.id} lot={lot} answers={build} clientAddress={lotAddress} today={timeline.today} canManage={canManage} /> : null}
-      {!toolsLocked ? <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} budget={budget ? { lines: budget.summary.rows.map((r) => ({ name: r.label, amount: r.budget, spent: r.spent })), total: budget.summary.budget } : null} /> : null}
-      {plans && !toolsLocked ? <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? "ok" : "none"} /> : null}
-      {timeline ? <ProjectTimelineCard projectId={project.id} timeline={timeline} canManage={canManage} /> : null}
-      {share ? <ProjectClientCard projectId={project.id} share={share} canManage={canManage} /> : null}
-      {field ? <ProjectFieldCard projectId={project.id} field={field} canManage={canManage} /> : null}
-      {finish ? <ProjectFinishCard projectId={project.id} finish={finish} jobs={jobs.map((j) => ({ id: j.id, title: j.title }))} payments={payments} canManage={canManage} /> : null}
-      <LooseProposalsStrip projectId={project.id} client={project.client} loose={looseProposals} />
-      <ProposalsCard proposals={proposals} project={project} onAttach={openAttach} canManage={canManage} />
-      {!toolsLocked ? <ProjectCombine projectId={project.id} projectName={project.name} proposals={proposals} /> : null}
-      {selections ? <ProjectSelectionsCard projectId={project.id} selections={selections} stages={stages.stages} canManage={canManage} /> : null}
-      {buying ? <ProjectBuyingCard projectId={project.id} buying={buying} stages={stages.stages} canManage={canManage} /> : null}
-      {subs ? <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/dashboard/projects/${project.id}/subs`} /> : null}
-      {moneyPlan ? <ProjectMoneyCard projectId={project.id} money={moneyPlan} canManage={canManage} /> : null}
-      {budget ? <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} stageNames={toolsLocked ? undefined : stages.stages.map((st) => st.name)} /> : null}
-      <ProjectPaymentsCard payments={payments} canManage={canManage} draws={draws} projectId={project.id} />
-
-      {/* ВИДЫ + ATTACH */}
-      <div className={cx("pd-bar")}>
-        <div className={cx("pd-tabs")}>
-          <button
-            className={cx("pd-tab", view === "list" && "on")}
-            type="button"
-            onClick={() => setView("list")}
-          >
-            List
-          </button>
-          <button
-            className={cx("pd-tab", view === "calendar" && "on")}
-            type="button"
-            onClick={() => setView("calendar")}
-          >
-            Calendar
-          </button>
-          <button
-            className={cx("pd-tab", view === "gantt" && "on")}
-            type="button"
-            onClick={() => setView("gantt")}
-          >
-            Gantt
-          </button>
+      <Section id="control" current={section}>
+        <SectionHead id="control" about={sectionAbout("control", kind)} />
+        {/* Every part at a glance first, under the project's verdict; then the Overview: what to do now, the road,
+            who waits on whom, the money. */}
+        <div style={{ ["--space" as string]: SPACES[space].color } as React.CSSProperties}>
+          <ControlTiles tiles={tiles} onOpen={(id) => show(id, true)} title={`Every part of this ${what}`} verdict={overview && !toolsLocked ? { tone: overview.tone, word: overview.word, line: overview.line } : null} />
         </div>
-        <button className={cx("btn", "btn-ghost")} type="button" onClick={openAttach}>
-          <svg className={cx("ic")}>
-            <use href="#i-plus" />
-          </svg>
-          Attach proposal
-        </button>
-      </div>
+        {overview && !toolsLocked ? <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} /> : null}
+      </Section>
+
+      {present.includes("stages") ? (
+        <Section id="stages" current={section}>
+          <SectionHead id="stages" about={sectionAbout("stages", kind)} />
+          {showPhases && phases ? <ProjectPhasesStrip phases={phases} answers={buildWords} /> : null}
+          {showLot && lot && timeline ? <ProjectLotCard projectId={project.id} lot={lot} answers={build} clientAddress={lotAddress} today={timeline.today} canManage={canManage} /> : null}
+          {!toolsLocked ? <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kind} budget={budget ? { lines: budget.summary.rows.map((r) => ({ name: r.label, amount: r.budget, spent: r.spent })), total: budget.summary.budget } : null} /> : null}
+          {plans && !toolsLocked ? <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? "ok" : "none"} /> : null}
+        </Section>
+      ) : null}
+
+      <Section id="schedule" current={section}>
+        <SectionHead id="schedule" about={sectionAbout("schedule", kind)} />
+        {timeline ? <ProjectTimelineCard projectId={project.id} timeline={timeline} canManage={canManage} /> : null}
+        {/* The crew's jobs, as a list, a calendar or a gantt. */}
+        <div className={cx("pd-bar")}>
+          <div className={cx("pd-tabs")}>
+            <button className={cx("pd-tab", view === "list" && "on")} type="button" onClick={() => setView("list")}>
+              List
+            </button>
+            <button className={cx("pd-tab", view === "calendar" && "on")} type="button" onClick={() => setView("calendar")}>
+              Calendar
+            </button>
+            <button className={cx("pd-tab", view === "gantt" && "on")} type="button" onClick={() => setView("gantt")}>
+              Gantt
+            </button>
+          </div>
+        </div>
+        <div>
+          {view === "list" ? (
+            <ListView jobs={shownJobs} listF={listF} onFilter={setListF} openJobs={opens.jobs} onCrew={canManage ? setCrewFor : null} />
+          ) : view === "calendar" ? (
+            <CalView project={project} jobs={shownJobs} calF={calF} onFilter={setCalF} />
+          ) : (
+            <GanttView project={project} jobs={shownJobs} />
+          )}
+        </div>
+      </Section>
+
+      {present.includes("client") ? (
+        <Section id="client" current={section}>
+          <SectionHead id="client" about={sectionAbout("client", kind)} />
+          {share ? <ProjectClientCard projectId={project.id} share={share} canManage={canManage} /> : null}
+          {selections ? <ProjectSelectionsCard projectId={project.id} selections={selections} stages={stages.stages} canManage={canManage} /> : null}
+        </Section>
+      ) : null}
+
+      {present.includes("site") ? (
+        <Section id="site" current={section}>
+          <SectionHead id="site" about={sectionAbout("site", kind)} />
+          {field ? <ProjectFieldCard projectId={project.id} field={field} canManage={canManage} /> : null}
+          {finish ? <ProjectFinishCard projectId={project.id} finish={finish} jobs={jobs.map((j) => ({ id: j.id, title: j.title }))} payments={payments} canManage={canManage} /> : null}
+        </Section>
+      ) : null}
+
+      {present.includes("buying") ? (
+        <Section id="buying" current={section}>
+          <SectionHead id="buying" about={sectionAbout("buying", kind)} />
+          {buying ? <ProjectBuyingCard projectId={project.id} buying={buying} stages={stages.stages} canManage={canManage} /> : null}
+          {subs ? <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/dashboard/projects/${project.id}/subs`} /> : null}
+        </Section>
+      ) : null}
+
+      <Section id="money" current={section}>
+        <SectionHead id="money" about={sectionAbout("money", kind)} />
+        <LooseProposalsStrip projectId={project.id} client={project.client} loose={looseProposals} />
+        <ProposalsCard proposals={proposals} project={project} onAttach={openAttach} canManage={canManage} />
+        {!toolsLocked ? <ProjectCombine projectId={project.id} projectName={project.name} proposals={proposals} /> : null}
+        {moneyPlan ? <ProjectMoneyCard projectId={project.id} money={moneyPlan} canManage={canManage} /> : null}
+        {budget ? <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} stageNames={toolsLocked ? undefined : stages.stages.map((st) => st.name)} /> : null}
+        <ProjectPaymentsCard payments={payments} canManage={canManage} draws={draws} projectId={project.id} />
+      </Section>
 
       <ProjectEditDialog key={editKey} project={projectIn} open={editOpen} onClose={closeEdit} />
       <ProjectCrewSheet key={crewFor?.id ?? "none"} job={crewFor} roster={roster} onClose={() => setCrewFor(null)} />
@@ -505,13 +612,15 @@ export function ProjectDetailContent({
           same motion contract as every other dialog in the app and introduces
           no new vocabulary. What it lists changed too: PROPOSALS, not jobs —
           see the note above `PdAvailProposal` in ./project-detail-data.ts for
-          what the schema allows and why some rows arrive blocked. */}
+          what the schema allows and why some rows arrive blocked. On a desk it
+          is the working panel on the right (2026-11-18, `data-side-dialog`). */}
       <div
         className={cx("mdl", "pmdl")}
         ref={attachRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal="false"
         aria-labelledby="pdAttachTitle"
+        data-side-dialog=""
       >
         <div className={cx("mdl-bg")} onClick={closeAttach} />
         <div className={cx("mdl-box")}>
@@ -559,17 +668,7 @@ export function ProjectDetailContent({
           </div>
         </div>
       </div>
-
-      <div>
-        {view === "list" ? (
-          <ListView jobs={shownJobs} listF={listF} onFilter={setListF} openJobs={opens.jobs} onCrew={canManage ? setCrewFor : null} />
-        ) : view === "calendar" ? (
-          <CalView project={project} jobs={shownJobs} calF={calF} onFilter={setCalF} />
-        ) : (
-          <GanttView project={project} jobs={shownJobs} />
-        )}
-      </div>
-    </>
+    </SheetsOnTheSide>
   );
 }
 
@@ -638,6 +737,15 @@ function ProposalsCard({
           ) : null}
           {!proposals.length ? "None yet" : null}
         </span>
+        {/* "Attach proposal" sat by the jobs' view tabs; with the jobs in the Schedule section it is here (2026-11-18). */}
+        {proposals.length ? (
+          <button className={cx("btn", "btn-ghost", "pd-props-attach")} type="button" onClick={onAttach} data-project-attach>
+            <svg className={cx("ic")}>
+              <use href="#i-plus" />
+            </svg>
+            Attach proposal
+          </button>
+        ) : null}
       </div>
       {proposals.length ? (
         <div className={cx("pd-props-list")}>

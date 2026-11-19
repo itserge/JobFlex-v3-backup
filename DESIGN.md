@@ -434,8 +434,50 @@ monthly" is one 12px line (weight 600) under the price.
   and header carry a line drawing in ink with its colour where the eye should
   land (`SpaceArt`: a house frame on its lot, a kitchen, a deck and its
   stairs); its offset shadow is in its colour.
+- The desk's project page in sections, with a control panel (owner,
+  2026-11-18 — "one long page … let's organize it with a name over each
+  section", then "a control panel where you see everything that's going on
+  … and it would get you where something needs changing";
+  [project-sections.module.css](src/components/v3/project-detail-blueprint/project-sections.module.css)).
+  Under the page's head a bar of tabs in a 2px ink frame — Control panel
+  (a four-square glyph), Stages, Schedule, Client, On site, Buying & subs,
+  Money — sticks under the top bar; 12px/800 caps, 48px tall, the open one
+  ink with a 4px rule in the workspace colour under it, each with a round
+  count of the "Do now" rows waiting there (rose when one of them is red,
+  amber otherwise). Short of room the tabs wrap onto a second row; the
+  ink between them is the bar's own ground through 1.5px gaps. One section
+  shows at a time, under its name (26px/900 caps) and one muted line on
+  what is in it. The Control panel opens first: the project's verdict in
+  the Overview's own word and colour (22px/900, then the line in 17px/800),
+  then a tile for every other section in a 3-across grid (2 under 820px of
+  room, 1 under 480px — container queries, so a side panel narrows it too):
+  white, 2px ink, a 7px left rule and an outlined mono state that say how
+  the part stands (rose / amber filled: "2 need you"; the workspace colour:
+  under way; emerald: done; hairline grey: nothing yet), the one line in
+  16px/800, an 8px bar where there is a share, the first thing to do in its
+  tone, two muted lines, and "Open <part> →" at the foot; the whole tile is
+  the button, lifting 2px with the 4px ink shadow on hover. The Overview
+  card follows the tiles. The donor's four-number strip is gone.
+- The working panel on the right (owner, 2026-11-18 — "instead of popping
+  up on the middle of the screen and covering everything, let's just slide
+  the right side … and you can close or open"; BlueprintSheet side mode,
+  [blueprint-sheet.css](src/components/ui/blueprint-sheet.css)). On the
+  desk's project page every sheet, and the two house dialogs, open as a
+  panel on the window's right edge: under the top bar, as tall as the
+  window, the sheet's own width held to 640px, a 2px ink rule on its left
+  and no dimmed ground. Where the window keeps 700px for the page beside it
+  the app's layout narrows by the panel's width and the page's side margins
+  tighten to 44px, so nothing is covered; narrower, the panel lies over the
+  right of the page with a soft shadow. It slides in from the right in
+  260ms. Its head carries "» Hide" (mono caps, a hairline frame) beside ✕:
+  Hide tucks it into a tab on the right edge — the title running down it in
+  11px/900 caps, a 2px ink frame open to the edge, a 3px ink shadow — with
+  everything typed in it kept; the tab opens it again; ✕ or Escape closes
+  it. The corner help button steps aside while a panel is shown. A phone
+  keeps the bottom sheet.
 - The project Overview card (`project-overview-card.tsx`) leads every
-  project page, desk and phone: a status band with a 10px left rule in the
+  project page on the phone, and follows the control panel's tiles on the
+  desk: a status band with a 10px left rule in the
   status colour (8px on a phone), the ask bar, a road of numbered 34px discs
   joined by a 4px track (done filled in the workspace colour, the current one
   ringed with "here", a late one filled red with "late"), then Do now and

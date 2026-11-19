@@ -56,6 +56,14 @@ async function goto(page: Page, url: string) {
   await page.locator("[data-tour-root] button", { hasText: /Not now|Skip/ }).first().click({ timeout: 2500 }).catch(() => {});
 }
 
+/** The desk's project page shows one part at a time (2026-11-18, project-detail-blueprint/project-sections): open the one
+ *  a card is in, by its tab. */
+async function part(page: Page, id: string) {
+  await hydrated(page, `[data-section-tab="${id}"]`);
+  await page.locator(`[data-section-tab="${id}"]`).click();
+  await page.locator(`[data-project-section="${id}"]`).waitFor({ timeout: 30_000 });
+}
+
 /** A server-drawn button is on the screen before React has taken it over; a press then does nothing. Wait until the
  *  element is React's (it carries the fiber's own key). */
 async function hydrated(page: Page, selector: string) {
@@ -129,7 +137,7 @@ async function main() {
   const sub = await prisma.contractor.create({ data: { organizationId: org, name: `Glass Bros ${TAG}`, trade: "Windows & Doors", email: `glass-${TAG}@example.com` } });
 
   const { ctx, page } = await open(browser);
-  await goto(page, `/dashboard/projects/${project.id}`);
+  await goto(page, `/dashboard/projects/${project.id}?section=stages`);
   const card = page.locator("[data-project-plans]");
   await hydrated(page, "[data-project-plans] [data-plans-upload]");
   await card.scrollIntoViewIfNeeded();
@@ -270,7 +278,8 @@ async function main() {
   // ── send it to a sub: the request opens with the plan ticked; the sub's link serves it ──
   await page.reload(NAV);
   await hydrated(page, "[data-project-plans] [data-plan-send]");
-  await hydrated(page, "[data-project-subs] [data-subs-ask]");
+  // the Subcontractors card is in Buying & subs, out of sight here; its sheet opens all the same
+  await page.waitForFunction((sel) => { const el = document.querySelector(sel); return !!el && Object.keys(el).some((k) => k.startsWith("__reactFiber") || k.startsWith("__reactProps")); }, "[data-project-subs] [data-subs-ask]", { timeout: 120_000 });
   await card.scrollIntoViewIfNeeded();
   await card.locator("[data-plan-send]").click();
   const sheet = page.locator("[data-subs-ask-sheet]");
@@ -292,6 +301,7 @@ async function main() {
 
   // ── any new request starts with the plans ticked ──
   await page.reload(NAV);
+  await part(page, "buying");
   await hydrated(page, "[data-project-subs] [data-subs-ask]");
   await page.locator("[data-project-subs] [data-subs-ask]").click();
   await sheet.waitFor({ timeout: 30_000 });
@@ -323,6 +333,7 @@ async function main() {
 
   // ── off the project, with what was kept for it ──
   await page.reload(NAV);
+  await part(page, "stages");
   await hydrated(page, "[data-project-plans] [data-plan-remove]");
   await card.scrollIntoViewIfNeeded();
   await card.locator("[data-plan-remove]").click();
