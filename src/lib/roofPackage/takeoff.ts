@@ -515,11 +515,18 @@ function edgeRuns(facts: RoofFacts): { eaveFt: number; rakeFt: number; ridgeFt: 
   const rakePlan = Math.max(0, P - eave);
   const rakeSlope = flat ? 1 : Math.sqrt(1 + t * t);
   const hipSlope = flat ? 1 : Math.sqrt(2 + t * t) / Math.SQRT2;
+  // EVERY WING BRINGS ITS OWN RIDGE AND HIPS (2026-11-19, with the valleys — owner: "don't be conservative, it's
+  // just better to have extra"). The figures below are ONE body's; a roof with valleys has wings, cross gables and
+  // dormers, each with a ridge of its own and often hip ends. Half the valleys' plan length again is added — all of
+  // it ridge on a gable roof, 40% ridge and 60% hip (up the slope) otherwise. On the 14 real test roofs the height
+  // map read ridges + hips a third longer than the one-body figure on average; with this it reads about 15% shorter
+  // than the estimate. The one roof traced by hand (99 ft of ridge, 295 ft of hip) is still well past it.
+  const wings = flat ? 0 : (0.5 * (estimateValleys(facts)?.totalFt ?? 0)) / hipSlope;
   return {
     eaveFt: r1(eave),
     rakeFt: r1(rakePlan * rakeSlope),
-    ridgeFt: r1(flat ? 0 : hip ? Math.max(0, L - W) : gable ? L : 0.7 * L),
-    hipFt: r1(flat ? 0 : (hip ? 2.83 * W : gable ? 0 : 1.4 * W) * hipSlope),
+    ridgeFt: r1(flat ? 0 : (hip ? Math.max(0, L - W) : gable ? L : 0.7 * L) + (gable ? wings : 0.4 * wings)),
+    hipFt: r1(flat ? 0 : ((hip ? 2.83 * W : gable ? 0 : 1.4 * W) + (gable ? 0 : 0.6 * wings)) * hipSlope),
   };
 }
 
@@ -567,20 +574,65 @@ export function estimateValleys(facts: RoofFacts): { count: number; ftEach: numb
   if (isFlatRoof(facts)) return { count: 0, ftEach: 0, totalFt: 0 };
   const main = facts.pitchFamilies.filter((f) => f.share > 0).reduce<{ pitch12: number; share: number } | null>((a, f) => (a == null || f.share > a.share ? f : a), null);
   const t = Math.max(0, Math.min(20, main?.pitch12 ?? 5)) / 12;
-  const factor = Math.sqrt(2 + t * t);
   // THE OUTLINE FIRST (owner, 2026-10-13: "the roofing estimator never
   // calculates valleys"): every inside corner of the footprint is a valley,
-  // whatever the facet count or its score. A footprint with no inside corner
-  // says nothing about dormers and cross gables — the facet model below does.
+  // whatever the facet count or its score.
   const fromOutline = valleysFromOutlines(facts.outlines, t);
-  if (fromOutline && fromOutline.count > 0) return fromOutline;
+  // …AND THE FACETS ON TOP (owner, 2026-11-19: "it's measuring too short … sometimes I see like 6 valleys and it's
+  // about 100 lineal feet and you say only 40. So don't be conservative, it's just better to have extra"). A
+  // footprint shows the wings; it says nothing about the cross gables and dormers that make valleys inside a
+  // straight wall. The facet count does — so the valleys it counts beyond the footprint's own are added, each at the
+  // length of its place in the row (facetValleys). The footprint's wings account for their own faces first — a wing
+  // at an inside corner brings about 1.25 faces (an L: one corner, two faces; a T: two corners, two or three) — so
+  // an L-shaped six-face hip roof still has its one valley. Before this a footprint with one inside corner priced
+  // ONE valley on a 12-facet roof. Checked on a roof traced by hand (26 facets: 13 valleys, 159 ft along the slope):
+  // the footprint alone gave 6 valleys and 63 ft; with the facets, 14 and about 180.
+  if (fromOutline && fromOutline.count > 0) {
+    const model = facetValleys(facts, t, Math.ceil(1.25 * fromOutline.count));
+    const extra = model ? Math.max(0, Math.min(model.count, MAX_VALLEYS - fromOutline.count)) : 0;
+    if (!extra || !model) return fromOutline;
+    const count = fromOutline.count + extra;
+    let add = 0;
+    for (let k = fromOutline.count; k < count; k++) add += model.ftAt(k);
+    const ftEach = r1((fromOutline.totalFt + add) / count);
+    return { count, ftEach, totalFt: r1(count * ftEach), ...(model.rough ? { rough: true as const } : {}) };
+  }
+  const model = facetValleys(facts, t, 0);
+  if (!model) return null;
+  if (model.count === 0) return { count: 0, ftEach: 0, totalFt: 0 };
+  let sum = 0;
+  for (let k = 0; k < model.count; k++) sum += model.ftAt(k);
+  // At the ceiling the figure rounds DOWN, so count × each never passes it.
+  const ftEach = sum > model.maxFt ? Math.floor((model.maxFt / model.count) * 10) / 10 : r1(sum / model.count);
+  const totalFt = r1(model.count * ftEach);
+  if (!Number.isFinite(ftEach) || !Number.isFinite(totalFt)) return null;
+  return { count: model.count, ftEach, totalFt, ...(model.rough ? { rough: true as const } : {}) };
+}
 
-  const fc = facts.facetCount ?? facts.facetCountEstimated ?? null;
-  if (fc == null || !Number.isFinite(fc) || fc < 1) return null;
-  // A count the provider scored low is still a count (owner, 2026-10-13: "at least you can make a rough estimate …
-  // it's about the length of the ridge and hips"). It used to give no valleys at all — a dash on a roof that plainly
-  // has them. Now it gives a ROUGH figure, kept no longer than the ridges and hips together: on a hipped house every
-  // wing adds about as much valley as hip.
+/** No roof is priced more valleys than this: past it the wing model says nothing a person could check. */
+const MAX_VALLEYS = 14;
+
+/**
+ * The valleys the FACET COUNT stands for, on the one-body-with-wings model: how many, and how long the k-th is along
+ * the slope. Null when the inputs cannot support a figure (no facet count, a count below the shape's own base, no
+ * outline, a body too small or too large for the model).
+ *   · base facets by shape — hip 4, gable 2, mansard 8, flat 0 valleys;
+ *   · the first eight facets past the base count in full, the rest by half: the early ones are wings (two faces, two
+ *     valleys), the later ones more and more hip ends and dormer cheeks that bring no valley;
+ *   · hip-type bodies add valleys in pairs (a wing makes two), others by rate;
+ *   · the first two valleys run 0.30 of the narrow dimension (15 ft at most) plus 1.5 ft of eave, the next four 0.25
+ *     (12 ft) plus a foot, the rest 0.16 (8 ft) plus a foot — the more valleys a roof has, the smaller its later ones;
+ *   · along the hip/valley diagonal √(2 + (pitch/12)²); the whole plan run never past half the perimeter.
+ * A count the provider scored under 0.5 still counts — nearly every real answer is scored 0.2–0.4 and the counts hold
+ * up — and is marked `rough`. The old "no longer than the ridges and hips together" ceiling on a rough figure is gone
+ * (owner, 2026-11-19: "don't be conservative"). `taken` is how many faces the footprint's own wings already account
+ * for: only the faces past them count here.
+ */
+function facetValleys(facts: RoofFacts, t: number, taken: number): { count: number; ftAt: (k: number) => number; maxFt: number; rough: boolean } | null {
+  const factor = Math.sqrt(2 + t * t);
+  const all = facts.facetCount ?? facts.facetCountEstimated ?? null;
+  if (all == null || !Number.isFinite(all) || all < 1) return null;
+  const fc = all - taken;
   const rough = facts.facetCount != null && facts.facetConfidence != null && facts.facetConfidence < 0.5;
   const A = facts.footprintSqft != null && facts.footprintSqft > 0 ? facts.footprintSqft : null;
   const P = facts.perimeterFt != null && facts.perimeterFt > 0 ? facts.perimeterFt : A != null ? 4 * Math.sqrt(A) * 1.05 : null;
@@ -598,28 +650,13 @@ export function estimateValleys(facts: RoofFacts): { count: number; ftEach: numb
     : /pyramid|hip|dutch/.test(shape) ? { base: 4, pairs: true, rate: 1 }
     : /gable|a.?frame/.test(shape) ? { base: 2, pairs: false, rate: 0.75 }
     : { base: 3, pairs: false, rate: 0.85 };
-  if (fc < body.base) return null;
-  const extra = fc - body.base;
-  const n = Math.max(0, Math.min(12, body.pairs ? 2 * Math.round(extra / 2.5) : Math.round(extra * body.rate)));
-  if (n === 0) return { count: 0, ftEach: 0, totalFt: 0 };
-
-  const primaries = Math.min(2, n - (n % 2));
-  const secondaries = n - primaries;
-  let plan = primaries * (Math.min(0.3 * W, 15) + 1.5) + secondaries * (Math.min(0.16 * W, 8) + 0.5);
-  if (P != null) plan = Math.min(plan, 0.5 * P);
-  let ftEach = r1((plan * factor) / n);
-  let totalFt = r1(n * ftEach);
-  if (!Number.isFinite(ftEach) || !Number.isFinite(totalFt)) return null;
-  if (rough) {
-    const e = edgeRuns(facts);
-    const cap = e ? e.ridgeFt + e.hipFt : 0;
-    if (cap > 0 && totalFt > cap) {
-      ftEach = r1(cap / n);
-      totalFt = r1(n * ftEach);
-    }
-    return { count: n, ftEach, totalFt, rough: true };
-  }
-  return { count: n, ftEach, totalFt };
+  // Fewer faces than the shape's own body: no figure — unless the footprint's wings took them, then nothing to add.
+  if (fc < body.base) return taken > 0 ? { count: 0, ftAt: () => 0, maxFt: Infinity, rough } : null;
+  const past = fc - body.base;
+  const extra = Math.min(past, 8) + 0.5 * Math.max(0, past - 8);
+  const count = Math.max(0, Math.min(MAX_VALLEYS, body.pairs ? 2 * Math.round(extra / 2.5) : Math.round(extra * body.rate)));
+  const runAt = (k: number) => (k < 2 ? Math.min(0.3 * W, 15) + 1.5 : k < 6 ? Math.min(0.25 * W, 12) + 1 : Math.min(0.16 * W, 8) + 1);
+  return { count, ftAt: (k) => runAt(k) * factor, maxFt: P != null ? 0.5 * P * factor : Infinity, rough };
 }
 
 /* ── Valleys read off the footprint (2026-10-13) ─────────────────────── */
@@ -694,7 +731,7 @@ export function valleysFromOutline(ring: ReadonlyArray<{ lat: number; lng: numbe
   const at = (i: number) => pts[((i % n) + n) % n];
   const len = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const runs: number[] = [];
-  for (let i = 0; i < n && runs.length < 12; i++) {
+  for (let i = 0; i < n && runs.length < MAX_VALLEYS; i++) {
     const a = at(i - 1), b = at(i), c = at(i + 1);
     const d1: Pt = [b[0] - a[0], b[1] - a[1]], d2: Pt = [c[0] - b[0], c[1] - b[1]];
     const cross = d1[0] * d2[1] - d1[1] * d2[0];
@@ -725,7 +762,7 @@ export function valleysFromOutlines(rings: ReadonlyArray<ReadonlyArray<{ lat: nu
     totalFt += v.totalFt;
   }
   if (!any) return null;
-  count = Math.min(12, count);
+  count = Math.min(MAX_VALLEYS, count);
   return { count, ftEach: count ? r1(totalFt / count) : 0, totalFt: r1(totalFt) };
 }
 

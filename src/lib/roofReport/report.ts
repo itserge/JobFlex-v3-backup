@@ -1,21 +1,26 @@
-// THE ROOF REPORT — WHAT IT SAYS (2026-11-13). Owner: "let contractor buy just a roof report from the address and
-// convert in pdf … before build show me how report will look like" — then, with the sample shown and the five
-// choices taken as suggested, "lets do … but show it only for admin for testing".
+// THE ROOF REPORT — WHAT IT SAYS. First built 2026-11-13 around the facet drawing; REBUILT 2026-11-19 without it.
+// Owner: "lets forget about roof diagram because its not good in roofing estimator. lets make professional roof report
+// without diagram, just good polished pic of the roof" — then: "add the material lists with pricing per local state …
+// pre-calculated material total cost … so who orders the report sees approximately the material cost."
 //
-// One measured roof turned into the report's content: the cover's figures, the facets and lines drawings (plan
-// geometry in points), the waste table, the order list (contractor's copy only), the facts about the roof and how it
-// was measured. Pure — the PDF (lib/pdf/RoofReportPdf) lays it out; the server (./server) loads what it reads.
+// One measured roof turned into the report's content: the cover's figures (beside the aerial photo, which the server
+// makes — ./picture), the roof's lines by length, the waste table, the material list priced for the state (the
+// contractor's copy only — ./materials), the facts about the roof and how it was measured. No drawing of the roof:
+// no faces, no lines over the photo, no outline. Pure — the PDF (lib/pdf/RoofReportPdf) lays it out; the server
+// (./server) loads what it reads.
 //
 // Where each number comes from, so the report never claims more than it knows:
-//   · the roof's area and main pitch: EagleView's measurement when there is one (the report's headline), else the
-//     facet drawing's own total, said so;
-//   · the facets, the lines and their lengths: the facet engine (lib/roofFacets) reading Google's height map inside
-//     the roof's outline — the drawing's confidence is printed beside them;
-//   · the waste and the order list: arithmetic on those, with the rule written beside each line.
+//   · the roof's area, squares and main pitch: the measurement itself (EagleView's, or Google's estimate where
+//     EagleView had none) — the same figures the roof page shows;
+//   · eaves and rakes: the building's outline and the roof's shape; ridges, hips and valleys: ESTIMATED from the
+//     outline, the shape and the number of faces (lib/roofPackage/takeoff — the very figures the estimator prices
+//     with). Nothing was traced line by line, and the report says so beside them;
+//   · the waste, the squares to order and the material list: arithmetic on those, with the rule beside each.
 
-import { FACET_EDGE_TYPES, FACET_EDGE_USE, FACET_EDGE_WORDS, type FacetEdgeType, type FacetModel } from "../roofFacets/model";
-import type { InstantRoofData, InstantStructure } from "../eagleview";
-import { pitchRise, traceLengthsFt, traceTotals, type TraceLine, type TracePoint } from "../roofTrace/trace";
+import type { InstantStructure } from "@/lib/eagleview";
+import { isFlatRoof } from "@/lib/roofPackage/flatRule";
+import { estimateEdges, estimateValleys, type RoofFacts } from "@/lib/roofPackage/takeoff";
+import { reportMaterials, type ReportMaterials } from "./materials";
 
 export type RoofReportCopy = "contractor" | "homeowner";
 
@@ -30,36 +35,24 @@ export interface RoofReportCompany {
 
 export interface RoofReportInput {
   copy: RoofReportCopy;
-  measurement: { id: string; address: string | null; city: string | null; state: string | null; zip: string | null; measuredAt: Date; areaSqft: number | null; predominantPitch: string | null };
-  instant: InstantRoofData | null;
-  model: FacetModel;
-  /** the picture's patch of ground (UTM metres): its top-left corner and size — the aerial photo is cut to it */
-  window: { e0: number; n0: number; widthM: number; heightM: number };
-  imagery: { date: string | null; quality: string | null };
+  measurement: { id: string; address: string | null; city: string | null; state: string | null; zip: string | null; measuredAt: Date };
+  /** the figures the roof page shows for this measurement (lib/roofDiagram/instantTotals rowFigures) */
+  figures: { areaSqft: number | null; squares: number | null; pitch: string | null; facetCount: number | null };
+  /** whose measurement the area is */
+  source: "eagleview" | "google";
+  /** the building the measurement counts — its classifiers and eave heights; null when the answer carried none */
+  main: InstantStructure | null;
+  /** the estimator's facts for this roof; null when its size is not known */
+  facts: RoofFacts | null;
+  /** the job's state, two letters, for the material prices; null when not known */
+  state: string | null;
+  /** the aerial photo on the cover: whose it is, when it was flown, how much ground it shows across */
+  photo: { from: "eagleview" | "google" | null; date: string | null; widthFt: number | null };
+  /** when the imagery behind the measurement was flown, when the answer said */
+  imageryDate: string | null;
   company: RoofReportCompany;
   /** when the report is made */
   now: Date;
-  /**
-   * The roof's lines traced by hand on the aerial photo (lib/roofTrace, 2026-11-16), when an admin saved one: then the
-   * lines drawing, the photo's overlay, the lines table and the order list follow it instead of the facet engine's
-   * lines. The faces (and the facets page) stay the engine's.
-   */
-  trace?: { points: TracePoint[]; lines: TraceLine[] } | null;
-}
-
-export interface PlanPoint {
-  x: number;
-  y: number;
-}
-
-/** A drawing in its own unit (feet), ready to be scaled into a box. */
-export interface PlanDrawing {
-  /** feet; x east, y south (down the page) */
-  width: number;
-  height: number;
-  facets: Array<{ letter: string; rings: PlanPoint[][]; label: PlanPoint; roomy: boolean; areaSqft: number; pitchLabel: string; pitch12: number }>;
-  /** `eave`: a higher roof's eave runs along this flashing line (drawn as an eave under the flashing) */
-  edges: Array<{ a: PlanPoint; b: PlanPoint; type: FacetEdgeType; lengthFt: number; eave?: boolean }>;
 }
 
 export interface WasteRow {
@@ -69,13 +62,7 @@ export interface WasteRow {
   suggested: boolean;
 }
 
-export interface OrderLine {
-  item: string;
-  qty: number;
-  unit: string;
-  /** how the count is made, in words */
-  rule: string;
-}
+export type RoofLineKey = "eave" | "rake" | "ridge" | "hip" | "valley";
 
 export interface RoofReportData {
   copy: RoofReportCopy;
@@ -83,30 +70,26 @@ export interface RoofReportData {
   dateWords: string;
   company: RoofReportCompany;
   address: { line1: string; line2: string };
-  /** the headline: total roof area, squares, main pitch, facets, stories */
-  headline: { areaSqft: number; squares: number; pitch: string; facets: number; stories: number | null; areaFrom: "eagleview" | "drawing" };
+  /** the headline: total roof area, squares, main pitch, faces, stories, footprint */
+  headline: { areaSqft: number; squares: number; pitch: string; facets: number | null; stories: number | null; footprintSqft: number | null; areaFrom: "eagleview" | "google" };
   /** squares to order at the suggested waste, rounded up to a third */
   orderSquares: number;
   suggestedWastePct: number;
   roofAgeYears: number | null;
-  lines: Array<{ type: FacetEdgeType; words: string; feet: number; count: number; use: string }>;
-  confidence: FacetModel["confidence"];
-  facetsTable: Array<{ letter: string; part: string; pitch: string; facing: string; areaSqft: number }>;
-  plan: PlanDrawing;
-  /** the aerial picture's frame, and the outline drawn on it, in the picture's own metres (x right, y down) */
-  photo: { widthM: number; heightM: number; outline: PlanPoint[][]; date: string | null; lines: Array<{ a: PlanPoint; b: PlanPoint; type: FacetEdgeType; eave?: boolean }> | null };
-  /** true when the lines are the hand-traced drawing (lib/roofTrace), not the facet engine's */
-  traced: boolean;
+  /** the roof's lines by kind; empty when the roof's outline and size leave nothing to estimate from */
+  lines: Array<{ key: RoofLineKey; words: string; feet: number; count: number | null; use: string }>;
+  /** true: the lines are estimates (always, until a delivered full report gives measured ones) */
+  linesEstimated: boolean;
   waste: WasteRow[];
-  order: OrderLine[];
+  /** the material list priced for the state — the contractor's copy only */
+  materials: ReportMaterials | null;
   facts: Array<{ label: string; value: string }>;
   eaves: Array<{ side: string; feet: number }>;
   checkOnSite: string[];
   howMeasured: string[];
-  compare: { eagleViewSqft: number | null; drawingSqft: number; deltaPct: number | null };
+  photo: { from: "eagleview" | "google" | null; date: string | null; widthFt: number | null };
 }
 
-const FT_PER_M = 3.28084;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const whole = (n: number) => Math.round(n).toLocaleString("en-US");
 /** squares rounded UP to the nearest third — the way shingles are bought (three bundles a square) */
@@ -117,119 +100,35 @@ export const squaresWords = (sq: number): string => {
   return thirds === 0 ? String(w) : `${w ? `${w} ` : ""}${thirds}/3`;
 };
 
-/** The waste a roof's cuts ask for: 8% on a plain roof, more for every hip and valley line, 20% at most. */
-export function suggestedWaste(model: Pick<FacetModel, "totals">): number {
-  const cuts = model.totals.count.HIP + model.totals.count.VALLEY;
-  return Math.min(20, 8 + Math.round((cuts * 2) / 3));
+/**
+ * The waste a roof's cuts ask for: 5% on a flat roof; on a pitched one 10% for a gable, 12% for a hip (11% when the
+ * shape is neither or not known), and three quarters of a point more for every valley — 20% at most.
+ */
+export function suggestedWaste(facts: RoofFacts | null): number {
+  if (!facts) return 12;
+  if (isFlatRoof(facts)) return 5;
+  const shape = (facts.shape ?? "").toLowerCase();
+  const base = shape.includes("hip") ? 12 : shape.includes("gable") ? 10 : 11;
+  const valleys = estimateValleys(facts)?.count ?? 0;
+  return Math.min(20, base + Math.round(valleys * 0.75));
 }
 
-/** The waste table: the area and the squares (to a third) at 0–22%. */
+/** The waste table: the area and the squares (to a third) at 0–20%, the suggested waste among them. */
 export function wasteTable(areaSqft: number, suggested: number): WasteRow[] {
-  const pcts = [...new Set([0, 5, 10, suggested, 15, 17, 20, 22])].sort((a, b) => a - b);
+  const pcts = [...new Set([0, 5, 10, suggested, 15, 20])].sort((a, b) => a - b);
   return pcts.map((pct) => {
     const area = areaSqft * (1 + pct / 100);
     return { pct, areaSqft: Math.round(area), squares: squaresToThird(area), suggested: pct === suggested };
   });
 }
 
-/** What to order for an asphalt-shingle roof, from its area, the squares at the waste chosen and the lines. */
-export function orderList(areaSqft: number, orderSquares: number, feet: Record<FacetEdgeType, number>, stepPieces: number): OrderLine[] {
-  const iceFt = feet.EAVE + feet.VALLEY;
-  const out: OrderLine[] = [
-    { item: "Architectural shingles", qty: Math.ceil(orderSquares * 3 - 1e-9), unit: "bundles", rule: `${squaresWords(orderSquares)} squares × 3 bundles` },
-    { item: "Starter strip", qty: Math.ceil((feet.EAVE + feet.RAKE) / 120 - 1e-9), unit: "bundles", rule: `eaves + rakes, ${whole(feet.EAVE + feet.RAKE)} ft ÷ 120 ft a bundle` },
-    { item: "Hip and ridge cap", qty: Math.ceil((feet.RIDGE + feet.HIP) / 25 - 1e-9), unit: "bundles", rule: `ridges + hips, ${whole(feet.RIDGE + feet.HIP)} ft ÷ 25 ft a bundle` },
-    { item: "Ice and water shield", qty: Math.ceil(iceFt / 65 - 1e-9), unit: "rolls", rule: `eaves + valleys, ${whole(iceFt)} ft ÷ 65 ft a roll` },
-    { item: "Synthetic underlayment", qty: Math.max(1, Math.ceil((areaSqft * 1.12 - iceFt * 3) / 1000 - 1e-9)), unit: "rolls", rule: "the area + 12%, less the ice and water, ÷ 1,000 sq ft a roll" },
-    { item: "Drip edge, 10 ft", qty: Math.ceil(((feet.EAVE + feet.RAKE) * 1.05) / 10 - 1e-9), unit: "pieces", rule: `eaves + rakes + 5%, ${whole(feet.EAVE + feet.RAKE)} ft` },
-  ];
-  if (feet.VALLEY > 0) out.push({ item: "Valley metal, 10 ft", qty: Math.ceil((feet.VALLEY * 1.05) / 10 - 1e-9), unit: "pieces", rule: `valleys + 5%, ${whole(feet.VALLEY)} ft (open valleys)` });
-  if (feet.STEP > 0) out.push({ item: "Step flashing", qty: stepPieces, unit: "pieces", rule: `one a 5-in. course along ${whole(feet.STEP)} ft of side wall, 2 spare a run` });
-  if (feet.WALL > 0) out.push({ item: "Wall (apron) flashing, 10 ft", qty: Math.ceil(feet.WALL / 10 - 1e-9), unit: "pieces", rule: `${whole(feet.WALL)} ft of wall above the roof` });
-  if (feet.RIDGE > 0) out.push({ item: "Ridge vent, 4 ft", qty: Math.ceil(feet.RIDGE / 4 - 1e-9), unit: "pieces", rule: `${whole(feet.RIDGE)} ft of ridge, if the roof is vented there` });
-  out.push({ item: "Coil roofing nails", qty: Math.max(1, Math.ceil((orderSquares * 300) / 7200 - 1e-9)), unit: "boxes", rule: "300 a square, 7,200 a box" });
-  return out;
-}
-
-/** A point well inside a polygon for its label: the inside grid point farthest from every edge. */
-function labelPoint(rings: PlanPoint[][]): { at: PlanPoint; room: number } {
-  const outer = rings[0];
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of outer) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
-  const inside = (x: number, y: number) => {
-    let odd = false;
-    for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const a = ring[i], b = ring[j];
-      if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) odd = !odd;
-    }
-    return odd;
-  };
-  const distToEdges = (x: number, y: number) => {
-    let d = Infinity;
-    for (const ring of rings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const a = ring[j], b = ring[i];
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const t = dx || dy ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy))) : 0;
-      d = Math.min(d, Math.hypot(x - (a.x + t * dx), y - (a.y + t * dy)));
-    }
-    return d;
-  };
-  let best = { at: { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, room: -1 };
-  const N = 24;
-  for (let i = 1; i < N; i++) for (let j = 1; j < N; j++) {
-    const x = minX + ((maxX - minX) * i) / N, y = minY + ((maxY - minY) * j) / N;
-    if (!inside(x, y)) continue;
-    const d = distToEdges(x, y);
-    if (d > best.room) best = { at: { x, y }, room: d };
-  }
-  return best.room < 0 ? { at: best.at, room: 0 } : best;
-}
-
-/** The facets and the lines in plan, feet, north up, cropped to the roof with a margin. */
-export function planDrawing(model: FacetModel, trace?: { points: TracePoint[]; lines: TraceLine[]; lengthsFt: number[] } | null): PlanDrawing {
-  const raw = model.vertices.map((v) => ({ x: v.e * FT_PER_M, y: -v.n * FT_PER_M }));
-  const rawTrace = trace ? trace.points.map((v) => ({ x: v.e * FT_PER_M, y: -v.n * FT_PER_M })) : [];
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of [...raw, ...rawTrace]) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
-  const pad = Math.max(maxX - minX, maxY - minY) * 0.06 + 1;
-  const pts = raw.map((p) => ({ x: p.x - minX + pad, y: p.y - minY + pad }));
-  const tpts = rawTrace.map((p) => ({ x: p.x - minX + pad, y: p.y - minY + pad }));
-  if (trace) {
-    return {
-      width: maxX - minX + 2 * pad,
-      height: maxY - minY + 2 * pad,
-      facets: model.facets.map((f) => {
-        const rings = [f.outer, ...f.holes].map((ring) => ring.map((i) => pts[i]));
-        const lp = labelPoint(rings);
-        return { letter: f.letter, rings, label: lp.at, roomy: lp.room >= 3.2, areaSqft: f.areaSqft, pitchLabel: f.pitchLabel, pitch12: f.pitch12 };
-      }),
-      edges: trace.lines.map((l, i) => ({ a: tpts[l.a], b: tpts[l.b], type: l.type, lengthFt: trace.lengthsFt[i], ...(l.eave ? { eave: true } : {}) })),
-    };
-  }
-  return {
-    width: maxX - minX + 2 * pad,
-    height: maxY - minY + 2 * pad,
-    facets: model.facets.map((f) => {
-      const rings = [f.outer, ...f.holes].map((ring) => ring.map((i) => pts[i]));
-      const lp = labelPoint(rings);
-      return { letter: f.letter, rings, label: lp.at, roomy: lp.room >= 3.2, areaSqft: f.areaSqft, pitchLabel: f.pitchLabel, pitch12: f.pitch12 };
-    }),
-    edges: model.edges.map((e) => ({ a: pts[e.a], b: pts[e.b], type: e.type, lengthFt: e.lengthFt })),
-  };
-}
-
-const FACING_WORDS: Record<string, string> = { N: "North", NE: "North-east", E: "East", SE: "South-east", S: "South", SW: "South-west", W: "West", NW: "North-west" };
 const CLASS_WORDS = (v: string | null): string | null => {
   if (!v) return null;
   const t = v.replace(/^(roof_)?(occlusion|tree_overhang|roof_material|material|roof_condition|condition|roof_shape|shape)_?/i, "").replace(/_/g, " ").trim();
+  // EagleView's "no_roof_occlusion" / "no_tree_overhang" read as a plain "None".
+  if (/^no (roof )?(occlusion|tree overhang)$/i.test(t) || /^none$/i.test(t)) return "None";
   return t ? t.charAt(0).toUpperCase() + t.slice(1) : null;
 };
-
-/** The main building: the one the measurement counts (the largest roof). */
-function mainStructure(instant: InstantRoofData | null): InstantStructure | null {
-  if (!instant?.structures?.length) return null;
-  return [...instant.structures].sort((a, b) => (b.areaSqft ?? 0) - (a.areaSqft ?? 0))[0];
-}
 
 /** Stories from the eave height: a storey is about 10 ft; a single-storey eave sits near 9–12 ft. */
 export function storiesFromEave(eaveFt: number | null): number | null {
@@ -237,78 +136,84 @@ export function storiesFromEave(eaveFt: number | null): number | null {
   return eaveFt <= 14 ? 1 : eaveFt <= 24 ? 2 : 3;
 }
 
-function stepPiecesFor(model: FacetModel): number {
-  let n = 0;
-  for (const e of model.edges) if (e.type === "STEP") n += Math.ceil((e.lengthFt * 12) / 5 - 1e-9) + 2;
-  return n;
-}
-
 const SIDE_WORDS: Record<string, string> = { N: "North", E: "East", S: "South", W: "West" };
 
+const LINE_WORDS: Record<RoofLineKey, { words: string; use: string }> = {
+  eave: { words: "Eaves", use: "Drip edge, starter strip, ice and water, gutters" },
+  rake: { words: "Rakes", use: "Drip edge, starter strip" },
+  ridge: { words: "Ridges", use: "Ridge cap, ridge vent" },
+  hip: { words: "Hips", use: "Hip cap" },
+  valley: { words: "Valleys", use: "Valley lining, ice and water" },
+};
+
 export function roofReportData(input: RoofReportInput): RoofReportData {
-  const { model, instant, measurement: m, company, copy } = input;
-  const main = mainStructure(instant);
-  const drawingSqft = model.totals.areaSqft;
-  const evSqft = instant?.totals?.areaSqft && instant.totals.areaSqft > 0 ? instant.totals.areaSqft : m.areaSqft && m.areaSqft > 0 ? m.areaSqft : null;
-  const areaSqft = evSqft ?? drawingSqft;
-  const pitch = instant?.totals?.pitchLabel ?? m.predominantPitch ?? model.totals.predominantPitch ?? "—";
-  const suggested = suggestedWaste(model);
+  const { measurement: m, company, copy, main, facts, figures } = input;
+  const areaSqft = figures.areaSqft && figures.areaSqft > 0 ? figures.areaSqft : figures.squares && figures.squares > 0 ? figures.squares * 100 : facts ? facts.squares * 100 : 0;
+  const pitch = figures.pitch ?? "—";
+  const suggested = suggestedWaste(facts);
   const waste = wasteTable(areaSqft, suggested);
   const orderSquares = waste.find((w) => w.suggested)!.squares;
-  const eaveMax = instant?.totals?.maxEaveFt ?? (main?.eaveHeightFt ? Math.max(...Object.values(main.eaveHeightFt)) : null);
-  // the hand-traced lines, when an admin saved them, stand in for the engine's: lengths at the roof's main pitch
-  const trace = input.trace && input.trace.lines.length ? input.trace : null;
-  const rise = pitchRise(pitch) ?? pitchRise(model.totals.predominantPitch);
-  const traced = trace ? { ...traceTotals(trace, rise), lengthsFt: traceLengthsFt(trace, rise) } : null;
-  const feet = traced ? traced.feet : model.totals.feet;
-  const counts = traced ? traced.count : model.totals.count;
-  const lines = FACET_EDGE_TYPES.filter((t) => counts[t] > 0 && t !== "BREAK").map((t) => ({ type: t, words: FACET_EDGE_WORDS[t], feet: Math.round(feet[t]), count: counts[t], use: FACET_EDGE_USE[t] }));
-  if (counts.BREAK > 0) lines.push({ type: "BREAK", words: FACET_EDGE_WORDS.BREAK, feet: Math.round(feet.BREAK), count: counts.BREAK, use: FACET_EDGE_USE.BREAK });
-  const plan = planDrawing(model, trace && traced ? { points: trace.points, lines: trace.lines, lengthsFt: traced.lengthsFt } : null);
-  const w = input.window;
-  const photoOutline = model.facets.map((f) => f.outer.map((i) => ({ x: model.vertices[i].e - w.e0, y: w.n0 - model.vertices[i].n })));
-  const photoLines = trace ? trace.lines.map((l) => ({ a: { x: trace.points[l.a].e - w.e0, y: w.n0 - trace.points[l.a].n }, b: { x: trace.points[l.b].e - w.e0, y: w.n0 - trace.points[l.b].n }, type: l.type, ...(l.eave ? { eave: true } : {}) })) : null;
-  const stepPieces = traced && trace ? trace.lines.reduce((n, l, i) => (l.type === "STEP" ? n + Math.ceil((traced.lengthsFt[i] * 12) / 5 - 1e-9) + 2 : n), 0) : stepPiecesFor(model);
+  const eaveHeights = main?.eaveHeightFt ? Object.values(main.eaveHeightFt).filter((n) => typeof n === "number" && n > 0) : [];
+  const eaveMax = eaveHeights.length ? Math.max(...eaveHeights) : null;
+  const flat = facts ? isFlatRoof(facts) : false;
 
-  const facts: Array<{ label: string; value: string }> = [];
-  const add = (label: string, value: string | null | undefined) => {
-    if (value) facts.push({ label, value });
+  // The lines, as the estimator has them.
+  const edges = facts ? estimateEdges(facts) : null;
+  const valleys = facts ? estimateValleys(facts) : null;
+  const lines: RoofReportData["lines"] = [];
+  const line = (key: RoofLineKey, feet: number | null | undefined, count: number | null = null) => {
+    if (feet != null && feet >= 0.5) lines.push({ key, ...LINE_WORDS[key], feet: Math.round(feet), count });
   };
-  add("Roofing", CLASS_WORDS(main?.material ?? null));
+  if (edges) {
+    line("eave", edges.eaveFt);
+    line("rake", edges.rakeFt);
+    line("ridge", edges.ridgeFt);
+    line("hip", edges.hipFt);
+    line("valley", valleys?.totalFt ?? edges.valleyFt, valleys && valleys.count > 0 ? valleys.count : null);
+  }
+
+  const facts2: Array<{ label: string; value: string }> = [];
+  const add = (label: string, value: string | null | undefined) => {
+    if (value) facts2.push({ label, value });
+  };
+  add("Roofing now", CLASS_WORDS(main?.material ?? null));
   add("Condition", CLASS_WORDS(main?.conditionRating ?? null));
   add("Roof age", main?.roofAgeYears != null ? `About ${Math.round(main.roofAgeYears)} years` : null);
   add("Roof shape", CLASS_WORDS(main?.shape ?? null));
   add("Chimney", main?.chimney == null ? null : main.chimney ? "Yes" : "None seen");
   add("Solar panels", main?.solarPanels == null ? null : main.solarPanels ? "Yes" : "None");
-  add("Rooftop AC units", main?.rooftopAcCount == null ? null : String(main.rooftopAcCount));
+  add("Rooftop AC units", main?.rooftopAcCount == null ? null : main.rooftopAcCount === 0 ? "None" : String(main.rooftopAcCount));
   add("Trees over the roof", CLASS_WORDS(main?.treeOverhang ?? null));
   add("Roof hidden from above", CLASS_WORDS(main?.occlusion ?? null));
   add("Footprint", main?.footprintSqft ? `${whole(main.footprintSqft)} sq ft on the ground` : null);
-  const eaves = main?.eaveHeightFt ? Object.entries(main.eaveHeightFt).map(([k, v]) => ({ side: SIDE_WORDS[k.toUpperCase()] ?? k, feet: r1(v) })) : [];
+  const eaves = main?.eaveHeightFt ? Object.entries(main.eaveHeightFt).filter(([, v]) => typeof v === "number" && v > 0).map(([k, v]) => ({ side: SIDE_WORDS[k.toUpperCase()] ?? k, feet: r1(v) })) : [];
+  const stories = storiesFromEave(eaveMax) ?? facts?.storeys ?? null;
 
   const checkOnSite: string[] = [];
-  checkOnSite.push("How many layers of shingles come off, and the decking under them (soft spots, delamination).");
+  checkOnSite.push("How many layers come off, and the decking under them (soft spots, delamination).");
+  if (lines.length && !flat) checkOnSite.push("The ridge, hip and valley lengths: they are estimated from the roof's outline, shape and number of faces. Tape the ones your order rests on.");
   if (main?.chimney) checkOnSite.push("The chimney: its cricket, counter-flashing and cap.");
-  checkOnSite.push("Pipe boots, vents and skylights — count them; they are not on the drawing.");
-  if (feet.STEP > 0 || feet.WALL > 0) checkOnSite.push("Where the roof meets a wall: whether the siding comes off to flash it.");
-  if (model.leftOut && model.leftOut.deckSqft >= 20) checkOnSite.push(`A deck or a lower roof under the eave (about ${whole(model.leftOut.deckSqft)} sq ft) was left out of the drawing — check whether it is roofed.`);
-  if (model.leftOut && model.leftOut.lowSqft >= 20) checkOnSite.push(`About ${whole(model.leftOut.lowSqft)} sq ft lower than the roof (a porch or a patio cover?) was left out — check it.`);
-  if (model.confidence.level !== "high") checkOnSite.push("Tape the lines that matter most for the order — the drawing's confidence is not high (see How it was measured).");
+  checkOnSite.push("Pipe boots, vents and skylights: count them. A photo from above does not show them all.");
+  if (!flat && ((stories ?? 1) >= 2 || (figures.facetCount ?? 0) >= 8)) checkOnSite.push("Where a roof meets a wall: step and wall flashing are not measured here, and whether the siding comes off to flash it.");
+  if (main?.treeOverhang && /major|minor/i.test(main.treeOverhang)) checkOnSite.push("Trees hang over part of the roof: the edges under them were not seen from above.");
   checkOnSite.push("Gutters, and whether they come off for the drip edge.");
 
   const howMeasured: string[] = [];
-  if (evSqft) howMeasured.push(`Total area and main pitch: EagleView's aerial measurement of the roof${instant?.imagery?.[0]?.shotDate ? ` (imagery of ${instant.imagery[0].shotDate.slice(0, 10)})` : ""}.`);
-  else howMeasured.push("Total area and main pitch: read off Google's 3D height map of the roof (no EagleView measurement for this address).");
-  if (trace) {
-    howMeasured.push("Roof lines: traced by hand on the aerial photo. Their lengths are the drawn lines at the main pitch, along the slope.");
-    howMeasured.push(`Roof faces: drawn from Google's 3D height map${input.imagery.date ? ` (imagery of ${input.imagery.date})` : ""} inside ${model.outlineFrom === "eagleview" ? "EagleView's outline of the roof" : "the roof's outline read off that height map"}.`);
-  } else howMeasured.push(`Roof faces and lines: drawn from Google's 3D height map${input.imagery.date ? ` (imagery of ${input.imagery.date})` : ""} inside ${model.outlineFrom === "eagleview" ? "EagleView's outline of the roof" : "the roof's outline read off that height map"}. Lengths are along the slope.`);
-  if (evSqft) {
-    const delta = Math.round(((drawingSqft - evSqft) / evSqft) * 1000) / 10;
-    howMeasured.push(`The faces add up to ${whole(drawingSqft)} sq ft — ${Math.abs(delta) < 0.1 ? "the same as" : `${Math.abs(delta)}% ${delta > 0 ? "over" : "under"}`} EagleView's ${whole(evSqft)} sq ft. The headline and the order use EagleView's.`);
+  howMeasured.push(
+    input.source === "eagleview"
+      ? `Total area and main pitch: EagleView's aerial measurement of the roof${input.imageryDate ? ` (imagery of ${input.imageryDate})` : ""}.`
+      : "Total area and main pitch: an estimate from Google's aerial 3D data. EagleView had no measurement for this address, so treat the area as approximate.",
+  );
+  if (lines.length) {
+    howMeasured.push(
+      flat
+        ? "The roof's edge: the building's outline."
+        : `Eaves and rakes: the building's outline and the roof's shape. Ridges, hips and valleys: estimated from the outline, the shape${figures.facetCount ? ` and the roof's ${figures.facetCount} faces` : ""}, on the generous side. They were not traced line by line.`,
+    );
   }
-  howMeasured.push(`Drawing confidence: ${model.confidence.level}${model.confidence.reasons.length ? ` — ${model.confidence.reasons.slice(0, 3).join("; ")}` : ""}.`);
-  howMeasured.push("Waste, squares and the order list are arithmetic on these figures; each line says its rule. Measured from above: confirm on site before ordering.");
+  howMeasured.push(`Waste and squares: arithmetic on the area. ${suggested}% is suggested for this roof's shape and cuts.`);
+  if (input.photo.from) howMeasured.push(`The photo: ${input.photo.from === "eagleview" ? "EagleView's" : "Google's"} aerial picture${input.photo.date ? `, flown ${input.photo.date}` : ""}, cropped to the house and sharpened. Nothing is drawn on it.`);
+  howMeasured.push("Measured from above: confirm on site before ordering.");
 
   const placeLine = [m.city, [m.state, m.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   return {
@@ -317,22 +222,18 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
     dateWords: input.now.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
     company,
     address: { line1: m.address?.trim() || "Address not given", line2: placeLine },
-    headline: { areaSqft: Math.round(areaSqft), squares: Math.round((areaSqft / 100) * 10) / 10, pitch, facets: model.facets.length, stories: storiesFromEave(eaveMax), areaFrom: evSqft ? "eagleview" : "drawing" },
+    headline: { areaSqft: Math.round(areaSqft), squares: Math.round((areaSqft / 100) * 10) / 10, pitch, facets: figures.facetCount ?? null, stories, footprintSqft: main?.footprintSqft ? Math.round(main.footprintSqft) : null, areaFrom: input.source },
     orderSquares,
     suggestedWastePct: suggested,
     roofAgeYears: main?.roofAgeYears ?? null,
     lines,
-    confidence: model.confidence,
-    facetsTable: model.facets.map((f) => ({ letter: f.letter, part: f.part, pitch: f.pitchLabel, facing: f.round ? "Round" : f.facing ? FACING_WORDS[f.facing] ?? f.facing : "—", areaSqft: Math.round(f.areaSqft) })),
-    plan,
-    photo: { widthM: w.widthM, heightM: w.heightM, outline: photoOutline, date: input.imagery.date, lines: photoLines },
-    traced: trace !== null,
+    linesEstimated: true,
     waste,
-    order: orderList(areaSqft, orderSquares, feet, stepPieces),
-    facts,
+    materials: copy === "contractor" && facts ? reportMaterials(facts, input.state, suggested) : null,
+    facts: facts2,
     eaves,
     checkOnSite,
     howMeasured,
-    compare: { eagleViewSqft: evSqft, drawingSqft: Math.round(drawingSqft), deltaPct: model.compare.areaDeltaPct },
+    photo: input.photo,
   };
 }

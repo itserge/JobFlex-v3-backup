@@ -61,7 +61,7 @@ import { familyOfMaterial, WASTE_OPTIONS } from "@/lib/roofPackage/catalog";
 import { isFlatRoof } from "@/lib/roofPackage/flatRule";
 import { joinClauses, readBuilding } from "@/lib/roofPackage/commercial";
 import { InventoryLinkChoice } from "@/components/v3/inventory-link/inventory-link-choice";
-import { RoofDiagramPreview } from "@/components/v3/admin-roof-lab/roof-diagram-preview";
+import { RoofReportAdminCard } from "./roof-report-admin-card";
 
 /** How the contractor said each measured building is used, by measurement id.
  *  Browser-local on purpose: it is a pricing choice for this contractor, it
@@ -2933,9 +2933,10 @@ export function RoofEstimatorDataForm({ aiEnabled = true, evEnabled = true, meas
             </div>
             )}
 
-            {/* Admin preview (owner, 2026-11-12: "add to roof estimator diagram … only at admin account"): the roof's
-                facets and lines as lib/roofFacets draws them. Platform admins only — a contractor gets no card. */}
-            {roofDiagramPreview && measurement && savedId ? <RoofDiagramPreview key={savedId} measurementId={savedId} /> : null}
+            {/* Admin test (owner, 2026-11-19: "forget about roof diagram … professional roof report without diagram"):
+                the measured roof as the report PDF. The "Roof diagram" card that stood here (2026-11-12) is gone, and
+                with it the drawing it started on its own. Platform admins only — a contractor gets no card. */}
+            {roofDiagramPreview && measurement && savedId ? <RoofReportAdminCard key={savedId} measurementId={savedId} /> : null}
 
             <BuildEstimateCardSwitch
               isRecon={isRecon}
