@@ -773,6 +773,32 @@ monthly" is one 12px line (weight 600) under the price.
   went to Pine Roofing (no email on file · this request goes by email only) —
   copy the link.").
 
+- A sub's quote row on the Subcontractors card (owner, 2026-11-19 — "it
+  looks like all black and white and doesn't look good … show what comes,
+  what's not"; [project-subs-row.module.css](src/components/v3/project-links/project-subs-row.module.css),
+  [trail.ts](src/lib/projectSubs/trail.ts)). A white row, 1px ink-line frame,
+  its state's colour as a 5px left rule and in a round pill at the right
+  (mono 10.5px 800 caps on the colour's wash, a dot before the word):
+  `--accent` Not opened yet, `--amber` Opened, `--emerald` Price in /
+  Awarded (the awarded row on a faint green), `--space-remodel` Revision
+  asked, `--rose` Overdue, `--ink-faint` closed. Under the name (16px 800)
+  and the mono trade · RFQ line: four steps — Sent · Opened · Price ·
+  Awarded — as a segmented bar (6px, done = the colour, waited on = the
+  colour striped on its wash, to come = ink-line, skipped = dashed), a mono
+  label and a 13px caption (the time in the company's zone, "not yet · 7
+  days left"; a price in is 18px 800 emerald). Then how it reached them as
+  small round chips (✓ Email in green, "! Text held: no yes to texts yet" in
+  amber, a failure in rose), what they sent back as a box on `--accent-soft`
+  with a 3px accent rule (the words in quotes, "TEXTED BACK · Nov 19, 6:46
+  AM" in mono, a Reply button outlined in accent), a one-line nudge in muted
+  ink, and the buttons: light (white, 1px ink at 18%, 12.5px 700, sentence
+  case), the main one filled — Resend blue on a waiting row, Award green,
+  Draft the contract blue — and Decline as plain muted text, red on hover.
+  The stage over its rows is its name in 15px 900 sans with the budget line
+  in mono and the waiting count as an accent pill, on a 2px ink rule. Below
+  520px of row (a phone, the page beside a panel) the steps go two a line and
+  the pill sits under the name.
+
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the
   stages … budget for foundation, it's $20,000. So this stage probably could

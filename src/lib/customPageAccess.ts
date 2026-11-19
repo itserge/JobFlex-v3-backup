@@ -53,6 +53,7 @@ import { hasFullAccess } from "@/lib/fullAccess";
 import { isToolsSlug, parseToolsRecord, toolsPagesOpen } from "@/lib/toolPlans/shared";
 import { readCompRecord } from "@/lib/compPlan/server";
 import { COMP_OPEN_PAGES, compLive } from "@/lib/compPlan/shared";
+import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
 
 /** The error an add-on's server code throws for an org that did not buy it. */
 export class CustomPageLockedError extends Error {
@@ -296,15 +297,6 @@ export async function linkPaused(organizationId: string, feature: GatedPageId | 
   return isPageLocked(organizationId, feature, { as: null });
 }
 
-/** A JobFlex platform admin holds a seat in this organization (any role) — lib/fullAccessRule's rule, asked of the
- *  company rather than of a visitor. An unreadable answer is "no": the plan then decides, as before. */
-async function companyHasPlatformAdmin(organizationId: string): Promise<boolean> {
-  const seat = await db.membership
-    .findFirst({ where: { organizationId, user: { isPlatformAdmin: true } }, select: { id: true } })
-    .catch(() => null);
-  return !!seat;
-}
-
 /** A server action's guard and the feature's gate in one step: the role guard's context back, after
  *  requirePage — `const { organizationId } = await withFeature(requireManager(), "smartbook")`. */
 export async function withFeature<T extends { organizationId: string }>(
@@ -324,6 +316,8 @@ export async function lapsedOrgIds(): Promise<string[]> {
   const maybe = rows.filter((r) => planLapsed(r)).map((r) => r.organizationId);
   const out: string[] = [];
   for (const org of maybe) {
+    // A company a JobFlex admin works in is swept like an open one (lib/platformAdminSeat, 2026-11-19).
+    if (await companyHasPlatformAdmin(org)) continue;
     // A complimentary company (lib/compPlan) holds none of the paid features these sweeps serve: left alone too.
     const access = await readPageAccess(org, null).catch(() => null);
     if (!access || access.lapsed || access.comp) out.push(org);

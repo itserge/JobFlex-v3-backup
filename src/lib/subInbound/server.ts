@@ -21,7 +21,7 @@ import { isoDay } from "@/lib/projectTimeline/shared";
 import { getResendInbound, isResendInboundEnabled } from "@/lib/sdk/resend";
 import { isAutoReply } from "@/lib/supportInbound";
 import { linkClosed } from "@/lib/projectSubs/shared";
-import { addVersionFromEmail, quoteByToken, tellOffice, SUB_EVENT_KIND } from "@/lib/projectSubs/server";
+import { addVersionFromEmail, quoteByToken, tellOffice } from "@/lib/projectSubs/server";
 import { DOC_SELECT, docRow, recordDocument, type DocRow } from "@/lib/subDocs/server";
 import { MAX_DOC_BYTES, docPathname, safeDocName } from "@/lib/subDocs/shared";
 import { inboundConfig } from "./config";
@@ -240,8 +240,10 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
     return { outcome: "matched", inboundId: row.id, versionId: r.version.id, why, words: `${first.name} is on ${door.contractorName}'s quote as V${r.version.version}; the figures are being read.` };
   }
 
-  // No document: the words are kept as a note on the quote.
-  await logActivity({ organizationId: door.organizationId, actorId: null, kind: SUB_EVENT_KIND, summary: inboundLine(door.contractorName, door.what, door.projectName, null, excerpt), meta: { projectId: door.projectId, quoteId: door.quoteId, requestId: door.requestId, inboundId: row.id, href: `/dashboard/projects/${door.projectId}/subs?tab=quotes` } });
+  // No document: the words are kept as a note on the quote — and the office hears it like a price, by text and email
+  // too (owner, 2026-11-19: "send SMS as well, to user when they get something received"; a price is often written in
+  // the letter itself). The row on the card shows the words (lib/projectSubs/trail).
+  await tellOffice(door.organizationId, door.projectId, inboundLine(door.contractorName, door.what, door.projectName, null, excerpt), { quoteId: door.quoteId, requestId: door.requestId, inboundId: row.id });
   return { outcome: "note", inboundId: row.id, versionId: null, why, words: "Kept as a note on the quote — no file was attached." };
 }
 
