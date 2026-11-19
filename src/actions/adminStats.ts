@@ -15,6 +15,7 @@ import { QA_EMAIL_DOMAIN } from "@/lib/qaEmail";
 import { QUOTA_KEY as PARCEL_QUOTA_KEY } from "@/lib/parcelLookup";
 import { QUOTA_ALLTIME as PARCEL_QUOTA_TOTAL } from "@/lib/reportall";
 import { getSubscribersData } from "@/actions/subscribers";
+import type { PlanParts } from "@/lib/planParts";
 import type {
   ChangeKind,
   MatchedBy,
@@ -98,6 +99,8 @@ export interface AdminOverviewData {
     plan: string;
     /** Catalog name (what the chip prints); `plan` is the slug. */
     planName: string;
+    /** The same name as parts, for the Plan cell (admin-overview/plan-stack). */
+    planParts: PlanParts;
     status: string;
     changedAt: string;
     changeKind: ChangeKind;
@@ -225,6 +228,7 @@ export async function getAdminOverview(): Promise<AdminOverviewData> {
       matchedBy: r.matchedBy,
       plan: r.plan,
       planName: r.planName,
+      planParts: r.planParts,
       status: r.status,
       changedAt: r.changedAt.toISOString(),
       changeKind: r.changeKind,

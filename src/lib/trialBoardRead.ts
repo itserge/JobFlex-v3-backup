@@ -7,6 +7,7 @@ import "server-only";
 // alone and fails quietly — a missing table (PageView is pushed to Neon by hand) costs that count, never the board.
 // Accounts an admin took out of the statistics (lib/statsHidden) are left out entirely, as on the signups list.
 import { db } from "@/lib/db";
+import { toolPlanBySlug } from "@/lib/toolPlans/shared";
 import { statsHiddenIds } from "@/lib/statsHidden";
 import { cardlessKey, type CardlessRecord } from "@/lib/trialState";
 import { valueSignups } from "@/lib/trialProjectionRead";
@@ -41,7 +42,8 @@ const ms = (iso: string | null | undefined) => {
 };
 const planWords = (plan: string) => {
   const p = (plan || "").trim();
-  return p && p.toUpperCase() !== "FREE" ? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase() : "";
+  // A new plan by its size ("Professional"), never the stored "TOOLS-PROFESSIONAL" (owner, 2026-11-12).
+  return p && p.toUpperCase() !== "FREE" ? (toolPlanBySlug(p)?.name ?? p.charAt(0).toUpperCase() + p.slice(1).toLowerCase()) : "";
 };
 const countBy = (rows: ReadonlyArray<{ organizationId: string; _count: { _all: number } }>) => new Map(rows.map((r) => [r.organizationId, r._count._all]));
 

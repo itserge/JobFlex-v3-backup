@@ -70,6 +70,9 @@
 .root td { padding:18px 16px; border-bottom:1px solid var(--ink-line); }
 .root td:first-child { max-width:280px; overflow-wrap:anywhere; }
 .root td small { display:block; color:var(--ink-soft); font-size:12px; margin-top:5px; }
+/* The plan cell (admin-overview/plan-stack): one stack per plan, under the email. */
+.root .plans { display:flex; flex-direction:column; gap:6px; margin-top:8px; min-width:0; max-width:100%; }
+.userCards article>.plans { margin:0 0 6px; }
 .root td a { font-weight:800; color:var(--ink); }
 .root td a:hover { color:var(--accent); }
 .root td:not(:first-child) { white-space:nowrap; }

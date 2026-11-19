@@ -2,6 +2,7 @@ import "server-only";
 import type Stripe from "stripe";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { readSubscribersData } from "@/lib/subscribersRead";
+import { namedPlanParts, planPartsLabel } from "@/lib/planParts";
 import { getStripe } from "@/lib/sdk/stripe";
 import { invoiceSubscriptionId } from "@/lib/stripeCompat";
 import { CARD_EXPAND } from "@/lib/paymentCard";
@@ -69,7 +70,9 @@ export async function readRevenueReport(): Promise<RevenueReport> {
     const c = typeof s.customer === "object" && !s.customer.deleted ? s.customer : null;
     if (!customerBook.has(id)) customerBook.set(id, { id, name: f?.orgName || c?.name || c?.email || "Deleted customer", email: c?.email || f?.customerEmail || "", plans: "", status: "", paymentMethod: "None", monthly: 0, collected: 0, refunded: 0, overdue: 0, nextDate: null, nextAmount: null, forecast: "Excluded" });
     const row = customerBook.get(id)!;
-    const plans = new Set(row.plans ? row.plans.split(" · ") : []); plans.add(f?.planName || s.items.data[0]?.price.nickname || "Legacy plan"); row.plans = [...plans].join(" · ");
+    // One entry per plan, told apart by its whole name — a new plan's name has " · " in it, so the joined line is never split back.
+    const parts = f?.planParts ?? namedPlanParts(s.items.data[0]?.price.nickname || "Legacy plan"); const list = row.planList ?? (row.planList = []);
+    if (!list.some(p => planPartsLabel(p) === planPartsLabel(parts))) list.push(parts); row.plans = list.map(planPartsLabel).join(" / ");
     const statuses = new Set(row.status ? row.status.split(" / ") : []); statuses.add(s.status); row.status = [...statuses].join(" / ");
     if (f?.countsTowardMrr) row.monthly += f.amountCents;
   }

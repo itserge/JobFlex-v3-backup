@@ -3,6 +3,7 @@
 // or skipped (why; the sign-up went on). Same table as the trials below it; stacks on a phone.
 import type { CardHoldRecord } from "@/lib/signupCardHold";
 import s from "@/components/v3/admin-overview/admin-shared.module.css";
+import { planDisplayName } from "@/lib/planCatalog";
 import { ago } from "@/components/v3/admin-overview/admin-ui";
 
 export type CardHoldRow = CardHoldRecord & { orgName: string | null };
@@ -50,7 +51,8 @@ export function CardHoldsPanel({ rows, now }: { rows: CardHoldRow[]; now: string
                 </td>
                 <td data-l="Plan">
                   <div>
-                    {r.plan ?? "—"}
+                    {/* The plan's name, never its stored slug ("tools-professional" reads "Professional"). */}
+                    {r.plan ? planDisplayName(r.plan) : "—"}
                     {r.interval ? <span className={s.sub}> · {r.interval === "YEAR" ? "yearly" : "monthly"}</span> : null}
                   </div>
                 </td>

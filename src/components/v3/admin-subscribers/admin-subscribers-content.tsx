@@ -56,11 +56,15 @@ import {
 } from "./subscriber-sort";
 import so from "./subscriber-sort.module.css";
 import { AdminCancelSubscription } from "@/components/v3/admin-users/admin-cancel-subscription";
+import { PlanStack } from "@/components/v3/admin-overview/plan-stack";
+import type { PlanParts } from "@/lib/planParts";
 
 export interface SubscriberRowDTO extends BillingFacts {
   id: string;
   /** The plan's catalog name; `plan` (the slug) is only a key and a title. */
   planName: string;
+  /** The same name as parts — the Plan cell lays the tools out under it (admin-overview/plan-stack). */
+  planParts: PlanParts;
   source: "stripe" | "record";
   organizationId: string | null;
   orgName: string;
@@ -492,16 +496,20 @@ export function AdminSubscribersContent({
             {rows.length === 0 ? "No subscriptions yet." : "No subscribers match these filters."}
           </div>
         ) : (
-          <table className={s.tbl}>
+          <div className={so.box}>
+          <table className={`${s.tbl} ${so.subTbl}`}>
             <thead>
               <tr>
                 <SortTh col="subscriber" sort={sort} onSort={setSort} />
-                <SortTh col="plan" sort={sort} onSort={setSort} width="13%" />
-                <SortTh col="monthly" sort={sort} onSort={setSort} width="9%" num />
-                <SortTh col="status" sort={sort} onSort={setSort} width="13%" />
-                <SortTh col="card" sort={sort} onSort={setSort} width="19%" />
-                <SortTh col="promo" sort={sort} onSort={setSort} width="10%" />
-                <SortTh col="renews" sort={sort} onSort={setSort} width="12%" num />
+                {/* The widths live in subscriber-sort.module.css (data-col), two sets by the table's
+                    own width. Plan has a fixed share and its tools wrap under the name (plan-stack),
+                    so every other column keeps its width at any plan length. */}
+                <SortTh col="plan" sort={sort} onSort={setSort} />
+                <SortTh col="monthly" sort={sort} onSort={setSort} num />
+                <SortTh col="status" sort={sort} onSort={setSort} />
+                <SortTh col="card" sort={sort} onSort={setSort} />
+                <SortTh col="promo" sort={sort} onSort={setSort} />
+                <SortTh col="renews" sort={sort} onSort={setSort} num />
               </tr>
             </thead>
             <tbody>
@@ -518,6 +526,7 @@ export function AdminSubscribersContent({
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
     </>
@@ -530,20 +539,18 @@ function SortTh({
   col,
   sort,
   onSort,
-  width,
   num = false,
 }: {
   col: SortKey;
   sort: SortState;
   onSort: (next: SortState) => void;
-  width?: string;
   num?: boolean;
 }) {
   const dir = sort?.key === col ? sort.dir : null;
   return (
     <th
       className={num ? s.num : undefined}
-      style={width ? { width } : undefined}
+      data-col={col}
       aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : undefined}
     >
       <button
@@ -598,7 +605,7 @@ function RowPair({
           </div>
         </td>
         <td data-l="Plan">
-          <span className={`chip ${s.chipInk}`} title={r.plan}>{r.planName}</span>
+          <PlanStack parts={r.planParts} />
         </td>
         <td className={s.num} data-l="Monthly" title={pricedByLabel(r.pricedBy)}>
           {r.amountCents > 0 ? (
@@ -667,6 +674,12 @@ function Detail({ row }: { row: SubscriberRowDTO }) {
   return (
     <>
       <dl className={s.dl}>
+        <div className={s.dlWide}>
+          <dt>Plan</dt>
+          <dd>
+            <PlanStack parts={row.planParts} all title={`${row.planName} (${row.plan})`} />
+          </dd>
+        </div>
         <div>
           <dt>Owner email</dt>
           <dd>{row.ownerEmail ?? "—"}</dd>

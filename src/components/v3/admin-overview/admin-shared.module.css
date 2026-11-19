@@ -197,6 +197,16 @@
   overflow-wrap: anywhere;
 }
 :global(.jf-blueprint .content) .tbl tbody tr:last-child td { border-bottom: none; }
+/* A chip never runs out of its cell (2026-11-18): the dashboard's `.chip` is
+   nowrap and does not shrink, so a long status or plan drew over the next
+   column. Capped at the cell, it ends in "…" and keeps its words in a title. */
+:global(.jf-blueprint .content) .tbl td :global(.chip) {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
 /* A ledger sheet inside the card: every rule meets both card borders instead
    of stopping 24px short of them. `.card` is padded 20px 24px 24px, so the
    table gives that padding back at its own edges and the first/last cells
@@ -257,6 +267,7 @@
   color: var(--muted);
   margin-bottom: 4px;
 }
+:global(.jf-blueprint .content) .dl .dlWide { grid-column: 1 / -1; }
 :global(.jf-blueprint .content) .dl dd {
   font-size: 13.5px; font-weight: 600;
   color: var(--ink);

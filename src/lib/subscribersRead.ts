@@ -27,7 +27,8 @@ import { customPriceCents, normalizeCustomPages } from "@/lib/customPlan";
 import { CARD_EXPAND, expandedCustomer, NO_CARD, paymentCardOf, paymentCardsFor, type PaymentCard } from "@/lib/paymentCard";
 import { planLine } from "@/lib/deckAddon";
 import { isToolsSlug, parseToolsRecord, planIdOfKind } from "@/lib/toolPlans/shared";
-import { catalogToolsLines, lineMonthlyCents, toolsRowLabel, type ToolsLine } from "@/lib/toolPlans/numbers";
+import { catalogToolsLines, lineMonthlyCents, toolsRowParts, type ToolsLine } from "@/lib/toolPlans/numbers";
+import { namedPlanParts, planPartsLabel, type PlanParts } from "@/lib/planParts";
 import { readToolCatalog } from "@/lib/toolPlans/prices";
 import { baseCode } from "@/lib/promoDiscount";
 
@@ -42,6 +43,9 @@ export interface SubscriberRow extends BillingFacts {
   id: string;
   /** The plan's catalog name — what the page prints; `plan` (the slug) stays a key. */
   planName: string;
+  /** The same name as parts (lib/planParts): the name, then the new plans' tools and extra people, which a table
+   *  lays out as chips under the name. `planPartsLabel(planParts)` is `planName`. */
+  planParts: PlanParts;
   source: "stripe" | "record";
   organizationId: string | null;
   /** Org name when linked, else the Stripe customer's name/email. */
@@ -87,6 +91,11 @@ export interface SubscribersData {
   stripeError: string | null;
   /** More Stripe subscriptions exist than were fetched — the metrics are partial. */
   truncated: boolean;
+}
+
+/** A row's plan name and its parts, always together. */
+function planNamed(parts: PlanParts): { planName: string; planParts: PlanParts } {
+  return { planName: planPartsLabel(parts), planParts: parts };
 }
 
 /** One organization, however it was reached. */
@@ -369,7 +378,7 @@ async function labelCustomRows(data: SubscribersData): Promise<SubscribersData> 
     const priced = customPriceCents(pages);
     const billed = r.source === "stripe" ? r.amountCents : priced;
     const n = pages.length;
-    r.planName = `Custom · ${n} page${n === 1 ? "" : "s"} · ${money(billed)}${r.source === "stripe" && billed !== priced && !r.comped ? ` (pages cost ${money(priced)})` : ""}`;
+    Object.assign(r, planNamed({ name: "Custom", tag: `${n} page${n === 1 ? "" : "s"} · ${money(billed)}${r.source === "stripe" && billed !== priced && !r.comped ? ` (pages cost ${money(priced)})` : ""}`, tools: [], extra: null }));
   }
   return data;
 }
@@ -577,7 +586,7 @@ async function fromStripe(withCards: boolean): Promise<SubscribersData> {
       ownerEmail: org?.ownerEmail ?? org?.billingEmail ?? custEmail,
       customerEmail: custEmail,
       plan,
-      planName: plan === "—" ? "—" : toolsLines ? toolsRowLabel(plan, toolsLines) : planDisplayName(plan, planNames),
+      ...planNamed(plan === "—" ? namedPlanParts("—") : toolsLines ? toolsRowParts(plan, toolsLines) : namedPlanParts(planDisplayName(plan, planNames))),
       status,
       paid: PAID_STATUSES.has(status) && !paused,
       paused,
@@ -639,7 +648,7 @@ async function fromStripe(withCards: boolean): Promise<SubscribersData> {
       ownerEmail: org.ownerEmail ?? org.billingEmail,
       customerEmail: null,
       plan: r.plan,
-      planName: isToolsSlug(r.plan) ? toolsRowLabel(r.plan) : planDisplayName(r.plan, planNames),
+      ...planNamed(isToolsSlug(r.plan) ? toolsRowParts(r.plan) : namedPlanParts(planDisplayName(r.plan, planNames))),
       status,
       // Stripe is the source on this path and it did not bill for this row.
       paid: false,
@@ -817,7 +826,7 @@ async function fromRecord(
       ownerEmail: org.ownerEmail ?? org.billingEmail,
       customerEmail: null,
       plan: r.plan,
-      planName: isToolsSlug(r.plan) ? toolsRowLabel(r.plan, toolsLines ?? []) : planDisplayName(r.plan, planNames),
+      ...planNamed(isToolsSlug(r.plan) ? toolsRowParts(r.plan, toolsLines ?? []) : namedPlanParts(planDisplayName(r.plan, planNames))),
       status,
       paid: PAID_STATUSES.has(status) && !comped,
       paused: false, // the record has no pause column; only Stripe knows

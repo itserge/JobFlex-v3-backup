@@ -35,6 +35,7 @@ import {
   type ToolsRecord,
   type ToolTry,
 } from "./shared";
+import { planPartsLabel, type PlanParts } from "@/lib/planParts";
 
 /** One line of a new-plan subscription as Stripe holds it: its kind (price metadata.jfKind), its own price and term. */
 export interface ToolsLine {
@@ -281,12 +282,17 @@ export function toolPlansNumbers(input: { rows: readonly NumbersRow[]; records: 
  * `lines` are its kinds as Stripe holds them (the plan's line is named by its own kind, never by its amount).
  */
 export function toolsRowLabel(plan: string, lines: ReadonlyArray<Pick<ToolsLine, "kind" | "quantity">> = []): string {
+  return planPartsLabel(toolsRowParts(plan, lines));
+}
+
+/** The same name as parts (lib/planParts) — the size, "new plans", each tool, the extra people — so a table can put
+ *  the tools under the name as chips instead of one line that runs out of its column. */
+export function toolsRowParts(plan: string, lines: ReadonlyArray<Pick<ToolsLine, "kind" | "quantity">> = []): PlanParts {
   const kindPlan = lines.map((l) => planIdOfKind(l.kind)).find((id): id is ToolPlanId => !!id) ?? null;
   const size = kindPlan ? TOOL_PLANS.find((p) => p.id === kindPlan)! : toolPlanBySlug(plan);
-  const head = `${size?.name ?? "New plan"} · new plans`;
   const tools = TOOLS.filter((t) => lines.some((l) => toolIdOfKind(l.kind) === t.id && l.quantity > 0)).map((t) => t.label);
   const extra = lines.filter((l) => l.kind === SEAT_KIND).reduce((n, l) => n + Math.max(0, l.quantity), 0);
-  return [head, tools.length ? tools.join(" + ") : null, extra ? `+${extra} ${extra === 1 ? "person" : "people"}` : null].filter(Boolean).join(" · ");
+  return { name: size?.name ?? "New plan", tag: "new plans", tools, extra: extra ? `+${extra} ${extra === 1 ? "person" : "people"}` : null };
 }
 
 /** A tool on a sign-up's card in Admin (owner, 2026-11-12: "show what tool he picked up when he signs up"). */

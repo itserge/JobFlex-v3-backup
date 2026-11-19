@@ -35,3 +35,32 @@
   stroke-linejoin: miter;
 }
 :global(.jf-blueprint .content) .sortIc[data-dir="asc"] { transform: rotate(180deg); }
+
+/* The column widths of "All subscriptions" (2026-11-18), set by the table's
+   own width, not the window's: the admin sidebar takes a fixed share, so at a
+   1024 window the card is ~620 px. Wide: the Plan column has a fixed share
+   and its tool chips wrap under the name (admin-overview/plan-stack). Narrow:
+   the numbers, the status and the card keep the widths their words need —
+   Renews breaks after the day ("Dec 17, / 2026"), the cells pad 6 px — and
+   Subscriber gives up the rest. Each rule has at least three classes. */
+:global(.jf-blueprint .content) .box { container-type: inline-size; min-width: 0; }
+:global(.jf-blueprint .content) .subTbl th[data-col="plan"] { width: 22%; }
+:global(.jf-blueprint .content) .subTbl th[data-col="monthly"] { width: 9%; }
+:global(.jf-blueprint .content) .subTbl th[data-col="status"] { width: 11%; }
+:global(.jf-blueprint .content) .subTbl th[data-col="card"] { width: 14%; }
+:global(.jf-blueprint .content) .subTbl th[data-col="promo"] { width: 9%; }
+:global(.jf-blueprint .content) .subTbl th[data-col="renews"] { width: 12%; }
+/* Desk only: under 861 px the table is stacked rows (admin-shared). */
+@media (min-width: 861px) {
+@container (max-width: 780px) {
+  :global(.jf-blueprint .content) .box .subTbl th,
+  :global(.jf-blueprint .content) .box .subTbl td { padding-left: 6px; padding-right: 6px; }
+  :global(.jf-blueprint .content) .subTbl th[data-col="plan"] { width: 21%; }
+  :global(.jf-blueprint .content) .subTbl th[data-col="monthly"] { width: 12%; }
+  :global(.jf-blueprint .content) .subTbl th[data-col="status"] { width: 16%; }
+  :global(.jf-blueprint .content) .subTbl th[data-col="card"] { width: 13%; }
+  :global(.jf-blueprint .content) .subTbl th[data-col="promo"] { width: 10%; }
+  :global(.jf-blueprint .content) .subTbl th[data-col="renews"] { width: 11%; }
+  :global(.jf-blueprint .content) .subTbl td[data-l="Renews"] { white-space: normal; overflow-wrap: normal; }
+}
+}

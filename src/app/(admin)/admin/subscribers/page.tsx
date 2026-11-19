@@ -3,6 +3,7 @@ import { getSubscribersData } from "@/actions/subscribers";
 import { AdminSubscribersContent } from "@/components/v3/admin-subscribers/admin-subscribers-content";
 import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
 import { freeWasLabel } from "@/lib/freePlan";
+import { namedPlanParts } from "@/lib/planParts";
 
 export default async function AdminSubscribersPage() {
   await requirePlatformAdmin();
@@ -22,7 +23,8 @@ export default async function AdminSubscribersPage() {
     <AdminSubscribersContent
       rows={visible.map((r) => ({
         ...r,
-        ...(r.onFree ? { planName: freeWasLabel(r.planName), status: "FREE" } : {}),
+        // On Free the tools are gone with the plan: the name says what it was, the title the whole line.
+        ...(r.onFree ? { planName: freeWasLabel(r.planName), planParts: namedPlanParts(freeWasLabel(r.planParts.name)), status: "FREE" } : {}),
         currentPeriodEnd: r.currentPeriodEnd?.toISOString() ?? null,
         createdAt: r.createdAt.toISOString(),
         changedAt: r.changedAt.toISOString(),

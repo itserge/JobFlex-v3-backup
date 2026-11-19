@@ -1,7 +1,8 @@
 import type { ToolPlansReport } from "@/lib/toolPlans/numbers";
+import type { PlanParts } from "@/lib/planParts";
 
 export type RevenuePoint = { date: string; mrr: number | null; arr: number | null; collected: number | null; daily: number | null; forecastMrr: number | null; forecastArr: number | null; forecastCollected: number | null };
-export type RevenueCustomer = { id: string; name: string; email: string; plans: string; status: string; paymentMethod: string; monthly: number; collected: number; refunded: number; overdue: number; nextDate: string | null; nextAmount: number | null; forecast: string };
+export type RevenueCustomer = { id: string; name: string; email: string; plans: string; /** Each plan as parts (lib/planParts) for the plan cell; absent on a report saved before 2026-11-18. */ planList?: PlanParts[]; status: string; paymentMethod: string; monthly: number; collected: number; refunded: number; overdue: number; nextDate: string | null; nextAmount: number | null; forecast: string };
 export type RevenueReport = {
   asOf: string; currency: string; live: boolean; mrr: number; arr: number; collected: number; gross: number; refunds: number;
   projectedMrr: number; projectedCollected: number; eligibleTrials: number; excludedTrials: number; overdue: number;
