@@ -29,6 +29,9 @@ import { writeSummary } from "@/lib/projectOverview/summary";
 import { MobileProjectDetail } from "@/components/v3/mobile-project-detail/mobile-project-detail";
 
 export const dynamic = "force-dynamic";
+// A server action runs under the segment config of the page that calls it: "Ask the plan" on the Building plans
+// card reads a sheet with its close-ups, which can take a minute or more (2026-11-18).
+export const maxDuration = 300;
 
 export const metadata: Metadata = {
   title: "Project · JobFlex Mobile",

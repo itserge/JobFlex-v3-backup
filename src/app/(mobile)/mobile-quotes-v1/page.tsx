@@ -8,6 +8,7 @@ import { isOwnerOrManager, requireOrg, NoOrgError, UnauthorizedError } from "@/l
 import { companyQuotes } from "@/lib/projectSubs/server";
 import { inboundReview } from "@/lib/subInbound/server";
 import { QuotesPage } from "@/components/v3/subs-company/quotes-page";
+import { MarkNavSeen } from "@/components/layout/MarkNavSeen";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 
 export const dynamic = "force-dynamic";
@@ -37,6 +38,7 @@ export default async function MobileQuotesPage() {
   const [read, inbox] = await Promise.all([companyQuotes(organizationId), inboundReview(organizationId)]);
   return (
     <main style={{ padding: "calc(12px + env(safe-area-inset-top, 0px)) 12px calc(24px + env(safe-area-inset-bottom, 0px))", background: "var(--paper, #f6f5f1)", minHeight: "100dvh" }}>
+      <MarkNavSeen surface="quotes" />
       <QuotesPage rows={read.quotes} inbox={inbox} canManage={isOwnerOrManager(role)} projectHref="/mobile-project-subs-v1/{id}?tab=quotes" />
     </main>
   );

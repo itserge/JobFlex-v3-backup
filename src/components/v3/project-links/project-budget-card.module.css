@@ -204,3 +204,9 @@
   .w.w .srcActs .total { flex-basis: 100%; }
   .w.w .srcActs .srcHint { flex-basis: 100%; }
 }
+
+/* "This budget names the work — build the stages from it" (2026-11-18): a solid strip under the head, the one
+   button at its right. */
+.w.w .toStages { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 14px; padding: 12px 14px; border: 2px solid var(--ink); background: var(--paper); font-size: 13.5px; line-height: 1.5; }
+.w.w .toStages span { flex: 1 1 260px; min-width: 0; }
+.w.w .toStages b { font-weight: 800; }

@@ -67,6 +67,9 @@ function DocViewerPanel({ doc, onClose, side }: { doc: ViewerDoc; onClose: () =>
   const pagesRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const pdfRef = useRef<import("pdfjs-dist/legacy/build/pdf.mjs").PDFDocumentProxy | null>(null);
+  // The pages' watcher (which are near the screen) and the drawing's turn: a zoom starts a new one and the old stops.
+  const watchRef = useRef<IntersectionObserver | null>(null);
+  const runRef = useRef(0);
 
   // Escape closes; the body scroll is locked while the viewer is up.
   useEffect(() => {
@@ -86,34 +89,85 @@ function DocViewerPanel({ doc, onClose, side }: { doc: ViewerDoc; onClose: () =>
     };
   }, [onClose]);
 
-  // Draw every page at the current zoom.
+  // The pages at the current zoom. Every page gets its PLACE at once — so the scrollbar and "page N of M" are right
+  // from the start — and is PAINTED when it comes near the screen. A long set (a 40-sheet building plan, 2026-11-18)
+  // also lets go of the pages it has left: drawn all at once it is hundreds of megabytes of canvas, and a phone's
+  // tab dies of it. A short document (an estimate, an invoice) keeps what it painted.
   const render = useCallback(async () => {
     const pdfDoc = pdfRef.current;
     const host = pagesRef.current;
     const body = bodyRef.current;
     if (!pdfDoc || !host || !body) return;
+    watchRef.current?.disconnect();
+    const run = ++runRef.current;
     host.replaceChildren();
     const width = Math.max(240, body.clientWidth - 32) * zoom;
-    const ratio = Math.min(3, window.devicePixelRatio || 1);
+    const long = pdfDoc.numPages > 8;
+    const ratio = Math.min(long ? 2 : 3, window.devicePixelRatio || 1);
+    const painted = new Map<HTMLCanvasElement, "busy" | "done">();
+    const near = new Set<HTMLCanvasElement>();
+    const release = (canvas: HTMLCanvasElement) => {
+      if (!long || painted.get(canvas) !== "done") return;
+      canvas.width = 1;
+      canvas.height = 1;
+      painted.delete(canvas);
+      canvas.removeAttribute("data-doc-painted");
+    };
+    const paint = async (canvas: HTMLCanvasElement) => {
+      if (painted.has(canvas)) return;
+      painted.set(canvas, "busy");
+      try {
+        const p = await pdfDoc.getPage(Number(canvas.getAttribute("data-doc-page")));
+        const vp = p.getViewport({ scale: width / p.getViewport({ scale: 1 }).width });
+        if (run !== runRef.current) return;
+        canvas.width = Math.floor(vp.width * ratio);
+        canvas.height = Math.floor(vp.height * ratio);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return void painted.delete(canvas);
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        await p.render({ canvasContext: ctx, viewport: vp }).promise;
+        painted.set(canvas, "done");
+        canvas.setAttribute("data-doc-painted", "1");
+        // Scrolled past while it was being painted.
+        if (!near.has(canvas)) release(canvas);
+      } catch {
+        painted.delete(canvas);
+      }
+    };
+    const watch = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const canvas = e.target as HTMLCanvasElement;
+          if (e.isIntersecting) {
+            near.add(canvas);
+            void paint(canvas);
+          } else {
+            near.delete(canvas);
+            release(canvas);
+          }
+        }
+      },
+      // A screen and a half above and below: the next page is ready before it is reached.
+      { root: body, rootMargin: "150% 0px" },
+    );
+    watchRef.current = watch;
     for (let n = 1; n <= pdfDoc.numPages; n++) {
       const p = await pdfDoc.getPage(n);
-      const base = p.getViewport({ scale: 1 });
-      const scale = width / base.width;
-      const vp = p.getViewport({ scale });
+      if (run !== runRef.current) return;
+      const vp = p.getViewport({ scale: width / p.getViewport({ scale: 1 }).width });
       const canvas = document.createElement("canvas");
       canvas.className = s.page;
-      canvas.width = Math.floor(vp.width * ratio);
-      canvas.height = Math.floor(vp.height * ratio);
+      canvas.width = 1;
+      canvas.height = 1;
       canvas.style.width = `${Math.floor(vp.width)}px`;
       canvas.style.height = `${Math.floor(vp.height)}px`;
       canvas.setAttribute("data-doc-page", String(n));
       host.appendChild(canvas);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) continue;
-      ctx.scale(ratio, ratio);
-      await p.render({ canvasContext: ctx, viewport: vp }).promise;
+      watch.observe(canvas);
     }
   }, [zoom]);
+
+  useEffect(() => () => watchRef.current?.disconnect(), []);
 
   // Load the PDF once; the state moves only from the fetch's own callbacks.
   useEffect(() => {
@@ -207,7 +261,7 @@ function DocViewerPanel({ doc, onClose, side }: { doc: ViewerDoc; onClose: () =>
             </button>
           </div>
         </div>
-        <div className={side ? s.split : undefined} style={{ minHeight: 0 }}>
+        <div className={side ? s.split : s.solo} style={{ minHeight: 0 }}>
           <div className={s.body} ref={bodyRef} onScroll={onScroll}>
             {state === "loading" ? <p className={s.state}>Opening {doc.name}…</p> : null}
             {state === "error" ? <p className={s.state}>{error}</p> : null}

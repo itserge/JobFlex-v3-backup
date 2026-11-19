@@ -24,6 +24,9 @@ export const SEEN_SURFACES = {
   // booking until they read it"). Online booking clears on its own page; the calendar's count carries the
   // same bookings and clears with the calendar.
   booking: "/dashboard/booking",
+  // Subcontractors' prices that came in (owner, 2026-11-18: "show it in the sidebar like 1, 2, 3 quotes that have
+  // responded"): counted on Quotes until that page is opened.
+  quotes: "/dashboard/quotes",
   // Not a nav item: the calendar's crew-confirmation bell. Seen-stamped when
   // the office opens the inbox sheet; counts crew ANSWERS since then.
   crewInbox: "/dashboard/calendar#crew",
@@ -138,6 +141,7 @@ export async function getBadgeCounts(
     phoneMissed,
     bookingNew,
     bookingOnCalendar,
+    quotesIn,
   ] = await Promise.all([
     getUnreadMessageCount(organizationId, userId),
     countNewForSurface("leads", organizationId, seenAt("leads")),
@@ -152,6 +156,7 @@ export async function getBadgeCounts(
     countNewForSurface("phone", organizationId, seenAt("phone")),
     countNewForSurface("booking", organizationId, seenAt("booking")),
     countNewForSurface("booking", organizationId, seenAt("calendar")),
+    countNewForSurface("quotes", organizationId, seenAt("quotes")).catch(() => 0),
   ]);
 
   const low = await lowStockCounts(organizationId).catch(() => ({ fence: 0, roof: 0, hvac: 0 }));
@@ -172,6 +177,7 @@ export async function getBadgeCounts(
     "/dashboard/referrals": referralsPending,
     "/dashboard/calendar": calendarNew + bookingOnCalendar,
     "/dashboard/booking": bookingNew,
+    "/dashboard/quotes": quotesIn,
     "/dashboard/jobs": jobsNew,
     "/dashboard/workers": workersNew,
     "/dashboard/trade": tradeNew,
@@ -305,6 +311,12 @@ export async function countNewForSurface(
           interestedAt: after,
           tradeJob: { authorOrgId: organizationId, status: "OPEN" },
         },
+      });
+    case "quotes":
+      // Every price a SUB sent (their page or an email) — not the ones the office typed in for them. A person who
+      // has never opened Quotes sees the last thirty days' worth, not the company's whole history.
+      return db.subQuoteVersion.count({
+        where: { organizationId, source: { in: ["PORTAL", "EMAIL"] }, submittedAt: { gt: since ?? new Date(Date.now() - 30 * 86_400_000) } },
       });
     case "reviews":
       return db.reviewRequest.count({

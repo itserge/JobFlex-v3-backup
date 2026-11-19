@@ -20,7 +20,7 @@ import { RULE_RAFTER } from "@/lib/deck/roofTables";
 import { DeckPlan } from "@/components/v3/deck-estimator-blueprint/deck-plan";
 import { permitNotes, roofDetails, type DetailDrawing } from "@/lib/deck/permit";
 import { crewSheetList } from "@/lib/deck/plans/sheets";
-import { DECK_SIDE_LABEL, DECK_SIDES, defaultSitePlan, normalizeSitePlan, siteLayout, siteScale, turnLot, type SitePlan } from "@/lib/deck/sitePlan";
+import { DECK_SIDE_LABEL, DECK_SIDES, deckMoveWords, defaultSitePlan, lotWords, moveHouse, normalizeDeckMove, normalizeSitePlan, normDeg, setLotLineFt, siteLayout, siteScale, snapDeck, turnLot, withLotRing, type SitePlan, type XY } from "@/lib/deck/sitePlan";
 import { countyCodeFor, designCriteria, jurisdictionFor, jurisdictionTyped, RESEARCHED_ON, siteScaleWarning, siteScaleWords, type DeckCountyCode, type TypedJurisdiction } from "@/lib/deck/countyCodes";
 import { planModel } from "@/lib/deck/plans/model";
 import { framingPlan } from "@/lib/deck/plans/framing";
@@ -132,13 +132,50 @@ function PermitSet({ design, address, title, shop, initialPlan, editable, built,
     try {
       const r = await readDeckLot({ address, plan, fallback });
       if (r.ok) {
-        update(r.plan);
+        // A new lot and house: the deck starts over on its wall.
+        update({ ...r.plan, deckMove: null });
         setSaid(r.said);
       } else setSaid([r.error]);
     } catch {
       setSaid(["The lot could not be read. Type the lot's width and depth."]);
     }
     setBusy(false);
+  };
+
+  // THE DECK MOVED BY HAND (2026-11-18): dragged on the site plan, turned, laid against a wall, or put back.
+  const [deckSaid, setDeckSaid] = React.useState("");
+  const moveDeck = React.useCallback(
+    (dxFt: number, dyFt: number, snap: boolean) => {
+      const was = plan.deckMove ?? { xFt: 0, yFt: 0, turnDeg: 0 };
+      const next = { xFt: was.xFt + dxFt, yFt: was.yFt + dyFt, turnDeg: was.turnDeg };
+      const laid = snap ? snapDeck(plan, structure, next, "drop") : null;
+      update({ ...plan, deckMove: normalizeDeckMove(laid ?? next) });
+      setDeckSaid(laid ? "Lined up against the house wall." : "");
+    },
+    [plan, structure, update],
+  );
+  // THE HOUSE AND THE PROPERTY LINES BY HAND (2026-11-19): the house dragged (the deck with it); the lot's corners.
+  const moveHouseBy = React.useCallback((dxFt: number, dyFt: number) => update(moveHouse(plan, dxFt, dyFt)), [plan, update]);
+  const setLotRing = React.useCallback((ring: XY[]) => update(withLotRing(plan, ring)), [plan, update]);
+  const deckTools = {
+    turn: (byDeg: number) => {
+      const was = plan.deckMove ?? { xFt: 0, yFt: 0, turnDeg: 0 };
+      update({ ...plan, deckMove: normalizeDeckMove({ ...was, turnDeg: normDeg(was.turnDeg + byDeg) }) });
+      setDeckSaid("");
+    },
+    toWall: () => {
+      const laid = snapDeck(plan, structure, plan.deckMove, "nearest");
+      if (!laid) {
+        setDeckSaid("No wall of the house faces the way the deck does. Turn the deck toward the wall first.");
+        return;
+      }
+      update({ ...plan, deckMove: normalizeDeckMove(laid) });
+      setDeckSaid("Lined up against the house wall.");
+    },
+    reset: () => {
+      update({ ...plan, deckMove: null });
+      setDeckSaid("");
+    },
   };
 
   // The jurisdiction: the county or city on file, the contractor's typed figures over it, the USGS seismic category
@@ -238,7 +275,7 @@ function PermitSet({ design, address, title, shop, initialPlan, editable, built,
             </div>
           ) : null}
           <JurisdictionPanel plan={plan} update={update} editable={editable} onFile={onFile} countyName={countyName} pick={pick} />
-          <SitePlanPanel plan={plan} fallback={fallback} update={update} readLot={readLot} busy={busy} said={said} editable={editable} hasAddress={!!address} detached={design.placement === "detached"} />
+          <SitePlanPanel plan={plan} fallback={fallback} update={update} readLot={readLot} busy={busy} said={said} editable={editable} hasAddress={!!address} detached={design.placement === "detached"} layout={layout} deckTools={deckTools} deckSaid={deckSaid} setLotRing={setLotRing} />
           <div className={s.panelFoot}>
             <span>{status}</span>
             <span>{county ? `${county.city ? `${county.city} (${county.county})` : county.county}: ${county.city ? "the city's" : "the county's"} own figures on file (${RESEARCHED_ON}) — ${county.jurisdiction}.` : countyName ? `${countyName}: not among the counties on file — the state's figures are used; confirm them with the building department.` : "The county is read from the address."}</span>
@@ -268,7 +305,7 @@ function PermitSet({ design, address, title, shop, initialPlan, editable, built,
             project={{ title: named, address, owner: plan.owner, parcel: plan.lot.kind === "parcel" ? plan.lot.apn ?? null : null, county: countyName, licence: plan.licence, date: today, code: structure.code.short }}
             slots={{
               site: (_sheet, frameIt) =>
-                frameIt(<SiteSheet layout={layout} plan={plan} scale={scale} structure={structure} address={address} />, ps.foundation),
+                frameIt(<SiteSheet layout={layout} plan={plan} scale={scale} structure={structure} address={address} onMoveDeck={editable ? moveDeck : undefined} onMoveHouse={editable ? moveHouseBy : undefined} onLotRing={editable ? setLotRing : undefined} />, ps.foundation),
               roof: roof
                 ? (_sheet, frameIt) =>
                     frameIt(
@@ -371,7 +408,9 @@ function PrintButton() {
 }
 
 /* ── A-101 · the site plan, in the plan set's frame ───────────────────── */
-function SiteSheet({ layout, plan, scale, structure, address }: { layout: ReturnType<typeof siteLayout>; plan: SitePlan; scale: number; structure: DeckStructure; address: string | null }) {
+function SiteSheet({ layout, plan, scale, structure, address, onMoveDeck, onMoveHouse, onLotRing }: { layout: ReturnType<typeof siteLayout>; plan: SitePlan; scale: number; structure: DeckStructure; address: string | null; onMoveDeck?: (dxFt: number, dyFt: number, snap: boolean) => void; onMoveHouse?: (dxFt: number, dyFt: number) => void; onLotRing?: (ring: XY[]) => void }) {
+  // While the plan set's cards are being edited, a click picks a card: the deck is not moved then.
+  const edit = usePlanEdit();
   const area = (ring: Array<[number, number]>) => Math.abs(ring.reduce((a, p, i) => a + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2);
   const lotSqFt = plan.lot.kind === "parcel" ? plan.lot.areaSqFt : plan.lot.widthFt * plan.lot.depthFt;
   const houseSqFt = area(layout.house);
@@ -381,7 +420,7 @@ function SiteSheet({ layout, plan, scale, structure, address }: { layout: Return
   return (
     <>
       <ViewFrame no={1} sheetNo="A-101" title="Site plan" scaleLabel={`1" = ${scale}'-0"`} id="site" need="Every building department asks for the site plan: the lot, the house, the deck and the distances to the lines.">
-        <SitePlanSvg layout={layout} plan={plan} scaleFtPerIn={scale} storeys={structure.design.house.storeys} label={`Site plan of ${address ?? "the lot"}`} />
+        <SitePlanSvg layout={layout} plan={plan} scaleFtPerIn={scale} storeys={structure.design.house.storeys} label={`Site plan of ${address ?? "the lot"}`} onMoveDeck={edit?.editing ? undefined : onMoveDeck} onMoveHouse={edit?.editing ? undefined : onMoveHouse} onLotRing={edit?.editing ? undefined : onLotRing} />
       </ViewFrame>
       <div className={ps.side}>
         <Card k="project" label="Project">
@@ -390,7 +429,7 @@ function SiteSheet({ layout, plan, scale, structure, address }: { layout: Return
             <tbody>
               <tr><th>Scope</th><td>{scopeWords(structure)}</td></tr>
               <tr><th>Property</th><td>{address ?? "—"}{plan.lot.kind === "parcel" && plan.lot.apn ? ` · parcel ${plan.lot.apn}` : ""}</td></tr>
-              <tr><th>Lot</th><td>{plan.lot.kind === "parcel" ? `${plan.lot.areaSqFt.toLocaleString("en-US")} sq ft, from the county's parcel record` : `${plan.lot.widthFt} ft × ${plan.lot.depthFt} ft, as measured`}</td></tr>
+              <tr><th>Lot</th><td>{lotWords(plan.lot).sheet}</td></tr>
               <tr><th>Owner</th><td>{plan.owner || "—"}</td></tr>
             </tbody>
           </table>
@@ -431,8 +470,8 @@ function SiteSheet({ layout, plan, scale, structure, address }: { layout: Return
         <Card k="notes" label="Site notes">
           <div className={ps.h}>Site notes</div>
           <ol className={ps.notes}>
-            <li>{plan.lot.kind === "parcel" ? `Property lines from the county's parcel map${plan.lot.apn ? ` (parcel ${plan.lot.apn})` : ""} — not a boundary survey; distances are approximate.` : "Lot as measured by the contractor — not a boundary survey."}</li>
-            <li>New deck on the house&apos;s {DECK_SIDE_LABEL[plan.deckSide].toLowerCase()}{plan.deckSide === "rear" ? " wall" : ""}, located by the contractor; confirm against the site before digging.</li>
+            <li>{lotWords(plan.lot).note}</li>
+            <li>New deck on the house&apos;s {DECK_SIDE_LABEL[layout.deckSide].toLowerCase()}{layout.deckSide === "rear" ? " wall" : ""}, located by the contractor; confirm against the site before digging.</li>
             <li>Locate the property lines and every utility before excavating; call 811 at least two business days ahead.</li>
             <li>Keep the grade sloping away from the house under the deck; no change to drainage onto a neighbouring lot.</li>
           </ol>
@@ -602,7 +641,35 @@ function JurisdictionPanel({ plan, update, editable, onFile, countyName, pick }:
   );
 }
 
-function SitePlanPanel({ plan, fallback, update, readLot, busy, said, editable, hasAddress, detached }: { plan: SitePlan; fallback: SitePlan; update: (p: SitePlan) => void; readLot: () => void; busy: boolean; said: string[]; editable: boolean; hasAddress: boolean; detached: boolean }) {
+/** The lot's lines, each with its length to type from the survey or the plat (2026-11-19). */
+const LINE_NAME = { front: "Street line", rear: "Back line", left: "Left line", right: "Right line" } as const;
+function LotLines({ layout, editable, onSet }: { layout: ReturnType<typeof siteLayout>; editable: boolean; onSet: (i: number, ft: number) => void }) {
+  return (
+    <div className={s.lotLines} data-site-lines>
+      {layout.lotEdges.map((e, i) => (
+        <LineLength key={`${i}-${layout.lotEdges.length}`} i={i} name={`${i + 1}. ${LINE_NAME[e.side]}`} ft={e.ft} disabled={!editable} onSet={(n) => onSet(i, n)} />
+      ))}
+    </div>
+  );
+}
+/** One line's length: typed, then kept on Enter or on leaving the box — not at every keystroke, so the corner does not jump. */
+function LineLength({ i, name, ft, disabled, onSet }: { i: number; name: string; ft: number; disabled: boolean; onSet: (ft: number) => void }) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const keep = () => {
+    if (draft === null) return;
+    const n = Number(draft);
+    setDraft(null);
+    if (Number.isFinite(n) && n >= 1 && Math.abs(n - ft) >= 0.05) onSet(n);
+  };
+  return (
+    <label className={s.field}>
+      <span>{name}, ft</span>
+      <input type="number" inputMode="decimal" step={0.1} min={1} value={draft ?? String(Math.round(ft * 100) / 100)} disabled={disabled} data-site-line={i} onChange={(e) => setDraft(e.target.value)} onBlur={keep} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); keep(); } }} />
+    </label>
+  );
+}
+
+function SitePlanPanel({ plan, fallback, update, readLot, busy, said, editable, hasAddress, detached, layout, deckTools, deckSaid, setLotRing }: { setLotRing: (ring: XY[]) => void; layout: ReturnType<typeof siteLayout>; deckTools: { turn: (byDeg: number) => void; toWall: () => void; reset: () => void }; deckSaid: string; plan: SitePlan; fallback: SitePlan; update: (p: SitePlan) => void; readLot: () => void; busy: boolean; said: string[]; editable: boolean; hasAddress: boolean; detached: boolean }) {
   const numIn = (label: string, value: number | null, set: (n: number | null) => void, opts: { allowEmpty?: boolean; step?: number; id?: string } = {}) => (
     <label className={s.field}>
       <span>{label}</span>
@@ -635,13 +702,16 @@ function SitePlanPanel({ plan, fallback, update, readLot, busy, said, editable, 
   return (
     <div className={s.sitePanel} data-site-panel>
       <div className={s.siteHow} data-site-how>
-        <b>How the site plan is placed.</b> It starts from the job address: the address names the state&apos;s and the county&apos;s codes, and &ldquo;Read the lot&rdquo; draws the lot from the county&apos;s parcel record, the street side found from the address. The deck is drawn on the side of the house picked below — the back unless you change it.
+        <b>How the site plan is placed.</b> It starts from the job address: the address names the state&apos;s and the county&apos;s codes, and &ldquo;Read the lot&rdquo; draws the lot from the county&apos;s parcel record, the street side found from the address. The deck is drawn on the side of the house picked below — the back unless you change it — and you can drag the deck, the house and the lot&apos;s corners on the site plan to exactly where they are.
         <span> Check before you print: the street runs along the bottom, the house sits where it really does on the lot, and the deck is on the right side of the house. Parcel lines are not a survey.</span>
       </div>
       <div className={s.siteGroup}>
         <div className={s.siteGroupTitle}>The lot</div>
         {lot.kind === "parcel" ? (
-          <p className={s.siteSaid}>From the county&apos;s parcel record{lot.apn ? ` · parcel ${lot.apn}` : ""} · {lot.areaSqFt.toLocaleString("en-US")} sq ft.</p>
+          <>
+            <p className={s.siteSaid} data-site-lot-said>{lotWords(lot).panel}</p>
+            <LotLines layout={layout} editable={editable} onSet={(i, n) => { const next = setLotLineFt(layout.lot, i, n); if (next) setLotRing(next); }} />
+          </>
         ) : (
           <div className={s.fields}>
             {numIn("Width at the street, ft", lot.widthFt, (n) => update({ ...plan, lot: { ...lot, widthFt: n ?? lot.widthFt } }), { id: "lot-width" })}
@@ -653,13 +723,18 @@ function SitePlanPanel({ plan, fallback, update, readLot, busy, said, editable, 
           {lot.kind === "parcel" ? (
             <>
               <button type="button" className={s.btn} disabled={!editable} onClick={() => update(turnLot(plan))} data-site-turn>Turn — next edge is the street</button>
-              <button type="button" className={s.btn} disabled={!editable} onClick={() => update({ ...plan, lot: fallback.lot, house: { ...plan.house, footprint: null } })}>Type the lot instead</button>
+              <button type="button" className={s.btn} disabled={!editable} onClick={() => update({ ...plan, lot: fallback.lot, house: { ...plan.house, footprint: null }, deckMove: null })}>Type the lot instead</button>
             </>
           ) : null}
         </div>
         {said.map((t, i) => (
           <p key={i} className={s.siteSaid}>{t}</p>
         ))}
+        {editable ? (
+          <p className={s.siteSaid} data-site-lines-how>
+            <b>Know the exact property lines</b> — from a survey or the plat? Drag a corner of the lot on the site plan; drag the small circle in the middle of a line to add a corner; double-click a corner to take it away{lot.kind === "parcel" ? " — or type each line's length above (its far corner moves along the line)" : ""}. The sheet then says the lines were drawn by you.
+          </p>
+        ) : null}
       </div>
       <div className={s.siteGroup}>
         <div className={s.siteGroupTitle}>The house on it</div>
@@ -667,7 +742,7 @@ function SitePlanPanel({ plan, fallback, update, readLot, busy, said, editable, 
           <span>The deck is on the house&apos;s (as seen from the street)</span>
           <span className={s.sideSeg} role="group" aria-label="Which side of the house the deck is on">
             {DECK_SIDES.map((side) => (
-              <button key={side} type="button" disabled={!editable} aria-pressed={plan.deckSide === side} className={plan.deckSide === side ? s.sideOn : undefined} onClick={() => update({ ...plan, deckSide: side })} data-site-side={side}>
+              <button key={side} type="button" disabled={!editable} aria-pressed={plan.deckSide === side} className={plan.deckSide === side ? s.sideOn : undefined} onClick={() => update({ ...plan, deckSide: side, deckMove: null })} data-site-side={side}>
                 {DECK_SIDE_LABEL[side]}
               </button>
             ))}
@@ -680,6 +755,39 @@ function SitePlanPanel({ plan, fallback, update, readLot, busy, said, editable, 
           {numIn("House width, ft (blank = the studio's wall)", plan.house.widthFt === "auto" ? null : plan.house.widthFt, (n) => update({ ...plan, house: { ...plan.house, widthFt: n ?? "auto", footprint: null } }), { allowEmpty: true, id: "house-width" })}
           {detached ? numIn("Deck from that wall, ft", plan.deckGapFt, (n) => update({ ...plan, deckGapFt: n ?? plan.deckGapFt }), { id: "deck-gap" }) : null}
         </div>
+      </div>
+      <p className={s.siteSaid} data-site-house-how>{editable ? "Drag the house on the site plan to where it stands on the lot — the deck moves with it. Click it, then use the arrow keys for a foot at a time." : ""}</p>
+      <div className={s.siteGroup} data-site-deck-tools>
+        <div className={s.siteGroupTitle}>Where the deck stands</div>
+        <p className={s.siteSaid}>
+          {editable ? (
+            <>
+              <b>Drag the deck on the site plan</b> (sheet A-101, below) to where it will be built.{" "}
+              {layout.attached ? "Let go near a wall of the house and it lines up flat against it; hold Alt (Option on a Mac) as you let go to leave it exactly where you drop it. " : ""}
+              Click it, then use the arrow keys to move it a foot at a time (with Shift, five feet).
+            </>
+          ) : (
+            "Where the contractor placed the deck on the lot."
+          )}
+        </p>
+        <div className={s.field}>
+          <span>Turn the deck</span>
+          <span className={`${s.northRow} ${s.turnRow}`}>
+            <button type="button" className={s.btnSm} disabled={!editable} onClick={() => deckTools.turn(-15)} aria-label="Turn the deck 15 degrees counter-clockwise" data-site-turn-deck="-15">↺ 15°</button>
+            <button type="button" className={s.btnSm} disabled={!editable} onClick={() => deckTools.turn(-1)} aria-label="Turn the deck 1 degree counter-clockwise" data-site-turn-deck="-1">↺ 1°</button>
+            <b data-site-deck-turn>{Math.round(layout.deckTurnDeg * 10) / 10}°</b>
+            <button type="button" className={s.btnSm} disabled={!editable} onClick={() => deckTools.turn(1)} aria-label="Turn the deck 1 degree clockwise" data-site-turn-deck="1">↻ 1°</button>
+            <button type="button" className={s.btnSm} disabled={!editable} onClick={() => deckTools.turn(15)} aria-label="Turn the deck 15 degrees clockwise" data-site-turn-deck="15">↻ 15°</button>
+          </span>
+        </div>
+        <div className={s.siteBtns}>
+          {layout.attached ? <button type="button" className={s.btn} disabled={!editable} onClick={deckTools.toWall} data-site-deck-wall>Against the nearest wall</button> : null}
+          <button type="button" className={s.btn} disabled={!editable || !plan.deckMove} onClick={deckTools.reset} data-site-deck-reset>Back to where the wall puts it</button>
+        </div>
+        <p className={s.siteSaid} role="status" data-site-deck-said>
+          {`Now: ${deckMoveWords(plan.deckMove)}${plan.deckMove && layout.deckSide !== plan.deckSide ? ` — facing the ${DECK_SIDE_LABEL[layout.deckSide].toLowerCase()}` : ""}.`}
+          {deckSaid ? ` ${deckSaid}` : ""}
+        </p>
       </div>
       <div className={s.siteGroup}>
         <div className={s.siteGroupTitle}>Street, north, zoning</div>

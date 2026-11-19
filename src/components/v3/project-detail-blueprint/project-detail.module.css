@@ -430,3 +430,36 @@
 @media (max-width: 560px) {
   :global(.jf-blueprint .content) .pd-edit-row { grid-template-columns: 1fr; }
 }
+
+/* ============================================================
+   THE TWO HOUSE DIALOGS AS THE WORKING PANEL ON THE RIGHT (2026-11-18)
+   The owner: "instead of popping up on the middle of the screen and
+   covering everything, let's just slide the right side". Edit project and
+   Attach a proposal (`data-side-dialog`) open like every sheet on this
+   page (ui/BlueprintSheet side mode): under the top bar, as tall as the
+   window, no dimmed ground — ui/side-panel-space gives them room in the
+   layout. A phone keeps the house dialog.
+   ============================================================ */
+@media (min-width: 769px) {
+  /* Its height is the window's less the top bar, from the shell's --app-h: under the shell's zoom a fixed box's
+     `bottom: 0` is not the window's bottom (blueprint-shell/shell-behavior FLUID SCALE). */
+  :global(.jf-blueprint .content .pmdl[data-side-dialog]) { inset: var(--topbar-h, 62px) 0 auto auto; width: min(520px, 100%); height: calc(var(--app-h, 100vh) - var(--topbar-h, 62px)); padding: 0; align-items: stretch; justify-content: stretch; z-index: 26; }
+  :global(.jf-blueprint .content .pmdl[data-side-dialog] > .mdl-bg) { display: none; }
+  :global(.jf-blueprint .content .pmdl[data-side-dialog] > .mdl-box) { width: 100%; max-width: none; height: 100%; max-height: none; display: flex; flex-direction: column; border-width: 0 0 0 2px; border-radius: 0; box-shadow: -6px 0 0 rgba(10, 10, 10, 0.07); overflow: hidden; }
+  :global(.jf-blueprint .content .pmdl[data-side-dialog] .mdl-box).pd-edit-box { width: 100%; }
+  :global(.jf-blueprint .content .pmdl[data-side-dialog]) .pd-edit-box > form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  :global(.jf-blueprint .content .pmdl[data-side-dialog]) .pd-edit-box :global(.mdl-body) { max-height: none; }
+  :global(.jf-blueprint .content .pmdl[data-side-dialog] .mdl-body) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  :global(.jf-blueprint .content .mdl[data-side-dialog].open > .mdl-box) { animation: pdSideIn 260ms cubic-bezier(0.22, 0.61, 0.36, 1); }
+  :global(.jf-blueprint .content .mdl[data-side-dialog].mdl--closing > .mdl-box) { animation: pdSideOut 190ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+}
+@keyframes pdSideIn { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes pdSideOut { from { transform: none; } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  :global(.jf-blueprint .content .mdl[data-side-dialog].open > .mdl-box), :global(.jf-blueprint .content .mdl[data-side-dialog].mdl--closing > .mdl-box) { animation: none; }
+}
+
+/* "Attach proposal" in the Proposals card's head (2026-11-18 — it sat by the jobs' view tabs). */
+:global(.jf-blueprint .content) .pd-props-attach { height: 32px; padding: 0 12px; gap: 6px; font-size: 10.5px; border-width: 1.5px; }
+:global(.jf-blueprint .content) .pd-props-attach :global(.ic) { width: 14px; height: 14px; }
+

@@ -4,18 +4,21 @@
 
 export type SubsTab = "overview" | "find" | "subs" | "requests" | "quotes" | "compare" | "contracts" | "invoices" | "payments" | "budget" | "history";
 
-export const SUBS_TABS: ReadonlyArray<{ key: SubsTab; label: string }> = [
+// 2026-11-18 (owner: "not really understandable and confusing"): the strip reads as the PATH a sub's work takes —
+// the numbered steps, in order — with the lists a person looks things up in set apart at the end (`side`). The keys
+// are the old ones: every `?tab=` link still lands.
+export const SUBS_TABS: ReadonlyArray<{ key: SubsTab; label: string; step?: number; side?: boolean }> = [
   { key: "overview", label: "Overview" },
-  { key: "find", label: "Find" },
-  { key: "subs", label: "My subs" },
-  { key: "requests", label: "Requests" },
-  { key: "quotes", label: "Quotes" },
-  { key: "compare", label: "Compare" },
-  { key: "contracts", label: "Contracts" },
-  { key: "invoices", label: "Invoices" },
-  { key: "payments", label: "Payments" },
-  { key: "budget", label: "Budget" },
-  { key: "history", label: "History" },
+  { key: "find", label: "Find subs", step: 1 },
+  { key: "requests", label: "Requests", step: 2 },
+  { key: "quotes", label: "Quotes", step: 3 },
+  { key: "compare", label: "Compare", step: 4 },
+  { key: "contracts", label: "Contracts", step: 5 },
+  { key: "invoices", label: "Invoices", step: 6 },
+  { key: "payments", label: "Payments", step: 7 },
+  { key: "subs", label: "My subs", side: true },
+  { key: "budget", label: "Budget", side: true },
+  { key: "history", label: "History", side: true },
 ];
 
 export const tabOf = (s: string | undefined): SubsTab => (SUBS_TABS.some((t) => t.key === s) ? (s as SubsTab) : "overview");

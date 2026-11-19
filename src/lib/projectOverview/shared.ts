@@ -104,6 +104,30 @@ export type OvMoney = {
 
 export type OvEvent = { at: string; text: string };
 
+/** WHAT THE SUBS DID (owner, 2026-11-18: "show what responded, what sent, if somebody sent the quote, if anything was
+ *  updated"): one line a sub, their latest move — sent, opened, a price in, a new price, a question back, passed,
+ *  picked, an invoice — newest first; `fresh` within two days; `waits` who the next move is on. */
+export type OvSubMove = {
+  key: string;
+  contractorId: string;
+  quoteId: string;
+  name: string;
+  /** "Quoted $4,200", "Opened the request", "Texted: “Can do Monday”". */
+  what: string;
+  /** The work it is for ("Electrical", a stage's name). */
+  work: string | null;
+  at: string;
+  kind: "sent" | "opened" | "quoted" | "revised" | "replied" | "declined" | "awarded" | "invoiced" | "paid";
+  fresh: boolean;
+  waits: "you" | "them" | null;
+  phone: string | null;
+  email: string | null;
+};
+export type OvSubs = {
+  moves: OvSubMove[];
+  counts: { asked: number; opened: number; quoted: number; replied: number; declined: number; waiting: number };
+};
+
 export type Overview = {
   tone: "red" | "amber" | "green";
   /** "At risk", "Needs you", "On track", "On hold", "Finished". */
@@ -119,6 +143,8 @@ export type Overview = {
   money: OvMoney | null;
   road: OvStep[];
   history: OvEvent[];
+  /** What the subs did (2026-11-18); null with no quote asked. */
+  subs?: OvSubs | null;
   /** One sentence on where the project stands (part 3, 2026-11-09): the AI's, checked against these numbers, or the
    *  rules' own (lib/projectOverview/summary). Set by the page's loader; absent in the pure rules. */
   summary?: string | null;
@@ -143,6 +169,8 @@ export type OverviewInput = {
   buying: BuyingRead | null;
   selections: SelectionsRead | null;
   subs: SubsRead | null;
+  /** The subs' texts back to the company's number (2026-11-18), newest first: who, when, the words. */
+  subReplies?: Array<{ contractorId: string; at: string; text: string }>;
   invoices: InvoicesRead | null;
   money: MoneyPlanRead | null;
   payments: PayRow[];
@@ -562,6 +590,67 @@ export function roadOf(r: OverviewInput): OvStep[] {
   });
 }
 
+const FRESH_MS = 48 * 3_600_000;
+const clipWords = (s: string, n: number) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+/** Every move of every sub on the project, newest first (the panel shows each sub's latest; the history the rest). */
+export function subMovesOf(r: OverviewInput, nowMs: number): OvSubMove[] {
+  const out: OvSubMove[] = [];
+  for (const q of r.subs?.quotes ?? []) {
+    const work = q.stageName ?? q.contractorTrade ?? null;
+    const base = { contractorId: q.contractorId, quoteId: q.id, name: q.contractorName, work, phone: q.contractorPhone, email: q.contractorEmail };
+    const push = (at: string | null | undefined, kind: OvSubMove["kind"], what: string, waits: OvSubMove["waits"]) => {
+      if (!at) return;
+      const t = Date.parse(at);
+      // "New" marks what the SUB did; the office's own moves (asked, picked, paid) never wear it.
+      const theirs = kind !== "sent" && kind !== "awarded" && kind !== "paid";
+      out.push({ ...base, key: `${q.id}:${kind}:${at}`, at, kind, what, waits, fresh: theirs && Number.isFinite(t) && nowMs - t < FRESH_MS });
+    };
+    push(q.sentAt ?? q.askedAt, "sent", "Asked for a price", "them");
+    push(q.viewedAt, "opened", "Opened the request", "them");
+    // A quote read without its versions (an older reader, a check's fixture) has the one price on its own row.
+    const vs = [...(q.versions ?? [])].sort((a, b) => a.version - b.version);
+    for (const v of vs) push(v.submittedAt, v.version > 1 ? "revised" : "quoted", `${v.version > 1 ? `New price, V${v.version}` : "Quoted"}${v.amount != null ? ` ${dollars(v.amount)}` : ""}${v.source === "EMAIL" ? " (by email)" : ""}`, "you");
+    if (!vs.length) push(q.quotedAt, "quoted", `Quoted${q.amount != null ? ` ${dollars(q.amount)}` : ""}`, "you");
+    if (q.status === "DECLINED") push(q.declinedAt, "declined", q.declineReason ? `Passed — ${clipWords(q.declineReason, 60)}` : "Passed on it", null);
+    push(q.awardedAt, "awarded", `Picked${q.amount != null ? ` at ${dollars(q.amount)}` : ""}`, null);
+    push(q.invoicedAt, "invoiced", `Sent an invoice${q.invoiceAmount != null ? ` for ${dollars(q.invoiceAmount)}` : ""}`, "you");
+    push(q.paidAt, "paid", "Paid", null);
+  }
+  // A text back to the company's number belongs to the sub's latest quote on the project.
+  for (const t of r.subReplies ?? []) {
+    const q = (r.subs?.quotes ?? []).filter((x) => x.contractorId === t.contractorId).sort((a, b) => (b.askedAt ?? "").localeCompare(a.askedAt ?? ""))[0];
+    if (!q) continue;
+    const at = Date.parse(t.at);
+    out.push({ key: `${q.id}:replied:${t.at}`, contractorId: q.contractorId, quoteId: q.id, name: q.contractorName, work: q.stageName ?? q.contractorTrade ?? null, phone: q.contractorPhone, email: q.contractorEmail, at: t.at, kind: "replied", what: `Texted: “${clipWords(t.text, 70)}”`, waits: "you", fresh: Number.isFinite(at) && nowMs - at < FRESH_MS });
+  }
+  return out.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** The panel's block: each sub's latest move, and the counts across the project. */
+export function subsPulseOf(r: OverviewInput, nowMs: number): OvSubs | null {
+  const quotes = r.subs?.quotes ?? [];
+  if (!quotes.length) return null;
+  const moves = subMovesOf(r, nowMs);
+  const seen = new Set<string>();
+  const latest = moves.filter((m) => (seen.has(m.contractorId) ? false : (seen.add(m.contractorId), true))).slice(0, 8);
+  const live = quotes.filter((q) => !["CANCELLED", "EXPIRED"].includes(q.status));
+  return {
+    moves: latest,
+    counts: {
+      asked: live.length,
+      opened: live.filter((q) => !!q.viewedAt || (q.versions ?? []).length > 0 || !!q.quotedAt).length,
+      quoted: live.filter((q) => (q.versions ?? []).length > 0 || q.quotedAt).length,
+      replied: new Set((r.subReplies ?? []).map((t) => t.contractorId).filter((id) => live.some((q) => q.contractorId === id))).size,
+      declined: live.filter((q) => q.status === "DECLINED").length,
+      waiting: live.filter((q) => ["ASKED", "VIEWED", "REVISION"].includes(q.status)).length,
+    },
+  };
+}
+
 /** What happened last, newest first. */
 export function historyOf(r: OverviewInput): OvEvent[] {
   const ev: OvEvent[] = [];
@@ -574,9 +663,11 @@ export function historyOf(r: OverviewInput): OvEvent[] {
     add(o.deliveredAt, `Order ${o.number} delivered`);
     add(o.orderedAt, `Order ${o.number} placed${o.supplier ? ` with ${o.supplier.name}` : ""}`);
   }
-  for (const q of r.subs?.quotes ?? []) {
-    add(q.quotedAt, `${q.contractorName} quoted${q.amount != null ? ` ${dollars(q.amount)}` : ""}`);
-    add(q.awardedAt, `${q.contractorName} awarded${q.stageName ? ` ${q.stageName}` : ""}`);
+  // Every sub's move (2026-11-18): asked, opened, a price, a new price, passed, picked — and their texts back.
+  for (const m of subMovesOf(r, Date.parse(`${r.today}T23:59:59Z`))) {
+    if (m.kind === "invoiced" || m.kind === "paid") continue; // the invoices' own rows below say it
+    const what = m.kind === "sent" ? `Asked ${m.name} for a price${m.work ? ` (${m.work})` : ""}` : m.kind === "awarded" ? `${m.name} picked${m.work ? ` for ${m.work}` : ""}` : `${m.name}: ${m.what.charAt(0).toLowerCase()}${m.what.slice(1)}`;
+    add(m.at, what);
   }
   for (const i of r.invoices?.invoices ?? []) add(i.receivedAt, `${i.contractorName} sent an invoice${i.amount != null ? ` for ${dollars(i.amount)}` : ""}`);
   for (const p of r.invoices?.payments ?? []) if (p.status !== "VOID") add(p.paidAt, `Paid ${p.contractorName} ${dollars(p.amount)}`);
@@ -624,6 +715,7 @@ export function overviewOf(r: OverviewInput): Overview {
         : null,
     road: roadOf(r),
     history: historyOf(r),
+    subs: subsPulseOf(r, Date.parse(`${r.today}T23:59:59Z`)),
   };
 }
 

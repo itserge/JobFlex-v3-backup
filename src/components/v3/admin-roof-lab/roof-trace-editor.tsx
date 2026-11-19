@@ -16,13 +16,14 @@
 // (lib/roofTrace/trace), so it stays on the roof whatever window the photo is cut to.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { autoDrawRoofAction, clearRoofTraceAction, getRoofTrace, saveRoofTraceAction } from "@/actions/adminRoofTrace";
+import { clearRoofTraceAction, getRoofTrace, saveRoofTraceAction } from "@/actions/adminRoofTrace";
 import { matchScore } from "@/lib/roofTrace/autoDraw";
 import type { AutoDraft } from "@/lib/roofTrace/autoRun";
 import type { FacetEdgeType } from "@/lib/roofFacets/model";
 import type { RoofLabDrawing } from "@/lib/roofFacets/server";
 import { EMPTY_EDIT, addPoint, connect, deleteLine, editFromTrace, looseEnds, mergePoints, movePoint, nearestLine, nearestPoint, setType, splitLine, traceFromEdit, type EditPoint, type EditState } from "@/lib/roofTrace/edit";
 import { TRACE_TYPES, traceFromEngine, type RoofTrace } from "@/lib/roofTrace/trace";
+import { startDiagram, waitForDiagram } from "./diagram-job-client";
 import { EDGE_COLOR, EDGE_DASH } from "./edge-style";
 import r from "./roof-lab.module.css";
 
@@ -70,6 +71,9 @@ export function RoofTraceEditor({ id, drawing, preferAuto = false }: { id: strin
   useLayoutEffect(() => { stRef.current = st; }, [st]);
   useLayoutEffect(() => { boxRef.current = box; }, [box]);
   const hist = useRef<EditState[]>([]);
+  // false once the tool has gone from the page (a wait for the server's drawing then stops quietly)
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const drag = useRef<Drag | null>(null);
 
   const photoUrl = drawing.photo ? `/api/admin/roof-lab/picture?id=${encodeURIComponent(id)}&kind=photo${drawing.photoFrom ? `&from=${drawing.photoFrom}` : ""}` : `/api/admin/roof-lab/picture?id=${encodeURIComponent(id)}&kind=relief`;
@@ -280,11 +284,18 @@ export function RoofTraceEditor({ id, drawing, preferAuto = false }: { id: strin
     setConfirm(null);
     setBusy("auto");
     setMsg(null);
-    const res = await autoDrawRoofAction(id).catch(() => ({ ok: false as const, error: "The automatic drawing did not come back (the connection dropped or it ran past the time limit). Try again." }));
+    // the drawing is the server's own job (it can take five minutes — longer than a page's action may run): asked
+    // for, waited for, then read
+    const started = await startDiagram(id, true);
+    if (!started.ok) { setBusy(null); setMsg({ ok: false, text: started.error }); return; }
+    const ended = started.status.state === "running" ? await waitForDiagram(id, () => {}, () => !alive.current) : started;
+    if (!alive.current) return;
+    if (!ended || ended.status.state !== "done") { setBusy(null); setMsg({ ok: false, text: ended?.status.error ?? "The automatic drawing did not finish. Try again." }); return; }
+    const res = await getRoofTrace(id).catch(() => null);
     setBusy(null);
-    if (!res.ok) { setMsg({ ok: false, text: res.error }); return; }
-    setAuto(res.draft);
-    loadAuto(res.draft);
+    if (!res || !res.ok || !res.auto) { setMsg({ ok: false, text: res && !res.ok ? res.error : "The automatic drawing was made but could not be read just now. Use Load the last automatic drawing." }); return; }
+    setAuto(res.auto);
+    loadAuto(res.auto);
     setMsg({ ok: true, text: "Drawn automatically — check it against the photo, fix what is off, then Save." });
   };
 
@@ -322,13 +333,14 @@ export function RoofTraceEditor({ id, drawing, preferAuto = false }: { id: strin
     if (!auto) return null;
     const r = auto.report;
     const when = new Date(r.at);
+    const claude = r.provider === "anthropic";
     const parts = [
       `${r.model}`,
-      `${r.rounds} round${r.rounds === 1 ? "" : "s"}`,
+      claude ? `one careful look at the whole photo and its four quarters · ${r.points ?? 0} corners placed${r.hiddenPoints ? ` (${r.hiddenPoints} hidden)` : ""}` : `${r.rounds} round${r.rounds === 1 ? "" : "s"}`,
       `${r.seconds} s`,
       `${Math.round((r.tokensIn + r.tokensOut) / 1000)}k tokens ≈ ${r.cents < 1 ? "<1" : Math.round(r.cents)}¢`,
       `${r.photoFrom === "eagleview" ? "EagleView" : "Google"} photo`,
-      `${r.snapped} line${r.snapped === 1 ? "" : "s"} set on the photo's creases`,
+      ...(claude ? [] : [`${r.snapped} line${r.snapped === 1 ? "" : "s"} set on the photo's creases`]),
     ];
     if (r.levels) parts.push(`${r.levels} line${r.levels === 1 ? "" : "s"} made flashing where a lower roof meets a higher one`);
     // the owner's rules of 2026-11-16 (lib/roofTrace/photoRules); older drafts have none of these
@@ -509,13 +521,13 @@ export function RoofTraceEditor({ id, drawing, preferAuto = false }: { id: strin
         <div className={r.traceActions}>
           {confirm === "auto" ? (
             <>
-              <span className={r.caption}>Draw this roof automatically? About 3–5 minutes and roughly 50¢–$1 of AI (the whole roof, then close-ups part by part, then each line on its own). Your saved drawing is not touched.</span>
+              <span className={r.caption}>Draw this roof automatically? About 5 minutes and about 50¢ of AI. Your saved drawing is not touched.</span>
               <button type="button" className="btn btn-primary btn--sm" onClick={drawAuto} data-roof-trace-auto-yes>Draw</button>
               <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm(null)}>Not now</button>
             </>
           ) : (
             <button type="button" className="btn btn-ghost btn--sm" onClick={() => setConfirm("auto")} disabled={phase !== "ready" || busy !== null || !drawing.photo} title={drawing.photo ? undefined : "The automatic drawing needs the aerial photo"} data-roof-trace-auto>
-              {busy === "auto" ? "Drawing… 3 to 5 minutes" : "Draw automatically"}
+              {busy === "auto" ? "Drawing… about 5 minutes" : "Draw automatically"}
             </button>
           )}
           {auto && confirm !== "auto" && busy !== "auto" ? (

@@ -41,9 +41,15 @@ import {
   requestTitleFor,
   revisionText,
   stageSubsBudget,
+  tradeForStage,
   tradesOf,
   type QuoteLike,
 } from "./shared";
+// The smart ask (2026-11-19): the letter and the text written from the company, the job and the work.
+import { askLetter, askTextBody, askTextFor, greetingFor, letterEmailHtml, type AskFrom, type AskJob, type AskWork } from "./askWords";
+import { parseTradeTypes } from "@/lib/tradeTypes";
+import { dropTextConsent, hasTextConsent, recordSubTextConsent } from "@/lib/sms/consent";
+import { toE164 } from "@/lib/phone";
 import { lapsedOrgIds } from "@/lib/customPageAccess";
 
 /** The bell's kind for a sub's move (a quote in, revised, declined, an invoice) — not in the trail-only set, so it
@@ -345,8 +351,33 @@ export type AskInput = {
   /** Project Files attached by id, and drawings uploaded for this request (SubDocuments, kind PLAN). */
   fileIds?: string[] | null;
   documentIds?: string[] | null;
+  /** THE SMART ASK (2026-11-19): the letter the office read and changed as they liked (./askWords askLetter) — each
+   *  sub's greeting goes on top. Null: written here from the company, the job and the work. */
+  letter?: string | null;
+  /** The text's words between each sub's greeting and their link (./askWords askTextBody). Null: written here. */
+  textBody?: string | null;
+  /** How it goes out — by email, by text (only where the sub said yes to texts: lib/sms/send asks). Both when not said. */
+  channels?: { email: boolean; text: boolean } | null;
 };
 export type SendState = "sent" | "none" | "failed";
+
+/** What the smart ask is written from: the company (its name, what it is, where), the person sending, the job (a new
+ *  home or a remodel, and where). The site is lib/subFinder's — imported when asked, as subFinder imports this file. */
+export async function askContextOf(organizationId: string, projectId: string, actorId: string | null): Promise<{ from: AskFrom; job: AskJob } | null> {
+  const [project, user] = await Promise.all([
+    db.project.findFirst({ where: { id: projectId, organizationId }, select: { kind: true, name: true, number: true, organization: { select: { name: true, phone: true, address: true, tradeTypesJson: true } } } }),
+    actorId ? db.user.findUnique({ where: { id: actorId }, select: { name: true } }) : Promise.resolve(null),
+  ]);
+  if (!project) return null;
+  const found = await import("@/lib/subFinder/server").then((m) => m.projectSiteAddress(organizationId, projectId)).catch(() => null);
+  const org = project.organization;
+  // The finder falls back on the company's own address to search around; the letter does not say the job is there.
+  const site = found && found.trim() !== (org.address ?? "").trim() ? found : null;
+  return {
+    from: { company: org.name, person: user?.name?.trim() || null, phone: org.phone?.trim() || null, trades: parseTradeTypes(org.tradeTypesJson), address: org.address?.trim() || null },
+    job: { kind: project.kind, name: project.name, number: project.number ?? null, address: site },
+  };
+}
 export type AskResult = { requestId: string; requestNumber: number; asked: Array<{ quoteId: string; number: number; contractor: string; link: string; email: SendState; text: SendState }> };
 
 function esc(s: string): string {
@@ -358,11 +389,15 @@ function scopeHtml(scope: string): string {
   return `<p><b>${esc(head)}</b></p>${lines.length ? `<ul>${lines.map((l) => `<li>${esc(l.replace(/^-\s*/, ""))}</li>`).join("")}</ul>` : ""}`;
 }
 
-type AskMail = { company: string; to: string; project: string; requestNo: string; scope: string; description: string | null; materials: string | null; labor: string | null; dates: string | null; replyBy: string | null; attachments: number; link: string; phone: string | null };
+type AskMail = { company: string; to: string; project: string; requestNo: string; scope: string; description: string | null; materials: string | null; labor: string | null; dates: string | null; replyBy: string | null; attachments: number; link: string; phone: string | null; letter?: { greeting: string; words: string } | null };
 
 function askHtml(i: AskMail): string {
   const para = (label: string, text: string | null) => (text ? `<p><b>${esc(label)}:</b> ${esc(text).replace(/\n/g, "<br>")}</p>` : "");
-  return `<p>Hello ${esc(i.to)},</p><p>${esc(i.company)} would like your quote for this work on ${esc(i.project)} (${esc(i.requestNo)}):</p>${scopeHtml(i.scope)}${para("Details", i.description)}${para("Materials", i.materials)}${para("Labor", i.labor)}${i.dates ? `<p><b>When:</b> ${esc(i.dates)}</p>` : ""}${i.attachments ? `<p>${i.attachments} ${i.attachments === 1 ? "file is" : "files are"} attached to the request — the drawings and photos open from the page.</p>` : ""}${i.replyBy ? `<p>Please reply by ${esc(i.replyBy)}.</p>` : ""}<p><a href="${esc(i.link)}" style="display:inline-block;padding:10px 16px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:4px">Open the request and send your price</a></p><p>The link opens a short page: the scope and the files, your price with your estimate attached (a PDF or a picture), a note, and later your invoice. No sign-in.</p>${i.phone ? `<p>Questions: ${esc(i.phone)}</p>` : ""}`;
+  const request = `${scopeHtml(i.scope)}${para("Details", i.description)}${para("Materials", i.materials)}${para("Labor", i.labor)}${i.dates ? `<p><b>When:</b> ${esc(i.dates)}</p>` : ""}${i.attachments ? `<p>${i.attachments} ${i.attachments === 1 ? "file is" : "files are"} attached to the request — the drawings and photos open from the page.</p>` : ""}${i.replyBy ? `<p>Please reply by ${esc(i.replyBy)}.</p>` : ""}<p><a href="${esc(i.link)}" style="display:inline-block;padding:10px 16px;background:#1d4ed8;color:#fff;text-decoration:none;border-radius:4px">Open the request and send your price</a></p><p>The link opens a short page: the scope and the files, your price with your estimate attached (a PDF or a picture), a note, and later your invoice. No sign-in.</p>`;
+  // The smart ask (2026-11-19): the office's own letter first — the greeting, who they are, what they need, the name
+  // under it — then the request itself under a rule: the work, the details, the files, the day and the button.
+  if (i.letter?.words.trim()) return letterEmailHtml(i.letter.greeting, i.letter.words, i.requestNo, request);
+  return `<p>Hello ${esc(i.to)},</p><p>${esc(i.company)} would like your quote for this work on ${esc(i.project)} (${esc(i.requestNo)}):</p>${request}${i.phone ? `<p>Questions: ${esc(i.phone)}</p>` : ""}`;
 }
 
 function awardHtml(i: { company: string; to: string; project: string; scope: string; amount: number | null; link: string; phone: string | null }): string {
@@ -410,12 +445,19 @@ export async function tellOffice(organizationId: string, projectId: string, line
 type OrgRow = { id: string; name: string | null; phone: string | null; gmailSettingsJson: string | null; gmailTokensJson: string | null; billingEmail: string | null; deletedAt: Date | null };
 type SendWhat = "ask" | "award" | "revision" | "reminder";
 
-async function sendAsk(org: OrgRow, project: { id: string; name: string; number: number | null }, c: { name: string; email: string | null; phone: string | null; textsOptOut?: boolean }, q: { scope: string; dueBy: Date | null; publicToken: string; revisionNote?: string | null; request?: { number: number; description: string | null; materials: string | null; labor: string | null; startsAt: Date | null; endsAt: Date | null; attachments: number } | null }, what: SendWhat): Promise<{ link: string; email: SendState; text: SendState }> {
+/** THE SMART ASK on a new request (2026-11-19): the office's letter and text, the work's title for the subject, and
+ *  which ways it goes out. */
+type AskWords = { letter: string; textBody: string; title: string; channels: { email: boolean; text: boolean } };
+
+async function sendAsk(org: OrgRow, project: { id: string; name: string; number: number | null }, c: { name: string; contactName?: string | null; email: string | null; phone: string | null; textsOptOut?: boolean }, q: { scope: string; dueBy: Date | null; publicToken: string; revisionNote?: string | null; request?: { number: number; description: string | null; materials: string | null; labor: string | null; startsAt: Date | null; endsAt: Date | null; attachments: number } | null }, what: SendWhat, words: AskWords | null = null): Promise<{ link: string; email: SendState; text: SendState }> {
   const base = await appBaseUrl();
   const link = `${base}/q/${q.publicToken}`;
   const company = org.name ?? "Our company";
   const label = `${project.name}${project.number ? ` (#${project.number})` : ""}`;
   const dates = q.request?.startsAt || q.request?.endsAt ? [q.request?.startsAt ? `starts ${dayWords(q.request.startsAt)}` : null, q.request?.endsAt ? `done by ${dayWords(q.request.endsAt)}` : null].filter(Boolean).join(", ") : null;
+  // The office's own words go on the first ask only; a reminder, an award and a revision keep the house wording.
+  const mine = what === "ask" && words ? words : null;
+  const greeting = greetingFor({ name: c.name, contactName: c.contactName ?? null });
   let email: SendState = "none";
   let text: SendState = "none";
   // Part 2: when replies by email are on, the letter's Reply-To is the request's own address (the token in it names
@@ -423,9 +465,9 @@ async function sendAsk(org: OrgRow, project: { id: string; name: string; number:
   // on the quote by itself (lib/subInbound). Off, the company's own reply-to stays.
   const replyTo = inboundReplyTo(q.publicToken);
   const tag = q.request ? ` ${subjectTag(q.request.number)}` : "";
-  if (c.email) {
+  if (c.email && (mine?.channels.email ?? true)) {
     try {
-      const ask = () => askHtml({ company, to: c.name, project: label, requestNo: q.request ? requestNo(q.request.number) : "quote request", scope: q.scope, description: q.request?.description ?? null, materials: q.request?.materials ?? null, labor: q.request?.labor ?? null, dates, replyBy: dayWords(q.dueBy), attachments: q.request?.attachments ?? 0, link, phone: org.phone });
+      const ask = () => askHtml({ company, to: c.name, project: label, requestNo: q.request ? requestNo(q.request.number) : "quote request", scope: q.scope, description: q.request?.description ?? null, materials: q.request?.materials ?? null, labor: q.request?.labor ?? null, dates, replyBy: dayWords(q.dueBy), attachments: q.request?.attachments ?? 0, link, phone: org.phone, letter: mine ? { greeting, words: mine.letter } : null });
       const hint = replyTo ? `<p>${esc(REPLY_HINT)}</p>` : "";
       const html =
         what === "ask"
@@ -439,7 +481,9 @@ async function sendAsk(org: OrgRow, project: { id: string; name: string; number:
         to: c.email,
         subject:
           what === "ask"
-            ? `Quote request — ${company} — ${project.name}${tag}`
+            ? mine
+              ? `Quote request — ${mine.title} — ${company}${tag}`
+              : `Quote request — ${company} — ${project.name}${tag}`
             : what === "reminder"
               ? `Reminder: your quote is due — ${company} — ${project.name}${tag}`
               : what === "award"
@@ -454,10 +498,12 @@ async function sendAsk(org: OrgRow, project: { id: string; name: string; number:
       email = "failed";
     }
   }
-  if (c.phone && !c.textsOptOut) {
+  if (c.phone && !c.textsOptOut && (mine?.channels.text ?? true)) {
     const body =
       what === "ask"
-        ? askText(company, project.name, dayWords(q.dueBy), link)
+        ? mine?.textBody.trim()
+          ? askTextFor(company, greeting, mine.textBody, link)
+          : askText(company, project.name, dayWords(q.dueBy), link)
         : what === "reminder"
           ? `Reminder — ${askText(company, project.name, dayWords(q.dueBy), link)}`
           : what === "award"
@@ -474,17 +520,18 @@ async function sendAsk(org: OrgRow, project: { id: string; name: string; number:
 export async function askQuotes(organizationId: string, actorId: string | null, input: AskInput): Promise<AskResult> {
   const project = await db.project.findFirst({ where: { id: input.projectId, organizationId }, select: { id: true, name: true, number: true, clientId: true, organization: { select: ORG_SELECT } } });
   if (!project) throw new Error("Project not found");
-  const stage = input.stageId ? await db.projectStage.findFirst({ where: { id: input.stageId, projectId: project.id }, select: { id: true, name: true } }) : null;
+  const stage = input.stageId ? await db.projectStage.findFirst({ where: { id: input.stageId, projectId: project.id }, select: { id: true, name: true, startsAt: true } }) : null;
   if (input.stageId && !stage) throw new Error("Stage not found");
   const ids = [...new Set(input.contractorIds)];
-  const contractors = await db.contractor.findMany({ where: { id: { in: ids }, organizationId }, select: { id: true, name: true, email: true, phone: true, textsOptOut: true } });
+  const contractors = await db.contractor.findMany({ where: { id: { in: ids }, organizationId }, select: { id: true, name: true, contactName: true, email: true, phone: true, textsOptOut: true } });
   if (contractors.length !== ids.length) throw new Error("A contractor is not on your list");
   const scope = input.scope.trim().slice(0, 2000);
   const dueBy = day(input.dueBy);
   const now = new Date();
   const todayIso = now.toISOString().slice(0, 10);
-  // The project's Files attached by id — only the project's own.
-  const fileIds = input.fileIds?.length ? (await db.projectFile.findMany({ where: { id: { in: input.fileIds }, projectId: project.id }, select: { id: true } })).map((f) => f.id) : [];
+  // The project's Files attached by id — only the project's own; the building plans among them are named as such.
+  const fileRows = input.fileIds?.length ? await db.projectFile.findMany({ where: { id: { in: input.fileIds }, projectId: project.id }, select: { id: true, kind: true } }) : [];
+  const fileIds = fileRows.map((f) => f.id);
   const docIds = input.documentIds?.length ? (await db.subDocument.findMany({ where: { id: { in: input.documentIds }, organizationId, requestId: null }, select: { id: true } })).map((d) => d.id) : [];
   const top = await db.subRequest.aggregate({ where: { organizationId }, _max: { number: true } });
   const request = await db.subRequest.create({
@@ -508,10 +555,26 @@ export async function askQuotes(organizationId: string, actorId: string | null, 
       sentAt: now,
       createdById: actorId,
     },
-    select: { id: true, number: true, description: true, materials: true, labor: true, startsAt: true, endsAt: true },
+    select: { id: true, number: true, title: true, description: true, materials: true, labor: true, startsAt: true, endsAt: true },
   });
   if (docIds.length) await db.subDocument.updateMany({ where: { id: { in: docIds } }, data: { requestId: request.id, projectId: project.id, kind: "PLAN" } });
   const attachments = fileIds.length + docIds.length;
+  // THE SMART ASK (2026-11-19): the office's letter and text as they left them — or, with none typed (the Operator,
+  // the money advisor), the same words written here from the company, the job and the work.
+  const channels = { email: input.channels?.email !== false, text: input.channels?.text !== false };
+  let letter = input.letter?.trim().slice(0, 4000) || null;
+  let textBody = input.textBody?.trim().slice(0, 600) || null;
+  if (!letter || !textBody) {
+    const ctx = await askContextOf(organizationId, project.id, actorId).catch(() => null);
+    if (ctx) {
+      const plans = fileRows.filter((f) => f.kind === "PLAN").length;
+      const stageStart = stage?.startsAt && stage.startsAt.toISOString().slice(0, 10) >= todayIso ? stage.startsAt.toISOString().slice(0, 10) : null;
+      const work: AskWork = { trade: trim(input.trade, 60) ?? (stage ? tradeForStage(stage.name) : null), stage: stage?.name ?? null, startsAt: input.startsAt ?? stageStart, dueBy: input.dueBy, plans, files: attachments - plans };
+      letter ??= askLetter(ctx.from, ctx.job, work);
+      textBody ??= askTextBody(ctx.from, ctx.job, work);
+    }
+  }
+  const words: AskWords | null = letter || textBody ? { letter: letter ?? "", textBody: textBody ?? "", title: request.title, channels } : null;
   const topQ = await db.projectSubQuote.aggregate({ where: { projectId: project.id }, _max: { number: true } });
   let number = topQ._max.number ?? 0;
   const asked: AskResult["asked"] = [];
@@ -521,7 +584,7 @@ export async function askQuotes(organizationId: string, actorId: string | null, 
       data: { organizationId, projectId: project.id, stageId: stage?.id ?? null, contractorId: c.id, requestId: request.id, number, scope, dueBy, sentAt: now, expiresAt: new Date(`${linkExpiry(input.dueBy, todayIso)}T23:59:59.000Z`), createdById: actorId },
       select: { id: true, number: true, scope: true, dueBy: true, publicToken: true },
     });
-    const sent = await sendAsk(project.organization, project, c, { ...q, request: { ...request, attachments } }, "ask");
+    const sent = await sendAsk(project.organization, project, c, { ...q, request: { ...request, attachments } }, "ask", words ?? { letter: "", textBody: "", title: request.title, channels });
     asked.push({ quoteId: q.id, number: q.number, contractor: c.name, ...sent });
   }
   await logActivity({
@@ -530,7 +593,7 @@ export async function askQuotes(organizationId: string, actorId: string | null, 
     kind: TRAIL_KINDS.PROJECT,
     summary: `Sent ${requestNo(request.number)} — ${stage?.name ?? "the project"} on ${project.name} — to ${contractors.map((c) => c.name).join(", ")}`,
     clientId: project.clientId,
-    meta: { projectId: project.id, stageId: stage?.id ?? null, requestId: request.id, quotes: asked.map((a) => a.quoteId) },
+    meta: { projectId: project.id, stageId: stage?.id ?? null, requestId: request.id, quotes: asked.map((a) => a.quoteId), channels },
   });
   return { requestId: request.id, requestNumber: request.number, asked };
 }
@@ -819,6 +882,9 @@ export async function remindDue(now = new Date()): Promise<number> {
 // ── the contractor's page ────────────────────────────────────────────────────
 
 export type QuoteView = {
+  /** The sub's own mobile, masked ("•••-0188"), and whether they agreed to texts from this company (2026-11-18,
+   *  lib/sms/consent): the page's "Text me about this job" tick. Null with no mobile on file. */
+  texts: { phone: string; agreed: boolean } | null;
   company: string;
   phone: string | null;
   project: string;
@@ -876,7 +942,8 @@ export async function quoteView(token: string): Promise<QuoteView | null> {
       revisionNote: true,
       invoiceAmount: true,
       invoiceUrl: true,
-      contractor: { select: { name: true } },
+      organizationId: true,
+      contractor: { select: { name: true, phone: true, textsOptOut: true } },
       stage: { select: { name: true } },
       request: { select: { id: true, number: true, title: true, description: true, materials: true, labor: true, startsAt: true, endsAt: true, instructions: true, fileIdsJson: true, documents: { where: { kind: "PLAN" }, select: DOC_SELECT } } },
       versions: { orderBy: { version: "asc" }, select: VERSION_SELECT },
@@ -902,7 +969,11 @@ export async function quoteView(token: string): Promise<QuoteView | null> {
   const today = localDayKey(new Date(), q.project.organization.timezone || "America/New_York");
   const closed = linkClosed(q.status, isoDay(q.expiresAt), today);
   const href = (id: string) => `/api/q/${token}/file/${id}`;
+  // "Text me about this job" (2026-11-18): only a sub with a mobile on file is asked, the number shown masked.
+  const mobile = toE164(q.contractor.phone ?? "");
+  const texts = mobile && !q.contractor.textsOptOut ? { phone: `•••-${mobile.slice(-4)}`, agreed: await hasTextConsent(q.organizationId, mobile).catch(() => false) } : null;
   return {
+    texts,
     company: q.project.organization.name ?? "The company",
     phone: q.project.organization.phone,
     project: `${q.project.name}${q.project.number ? ` (#${q.project.number})` : ""}`,
@@ -1022,6 +1093,8 @@ export type QuoteRow = QuoteLike & {
   revisionNote: string | null;
   declineReason: string | null;
   quotedAt: string | null;
+  /** When they passed on it (or it went to another sub), for the project's panel (2026-11-18). */
+  declinedAt: string | null;
   awardedAt: string | null;
   invoiceAmount: number | null;
   invoiceUrl: string | null;
@@ -1101,6 +1174,7 @@ const QUOTE_SELECT = {
   revisionNote: true,
   declineReason: true,
   quotedAt: true,
+  declinedAt: true,
   awardedAt: true,
   invoiceAmount: true,
   invoiceUrl: true,
@@ -1182,6 +1256,7 @@ export async function subsOf(organizationId: string, projectId: string): Promise
       revisionNote: r.revisionNote,
       declineReason: r.declineReason,
       quotedAt: iso(r.quotedAt),
+      declinedAt: iso(r.declinedAt),
       awardedAt: iso(r.awardedAt),
       invoiceAmount: r.invoiceAmount,
       invoiceUrl: r.invoiceUrl,
@@ -1352,4 +1427,16 @@ export async function companyQuotes(organizationId: string): Promise<{ today: st
       versions: r.versions.map(versionRow),
     })),
   };
+}
+
+/** The sub ticks (or unticks) "Text me about this job" on their own page (2026-11-18): their yes to this company's
+ *  texts, kept as lib/sms/consent keeps a client's. Only for the mobile on file — the page never takes a number. */
+export async function quoteTexts(token: string, yes: boolean): Promise<{ ok: true; agreed: boolean } | { ok: false; error: string }> {
+  const q = await db.projectSubQuote.findUnique({ where: { publicToken: token }, select: { organizationId: true, projectId: true, contractor: { select: { id: true, name: true, phone: true, textsOptOut: true } } } });
+  if (!q) return { ok: false, error: "This link is not active any more." };
+  const mobile = toE164(q.contractor.phone ?? "");
+  if (!mobile || q.contractor.textsOptOut) return { ok: false, error: "There is no mobile number on file for you — ask the company to add it." };
+  if (yes) await recordSubTextConsent(q.organizationId, mobile, { source: "sub-page", name: q.contractor.name, projectId: q.projectId, contractorId: q.contractor.id });
+  else await dropTextConsent(q.organizationId, mobile, { name: q.contractor.name, contractorId: q.contractor.id });
+  return { ok: true, agreed: yes };
 }

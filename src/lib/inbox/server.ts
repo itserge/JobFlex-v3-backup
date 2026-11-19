@@ -237,6 +237,25 @@ export async function recordOutbound(
   await bump(t.id, { direction: "OUT", channel: m.channel, preview: m.body });
 }
 
+/** A message sent to someone who is NOT a client — a subcontractor (2026-11-18, lib/projectMessage): the thread is
+ *  theirs by phone or email and carries their name, so their answer lands under their name and the office answers
+ *  from the inbox. An email's words are kept here (the mail log keeps only the subject); a text's are in SmsMessage. */
+export async function recordOutboundTo(
+  organizationId: string,
+  who: ThreadWho,
+  m: { channel: "EMAIL" | "SMS"; subject?: string | null; body: string; toAddr?: string | null; userId?: string | null },
+): Promise<void> {
+  const t = await ensureThread(organizationId, who);
+  // A thread first made under the bare number (they texted before anyone wrote to them) takes the name.
+  if (!t.clientId && who.name && t.name !== who.name) await db.clientThread.update({ where: { id: t.id }, data: { name: who.name, email: t.email ?? who.email ?? null, phone: t.phone ?? who.phone ?? null } });
+  if (m.channel === "EMAIL") {
+    await db.clientMessage.create({
+      data: { organizationId, threadId: t.id, direction: "OUT", channel: "EMAIL", toAddr: m.toAddr?.slice(0, 320) ?? null, subject: m.subject?.slice(0, 500) ?? null, body: m.body, sentById: m.userId ?? null, status: "SENT" },
+    });
+  }
+  await bump(t.id, { direction: "OUT", channel: m.channel, preview: m.body });
+}
+
 /** A person wrote to a client: lib/promises reads it for a commitment, after the response. Never in the way of
  *  the send — a failure here is logged and forgotten. */
 async function notePromises(input: { organizationId: string; clientId: string | null; userId: string | null; body: string; channel: "EMAIL" | "SMS"; sourceId?: string | null }): Promise<void> {

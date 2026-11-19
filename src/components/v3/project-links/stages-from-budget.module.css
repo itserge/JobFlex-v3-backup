@@ -1,0 +1,58 @@
+/* BUILD THE STAGES FROM A BUDGET — the sheet (2026-11-18). Portalled to <body> inside a BlueprintSheet, so the
+   sheet's own tokens (--bps-ink, --bps-paper, --bps-blue…). Set in 14–15px like the request sheet: a list a
+   contractor reads line by line. Blueprint: ink frames, flat fills, the 2px corner. */
+.sheet { display: grid; gap: 16px; font-size: 14.5px; line-height: 1.5; }
+
+.how { list-style: none; margin: 0; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); }
+.how li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13.5px; line-height: 1.45; }
+.how b { font-weight: 800; }
+.howNo { width: 24px; height: 24px; border-radius: 50%; background: var(--bps-ink); color: #fff; display: grid; place-items: center; font-family: var(--bps-mono); font-size: 11px; font-weight: 800; }
+
+.own { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px; border: 2px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; box-shadow: 3px 3px 0 var(--bps-ink); }
+.own b { display: block; font-size: 15px; font-weight: 900; }
+.ownSub { font-family: var(--bps-mono); font-size: 11.5px; font-weight: 600; color: var(--bps-muted); }
+
+.part { display: grid; gap: 8px; }
+.partHead { margin: 0; font-size: 16px; font-weight: 900; letter-spacing: -0.01em; }
+.input { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; color: var(--bps-ink); font: inherit; font-size: 15px; line-height: 1.5; resize: vertical; }
+.input:focus { outline: none; border-color: var(--bps-blue); box-shadow: 2px 2px 0 rgba(24, 84, 160, 0.25); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row :global(.bps-btn) { height: 44px; }
+.hint { font-size: 12.5px; color: var(--bps-muted); }
+
+.sum { margin: 0; font-size: 14px; color: var(--bps-muted); }
+.sum b { color: var(--bps-ink); font-size: 16px; font-weight: 900; }
+
+.list { border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; }
+.item { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 4px 10px; align-items: start; padding: 12px; border-bottom: 1px dashed var(--bps-hair); }
+.item:last-child { border-bottom: none; }
+.itemOn { background: #fff; }
+.itemOff { background: var(--bps-paper); }
+.itemOff .name { color: var(--bps-muted); }
+.tick { width: 20px; height: 20px; margin: 9px 0 0; accent-color: var(--bps-blue); }
+.itemMain { display: grid; gap: 6px; min-width: 0; }
+.itemTop { display: flex; align-items: center; gap: 10px; }
+.name { flex: 1 1 auto; min-width: 0; min-height: 40px; padding: 6px 10px; border: 1.5px solid var(--bps-hair); border-radius: var(--bps-radius); background: #fff; color: var(--bps-ink); font: inherit; font-size: 15.5px; font-weight: 800; }
+.name:focus { outline: none; border-color: var(--bps-blue); }
+.amount { flex: 0 0 auto; font-family: var(--bps-mono); font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.why { margin: 0; font-size: 12.5px; color: var(--bps-warning); }
+.merged { margin: 0; font-size: 12.5px; color: var(--bps-muted); }
+.steps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.step { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 9px; border: 1px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); font-size: 12.5px; line-height: 1.3; }
+.step button { border: 0; background: none; padding: 0 4px; font-size: 15px; line-height: 1; color: var(--bps-muted); cursor: pointer; }
+.step button:hover { color: var(--bps-danger); }
+.addStep { display: inline-flex; flex: 1 1 160px; min-width: 140px; }
+.addStep input { width: 100%; min-height: 30px; padding: 3px 8px; border: 1px dashed var(--bps-ink); border-radius: var(--bps-radius); background: #fff; color: var(--bps-ink); font: inherit; font-size: 12.5px; }
+.addStep input:focus { outline: none; border-style: solid; border-color: var(--bps-blue); }
+
+.also { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 8px; align-items: start; padding: 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); font-size: 14px; cursor: pointer; }
+.also input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--bps-blue); }
+
+@media (max-width: 768px) {
+  .how { grid-template-columns: minmax(0, 1fr); }
+  .itemTop { flex-wrap: wrap; }
+  .tick, .also input { width: 24px; height: 24px; }
+  .row :global(.bps-btn) { flex: 1 1 auto; height: 48px; }
+  .step { font-size: 13.5px; padding: 6px 6px 6px 10px; }
+  .addStep input { min-height: 40px; font-size: 14px; }
+}

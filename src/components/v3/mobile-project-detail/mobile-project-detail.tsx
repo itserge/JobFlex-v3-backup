@@ -111,6 +111,8 @@ import { ProjectFieldCard } from "@/components/v3/project-links/project-field-ca
 import { ProjectTimelineCard } from "@/components/v3/project-links/project-timeline-card";
 import { ProjectFinishCard } from "@/components/v3/project-links/project-finish-card";
 import { ProjectClientCard } from "@/components/v3/project-links/project-client-card";
+import { ProjectPlansCard } from "@/components/v3/project-links/project-plans-card";
+import type { PlanRow } from "@/lib/projectPlans/server";
 import { ProjectOverviewCard } from "@/components/v3/project-links/project-overview-card";
 import type { Overview, Snoozes } from "@/lib/projectOverview/shared";
 import { SPACES, spaceHref, type SpaceId } from "@/lib/projectSpaces";
@@ -334,6 +336,8 @@ export function MobileProjectDetail({
   timeline,
   finish,
   share,
+  plans,
+  siteAddress = null,
   overview,
   space = "remodel",
   snoozes = {},
@@ -378,6 +382,10 @@ export function MobileProjectDetail({
   finish?: PdFinish;
   /** The client's page and the files (2026-11-06). */
   share?: PdShare;
+  /** The building plans (2026-11-18). */
+  plans?: PlanRow[];
+  /** Where the job is, for the Subcontractors card's finder (2026-11-18). */
+  siteAddress?: string | null;
   /** The Overview (2026-11-09), the workspace, the rows hidden with "Not now". */
   overview?: Overview;
   space?: SpaceId;
@@ -654,7 +662,7 @@ export function MobileProjectDetail({
           ) : null}
           {overview && !toolsLocked ? (
             <div className="mpd-budget">
-              <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} subsHref={`/mobile-project-subs-v1/${project.id}`} />
+              <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} clientId={project.client?.id ?? null} subsHref={`/mobile-project-subs-v1/${project.id}`} />
             </div>
           ) : null}
 
@@ -698,7 +706,13 @@ export function MobileProjectDetail({
           {/* ============ STAGES (2026-11-05) ============ */}
           {!toolsLocked ? (
             <div className="mpd-budget">
-              <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} />
+              <ProjectStagesCard projectId={project.id} stages={stages} canManage={canManage} kind={kindOf(project.kind)} budget={budget ? { lines: budget.summary.rows.map((r) => ({ name: r.label, amount: r.budget, spent: r.spent })), total: budget.summary.budget } : null} />
+            </div>
+          ) : null}
+          {/* ============ THE BUILDING PLANS (2026-11-18) ============ */}
+          {plans && !toolsLocked ? (
+            <div className="mpd-budget">
+              <ProjectPlansCard projectId={project.id} plans={plans} stages={stages.stages} canManage={canManage} send={subs ? "ok" : "none"} />
             </div>
           ) : null}
           {timeline ? (
@@ -798,7 +812,7 @@ export function MobileProjectDetail({
           ) : null}
           {subs ? (
             <div className="mpd-budget">
-              <ProjectSubsCard projectId={project.id} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/mobile-project-subs-v1/${project.id}`} />
+              <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/mobile-project-subs-v1/${project.id}`} />
             </div>
           ) : null}
 
@@ -812,7 +826,7 @@ export function MobileProjectDetail({
           {/* ============ BUDGET (2026-09-18) ============ */}
           {budget ? (
             <div className="mpd-budget">
-              <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} />
+              <ProjectBudgetCard projectId={project.id} budget={budget} toolsLocked={toolsLocked} stageNames={toolsLocked ? undefined : stages.stages.map((st) => st.name)} />
             </div>
           ) : null}
 

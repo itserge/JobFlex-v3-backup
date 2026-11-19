@@ -5,12 +5,18 @@
 // stages, the address from the project; each result has Call, Website, Details, Add to My subs and Request quote —
 // the last saves the sub and opens the request sheet with them ticked. Texts go to a sub only once saved, from the
 // request flow, under the texting rules. The writes are actions/projectSubs (estimators and managers).
+//
+// 2026-11-18 (owner: "find the contractor and get the quote from them … too many clicks"): the trades the project
+// needs are one press each — the press searches; results are TICKED and asked together ("Ask 3 for quotes" saves
+// them and opens the request with all of them picked); each row says how the sub can be reached. `bare`: drawn
+// inside the Find sheet on the project page, which has its own title (./subs-find-sheet).
 
-import { useState } from "react";
-import { findProjectSubs, saveFoundSub } from "@/actions/projectSubs";
+import { useRef, useState } from "react";
+import { findProjectSubs, lookupSubEmails, saveFoundSub } from "@/actions/projectSubs";
 import type { PdStage } from "@/components/v3/project-detail-blueprint/project-detail-data";
 import type { ContractorRow } from "@/lib/projectSubs/server";
 import { tradeForStage } from "@/lib/projectSubs/shared";
+import { reachWords, tradeChips } from "@/lib/projectSubs/flow";
 import type { FindRead } from "@/lib/subFinder/server";
 import { LICENSE_KIND_LABEL, licenseWords, type FinderResult } from "@/lib/subFinder/shared";
 import { TRADE_TYPES } from "@/lib/tradeTypes";
@@ -19,8 +25,62 @@ import s from "./subs.module.css";
 
 const SOURCE_LABEL = { register: "State register", places: "Google", network: "JobFlex" } as const;
 
-export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, onRequest }: { projectId: string; stages: PdStage[]; siteAddress: string | null; canManage: boolean; onSaved: (row: ContractorRow) => void; onRequest: (contractorId: string, trade: string | null) => void }) {
-  const firstTrade = stages.map((st) => tradeForStage(st.name)).find((t): t is string => Boolean(t)) ?? "";
+export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, onRequest, onRequestMany, bare = false }: {
+  /** null on the company's own page: the search is around the company's address and nothing is asked from here. */
+  projectId: string | null;
+  stages: PdStage[];
+  siteAddress: string | null;
+  canManage: boolean;
+  onSaved: (row: ContractorRow) => void;
+  onRequest?: (contractorId: string, trade: string | null) => void;
+  /** The ticked ones, saved, to ask together. Without it there are no ticks. */
+  onRequestMany?: (contractorIds: string[], trade: string | null) => void;
+  bare?: boolean;
+}) {
+  const stageTrades = stages.map((st) => tradeForStage(st.name));
+  const firstTrade = stageTrades.find((t): t is string => Boolean(t)) ?? "";
+  const chips = tradeChips(stageTrades, TRADE_TYPES);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  // EMAILS (2026-11-18): Google and the register give a phone and a website, never an email — so each result's own
+  // site is read for it after a search (a few at a time), and the ticked ones get the deeper look (the AI searches
+  // the web) just before they are asked. "looking" while a row is being read.
+  const [emails, setEmails] = useState<Record<string, { email: string | null; from: "website" | "web" | null } | "looking">>({});
+  const tried = useRef<{ site: Set<string>; deep: Set<string> }>({ site: new Set(), deep: new Set() });
+  const emailOf = (r: FinderResult): string | null => {
+    const e = emails[r.key];
+    return r.email ?? (e && e !== "looking" ? e.email : null);
+  };
+
+  /** Read the emails of these results; answers with what was found, by result. */
+  async function lookFor(rows: FinderResult[], deep: boolean): Promise<Record<string, string | null>> {
+    const seen = deep ? tried.current.deep : tried.current.site;
+    const need = rows.filter((r) => !r.email && !seen.has(r.key) && (deep || !!r.website || !!r.savedId));
+    const out: Record<string, string | null> = {};
+    for (let i = 0; i < need.length; i += 4) {
+      const chunk = need.slice(i, i + 4);
+      for (const r of chunk) seen.add(r.key);
+      setEmails((cur) => ({ ...cur, ...Object.fromEntries(chunk.filter((r) => !(cur[r.key] && cur[r.key] !== "looking" && (cur[r.key] as { email: string | null }).email)).map((r) => [r.key, "looking" as const])) }));
+      try {
+        const res = await lookupSubEmails({ deep, items: chunk.map((r) => ({ key: r.key, name: r.name, website: r.website, city: r.city, placeId: r.placeId, savedId: r.savedId })) });
+        const found = res.ok ? res.found : [];
+        // Known here and now: the caller saves the sub with it straight after (state is applied later).
+        for (const r of chunk) out[r.key] = found.find((x) => x.key === r.key)?.email ?? null;
+        setEmails((cur) => {
+          const next = { ...cur };
+          for (const r of chunk) {
+            const f = found.find((x) => x.key === r.key);
+            const had = cur[r.key];
+            // A deep look that finds nothing does not wipe what the site gave.
+            next[r.key] = f?.email ? { email: f.email, from: f.from } : had && had !== "looking" && had.email ? had : { email: null, from: null };
+          }
+          return next;
+        });
+      } catch {
+        setEmails((cur) => ({ ...cur, ...Object.fromEntries(chunk.map((r) => [r.key, cur[r.key] && cur[r.key] !== "looking" ? cur[r.key] : { email: null, from: null }])) }));
+      }
+    }
+    return out;
+  }
   const [trade, setTrade] = useState<string>(firstTrade);
   const [address, setAddress] = useState(siteAddress ?? "");
   const [radius, setRadius] = useState("25");
@@ -33,11 +93,15 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
   const [saved, setSaved] = useState<Record<string, string>>({});
   const today = new Date().toISOString().slice(0, 10);
 
-  async function search() {
+  async function search(forTrade: string = trade) {
     setBusy("search");
     setNote(null);
+    setPicked(new Set());
     try {
-      setRead(await findProjectSubs({ projectId, trade: trade || null, address: address.trim() || null, radiusMi: Number(radius) || 25, words: words.trim() || null, includeLapsed: lapsed }));
+      const found = await findProjectSubs({ projectId, trade: forTrade || null, address: address.trim() || null, radiusMi: Number(radius) || 25, words: words.trim() || null, includeLapsed: lapsed });
+      setRead(found);
+      // Their emails, read off their own websites while the list is looked at.
+      void lookFor(found.results, false);
     } catch (err) {
       setNote(err instanceof Error ? err.message : "The search didn't go through.");
     } finally {
@@ -45,8 +109,8 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
     }
   }
 
-  async function save(r: FinderResult): Promise<string> {
-    const out = await saveFoundSub({ result: r, trade: trade || null });
+  async function save(r: FinderResult, email: string | null = emailOf(r)): Promise<string> {
+    const out = await saveFoundSub({ result: { ...r, email: r.email ?? email }, trade: trade || null });
     setSaved((cur) => ({ ...cur, [r.key]: out.row.id }));
     if (!out.existed) onSaved(out.row);
     return out.row.id;
@@ -66,12 +130,36 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
   }
 
   const savedIdOf = (r: FinderResult) => r.savedId ?? saved[r.key] ?? null;
+  const pickedRows = (read?.results ?? []).filter((r) => picked.has(r.key));
+
+  /** The ticked subs are saved to the list (the ones that are not on it) and asked together. */
+  async function askPicked() {
+    if (!onRequestMany || !pickedRows.length) return;
+    await act("ask-picked", async () => {
+      // The ones about to be written to and still without an email get the deeper look first.
+      const deep = await lookFor(pickedRows.filter((r) => !emailOf(r)), true);
+      const ids: string[] = [];
+      for (const r of pickedRows) ids.push(savedIdOf(r) ?? (await save(r, emailOf(r) ?? deep[r.key] ?? null)));
+      onRequestMany(ids, trade || null);
+      return null;
+    });
+  }
 
   return (
-    <section className={h.card} aria-label="Find subcontractors" data-subs-find>
-      <div className={h.head}>
-        <h3 className={h.title}>Find</h3>
-        <span className={h.headSub}>subs near the project from the state register, Google and the JobFlex Network — the ones you already have are marked</span>
+    <section className={bare ? undefined : h.card} aria-label="Find subcontractors" data-subs-find>
+      {bare ? null : (
+        <div className={h.head}>
+          <h3 className={h.title}>Find</h3>
+          <span className={h.headSub}>subs near the project from the state register, Google and the JobFlex Network — the ones you already have are marked</span>
+        </div>
+      )}
+      <div className={s.chipRow} data-subs-find-chips>
+        <span className={s.chipLbl}>What kind of sub?</span>
+        {chips.map((t) => (
+          <button key={t} type="button" className={`${s.chip} ${trade === t && read ? s.chipOn : ""}`} disabled={busy !== null} onClick={() => { setTrade(t); void search(t); }} data-subs-find-chip={t}>
+            {t}
+          </button>
+        ))}
       </div>
       <div className={s.filters} style={{ marginTop: 10 }} data-subs-find-form>
         <select value={trade} onChange={(e) => setTrade(e.target.value)} aria-label="Trade" data-subs-find-trade>
@@ -120,8 +208,26 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
             const savedId = savedIdOf(r);
             const kind = r.license?.kind ?? null;
             const tone = kind === "ACTIVE" ? s.pillIn : kind === "EXPIRED" || kind === "SUSPENDED" ? s.pillLate : s.pillWait;
+            const ticks = canManage && !!onRequestMany;
             return (
-              <div key={r.key} className={s.row} style={{ gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1.2fr) auto" }} data-subs-find-result data-subs-find-key={r.key} data-subs-find-saved={savedId ? "1" : undefined}>
+              <div key={r.key} className={`${s.row} ${picked.has(r.key) ? s.rowOn : ""}`} style={{ gridTemplateColumns: ticks ? "28px minmax(0,1.6fr) minmax(0,1.2fr) auto" : "minmax(0,1.6fr) minmax(0,1.2fr) auto" }} data-subs-find-result data-subs-find-key={r.key} data-subs-find-saved={savedId ? "1" : undefined}>
+                {ticks ? (
+                  <input
+                    type="checkbox"
+                    className={s.tick}
+                    checked={picked.has(r.key)}
+                    onChange={(e) =>
+                      setPicked((cur) => {
+                        const next = new Set(cur);
+                        if (e.target.checked) next.add(r.key);
+                        else next.delete(r.key);
+                        return next;
+                      })
+                    }
+                    aria-label={`Pick ${r.name}`}
+                    data-subs-find-tick
+                  />
+                ) : null}
                 <div>
                   <div className={s.name}>
                     {r.name}
@@ -174,8 +280,24 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
                 </div>
                 <div className={s.mono} style={{ alignSelf: "start" }}>
                   {r.phone ? <div>{r.phone}</div> : null}
-                  {r.email ? <div>{r.email}</div> : null}
+                  {emailOf(r) ? <div data-subs-find-email>{emailOf(r)}</div> : null}
                   {r.website ? <div style={{ overflowWrap: "anywhere" }}>{r.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div> : null}
+                  <div style={{ marginTop: 4 }}>
+                    {emails[r.key] === "looking" ? (
+                      <span className={`${s.pill} ${s.pillWait}`} data-subs-find-reach="looking">
+                        looking for their email…
+                      </span>
+                    ) : (
+                      <span className={`${s.pill} ${emailOf(r) ? s.pillIn : r.phone ? s.pillWait : s.pillLate}`} data-subs-find-reach={emailOf(r) ? "email" : "phone"}>
+                        {(() => {
+                          const reach = reachWords({ phone: r.phone, email: emailOf(r) });
+                          const e = emails[r.key];
+                          const from = !r.email && e && e !== "looking" && e.email ? (e.from === "web" ? " — email found on the web" : " — email found on their site") : "";
+                          return reach === "phone only" ? "phone only — no email on their site" : `${reach}${from}`;
+                        })()}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className={h.stageActs} style={{ justifyContent: "flex-end", flexWrap: "wrap", alignSelf: "start" }}>
                   {r.phone ? (
@@ -196,7 +318,7 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
                       Add to My subs
                     </button>
                   ) : null}
-                  {canManage ? (
+                  {canManage && onRequest ? (
                     <button type="button" className={h.btnPrimary} style={{ minHeight: 32, padding: "0 12px", fontSize: 10.5 }} disabled={busy !== null} onClick={() => void act(`request:${r.key}`, async () => { const id = savedId ?? (await save(r)); onRequest(id, trade || null); return null; })} data-subs-find-request>
                       Request quote
                     </button>
@@ -209,8 +331,22 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
       ) : read ? (
         <p className={h.empty}>Nobody found — widen the circle, drop the trade, or type a name.</p>
       ) : (
-        <p className={h.empty}>Pick the trade and press Search. The address is the project&apos;s; change it to look somewhere else.</p>
+        <p className={h.empty} data-subs-find-start>
+          Press a trade above and the subs near {projectId ? "the job" : "you"} are listed — with their license, their rating and how to reach them. {projectId ? "The address is the project's" : "The address is your company's"}; change it to look somewhere else.
+        </p>
       )}
+      {canManage && onRequestMany && pickedRows.length ? (
+        <div className={h.selBar} data-subs-find-bar>
+          <b>{pickedRows.length} picked</b>
+          <span>{pickedRows.map((r) => r.name).join(", ").slice(0, 120)}</span>
+          <button type="button" className={h.btnPrimary} style={{ marginLeft: "auto" }} disabled={busy !== null} onClick={() => void askPicked()} data-subs-find-ask-picked>
+            {busy === "ask-picked" ? "Finding their emails and adding them…" : `Ask ${pickedRows.length === 1 ? "them" : `all ${pickedRows.length}`} for a quote`}
+          </button>
+          <button type="button" className={h.btnSm} disabled={busy !== null} onClick={() => setPicked(new Set())}>
+            Clear
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

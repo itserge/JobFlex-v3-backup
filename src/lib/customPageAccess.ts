@@ -271,9 +271,25 @@ export async function pageLockedResult(
 /** A PUBLIC LINK an outside person opens (/buy/<token>, /w/<token>, a sub's page, the lender's page, a booking
  *  pick): paused while the organization that owns it is on the Free plan. Asked as nobody — the visitor's own
  *  session (a platform admin testing the link) never opens it. The page then says "This link is paused" and
- *  shows nothing of the owner's (components/v3/upgrade-gate/link-paused). */
+ *  shows nothing of the owner's (components/v3/upgrade-gate/link-paused).
+ *
+ *  EXCEPT A COMPANY A PLATFORM ADMIN WORKS IN (owner, 2026-11-19: subs got "This link is paused" on the quote
+ *  requests the owner's own company sent from a remodel project, by text and by email). Inside such a company every
+ *  page is open to the admin (lib/fullAccess, 2026-10-17), so the requests went out; the links they sent must open
+ *  for the people they were sent to as well. What decides is a seat held in the COMPANY that owns the link — never
+ *  who is visiting it. */
 export async function linkPaused(organizationId: string, feature: GatedPageId | readonly GatedPageId[]): Promise<boolean> {
+  if (await companyHasPlatformAdmin(organizationId)) return false;
   return isPageLocked(organizationId, feature, { as: null });
+}
+
+/** A JobFlex platform admin holds a seat in this organization (any role) — lib/fullAccessRule's rule, asked of the
+ *  company rather than of a visitor. An unreadable answer is "no": the plan then decides, as before. */
+async function companyHasPlatformAdmin(organizationId: string): Promise<boolean> {
+  const seat = await db.membership
+    .findFirst({ where: { organizationId, user: { isPlatformAdmin: true } }, select: { id: true } })
+    .catch(() => null);
+  return !!seat;
 }
 
 /** A server action's guard and the feature's gate in one step: the role guard's context back, after

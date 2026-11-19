@@ -7,14 +7,14 @@
 // card itself (every version, the viewer, award, revision, mark paid); History is the project's trail filtered to
 // subcontractor events. Every write is actions/projectSubs. The same component serves the desk and the phone.
 
-import { useMemo, useState, useTransition } from "react";
+import { Fragment, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cancelProjectRequest, compareRequestWords } from "@/actions/projectSubs";
 import { COMPARE_FIELDS, REVIEW_LABEL, budgetRows, budgetTotals, compareTable, reviewStatusOf, type CompareIn } from "@/lib/subQuotes/shared";
 import { ProjectSubsCard } from "@/components/v3/project-links/project-subs-card";
-import { RequestSheet, newRequestDraft, type RequestDraft } from "@/components/v3/project-links/request-sheet";
+import { RequestSheet, newRequestDraft, planFilesOf, requestDraftFor, type RequestDraft } from "@/components/v3/project-links/request-sheet";
 import type { ContractorRow, DocRow } from "@/lib/projectSubs/server";
-import { QUOTE_LABEL, contractorFlags, dollars, insuranceWords, quoteStatusOf, requestNo, tradeForStage } from "@/lib/projectSubs/shared";
+import { QUOTE_LABEL, contractorFlags, dollars, insuranceWords, quoteStatusOf, requestNo } from "@/lib/projectSubs/shared";
 import { SubsFind } from "./subs-find";
 import { SubsContracts } from "./subs-contracts";
 import { SubsInvoices, SubsPayments } from "./subs-invoices";
@@ -27,6 +27,15 @@ import s from "./subs.module.css";
 const longDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const isoShort = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const money = (n: number) => dollars(n);
+
+/** The path, for the Overview: what each step is, in a line, and where its button leads (null = the request sheet). */
+const PATH: ReadonlyArray<{ n: number; title: string; words: string; button: string; tab: SubsTab | null }> = [
+  { n: 1, title: "Find subs", words: "Licensed subs near the job, from the state's contractor register and Google. Tick the ones you like.", button: "Find subs", tab: "find" },
+  { n: 2, title: "Ask for a price", words: "Each sub gets their own link with the scope and the plans. They type a price and attach their estimate — no sign-in.", button: "Ask for quotes", tab: null },
+  { n: 3, title: "Compare and pick", words: "You get a text and an email when a price comes in. Quotes lists them, Compare sets them side by side, Award picks one.", button: "See the quotes", tab: "quotes" },
+  { n: 4, title: "Sign the contract", words: "The subcontract is drafted from the awarded quote and signed by the sub on their own page.", button: "Contracts", tab: "contracts" },
+  { n: 5, title: "Invoice and pay", words: "The sub sends the invoice on the same link. You check it, pay it and keep the waiver.", button: "Invoices", tab: "invoices" },
+];
 
 export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "", initialContract = null }: { read: SubsSectionRead; canManage: boolean; initialTab: SubsTab; hrefs: { project: string; directory: string; quotes: string }; signerName?: string; initialContract?: string | null }) {
   const router = useRouter();
@@ -89,22 +98,26 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
             Quotes &amp; Proposals
           </a>
           {canManage ? (
-            <button type="button" className={h.btnPrimary} disabled={!read.stages.length} onClick={() => { setNote(null); setAsk(newRequestDraft(read.stages, read.stages[0]?.id ?? "")); }} data-subs-new-request>
-              Request quotes
+            <button type="button" className={h.btnPrimary} onClick={() => { setNote(null); setAsk(newRequestDraft(read.stages, read.stages[0]?.id ?? "", planFilesOf(read.subs.files).map((f) => f.id))); }} data-subs-new-request>
+              Ask for quotes
             </button>
           ) : null}
         </div>
       </header>
 
       <nav className={s.tabs} aria-label="Subcontractors">
-        {TABS.map((t) => (
-          <button key={t.key} type="button" className={`${s.tab} ${tab === t.key ? s.tabOn : ""}`} onClick={() => setTab(t.key)} data-subs-tab-btn={t.key}>
+        {TABS.map((t, i) => (
+          <Fragment key={t.key}>
+            {t.side && !TABS[i - 1]?.side ? <span className={s.tabGap} aria-hidden="true" /> : null}
+          <button type="button" className={`${s.tab} ${tab === t.key ? s.tabOn : ""}`} onClick={() => setTab(t.key)} data-subs-tab-btn={t.key}>
+            {t.step ? <span className={s.tabNo} aria-hidden="true">{t.step}</span> : null}
             {t.label}
             {t.key === "requests" && m.requestsOpen ? <b>{m.requestsOpen}</b> : null}
             {t.key === "quotes" && m.awaitingApproval ? <b>{m.awaitingApproval}</b> : null}
             {t.key === "contracts" && m.contractsOut ? <b>{m.contractsOut}</b> : null}
             {t.key === "invoices" && read.invoices.totals.toReview ? <b>{read.invoices.totals.toReview}</b> : null}
           </button>
+          </Fragment>
         ))}
       </nav>
 
@@ -116,6 +129,30 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
 
       {tab === "overview" ? (
         <>
+          {/* HOW IT WORKS (owner, 2026-11-18: "make it clear and understandable. How everything is work"): the path a
+              sub's work takes, each step said in a line with the one button that does it. */}
+          <ol className={s.path} data-subs-path>
+            {PATH.map((p) => (
+              <li key={p.n} className={s.pathStep}>
+                <span className={s.pathHead}>
+                  <span className={s.pathNo}>{p.n}</span>
+                  {p.title}
+                </span>
+                <span className={s.pathWords}>{p.words}</span>
+                {p.tab === null ? (
+                  canManage ? (
+                    <button type="button" className={h.btnPrimary} onClick={() => { setNote(null); setAsk(newRequestDraft(read.stages, read.stages[0]?.id ?? "", planFilesOf(read.subs.files).map((f) => f.id))); }} data-subs-path-ask>
+                      {p.button}
+                    </button>
+                  ) : null
+                ) : (
+                  <button type="button" className={h.btnSm} onClick={() => setTab(p.tab!)} data-subs-path-tab={p.tab}>
+                    {p.button}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ol>
           <div className={s.tiles} data-subs-tiles>
             <Tile label="Subs" value={String(m.subs)} sub={`${m.subsActive} on this project`} />
             <Tile label="Requests open" value={String(m.requestsOpen)} sub={m.overdue ? `${m.overdue} overdue` : "none overdue"} warn={m.overdue > 0} />
@@ -164,9 +201,12 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
             refresh();
           }}
           onRequest={(contractorId, trade) => {
-            const st = read.stages.find((x) => trade && tradeForStage(x.name) === trade) ?? read.stages[0];
             setNote(null);
-            setAsk({ ...newRequestDraft(read.stages, st?.id ?? ""), picked: new Set([contractorId]) });
+            setAsk(requestDraftFor(read.stages, trade, [contractorId], planFilesOf(read.subs.files).map((f) => f.id)));
+          }}
+          onRequestMany={(ids, trade) => {
+            setNote(null);
+            setAsk(requestDraftFor(read.stages, trade, ids, planFilesOf(read.subs.files).map((f) => f.id)));
           }}
         />
       ) : null}
@@ -289,7 +329,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
         </section>
       ) : null}
 
-      {tab === "quotes" ? <ProjectSubsCard projectId={read.project.id} subs={{ ...read.subs, contractors }} stages={read.stages} canManage={canManage} onOpenContract={(id) => { setOpenContract(id); setTab("contracts"); }} onOpenInvoices={() => setTab("invoices")} /> : null}
+      {tab === "quotes" ? <ProjectSubsCard projectId={read.project.id} projectName={read.project.name} subs={{ ...read.subs, contractors }} stages={read.stages} canManage={canManage} onOpenContract={(id) => { setOpenContract(id); setTab("contracts"); }} onOpenInvoices={() => setTab("invoices")} /> : null}
 
       {tab === "invoices" ? (
         // Part 5a: the subs' invoices, read and checked; payments recorded against them, retainage, waivers, Ramp.
@@ -495,7 +535,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
         onDocument={(doc) => setDocs((cur) => [doc, ...cur])}
         onClose={() => setEditing(null)}
       />
-      <RequestSheet projectId={read.project.id} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={read.stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={read.subs.files} onSent={(words) => { setAsk(null); setNote(words); setTab("requests"); refresh(); }} onClose={() => setAsk(null)} />
+      <RequestSheet projectId={read.project.id} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={read.stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={read.subs.files} onFind={() => { setAsk(null); setTab("find"); }} onSent={(words) => { setAsk(null); setNote(words); setTab("requests"); refresh(); }} onClose={() => setAsk(null)} />
     </div>
     </div>
   );

@@ -9,6 +9,7 @@ import { companyQuotes } from "@/lib/projectSubs/server";
 import { inboundReview } from "@/lib/subInbound/server";
 import { QuotesPage } from "@/components/v3/subs-company/quotes-page";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
+import { MarkNavSeen } from "@/components/layout/MarkNavSeen";
 
 export const dynamic = "force-dynamic";
 
@@ -33,5 +34,11 @@ export default async function QuotesRoute() {
     throw err;
   }
   const [read, inbox] = await Promise.all([companyQuotes(organizationId), inboundReview(organizationId)]);
-  return <QuotesPage rows={read.quotes} inbox={inbox} canManage={isOwnerOrManager(role)} projectHref="/dashboard/projects/{id}/subs?tab=quotes" />;
+  return (
+    <>
+      {/* The sidebar's count of prices that came in clears here (2026-11-18). */}
+      <MarkNavSeen surface="quotes" />
+      <QuotesPage rows={read.quotes} inbox={inbox} canManage={isOwnerOrManager(role)} projectHref="/dashboard/projects/{id}/subs?tab=quotes" />
+    </>
+  );
 }

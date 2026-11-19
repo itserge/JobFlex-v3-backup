@@ -1,0 +1,85 @@
+/* THE REQUEST SHEET, LARGER AND IN STEPS (2026-11-18 — owner: "it's too small … make it clear and understandable").
+   Portalled to <body> inside a BlueprintSheet, so the sheet's own tokens (--bps-ink, --bps-paper, --bps-blue…).
+   Type is 14–15px here, not the sheet's 12.5: this is a form a contractor fills on a truck's tailgate. */
+.sheet { display: grid; gap: 18px; font-size: 14.5px; line-height: 1.5; }
+
+.how { list-style: none; margin: 0; padding: 12px 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); }
+.how li { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 13.5px; line-height: 1.45; }
+.how b { font-weight: 800; }
+.howNo { width: 24px; height: 24px; border-radius: 50%; background: var(--bps-ink); color: #fff; display: grid; place-items: center; font-family: var(--bps-mono); font-size: 11px; font-weight: 800; }
+
+.part { display: grid; gap: 8px; }
+.partHead { margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 16px; font-weight: 900; letter-spacing: -0.01em; }
+.partNo { flex: 0 0 auto; width: 26px; height: 26px; border: 2px solid var(--bps-ink); border-radius: 50%; display: grid; place-items: center; font-family: var(--bps-mono); font-size: 12px; font-weight: 800; background: #fff; }
+.partSub { font-family: var(--bps-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bps-muted); }
+
+.input { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 46px; padding: 10px 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; color: var(--bps-ink); font: inherit; font-size: 15px; }
+textarea.input { resize: vertical; line-height: 1.5; }
+.input:focus { outline: none; border-color: var(--bps-blue); box-shadow: 2px 2px 0 rgba(24, 84, 160, 0.25); }
+.lab { font-family: var(--bps-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bps-muted); }
+.hint { margin: 0; font-size: 13px; color: var(--bps-muted); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row :global(.bps-btn) { height: 44px; }
+
+.people { border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; max-height: 300px; overflow-y: auto; }
+.person { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 12px; border-bottom: 1px dashed var(--bps-hair); cursor: pointer; }
+.person:last-child { border-bottom: none; }
+.person input { width: 20px; height: 20px; margin: 0; accent-color: var(--bps-blue); }
+.personOn { background: rgba(24, 84, 160, 0.06); }
+.personMain { display: grid; gap: 1px; min-width: 0; }
+.personName { font-size: 15px; font-weight: 800; overflow-wrap: anywhere; }
+.personSub { font-size: 12.5px; font-weight: 500; color: var(--bps-muted); overflow-wrap: anywhere; }
+.reach { font-family: var(--bps-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; border: 1px solid currentColor; border-radius: 3px; padding: 2px 6px; white-space: nowrap; }
+.reachOk { color: var(--bps-success); }
+.reachWait { color: var(--bps-warning); }
+.reachBad { color: var(--bps-danger); }
+.none { margin: 0; padding: 14px; border: 1.5px dashed var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); font-size: 14px; }
+.adding { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); }
+.adding .row { grid-column: 1 / -1; }
+.plans { display: grid; gap: 6px; padding: 10px 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; }
+
+/* THE SMART ASK (2026-11-19 — owner: "I click the check mark, and it sends with the plan … make smart messaging like
+   pre-filled … text and email should have an option"). */
+/* A ticked sub's row and, under it, the "they told me it's OK to text them" line — the row's rule moves to the pair. */
+.personWrap { border-bottom: 1px dashed var(--bps-hair); }
+.personWrap:last-child { border-bottom: none; }
+.personWrap > .person { border-bottom: none; }
+.yes { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; margin: -2px 12px 10px 48px; padding: 8px 10px; border: 1.5px dashed var(--bps-warning); border-radius: var(--bps-radius); background: #fffaf0; font-size: 13px; line-height: 1.45; cursor: pointer; }
+.yes input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--bps-blue); }
+.yes b { font-weight: 800; }
+/* The plans: one tick for them all, green while they all go. */
+.plansOn { border-color: var(--bps-success); box-shadow: inset 4px 0 0 var(--bps-success); }
+.planAll { display: flex; align-items: center; gap: 10px; font-size: 15px; cursor: pointer; }
+.planAll input { flex: 0 0 auto; width: 20px; height: 20px; margin: 0; accent-color: var(--bps-success); }
+.planAll b { font-weight: 900; }
+.planCount { margin-left: 10px; font-family: var(--bps-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bps-muted); white-space: nowrap; }
+.planMore { justify-self: start; }
+.planNone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; }
+.planNone b { font-weight: 800; }
+/* Email and Text: two ticks at the part's head, inked while on. */
+.ways { margin-left: auto; display: inline-flex; gap: 6px; }
+.way { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 9px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: #fff; color: var(--bps-ink); font-family: var(--bps-font); font-size: 12px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; }
+.way input { width: 16px; height: 16px; margin: 0; accent-color: var(--bps-blue); }
+.wayOn { background: var(--bps-ink); color: #fff; }
+/* The letter and the text, each in its paper frame: the greeting over it, what follows under it. */
+.letter { display: grid; gap: 6px; padding: 10px 12px 12px; border: 1.5px solid var(--bps-ink); border-radius: var(--bps-radius); background: var(--bps-paper); }
+.letterHead { display: flex; align-items: center; gap: 12px; min-height: 22px; }
+.letterHead .lab { margin-right: auto; }
+.again { padding: 0; border: 0; background: none; color: var(--bps-blue); font: inherit; font-size: 13px; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.greet { margin: 0; font-size: 15px; font-weight: 700; }
+.greet span, .tail { font-family: var(--bps-mono); font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bps-muted); }
+.letterText, .textText { background: #fff; }
+.count { font-family: var(--bps-mono); font-size: 11px; font-weight: 700; color: var(--bps-muted); font-variant-numeric: tabular-nums; }
+.countOver { color: var(--bps-danger); }
+.textWrap { display: grid; gap: 4px; }
+
+@media (max-width: 768px) {
+  .yes { margin-left: 12px; }
+  .ways { margin-left: 0; }
+  .how { grid-template-columns: minmax(0, 1fr); }
+  .person { grid-template-columns: 26px minmax(0, 1fr); }
+  .person input { width: 24px; height: 24px; }
+  .reach { grid-column: 2; justify-self: start; white-space: normal; }
+  .adding { grid-template-columns: minmax(0, 1fr); }
+  .row :global(.bps-btn) { flex: 1 1 auto; height: 48px; }
+}

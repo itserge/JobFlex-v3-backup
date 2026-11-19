@@ -139,3 +139,9 @@
   bottom: 0;
   background: var(--ink);
 }
+
+/* "Text me about this job" (2026-11-18): the sub's own yes to the company's texts — a tick under everything else. */
+.jf-buy .qt-texts { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(10, 10, 10, 0.14); font-size: 14px; line-height: 1.5; }
+.jf-buy .qt-texts label { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; align-items: start; cursor: pointer; }
+.jf-buy .qt-texts input { width: 22px; height: 22px; margin: 1px 0 0; accent-color: #1854a0; }
+.jf-buy .qt-texts-on { margin: 8px 0 0 34px; font-size: 13px; color: #3a7d44; font-weight: 600; }

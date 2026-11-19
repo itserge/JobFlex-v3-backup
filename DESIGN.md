@@ -434,8 +434,57 @@ monthly" is one 12px line (weight 600) under the price.
   and header carry a line drawing in ink with its colour where the eye should
   land (`SpaceArt`: a house frame on its lot, a kitchen, a deck and its
   stairs); its offset shadow is in its colour.
+- The desk's project page in sections, with a control panel (owner,
+  2026-11-18 — "one long page … let's organize it with a name over each
+  section", then "a control panel where you see everything that's going on
+  … and it would get you where something needs changing";
+  [project-sections.module.css](src/components/v3/project-detail-blueprint/project-sections.module.css)).
+  Under the page's head a bar of tabs in a 2px ink frame — Control panel
+  (a four-square glyph), Stages, Schedule, Client, On site, Buying & subs,
+  Money — sticks under the top bar; 12px/800 caps, 48px tall, the open one
+  ink with a 4px rule in the workspace colour under it, each with a round
+  count of the "Do now" rows waiting there (rose when one of them is red,
+  amber otherwise). Short of room the tabs wrap onto a second row; the
+  ink between them is the bar's own ground through 1.5px gaps. One section
+  shows at a time, under its name (26px/900 caps) and one muted line on
+  what is in it. The Control panel opens first: the project's verdict in
+  the Overview's own word and colour (22px/900, then the line in 17px/800),
+  then a tile for every other section in a 3-across grid (2 under 820px of
+  room, 1 under 480px — container queries, so a side panel narrows it too):
+  white, 2px ink, a 7px left rule and an outlined mono state that say how
+  the part stands (rose / amber filled: "2 need you"; the workspace colour:
+  under way; emerald: done; hairline grey: nothing yet), the one line in
+  16px/800, an 8px bar where there is a share, the first thing to do in its
+  tone, two muted lines, and "Open <part> →" at the foot; the whole tile is
+  the button, lifting 2px with the 4px ink shadow on hover. The Overview
+  card follows the tiles. The donor's four-number strip is gone.
+- The working panel on the right (owner, 2026-11-18 — "instead of popping
+  up on the middle of the screen and covering everything, let's just slide
+  the right side … and you can close or open"; BlueprintSheet side mode,
+  [blueprint-sheet.css](src/components/ui/blueprint-sheet.css)). On the
+  desk's project page every sheet, and the two house dialogs, open as a
+  panel on the window's right edge: under the top bar, as tall as the
+  window, a 2px ink rule on its left and no dimmed ground. It is drawn 10%
+  bigger than a centred sheet (owner, 2026-11-19: "make bigger font on that
+  sidebar … barely you can read. Like 10%"; zoom 1.1 on the box and the
+  tab — it sits outside the shell's FLUID SCALE, so at 1:1 it read ~16%
+  smaller than the page), and 10% wider where the window has room: the
+  sheet's own width × 1.1, held to 704px and to 37% of the window, never
+  under 640px. Where the window keeps 700px for the page beside it the
+  app's layout narrows by the panel's width, the page's side margins
+  tighten to 44px, and the top bar's search yields (its words end in "…")
+  so New Estimate and the bell stay in sight; nothing is covered.
+  Narrower, the panel lies over the right of the page with a soft shadow.
+  It slides in from the right in 260ms. Its head carries "» Hide" (mono
+  caps, a hairline frame) beside ✕: Hide tucks it into a tab on the right
+  edge — the title running down it in 11px/900 caps (× 1.1), a 2px ink
+  frame open to the edge, a 3px ink shadow — with everything typed in it
+  kept; the tab opens it again; ✕ or Escape closes it. The corner help
+  button steps aside while a panel is shown. A phone keeps the bottom
+  sheet.
 - The project Overview card (`project-overview-card.tsx`) leads every
-  project page, desk and phone: a status band with a 10px left rule in the
+  project page on the phone, and follows the control panel's tiles on the
+  desk: a status band with a 10px left rule in the
   status colour (8px on a phone), the ask bar, a road of numbered 34px discs
   joined by a 4px track (done filled in the workspace colour, the current one
   ringed with "here", a late one filled red with "late"), then Do now and
@@ -606,7 +655,166 @@ monthly" is one 12px line (weight 600) under the price.
   worked on, dimmed to 55%. Done, the box goes and the result takes its
   place with one mono line of what was made and when; failed, the reason in
   `--danger` and a "Try again" button. Nothing is started twice: a result on
-  file is shown at once.
+  file is shown at once. Where the house has more than one roof level
+  (owner, 2026-11-17: "make sure lower roof identified") each roof carries a
+  flat tag on the photo, at a place inside it — mono caps 10px, a 1px frame,
+  "LOWER" white on ink, "UPPER" ink on white (they sit on a photograph, like
+  the lines' colours, so they do not follow the theme; `.roofTag`) — and the
+  roofs are listed by name under the legend. A house with one level gets no
+  tags. On a picture under 460px wide the tags are 9px, and two that would
+  cover each other are moved apart the short way.
+
+- The Building plans card and "Ask the plan" (owner, 2026-11-18 — "add option
+  to upload the building plan … for sending to contractors the plan and also
+  … to extract from that plan what they needed … quantity, sizing";
+  [project-plans-card.tsx](src/components/v3/project-links/project-plans-card.tsx),
+  [plan-ask-sheet.tsx](src/components/v3/project-links/plan-ask-sheet.tsx),
+  [project-plans.module.css](src/components/v3/project-links/project-plans.module.css)).
+  A hub card like its neighbours: the head with one primary "Upload a plan";
+  with no plan, a dashed-ink drop box on `--paper` with a small framed "PDF"
+  page and one sentence (dragging a file over the card turns the box solid
+  blue with the 3px hard shadow). Each plan is a row in one ink frame: a
+  framed page tile with its kind ("PDF"), the name in 14px 800 (pressing it
+  opens the viewer), a mono line of size · date · who, the mono "office only /
+  client sees it" tag as the switch at the right with ×, and under it the
+  actions — "Ask the plan" primary, then Open, Send to subs, Download as small
+  buttons. An upload on its way is a row with the name, the percent in mono
+  and an 8px framed bar; a refused file is the same row with the reason in
+  `--rose`. Removing asks in the row ("Yes, remove" / "Keep it"), never a
+  browser dialog. "Ask the plan" is a BlueprintSheet (880px): the asks as
+  `bps-chip`s, a two-line box for your own words beside one primary "Read the
+  plan"; while it reads, a 2px-ink box with the hard shadow shows five
+  numbered steps in mono (done = emerald tick, now = blue disc), the step in
+  15px 800 words and a framed bar. The answer is a 2px-ink box: the question
+  in 15px 900, a mono "read off sheets p.2, p.3", the answer in a sentence,
+  "Check before you order" in a 1.5px `--bps-warning` frame, then the rows —
+  a 20px tick, the item in 14px 800 with the size in mono, where and the spec
+  muted, mono tags for the sheets and for "counted — check" (amber) / "hard to
+  read — check" / "no number on the sheets" (red) — and at the right a 92px
+  mono quantity input with the unit. A ticked row tints 5% blue; a ticked row
+  without a number gets the red frame. The foot: "Needed for" (the stage),
+  "Copy the list" ghost, "Put N on the to-buy list" primary. Lists asked
+  before are one framed list of rows (the question, "3 lines · Nov 18"); the
+  open one carries a 3px blue edge. In Request quotes the project's plans are
+  their own field, "Building plans they get", above "Reply by" — ticked, in
+  plain sight, not under More details.
+
+- Subcontractors in three steps, and the request sheet made large (owner,
+  2026-11-18 — "too many clicks and hard to understand what's going on", then,
+  with a screenshot of the request sheet, "it's not really understandable, and
+  it's too small. Make it clear and understandable. How everything is work";
+  [project-subs-card.tsx](src/components/v3/project-links/project-subs-card.tsx),
+  [project-subs-flow.module.css](src/components/v3/project-links/project-subs-flow.module.css),
+  [request-sheet.tsx](src/components/v3/project-links/request-sheet.tsx),
+  [request-sheet.module.css](src/components/v3/project-links/request-sheet.module.css),
+  [subs-find.tsx](src/components/v3/subs-section/subs-find.tsx)). The project
+  card opens with three boxes in a row (stacked on a phone): a 24px numbered
+  disc, the step in 14.5px 900 ("Find subs", "Ask for a price", "Pick the
+  best"), one muted line of counts in words, and ONE button (its words break
+  onto a balanced second line when the box is narrow, as beside a working
+  panel, rather than run out of the box). The step the
+  office is at has the 2px ink frame, the 3px hard shadow, a blue disc and the
+  primary button; finished steps have an emerald frame and a tick; the rest a
+  1.5px hairline. A price in within two days wears a small blue "new" plate.
+  Under the boxes the quotes by the work's name, the sub's name in 15px 800,
+  and no raw link between the buttons (Copy link, and "Text from my phone" for
+  a sub with no email). The request sheet is 780px and set in 14.5px, never
+  the sheet's 12.5: it opens with HOW IT WORKS — three numbered lines on
+  `--bps-paper` in a 1.5px frame ("You send.", "They answer.", "You hear.") —
+  then five numbered parts as 16px 900 heads with a 26px ringed number
+  ("What work is it?", "Who do you ask?", "The work they price", "When do you
+  need the price?", "The message they get"), 46px-tall inputs, the subs as 15px rows with a tick and a
+  mono tag saying how the request reaches each ("gets it by email" emerald,
+  "no email — you text them the link" amber), date pickers for dates, and a
+  footer whose primary button counts ("Send to 3 subs", or "Tick who to ask
+  first" while nobody is ticked). The finder is a 1080px sheet: the trades as
+  mono chips in a row ("What kind of sub?"; the pressed one inks in), results
+  as ruled rows with a 20px tick, and a sticky bar once something is ticked —
+  "2 picked", the names, "Ask all 2 for a quote" primary. The project's
+  Subcontractors page: the tab strip is a path — the steps carry an 18px
+  ringed number, the lists (My subs, Budget, History) sit apart at the right —
+  and the Overview begins with five 2px-ink boxes, each a black numbered disc,
+  the step, a line and its button. Rules of a module used inside a project
+  page start with the class THREE times (`.tab.tab.tab`): the page's own reset
+  is two classes strong and a single class loses to it.
+
+- The smart ask in the request sheet (owner, 2026-11-19 — "if the remodeler
+  or a home builder has a plan, then I click the check mark, and it sends
+  with the plan … make smart messaging like pre-filled, and use the
+  contractor's company who they are and what they need, the quote, and also
+  text and email should have an option";
+  [request-sheet.tsx](src/components/v3/project-links/request-sheet.tsx),
+  [askWords.ts](src/lib/projectSubs/askWords.ts)). Part 3 is "The work they
+  price" (the list on the sub's page) and under it the building plans as one
+  tick, "Send the building plans with it" in 15px 900 with a mono count
+  ("all 2 files"), the plans listed under it — the frame takes a 4px emerald
+  inset rule while they all go; with none on the project the frame says so in
+  one line and offers "Upload the plans" (primary, small), which keeps them on
+  the Building plans card too. Part 5, "The message they get", carries two
+  inked ticks at its head, EMAIL and TEXT (mono caps, ink fill while on). Each
+  way is a `--bps-paper` frame with a mono label: the email shows the first
+  ticked sub's greeting in 15px 700 ("Hello Glass Bros," — "each sub's own
+  name" in mono) over the letter, a white 14-row textarea written from the
+  company (who it is and where), the job (a new home or a remodel, and where),
+  the trade as a person ("a roofer"), the start, the plans, the reply-by day
+  and the name and phone under it; the text shows the greeting, a 3-row box
+  and "+ their own link", with a mono count against the room one text leaves
+  ("191 of 247", red when over). Words the person typed stay when the work or
+  the day changes, and a blue underlined "Write it again" starts over. A sub
+  row's mono tag says how it reaches them ("gets it by email and text", "gets
+  it by email · no yes to texts yet"); a ticked sub with a mobile and no yes
+  gets a dashed amber line under their row — a tick and "Mike told me it's
+  OK to text them." in bold — that records the yes (the message window's
+  own). With both ways unticked the footer says "Tick Email or Text".
+
+- Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
+  find the upload … if I have a budget list, it pretty much matches the
+  stages … budget for foundation, it's $20,000. So this stage probably could
+  have substage like a backfill";
+  [stages-from-budget-sheet.tsx](src/components/v3/project-links/stages-from-budget-sheet.tsx),
+  [stages-from-budget.module.css](src/components/v3/project-links/stages-from-budget.module.css)).
+  The Budget card's head leads with "Upload or paste a budget" — the primary
+  button until there is a budget, a plain one after — and a budget that names
+  work with no stage yet gets a solid 2px strip on `--paper` under the head:
+  one sentence and "Build the stages from it" primary. The empty Stages card
+  opens with the same offer in a solid 2px strip above the templates. The
+  sheet is 860px, 14.5px type, with the request sheet's three numbered
+  "how it works" lines; a project budget that already names the work is
+  offered first in a 2px box with the hard shadow ("Use this budget"). The
+  stages it makes are one framed list: a 20px tick, the stage's name as an
+  editable 15.5px 800 field, its figure in mono at the right, and under them
+  the steps as small `--bps-paper` chips each with its ×, ending in a dashed
+  "+ a step" field. A line left out sits on `--bps-paper` with its reason in
+  the warning colour; a stage made of two lines says so in one muted line.
+  The footer counts ("Build 7 stages"). On the Stages card each stage's meta
+  line begins "budget $20,000 · spent $4,200" in the same mono as its dates.
+
+- Message a person from JobFlex, and what the subs did (owner, 2026-11-18 —
+  "it redirects me to the phone SMS … it should be working all from one
+  place", "the finder … no emails", "in control panel show what responded,
+  what sent, if somebody sent the quote, if anything was updated";
+  [person-message-sheet.tsx](src/components/v3/project-links/person-message-sheet.tsx),
+  [person-message.module.css](src/components/v3/project-links/person-message.module.css),
+  [project-overview-card.tsx](src/components/v3/project-links/project-overview-card.tsx)).
+  The Message sheet (680px, the request sheet's 14.5px fields) opens with
+  two large tabs side by side — "Email" and "Text", each with the address or
+  number it goes to in mono under it; the picked one inks in with a 3px blue
+  hard shadow. What stands in a text's way is one box in a 1.5px warning
+  frame: a sentence, then — for a sub who has not agreed — a framed tick row
+  "[Name] told me it's OK to text them" and the link "text them from your
+  own phone". Under it the message box with a live count for a text; the
+  footer's primary button says what it does ("Send the text"). After a send,
+  an emerald-edged line says where the answer will come. On the People list
+  Call stays a link to the phone; Text and Email are buttons. In the finder,
+  a result's email shows under its phone in mono and its tag reads "email
+  found on their site" in emerald while "looking for their email…" is amber.
+  The project panel's Subcontractors block is a fold like People: the head
+  carries the counts in words; each line is the day in mono, the sub's name
+  in 800 with the work muted, their move under it with a small blue "NEW"
+  plate for what the sub did in two days and "— your move" in the panel's
+  red, and Message at the right; a new line tints 6% blue. On the sub's own
+  quote page "Text me about this job" is a tick under everything else, the
+  number masked, the STOP words in the line.
 
 ## Mobile and motion
 
