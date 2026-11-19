@@ -285,7 +285,7 @@ async function main() {
   const sheet = page.locator("[data-subs-ask-sheet]");
   await sheet.waitFor({ timeout: 30_000 });
   const tick = sheet.locator(`[data-subs-ask-plan="${planId}"] input`);
-  check("Send to subs opens a request with the plan ticked, in plain sight", (await tick.count()) === 1 && (await tick.isChecked()) && /Building plans they get/.test((await sheet.locator("[data-subs-ask-plans]").textContent()) ?? ""));
+  check("Send to subs opens a request with the plan ticked, in plain sight", (await tick.count()) === 1 && (await tick.isChecked()) && /Send the building plans with it/.test((await sheet.locator("[data-subs-ask-plans]").textContent()) ?? ""));
   await shot(page, "plans-07-request");
   await sheet.locator("[data-subs-ask-stage]").selectOption(`stage:${stWin.id}`);
   await sheet.locator("[data-subs-ask-contractor]", { hasText: sub.name }).locator("input").check();

@@ -13,6 +13,7 @@ import { clientIp, rateLimitShared } from "@/lib/rateLimit";
 import {
   addContractor,
   addVersionByOffice,
+  askContextOf,
   askQuotes,
   attachContractorDocument,
   awardQuote,
@@ -32,6 +33,7 @@ import {
 } from "@/lib/projectSubs/server";
 import { recordDocument } from "@/lib/subDocs/server";
 import { LICENSE_STATUSES, W9_STATUSES } from "@/lib/projectSubs/shared";
+import type { AskFrom, AskJob } from "@/lib/projectSubs/askWords";
 // Part 2 (2026-11-08): the AI's read of an estimate and its review, the comparison's words, the mail to match.
 import { acceptRead, compareWords, rejectRead, requeueRead } from "@/lib/subQuotes/server";
 import { attachInbound, ignoreInbound } from "@/lib/subInbound/server";
@@ -141,6 +143,10 @@ const askInput = z.object({
   instructions: z.string().trim().max(2000).nullable().optional(),
   fileIds: z.array(ID).max(20).nullable().optional(),
   documentIds: z.array(ID).max(20).nullable().optional(),
+  // The smart ask (2026-11-19): the office's letter and text, and the ways it goes out.
+  letter: z.string().trim().max(4000).nullable().optional(),
+  textBody: z.string().trim().max(600).nullable().optional(),
+  channels: z.object({ email: z.boolean(), text: z.boolean() }).refine((c) => c.email || c.text, "Tick Email or Text.").nullable().optional(),
 });
 
 /** Send a request for quotes to one or several contractors: each gets an email (and a text where allowed) with
@@ -151,6 +157,14 @@ export async function askProjectQuotes(raw: unknown): Promise<AskResult> {
   const r = await askQuotes(organizationId, user.id, d);
   touched(d.projectId);
   return r;
+}
+
+/** What the request sheet writes its letter and text from (2026-11-19, the smart ask): the company — its name, phone,
+ *  trades and city — the person asking, and the job's kind and place. Read only. */
+export async function requestAskContext(projectId: string): Promise<{ from: AskFrom; job: AskJob } | null> {
+  const { organizationId, user } = await withFeature(requireEstimatorOrManager(), "subcontractors");
+  const id = ID.safeParse(projectId);
+  return id.success ? askContextOf(organizationId, id.data, user.id) : null;
 }
 
 /** A drawing for a request, uploaded before the request is sent: recorded now (kind PLAN, no request yet), tied to
