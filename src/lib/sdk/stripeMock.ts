@@ -15,7 +15,9 @@
 // and subscriptions.create (the card-less trial), a subscription-mode Checkout session that a harness completes with
 // completeMockCheckout (the sign-up's return); accounts; and the refunds and disputes lists the investor page reads
 // (lib/investorPayments), from rows a harness writes; the charges and invoice
-// payments lists Admin → Revenue reads (empty unless a harness writes them).
+// payments lists Admin → Revenue reads (empty unless a harness writes them). A sub paid by card (lib/subPay,
+// 2026-11-20): accounts.create makes a connected Express account, accountLinks.create its onboarding link (finished by
+// completeMockOnboarding), and a payment-mode Checkout session keeps its transfer (paid by payMockCheckout).
 // The lists page as the real client's do: awaited, one page; `for await`, every row. Anything else throws loudly ("not implemented"), which is
 // the point: a path that reaches Stripe unexpectedly fails the rehearsal
 // instead of quietly doing nothing.
@@ -87,10 +89,30 @@ export interface MockCheckoutSession {
   livemode: false;
   created: number;
   /** mode=subscription (the sign-up): what the session would subscribe to, kept for completeMockCheckout. */
-  status?: "open" | "complete";
+  status?: "open" | "complete" | "expired";
   subscription?: string | null;
   mock_line_items?: Array<{ price: string; quantity: number }>;
   mock_subscription_data?: { trial_period_days?: number; metadata?: Meta } | null;
+  /** mode=payment with payment_intent_data (a sub paid by card, lib/subPay): where the money goes, kept for payMockCheckout. */
+  mock_payment_intent_data?: { transfer_data?: { destination?: string; amount?: number }; metadata?: Meta; description?: string } | null;
+}
+
+/** A connected (Express) account a harness walks through Stripe's onboarding (lib/subPay: a sub's card deposits). */
+export interface MockConnectAccount {
+  id: string;
+  object: "account";
+  type: string;
+  email: string | null;
+  country: string;
+  metadata: Meta;
+  details_submitted: boolean;
+  payouts_enabled: boolean;
+  charges_enabled: boolean;
+  capabilities: { transfers?: "active" | "inactive" | "pending" };
+  requirements: { currently_due: string[]; past_due: string[]; disabled_reason: string | null };
+  /** The last onboarding link's return address, for completeMockOnboarding. */
+  mock_return_url?: string | null;
+  created: number;
 }
 
 export interface MockItem {
@@ -176,6 +198,8 @@ export interface MockStore {
   disputes?: MockMoneyBack[];
   charges?: Array<{ id: string; created: number } & Record<string, unknown>>;
   invoicePayments?: Array<{ id: string; created: number } & Record<string, unknown>>;
+  /** Connected accounts made by accounts.create (the subs' card deposits). */
+  connectAccounts?: Record<string, MockConnectAccount>;
 }
 
 export class MockStripeError extends Error {
@@ -393,6 +417,41 @@ export function completeMockCheckout(file: string, sessionId: string): { success
   store.calls.push({ at: nowOf(store), method: "harness.completeCheckout", args: [sessionId] });
   writeMockStore(file, store);
   return { successUrl: c.success_url.replace("{CHECKOUT_SESSION_ID}", sessionId), subscriptionId: sub.id, customerId };
+}
+
+/**
+ * WHAT A SUB FINISHING STRIPE'S ONBOARDING DOES, for a harness: the account can take transfers and be paid out, nothing
+ * is due — and the address Stripe sends the browser back to (the last link's return_url) is returned.
+ */
+export function completeMockOnboarding(file: string, accountId: string): { returnUrl: string | null } {
+  const store = readMockStore(file);
+  const a = store.connectAccounts?.[accountId];
+  if (!a) throw new MockStripeError(`No such account: '${accountId}'`);
+  a.details_submitted = true;
+  a.payouts_enabled = true;
+  a.capabilities = { ...a.capabilities, transfers: "active" };
+  a.requirements = { currently_due: [], past_due: [], disabled_reason: null };
+  store.calls.push({ at: nowOf(store), method: "harness.completeOnboarding", args: [accountId] });
+  writeMockStore(file, store);
+  return { returnUrl: a.mock_return_url ?? null };
+}
+
+/**
+ * WHAT A PERSON PAYING ON STRIPE'S CARD PAGE DOES, for a harness (mode=payment): the session paid and complete, its
+ * PaymentIntent succeeded with the session's metadata and transfer — and the URL Stripe would send the browser back to.
+ */
+export function payMockCheckout(file: string, sessionId: string): { successUrl: string; paymentIntentId: string } {
+  const store = readMockStore(file);
+  const c = store.checkouts[sessionId];
+  if (!c || c.mode !== "payment") throw new MockStripeError(`No payment checkout.session: '${sessionId}'`);
+  const id = c.payment_intent ?? `pi_mock_${Object.keys(store.paymentIntents).length + 1}_${Date.now().toString(36)}`;
+  store.paymentIntents[id] = { id, object: "payment_intent", status: "succeeded", amount: c.amount_total, amount_received: c.amount_total, currency: c.currency, customer: c.customer, description: c.mock_payment_intent_data?.description ?? null, metadata: { ...(c.mock_payment_intent_data?.metadata ?? {}) }, created: nowOf(store) };
+  c.payment_status = "paid";
+  c.status = "complete";
+  c.payment_intent = id;
+  store.calls.push({ at: nowOf(store), method: "harness.payCheckout", args: [sessionId] });
+  writeMockStore(file, store);
+  return { successUrl: c.success_url.replace("{CHECKOUT_SESSION_ID}", sessionId), paymentIntentId: id };
 }
 
 /** Build the client. Every call reads the file, acts, and writes it back. */
@@ -755,6 +814,7 @@ export function mockStripeClient(file: string): Stripe {
           cancel_url: String(params.cancel_url ?? ""),
           livemode: false,
           created: s.clock ?? Math.floor(Date.now() / 1000),
+          ...(params.payment_intent_data ? { mock_payment_intent_data: params.payment_intent_data as MockCheckoutSession["mock_payment_intent_data"], status: "open" as const } : {}),
           ...(params.mode === "subscription"
             ? {
                 status: "open" as const,
@@ -778,6 +838,17 @@ export function mockStripeClient(file: string): Stripe {
         const wants = ((params?.expand as string[] | undefined) ?? []).includes("subscription");
         const sub = wants && c.subscription ? s.subscriptions[c.subscription] : undefined;
         return sub ? { ...c, subscription: { ...sub, object: "subscription", items: { object: "list", has_more: false, data: sub.items.data } } } : c;
+      },
+      /** An open session closed (a newer card payment replaced it); a complete one cannot be. */
+      async expire(id: string) {
+        const s = load();
+        record(s, "checkout.sessions.expire", [id]);
+        const c = s.checkouts[id];
+        if (!c) throw new MockStripeError(`No such checkout.session: '${id}'`);
+        if (c.status === "complete") throw new MockStripeError(`Only open sessions can be expired: '${id}'`, "checkout_session_not_open", 400);
+        c.status = "expired";
+        save(s);
+        return c;
       },
     },
   };
@@ -830,11 +901,62 @@ export function mockStripeClient(file: string): Stripe {
   };
 
   const accounts = {
-    async retrieve() {
+    /** No id: the platform's own account (its currency). An id: a connected account accounts.create made. */
+    async retrieve(id?: string) {
       const s = load();
-      record(s, "accounts.retrieve", []);
+      record(s, "accounts.retrieve", id ? [id] : []);
       save(s);
+      if (id && id !== "acct_mock") {
+        const a = s.connectAccounts?.[id];
+        if (!a) throw new MockStripeError(`No such account: '${id}'`);
+        return a;
+      }
       return { object: "account", id: "acct_mock", default_currency: s.account?.default_currency ?? "usd" };
+    },
+    /** A connected Express account (a sub's card deposits): nothing submitted, transfers not yet active. */
+    async create(params: Params, opts?: Params) {
+      const s = load();
+      record(s, "accounts.create", [params, opts]);
+      s.connectAccounts ??= {};
+      const key = opts?.idempotencyKey as string | undefined;
+      const prior = key ? Object.values(s.connectAccounts).find((a) => a.metadata.__idem === key) : undefined;
+      if (prior) {
+        save(s);
+        return prior;
+      }
+      const id = `acct_mock_sub_${Object.keys(s.connectAccounts).length + 1}_${Date.now().toString(36)}`;
+      const a: MockConnectAccount = {
+        id,
+        object: "account",
+        type: String((params.type as string | undefined) ?? "express"),
+        email: (params.email as string | undefined) ?? null,
+        country: String((params.country as string | undefined) ?? "US"),
+        metadata: { ...((params.metadata as Meta | undefined) ?? {}), ...(key ? { __idem: key } : {}) },
+        details_submitted: false,
+        payouts_enabled: false,
+        charges_enabled: false,
+        capabilities: { transfers: "inactive" },
+        requirements: { currently_due: ["external_account", "tos_acceptance.date", "business_type"], past_due: [], disabled_reason: "requirements.past_due" },
+        mock_return_url: null,
+        created: nowOf(s),
+      };
+      s.connectAccounts[id] = a;
+      save(s);
+      return a;
+    },
+  };
+
+  /** The onboarding link: Stripe's hosted page in real life; here an address a harness answers (completeMockOnboarding). */
+  const accountLinks = {
+    async create(params: Params) {
+      const s = load();
+      record(s, "accountLinks.create", [params]);
+      const account = String(params.account ?? "");
+      const a = s.connectAccounts?.[account];
+      if (!a) throw new MockStripeError(`No such account: '${account}'`);
+      a.mock_return_url = (params.return_url as string | undefined) ?? null;
+      save(s);
+      return { object: "account_link", url: `https://connect.stripe.mock/setup/${account}`, created: nowOf(s), expires_at: nowOf(s) + 300 };
     },
   };
 
@@ -889,7 +1011,7 @@ export function mockStripeClient(file: string): Stripe {
   };
   for (const r of [subscriptions, invoices, refunds, disputes, charges, invoicePayments] as Array<{ list: (params?: Params) => Promise<Page> }>) r.list = paged(r.list);
 
-  const implemented: Record<string, unknown> = { subscriptions, invoices, customers, prices, products, accounts, paymentIntents, checkout, refunds, disputes, charges, invoicePayments };
+  const implemented: Record<string, unknown> = { subscriptions, invoices, customers, prices, products, accounts, accountLinks, paymentIntents, checkout, refunds, disputes, charges, invoicePayments };
 
   const guard = (path: string, target: unknown): unknown =>
     new Proxy(target as object, {

@@ -52,10 +52,13 @@ import {
   readEmptyOf,
   usd,
   waiverKindFor,
+  SELF_RECORDED,
   type Connected,
   type PayMethod,
   type WaiverKind,
 } from "@/lib/subInvoices/shared";
+import { MIN_CARD_CENTS, cardChargeWords, cardTotals, cents, depositsWords, money, type CardPayRead } from "@/lib/subPay/shared";
+import { checkSubDeposits, emailSubDepositsLink, paySubByCard, subDepositsLink } from "@/actions/subPay";
 import { REVIEW_LABEL, reviewStatusOf } from "@/lib/subQuotes/shared";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument, type UploadedFile } from "@/lib/subDocs/client";
@@ -73,7 +76,22 @@ function tone(status: string): string {
   return st === "PAID" ? s.pillIn : st === "APPROVED" ? s.pillIn : st === "DISPUTED" || st === "VOID" ? s.pillLate : s.pillWait;
 }
 
-type Props = { read: InvoicesRead; quotes: QuoteRow[]; contracts: ContractRow[]; canManage: boolean; ramp: boolean; connected: Connected; projectId: string; onNote: (w: string | null) => void; refresh: () => void };
+type Props = {
+  read: InvoicesRead;
+  quotes: QuoteRow[];
+  contracts: ContractRow[];
+  canManage: boolean;
+  ramp: boolean;
+  connected: Connected;
+  /** Paying a sub by card through JobFlex (lib/subPay): whether it can be offered, each sub's card deposits. */
+  cardPay: CardPayRead;
+  projectId: string;
+  /** Back from Stripe's card page: the invoice to open and what happened, said in its panel. */
+  initialOpen?: string | null;
+  initialNews?: { words: string; err: boolean } | null;
+  onNote: (w: string | null) => void;
+  refresh: () => void;
+};
 
 /** The note inside the panel after a press — kept by the tab, since the panel starts afresh when the invoice's state
  *  changes (paid → its key changes). */
@@ -101,9 +119,9 @@ function useOfficeUpload(projectId: string) {
   return { pct, up };
 }
 
-export function SubsInvoices({ read, quotes, contracts, canManage, ramp, connected, projectId, onNote, refresh }: Props) {
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [panelNews, setPanelNews] = useState<PanelNews | null>(null);
+export function SubsInvoices({ read, quotes, contracts, canManage, ramp, connected, cardPay, projectId, initialOpen = null, initialNews = null, onNote, refresh }: Props) {
+  const [openId, setOpenId] = useState<string | null>(() => (initialOpen && read.invoices.some((x) => x.id === initialOpen) ? initialOpen : null));
+  const [panelNews, setPanelNews] = useState<PanelNews | null>(() => (initialOpen && initialNews ? { id: initialOpen, words: initialNews.words, err: initialNews.err } : null));
   const [entering, setEntering] = useState(false);
   const [releasing, setReleasing] = useState<{ contractId: string; amount: string; method: PayMethod; reference: string; paidAt: string; key: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -268,6 +286,7 @@ export function SubsInvoices({ read, quotes, contracts, canManage, ramp, connect
         canManage={canManage}
         ramp={ramp}
         connected={connected}
+        cardPay={cardPay}
         projectId={projectId}
         news={open && panelNews?.id === open.id ? panelNews : null}
         setNews={(words, err = false) => setPanelNews(open && words ? { id: open.id, words, err } : null)}
@@ -287,6 +306,7 @@ function InvoiceSheet({
   canManage,
   ramp,
   connected,
+  cardPay,
   projectId,
   news,
   setNews,
@@ -300,6 +320,7 @@ function InvoiceSheet({
   canManage: boolean;
   ramp: boolean;
   connected: Connected;
+  cardPay: CardPayRead;
   projectId: string;
   news: PanelNews | null;
   setNews: (words: string | null, err?: boolean) => void;
@@ -368,6 +389,10 @@ function InvoiceSheet({
   const toPay = x.suggest?.amount ?? x.left ?? x.amount ?? 0;
   const keptPct = x.retainagePct && x.retainagePct > 0 ? x.retainagePct : null;
   const cant = cantPayWords(connected);
+  // Paying by card through JobFlex (lib/subPay): the sub's deposits, and what the card is charged for what is left.
+  const deposits = cardPay.off ? null : (cardPay.accounts[x.contractorId] ?? null);
+  const cardT = cardTotals(cents(toPay));
+  const cardOn = !cardPay.off && cardT.amountCents >= MIN_CARD_CENTS;
   const tone = st === "PAID" ? "paid" : st === "RECEIVED" ? "review" : st === "DISPUTED" ? "disputed" : st === "VOID" ? "void" : "approved";
   const band =
     st === "RECEIVED"
@@ -609,6 +634,69 @@ function InvoiceSheet({
                   {x.milestoneName ? ` · ${x.milestoneName}` : ""}
                   {x.suggest && x.suggest.held > 0 ? ` · ${usd(x.suggest.held)} retainage kept back (${keptPct ?? ""}% under ${x.contractNumber ? contractNo(x.contractNumber) : "the contract"})` : ""}
                 </span>
+                {/* BY CARD THROUGH JOBFLEX (2026-11-20, lib/subPay): the sub set up deposits once → Pay $X by card (Stripe's
+                    page; the payment records itself); not yet → the setup link, by email or copied. */}
+                {cardOn ? (
+                  <div className={p.way} data-subs-pay-way="card" data-subs-pay-card={deposits?.status ?? "NONE"}>
+                    <div className={p.wayWords}>
+                      <span className={p.wayName}>
+                        Pay by card <small>{deposits?.status === "READY" ? "ready" : "set up once"}</small>
+                      </span>
+                      <span className={p.wayHow} data-subs-pay-card-words>
+                        {deposits?.status === "READY" ? cardChargeWords(x.contractorName, cardT) : depositsWords(x.contractorName, deposits)}
+                      </span>
+                    </div>
+                    {deposits?.status === "READY" ? (
+                      <button
+                        type="button"
+                        className={`${p.btn} ${p.btnPay}`}
+                        disabled={busy !== null}
+                        onClick={() =>
+                          void act("card", async () => {
+                            const r = await paySubByCard(x.id);
+                            if (!r.ok) throw new Error(r.error);
+                            window.location.assign(r.url);
+                            return null;
+                          })
+                        }
+                        data-subs-pay-card-go
+                      >
+                        {busy === "card" ? "Opening the card page…" : `Pay ${money(cardT.totalCents)} by card`}
+                      </button>
+                    ) : (
+                      <div className={p.acts}>
+                        <button type="button" className={`${p.btn} ${p.btnRamp}`} disabled={busy !== null} onClick={() => void act("cardmail", async () => { const r = await emailSubDepositsLink(x.id); if (!r.ok) throw new Error(`${r.error}${r.link ? ` The link: ${r.link}` : ""}`); return r.words; })} data-subs-pay-card-email>
+                          {busy === "cardmail" ? "Sending…" : deposits ? "Email the link again" : "Email them the setup link"}
+                        </button>
+                        <button
+                          type="button"
+                          className={p.btn}
+                          disabled={busy !== null}
+                          onClick={() =>
+                            void act("cardcopy", async () => {
+                              const r = await subDepositsLink(x.id);
+                              if (!r.ok) throw new Error(r.error);
+                              try {
+                                await navigator.clipboard.writeText(r.link);
+                                return `The setup link is copied — text it to ${x.contractorName}: ${r.link}`;
+                              } catch {
+                                return `Send ${x.contractorName} this link: ${r.link}`;
+                              }
+                            })
+                          }
+                          data-subs-pay-card-copy
+                        >
+                          Copy the link
+                        </button>
+                        {deposits ? (
+                          <button type="button" className={`${p.btn} ${p.btnQuiet}`} disabled={busy !== null} onClick={() => void act("cardcheck", async () => { const r = await checkSubDeposits(x.id); if (!r.ok) throw new Error(r.error); return r.words; })} data-subs-pay-card-check>
+                            {busy === "cardcheck" ? "Checking…" : "Check again"}
+                          </button>
+                        ) : null}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
                 {ramp ? (
                   x.rampBillId ? (
                     <div className={p.way} data-subs-pay-ramp-sent>
@@ -633,7 +721,7 @@ function InvoiceSheet({
                 ) : null}
 
                 <div className={p.section}>
-                  <span className={p.label}>{ramp ? "Or paid another way? Pick how" : "Paid it? Pick how"}</span>
+                  <span className={p.label}>{ramp || cardOn ? "Or paid another way? Pick how" : "Paid it? Pick how"}</span>
                   <div className={p.chips} role="group" aria-label="How it was paid">
                     {PAY_CHOICES.map((m) => (
                       <button key={m} type="button" className={p.chip} aria-pressed={how === m} onClick={() => setHow(how === m ? null : m)} data-subs-pay-how={m}>
@@ -749,20 +837,21 @@ function InvoiceSheet({
                   </div>
                 ) : null}
 
-                {cant || !ramp ? (
+                {(!cardOn && (cant || cardPay.off)) || !ramp ? (
                   <p className={p.cant} data-subs-pay-cant>
-                    {cant ? `${cant} ` : ""}
+                    {!cardOn && cant ? `${cant} ` : ""}
+                    {!cardOn && cardPay.off ? `${cardPay.off} ` : ""}
                     {!ramp ? (
                       <>
-                        To pay subs by ACH or check from here, connect Ramp in{" "}
+                        {cardOn ? "Ramp can pay subs by ACH or check too — connect it in " : "To pay subs by ACH or check from here, connect Ramp in "}
                         <a href="/dashboard/settings?sub=ramp" className={h.link} style={{ textDecoration: "underline" }}>
                           Settings → Integrations → Ramp
                         </a>
                         .
                       </>
-                    ) : (
+                    ) : !cardOn ? (
                       "Ramp is the one that pays subs."
-                    )}
+                    ) : null}
                   </p>
                 ) : null}
               </section>
@@ -911,7 +1000,7 @@ function PaymentLine({ p, canManage, projectId, busy, act }: { p: PaymentRow; ca
               </button>
             </>
           ) : null}
-          {p.method !== "RAMP" ? (
+          {!(SELF_RECORDED as readonly string[]).includes(p.method) ? (
             <button type="button" className={h.btnSm} disabled={busy !== null} onClick={() => void act(`voidpay:${p.id}`, async () => { await voidSubPayment({ paymentId: p.id, reason: null }); return "The payment is voided; its expense is off the project."; })} data-subs-payment-void>
               Void
             </button>

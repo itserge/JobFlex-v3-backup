@@ -849,6 +849,7 @@ export async function voidPayment(organizationId: string, paymentId: string, rea
   if (!p) throw new Error("Payment not found");
   if (p.status === "VOID") throw new Error("It is void already.");
   if (p.method === "RAMP") throw new Error("Ramp paid this one — a refund goes through Ramp; it is not voided here.");
+  if (p.method === "JFCARD") throw new Error("This was paid by card through JobFlex — a refund goes through JobFlex support; it is not voided here.");
   await db.$transaction(async (tx) => {
     if (p.expenseId) await tx.projectExpense.deleteMany({ where: { id: p.expenseId, projectId: p.projectId } });
     await tx.subPayment.update({ where: { id: p.id }, data: { status: "VOID", voidedAt: new Date(), voidReason: reason?.trim().slice(0, 300) || null, expenseId: null } });

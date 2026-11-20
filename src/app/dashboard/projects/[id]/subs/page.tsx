@@ -11,6 +11,7 @@ import { loadSubsSection } from "@/components/v3/subs-section/subs-section-load"
 import { SubsSection } from "@/components/v3/subs-section/subs-section";
 import { tabOf } from "@/components/v3/subs-section/subs-tabs";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
+import { finishCardPayment } from "@/lib/subPay/server";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +39,18 @@ export default async function ProjectSubsPage({ params, searchParams }: { params
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");
     throw err;
   }
+  // Back from Stripe's card page (lib/subPay, 2026-11-20): ?invoice=<id>&card=<card payment id>&session_id=<cs_…> — the
+  // payment recorded here, before the read, so the invoice opens paid; ?card=cancelled — nothing was charged.
+  const sp = await searchParams;
+  const invoiceParam = typeof sp.invoice === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(sp.invoice) ? sp.invoice : null;
+  let cardNote: { words: string; note?: string; err: boolean } | null = null;
+  if (typeof sp.card === "string" && typeof sp.session_id === "string") {
+    const f = await finishCardPayment(organizationId, sp.card, sp.session_id).catch(() => null);
+    if (f && f.status !== "invalid") cardNote = { words: f.panel, note: f.words, err: false };
+  } else if (sp.card === "cancelled") {
+    cardNote = { words: "The card payment was cancelled — nothing was charged.", err: true };
+  }
   const read = await loadSubsSection(id, organizationId);
   if (!read) notFound();
-  return <SubsSection read={read} canManage={isOwnerOrManager(role)} initialTab={tabOf(typeof tab === "string" ? tab : undefined)} signerName={signerName} initialContract={typeof contract === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(contract) ? contract : null} hrefs={{ project: `/dashboard/projects/${id}`, directory: "/dashboard/subcontractors", quotes: "/dashboard/quotes" }} />;
+  return <SubsSection read={read} canManage={isOwnerOrManager(role)} initialTab={tabOf(typeof tab === "string" ? tab : undefined)} signerName={signerName} initialContract={typeof contract === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(contract) ? contract : null} initialInvoice={invoiceParam} initialNews={cardNote} hrefs={{ project: `/dashboard/projects/${id}`, directory: "/dashboard/subcontractors", quotes: "/dashboard/quotes" }} />;
 }

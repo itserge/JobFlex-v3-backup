@@ -1,0 +1,12 @@
+/* "Get paid by card" (lib/subPay) — self-scoped under .jf-deposits (a portal page has no shell); the paused-link
+   page's frame (../../../../../components/v3/upgrade-gate/link-paused.css) with a mark, a button and a footnote. */
+.jf-deposits.jf-deposits { min-height: 100svh; display: grid; place-items: center; padding: 24px 16px; margin: 0; background: var(--paper, #f6f4ef); color: var(--ink, #0a0a0a); font-family: var(--font, var(--font-sans, system-ui)); box-sizing: border-box; }
+.jf-deposits .jf-deposits-card { width: min(460px, 100%); padding: 28px 24px; margin: 0; border: 2px solid var(--ink, #0a0a0a); border-radius: var(--radius, 2px); background: #fff; text-align: center; box-sizing: border-box; display: grid; gap: 12px; justify-items: center; }
+.jf-deposits .jf-deposits-mark { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #e9f2ea; color: #2c6a36; font-size: 22px; font-weight: 900; }
+.jf-deposits[data-deposits="wait"] .jf-deposits-mark { background: #f6eedb; color: #8a6116; }
+.jf-deposits[data-deposits="off"] .jf-deposits-mark { background: #f3e3e3; color: #8f2b2b; }
+.jf-deposits .jf-deposits-h { margin: 0; font-size: 22px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.2; }
+.jf-deposits .jf-deposits-p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--muted, #444); }
+.jf-deposits .jf-deposits-btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 22px; border: 1.5px solid #12406f; border-radius: var(--radius, 2px); background: #1854a0; color: #fff; font-size: 15px; font-weight: 800; text-decoration: none; }
+.jf-deposits .jf-deposits-btn:hover { background: #12406f; }
+.jf-deposits .jf-deposits-by { margin: 6px 0 0; font-size: 12px; color: var(--muted, #777); }
