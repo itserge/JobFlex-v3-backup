@@ -36,7 +36,8 @@ export interface CropOptions {
   defaultSideM: number;
 }
 
-export const REPORT_CROP: CropOptions = { aspect: 1.6, marginShare: 0.24, minMarginM: 4, defaultSideM: 22 };
+// Tight on the house (owner, 2026-11-20: "the house is too zoomed out"): a tenth of the roof's size round it, 2 m at least.
+export const REPORT_CROP: CropOptions = { aspect: 1.6, marginShare: 0.1, minMarginM: 2, defaultSideM: 20 };
 
 /**
  * The cut for the cover: the roof (its outline's points, in source pixels) centred with its margin, widened to the
@@ -86,10 +87,10 @@ export function reportCrop(src: PictureSource, roof: ReadonlyArray<{ x: number; 
 }
 
 /** The property view: the house small in its lot — the drive, the street, where a dumpster and a delivery go. */
-export const WIDE_CROP: CropOptions = { aspect: 2.25, marginShare: 0.9, minMarginM: 9, defaultSideM: 22 };
+export const WIDE_CROP: CropOptions = { aspect: 3, marginShare: 0.9, minMarginM: 9, defaultSideM: 22 };
 
-/** The marked face's picture: the face with half its own size again of roof round it, so the reader sees where it sits. */
-export const FACE_CROP: CropOptions = { aspect: 1.6, marginShare: 0.5, minMarginM: 3, defaultSideM: 12 };
+/** The roof's parts, pinned (./roofPins): the roof filling the picture, a metre and a half of yard round it. */
+export const PARTS_CROP: CropOptions = { aspect: 2, marginShare: 0.06, minMarginM: 1.5, defaultSideM: 14 };
 
 /** A close-up is worth printing only from a picture this sharp (metres a pixel) — EagleView's, not Google's 10 cm. */
 export const CLOSE_UP_MAX_M_PER_PX = 0.075;

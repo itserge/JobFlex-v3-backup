@@ -19,7 +19,7 @@ export function RoofReportCard({ measurementId }: { measurementId: string }) {
         <span className="chip ok">Included</span>
       </div>
       <p style={{ margin: "0 0 14px", color: "var(--muted)", fontSize: 13, lineHeight: 1.5 }}>
-        This roof as a PDF with your company on it: the aerial photos, the roof at a glance, one face marked on the photo, three ways to roof it, and the material list with its cost in this state. Your copy has the costs; the homeowner&rsquo;s copy does not.
+        This roof as a PDF with your company on it: every measurement on the first page, the aerial photos with the roof&rsquo;s parts pinned, the roof at a glance, three ways to roof it, and the material list with its cost in this state. Your copy has the costs; the homeowner&rsquo;s copy does not.
       </p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <a className="btn btn-primary" href={href("contractor")} target="_blank" rel="noopener" data-roof-report="contractor">

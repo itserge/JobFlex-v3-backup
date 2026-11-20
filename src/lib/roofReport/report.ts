@@ -10,8 +10,11 @@
 // (./server) loads what it reads.
 //
 // Where each number comes from, so the report never claims more than it knows:
-//   · the roof's area, squares and main pitch: the measurement itself (EagleView's, or Google's estimate where
-//     EagleView had none) — the same figures the roof page shows;
+//   · the roof's area, squares, main pitch, facet count and eave heights (so its stories): EagleView's measurement —
+//     its own pitch first (owner, 2026-11-20, on his own house: "make sure it gives EagleView accurate data"); the
+//     height map's pitch, when EagleView gave none, and said so; Google's estimate where EagleView had no measurement.
+//     A report is made only once EagleView's details are in (lib/roofInstantFinish) — when one is still missing the
+//     report says which, and is not kept;
 //   · eaves and rakes: the building's outline and the roof's shape; ridges, hips and valleys: ESTIMATED from the
 //     outline, the shape and the number of faces (lib/roofPackage/takeoff — the very figures the estimator prices
 //     with). Nothing was traced line by line, and the report says so beside them;
@@ -35,18 +38,33 @@ export interface RoofReportCompany {
   accent?: string | null;
 }
 
-/** One roof face as Google's 3D data reads it: how steep, which way it looks, how big. */
+/** One roof face as Google's 3D data reads it: how steep, which way it looks, how big — and where, when known. */
 export interface RoofFaceReading {
   pitchDegrees: number;
   azimuthDegrees: number;
   areaMeters2: number;
+  centerLat?: number;
+  centerLng?: number;
+  planeHeightAtCenterMeters?: number | null;
 }
+
+/** Whose the main pitch is: EagleView's, the roof's height map's, or Google's estimate. */
+export type PitchFrom = "eagleview" | "measured" | "google";
 
 export interface RoofReportInput {
   copy: RoofReportCopy;
   measurement: { id: string; address: string | null; city: string | null; state: string | null; zip: string | null; measuredAt: Date };
-  /** the figures the roof page shows for this measurement (lib/roofDiagram/instantTotals rowFigures) */
+  /** the measurement's figures (lib/roofDiagram/instantTotals rowFigures), the pitch EagleView's own when it gave one */
   figures: { areaSqft: number | null; squares: number | null; pitch: string | null; facetCount: number | null };
+  /** whose the pitch is; and the other reading when the two differ by a whole step (said beside it, never hidden) */
+  pitchFrom?: PitchFrom | null;
+  pitchOther?: { label: string; from: PitchFrom } | null;
+  /** the eaves' height above the ground as the roof's height map reads it, feet — for a roof EagleView gave none for */
+  eaveFromHeightsFt?: number | null;
+  /** EagleView's packs still not delivered when the report was made (lib/eagleview PD_PACK ids); empty when all in */
+  waiting?: string[];
+  /** true: those packs were ordered over an hour ago and are not coming — said so, not "open it again later" */
+  waitingGone?: boolean;
   /** whose measurement the area is */
   source: "eagleview" | "google";
   /** the building the measurement counts — its classifiers and eave heights; null when the answer carried none */
@@ -66,11 +84,6 @@ export interface RoofReportInput {
   faces?: RoofFaceReading[] | null;
   /** other buildings on the lot that the measurement saw and this report does not cover */
   others?: { count: number; sqft: number | null } | null;
-  /**
-   * the ONE FACE the report marks on the photo (./showFace), when it marks one: the feet of each kind of line round
-   * it. The roof has at least what its own face shows, so no total below is printed smaller than this face's.
-   */
-  markedFace?: { feet: Partial<Record<"EAVE" | "RAKE" | "RIDGE" | "HIP" | "VALLEY", number>> } | null;
   company: RoofReportCompany;
   /** when the report is made */
   now: Date;
@@ -183,8 +196,27 @@ export interface RoofReportData {
   dateWords: string;
   company: RoofReportCompany;
   address: { line1: string; line2: string };
-  /** the headline: total roof area, squares, main pitch, faces, stories, footprint */
-  headline: { areaSqft: number; squares: number; pitch: string; facets: number | null; stories: number | null; footprintSqft: number | null; areaFrom: "eagleview" | "google" };
+  /** the headline: total roof area, squares, main pitch, faces, stories, footprint — and whose each one is */
+  headline: {
+    areaSqft: number;
+    squares: number;
+    pitch: string;
+    pitchFrom: PitchFrom | null;
+    /** the other reading of the pitch, when it differs by a whole step */
+    pitchOther: { label: string; from: PitchFrom } | null;
+    facets: number | null;
+    stories: number | null;
+    /** EagleView's eave height, or the height map's; null with neither */
+    storiesFrom: "eagleview" | "heights" | null;
+    /** the highest eave, feet */
+    eaveFt: number | null;
+    footprintSqft: number | null;
+    areaFrom: "eagleview" | "google";
+  };
+  /** what EagleView had not delivered when the report was made, in words ("the pitch and eave heights"); empty: all in */
+  waiting: string[];
+  /** true: those were ordered long ago and are not coming */
+  waitingGone: boolean;
   /** squares to order at the suggested waste, rounded up to a third */
   orderSquares: number;
   suggestedWastePct: number;
@@ -264,6 +296,17 @@ const LINE_WORDS: Record<RoofLineKey, { words: string; use: string }> = {
   valley: { words: "Valleys", use: "Valley lining, ice and water" },
 };
 
+/** EagleView's packs, in the words the report uses for what is still missing. */
+const PACK_WORDS: Record<string, string> = {
+  property_data_id_002: "the pitch and eave heights",
+  property_data_id_003: "the roof's material and condition",
+  property_data_id_004: "the roof's age",
+  property_data_id_005: "the facet count and the roof's shape",
+  property_data_id_007: "the building's outline",
+  property_data_id_008: "EagleView's aerial photo",
+};
+export const waitingWords = (packs: ReadonlyArray<string>): string[] => [...new Set(packs.map((p) => PACK_WORDS[p]).filter((w): w is string => !!w))];
+
 export function roofReportData(input: RoofReportInput): RoofReportData {
   const { measurement: m, company, copy, main, facts, figures } = input;
   const areaSqft = figures.areaSqft && figures.areaSqft > 0 ? figures.areaSqft : figures.squares && figures.squares > 0 ? figures.squares * 100 : facts ? facts.squares * 100 : 0;
@@ -282,18 +325,12 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   const line = (key: RoofLineKey, feet: number | null | undefined, count: number | null = null) => {
     if (feet != null && feet >= 0.5) lines.push({ key, ...LINE_WORDS[key], feet: Math.round(feet), count });
   };
-  // THE MARKED FACE IS A FLOOR. A page of this report shows one face with its own lines measured ("Ridge on this
-  // face 30 ft"); a total printed smaller than that would contradict the page before it. So each estimated total is
-  // at least its face's — a ridge, a hip and a valley are each one line shared by two faces, counted once; a rake has
-  // its twin down the other side of the same gable, so the face's rake counts twice.
-  const onFace = input.markedFace?.feet ?? {};
-  const atLeast = (feet: number | null | undefined, face: number | undefined, times = 1) => Math.max(feet ?? 0, (face ?? 0) * times);
   if (edges) {
     line("eave", edges.eaveFt);
-    line("rake", flat ? edges.rakeFt : atLeast(edges.rakeFt, onFace.RAKE, 2));
-    line("ridge", flat ? edges.ridgeFt : atLeast(edges.ridgeFt, onFace.RIDGE));
-    line("hip", flat ? edges.hipFt : atLeast(edges.hipFt, onFace.HIP));
-    line("valley", flat ? (valleys?.totalFt ?? edges.valleyFt) : atLeast(valleys?.totalFt ?? edges.valleyFt, onFace.VALLEY), valleys && valleys.count > 0 ? valleys.count : null);
+    line("rake", edges.rakeFt);
+    line("ridge", edges.ridgeFt);
+    line("hip", edges.hipFt);
+    line("valley", valleys?.totalFt ?? edges.valleyFt, valleys && valleys.count > 0 ? valleys.count : null);
   }
 
   const facts2: Array<{ label: string; value: string }> = [];
@@ -311,7 +348,11 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   add("Roof hidden from above", CLASS_WORDS(main?.occlusion ?? null));
   add("Footprint", main?.footprintSqft ? `${whole(main.footprintSqft)} sq ft on the ground` : null);
   const eaves = main?.eaveHeightFt ? Object.entries(main.eaveHeightFt).filter(([, v]) => typeof v === "number" && v > 0).map(([k, v]) => ({ side: SIDE_WORDS[k.toUpperCase()] ?? k, feet: r1(v) })) : [];
-  const stories = storiesFromEave(eaveMax) ?? facts?.storeys ?? null;
+  // Stories from a measured eave only — EagleView's, else the height map's. Never assumed: the first bought report
+  // printed "1 story" for a two-storey house whose eave height had not come in yet (owner, 2026-11-20).
+  const fromHeights = input.eaveFromHeightsFt != null && input.eaveFromHeightsFt > 0 ? input.eaveFromHeightsFt : null;
+  const stories = storiesFromEave(eaveMax) ?? storiesFromEave(fromHeights);
+  const storiesFrom: RoofReportData["headline"]["storiesFrom"] = storiesFromEave(eaveMax) != null ? "eagleview" : stories != null ? "heights" : null;
 
   // The roof at a glance.
   const rise = Number(String(pitch).split("/")[0]);
@@ -348,13 +389,19 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   checkOnSite.push("Gutters, and whether they come off for the drip edge.");
 
   const howMeasured: string[] = [];
+  const pitchFrom = input.pitchFrom ?? (figures.pitch ? (input.source === "google" ? "google" : "eagleview") : null);
+  const evParts = ["Total area", ...(pitchFrom === "eagleview" ? ["main pitch"] : []), ...(figures.facetCount != null ? ["facet count"] : []), ...(storiesFrom === "eagleview" ? ["eave heights"] : [])];
+  const listWords = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
   howMeasured.push(
     input.photo.from === "sample"
       ? "Total area and main pitch: in a real report, the aerial measurement of the roof. This sample's figures are its drawn house's own."
       : input.source === "eagleview"
-      ? `Total area and main pitch: EagleView's aerial measurement of the roof${input.imageryDate ? ` (imagery of ${input.imageryDate})` : ""}.`
+      ? `${listWords(evParts)}: EagleView's aerial measurement of the roof${input.imageryDate ? ` (imagery of ${input.imageryDate})` : ""}.`
       : "Total area and main pitch: an estimate from Google's aerial 3D data. EagleView had no measurement for this address, so treat the area as approximate.",
   );
+  if (input.source === "eagleview" && pitchFrom === "measured") howMeasured.push("Main pitch: EagleView gave none for this roof; it is read off the roof's 3D height data.");
+  if (input.pitchOther && pitchFrom) howMeasured.push(`${pitchFrom === "eagleview" ? "Google's 3D height data" : "EagleView"} reads the main pitch as ${input.pitchOther.label}: check it on site.`);
+  if (storiesFrom === "heights") howMeasured.push("Stories: from the eaves' height above the ground in the roof's 3D height data (EagleView gave no eave height).");
   if (lines.length) {
     howMeasured.push(
       flat
@@ -364,7 +411,7 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   }
   howMeasured.push(`Waste and squares: arithmetic on the area. ${suggested}% is suggested for this roof's shape and cuts.`);
   if (input.photo.from === "sample") howMeasured.push("The pictures: this is a sample report, and its house is drawn, not photographed. A real report shows the aerial photo of the roof itself.");
-  else if (input.photo.from) howMeasured.push(`The photos: ${input.photo.from === "eagleview" ? "EagleView's" : "Google's"} aerial picture${input.photo.date ? `, flown ${input.photo.date}` : ""}, cropped to the house and sharpened. Nothing is drawn on them.`);
+  else if (input.photo.from) howMeasured.push(`The photos: ${input.photo.from === "eagleview" ? "EagleView's" : "Google's"} aerial picture${input.photo.date ? `, flown ${input.photo.date}` : ""}, cropped to the house and sharpened. No lines are drawn on them; the pins mark the house, and each part of the roof where its 3D height data shows that part.`);
   if (glance.facing || glance.steepness) howMeasured.push("Which way the roof faces, and its steepness by area: Google's 3D reading of the roof's faces, as shares of the roof.");
   howMeasured.push("Measured from above: confirm on site before ordering.");
 
@@ -375,7 +422,21 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
     dateWords: input.now.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
     company,
     address: { line1: m.address?.trim() || "Address not given", line2: placeLine },
-    headline: { areaSqft: Math.round(areaSqft), squares: Math.round((areaSqft / 100) * 10) / 10, pitch, facets: figures.facetCount ?? null, stories, footprintSqft: main?.footprintSqft ? Math.round(main.footprintSqft) : null, areaFrom: input.source },
+    headline: {
+      areaSqft: Math.round(areaSqft),
+      squares: Math.round((areaSqft / 100) * 10) / 10,
+      pitch,
+      pitchFrom: figures.pitch ? pitchFrom : null,
+      pitchOther: figures.pitch ? (input.pitchOther ?? null) : null,
+      facets: figures.facetCount ?? null,
+      stories,
+      storiesFrom,
+      eaveFt: eaveMax != null ? Math.round(eaveMax) : fromHeights != null ? Math.round(fromHeights) : null,
+      footprintSqft: main?.footprintSqft ? Math.round(main.footprintSqft) : null,
+      areaFrom: input.source,
+    },
+    waiting: waitingWords(input.waiting ?? []),
+    waitingGone: input.waitingGone === true && (input.waiting ?? []).length > 0,
     orderSquares,
     suggestedWastePct: suggested,
     roofAgeYears: main?.roofAgeYears ?? null,

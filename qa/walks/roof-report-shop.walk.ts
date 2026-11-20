@@ -166,7 +166,7 @@ async function main() {
     check("the sample has its seven pages listed", (await tabs.count()) === 7);
     const shown = () => page.locator("[data-report-sample] [role=tabpanel] img").getAttribute("src");
     await page.locator("[data-report-sample-tab='3']").click();
-    check("…a page picked from the list is the page shown (3: one face, marked)", /page-3\.jpg$/.test((await shown()) ?? ""), await shown());
+    check("…a page picked from the list is the page shown (3: the roof's parts, pinned)", /page-3\.jpg$/.test((await shown()) ?? ""), await shown());
     await page.locator("[data-report-sample-next]").click();
     check("…and the arrow turns to the next", /page-4\.jpg$/.test((await shown()) ?? ""), await shown());
     const pics = await Promise.all([1, 2, 3, 4, 5, 6, 7].map((n) => ctx.request.get(`${BASE}/roof-report/sample/page-${n}.jpg`).then((r) => r.status() === 200 && /image\/jpeg/.test(r.headers()["content-type"] ?? ""))));

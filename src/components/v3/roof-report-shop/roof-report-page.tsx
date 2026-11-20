@@ -33,8 +33,8 @@ export const PLANS_FOR_ROOFERS = "/pricing?tool=roof";
 
 const INSIDE: ReadonlyArray<{ title: string; note: string }> = [
   { title: "Aerial photos", note: "The whole roof, the property round it, and four close-ups to look for wear before you drive out." },
-  { title: "Area, squares, pitch", note: "Roof area along the slope, squares before and after waste, the main pitch and the storeys." },
-  { title: "One face, marked", note: "Eave, rake, ridge, hip and valley shown on the photo of one face, so you see the lines are read from this roof." },
+  { title: "Every measurement, page one", note: "Area, squares, pitch, facets and storeys from EagleView, and the feet of eave, rake, ridge, hip and valley, all on the cover." },
+  { title: "The roof's parts, pinned", note: "A pin on the ridge, an eave, a hip, a valley and a face, each where the roof's 3D data shows it. No lines drawn." },
   { title: "The roof's lines", note: "Feet of eave, rake, ridge, hip and valley, and what each is used for. Estimated on the generous side." },
   { title: "Three ways to roof it", note: "30-year shingle, Presidential and standing-seam metal, each with its material cost for this roof." },
   { title: "Material list with cost", note: "Shingles, underlayment, flashing, vents and nails: every line at a typical price in the job's state." },
