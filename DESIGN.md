@@ -692,6 +692,49 @@ monthly" is one 12px line (weight 600) under the price.
   treatment (the treatment offered, not ticked). A market stamp wraps
   inside its row when its figures are long. The quick estimate gains three
   rows under a muted "Other work" label, in the same chips.
+- Drawing that works better, deleting made easy, a fresher sheet — Yard and
+  Lawn Works (owner, 2026-11-20 — "make better design more modern but still
+  about the same, make drawing tool work better and make better to delete
+  drawings";
+  [area-tools.tsx](src/components/v3/lawn-estimator/area-tools.tsx),
+  [lawn.module.css](src/components/v3/lawn-estimator/lawn.module.css)).
+  Still the Blueprint sheet: ink frames, 2px corners, hard shadows, no
+  gradients. **The plate** is 164px wide; each pencil's icon sits on a 26px
+  ink-framed tile washed with the area's own colour (the tile says the kind —
+  the 9px corner square is gone), the tool in hand filled ink with its tile
+  at full colour. After Roof comes **Erase** (an eraser, red `--clearc`;
+  filled red in hand; key E; waiting, dimmed, until there is an area): a tap
+  on an area deletes it and the eraser stays in hand. The map's floor is
+  500px so the plate's ten rows fit; at ≤700px the plate is two rows of six.
+  **A label on the map** is a white plate in a 1.5px ink frame with the
+  area's colour as a 6px left edge and a 2px hard shadow — not a pill; the
+  picked area's label is filled ink. **The picked area's bar** stands at its
+  top on the map (`.selBar`: white, 2px ink frame, 3px ink shadow): a colour
+  square, its name in 900 and its square feet muted, then two 40px buttons
+  split by ink rules — Fix the edge (a pencil), Delete (a bin, red, filled
+  red on hover); 44px on a phone, the square feet dropped. The picked area
+  is **dragged** to move it: carried, it shows in its colour under a white
+  dashed line, and lands on release. Delete — there, on the Delete /
+  Backspace key, with the eraser, or on a row — acts at once and never asks:
+  **the note says what went and carries Undo** (`.mapToastAct`: the note
+  turned white with a 34px ink button, an undo arrow and "UNDO"). **The
+  pencil's bar** shows whenever an area pencil is in hand and carries how it
+  draws as a two-part ink plate (`.drawHow`): Free hand (a wavy line) ·
+  Straight sides (a four-cornered outline), the picked one filled ink; with
+  Straight sides the line stretches from the last corner to the pointer,
+  each corner set is a 7px white square, and the bar says "Click each corner
+  · double-click to finish". **The Areas list**: each row has the area's
+  colour as a 6px left edge (no square), its name in 800 over its kind, its
+  square feet in 900, then two 46px icon buttons split by hairlines — a
+  pencil (fix its edge) and a bin (delete, red, filled red on hover) — always
+  in reach, never behind a tap; hovering frames the row in ink, the picked
+  row stands on a 3px hard shadow of its own colour. **The offer** where the
+  driveway is told from the rest of the paving: "The photo sees the driveway
+  — 956 sq ft — and 350 sq ft of patio and walks." with Use both (blue) and
+  Driveway only (white, ink frame). **On ground drawn to clear** every tree
+  the photo found is a pale red ring with a dot where it stands (9px for
+  over 60 ft, 7px from 25 ft, 5px under), the same trees the price card
+  counts.
 - A lawn proposal opened again in the estimator (owner, 2026-11-17 — "when the
   proposal is already converted … give me the option to edit, to come back
   with the map"). Under the tabs, one soft-yellow bar with an 8px yellow left

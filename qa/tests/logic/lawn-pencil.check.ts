@@ -3,7 +3,7 @@
 // there), a point laid onto another area's edge or corner, and one stroke across a locked area's edge pushing it out,
 // pulling it in or redrawing most of it.
 //   npx tsx qa/tests/logic/lawn-pencil.check.ts
-import { areaPx, closesAt, reshapeRing, snapPoint, tidyRing, untangle } from "../../../src/lib/lawn/pencil";
+import { areaPx, closesAt, PENCIL, reshapeRing, snapPoint, tidyRing, untangle } from "../../../src/lib/lawn/pencil";
 import { notMowedInside, ringSqft, shapeAreas, type LawnShape } from "../../../src/lib/lawn/shapes";
 import { encodeLabels, type LawnSite } from "../../../src/lib/lawn/site";
 import { fromPx, type Grid } from "../../../src/lib/lawn/geo";
@@ -128,6 +128,32 @@ const circle = (cx: number, cy: number, r: number, turns = 1, wob = 1.2): P[] =>
   check("the grass counts only grass", near(a.lawnSqft, ringSqft(lawn.ring) - cutSum, 0.02), { lawn: a.lawnSqft, drawn: Math.round(ringSqft(lawn.ring)), cut: Math.round(cutSum) });
   const outside = notMowedInside(site, [[10, 10], [35, 10], [35, 25], [10, 25]].map(([x, y]) => fromPx(grid, { x, y })));
   check("grass with nothing in it takes nothing out", outside.length === 0, outside.map((x) => x.name));
+}
+
+// A driveway or a roof drawn free hand (2026-11-20): what is built has straight sides, so more of the hand's wander is
+// taken out of its line than out of a lawn's — a wobbly rectangle comes out as its four sides, the same size.
+{
+  console.log("── something built, drawn free hand");
+  const wob: Array<{ x: number; y: number }> = [];
+  const side = (ax: number, ay: number, bx: number, by: number) => {
+    for (let i = 0; i < 40; i++) {
+      const t = i / 40;
+      // the hand wanders up to a pixel and a half off the side
+      const w = 1.5 * Math.sin(i * 0.9 + ax * 0.01);
+      const nx = -(by - ay) / Math.hypot(bx - ax, by - ay);
+      const ny = (bx - ax) / Math.hypot(bx - ax, by - ay);
+      wob.push({ x: ax + (bx - ax) * t + nx * w, y: ay + (by - ay) * t + ny * w });
+    }
+  };
+  side(100, 100, 400, 100);
+  side(400, 100, 400, 300);
+  side(400, 300, 100, 300);
+  side(100, 300, 100, 100);
+  const asLawn = tidyRing(wob);
+  const asBuilt = tidyRing(wob, PENCIL.tolBuiltPx);
+  check("drawn as a lawn the line keeps the hand's turns", asLawn.length > 12, asLawn.length);
+  check("drawn round something built it comes out as a few straight sides", asBuilt.length >= 4 && asBuilt.length <= 8, asBuilt.length);
+  check("… the same size, within two parts in a hundred", near(areaPx(asBuilt), 300 * 200, 0.02), Math.round(areaPx(asBuilt)));
 }
 
 if (bad) {

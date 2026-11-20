@@ -19,6 +19,9 @@ export const PENCIL = {
   clickPx: 4,
   /** The wobble taken out of a drawn line. */
   tolPx: 1.2,
+  /** … and out of a line drawn round something built — a driveway, a walk, a roof: their sides are straight, so more of
+   *  the hand's wander goes (2026-11-20). */
+  tolBuiltPx: 3.5,
   /** A stroke's ends this close to an edge redraw that edge. */
   attachPx: 16,
 };

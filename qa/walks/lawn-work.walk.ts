@@ -14,7 +14,7 @@
 //         every area and the gravel's depth.
 //         THE QUICK ESTIMATE (no map): three more rows — a driveway to gravel, paving to wash, a roof — tapped sizes
 //         price them with no grass at all.
-//   phone at 390 wide the plate is two rows of five, every tool 44 px or more.
+//   phone at 390 wide the plate is two rows of six (eleven tools since the eraser, 2026-11-20), every tool 44 px or more.
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — a platform admin there), LAWN_ADDRESS (a real address
 // with a house and a driveway; the county, USDA and USGS reads are public), QA_WALK_SHOTS for pictures. The map is
 // the USDA photo surface on the stand (its Google key is a placeholder); LAWN_MAP=google walks Google's own map,
@@ -98,7 +98,7 @@ async function main() {
 
   // 2. The plate: ten tools, inside the map.
   const tools = await page.locator("[data-lawn-plate] [data-lawn-tool]").evaluateAll((els) => els.map((e) => e.getAttribute("data-lawn-tool")));
-  check("the plate carries Gravel, Wash and Roof after the yard's own pencils", tools.join() === "hand,lawn,bed,cut,clear,gravel,wash,roof", tools.join());
+  check("the plate carries Gravel, Wash and Roof after the yard's own pencils, then the eraser", tools.join() === "hand,lawn,bed,cut,clear,gravel,wash,roof,erase", tools.join());
   const fits = await page.evaluate(() => {
     const plate = document.querySelector("[data-lawn-plate]")!.getBoundingClientRect();
     const map = document.querySelector("[data-lawn-draw-map]")!.getBoundingClientRect();
@@ -340,7 +340,7 @@ async function main() {
   check("no page errors", consoleErrors.length === 0, consoleErrors.slice(0, 6));
   await ctx.close();
 
-  // 12. A phone: the plate in two rows of five.
+  // 12. A phone: the plate in two rows of six.
   const phone = await browser.newContext({ storageState: authFile("owner"), viewport: { width: 390, height: 844 }, locale: "en-US", hasTouch: true, isMobile: true });
   const ph = await phone.newPage();
   await ph.goto(draftUrl, NAV);
@@ -354,7 +354,7 @@ async function main() {
     // Layout px, as the design's 44-px rule counts them (the shell's zoom is over the whole page).
     return { n: bs.length, rows: tops.length, minW: Math.min(...bs.map((b) => b.offsetWidth)), minH: Math.min(...bs.map((b) => b.offsetHeight)), over: document.documentElement.scrollWidth > vw + 1 };
   });
-  check("at 390 wide the plate is two rows of five, every tool 44 px or more, nothing off the side", plate.n === 10 && plate.rows === 2 && plate.minW >= 44 && plate.minH >= 44 && !plate.over, plate);
+  check("at 390 wide the plate is two rows of six (eleven tools), every tool 44 px or more, nothing off the side", plate.n === 11 && plate.rows === 2 && plate.minW >= 44 && plate.minH >= 44 && !plate.over, plate);
   if (SHOTS) await ph.screenshot({ path: path.join(SHOTS, "390-w09-phone.png") });
   await phone.close();
   await browser.close();
