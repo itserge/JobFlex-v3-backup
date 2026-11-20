@@ -58,7 +58,8 @@ import {
   type WaiverKind,
 } from "@/lib/subInvoices/shared";
 import { MIN_CARD_CENTS, cardChargeWords, cardTotals, cents, depositsWords, money, type CardPayRead } from "@/lib/subPay/shared";
-import { checkSubDeposits, emailSubDepositsLink, paySubByCard, subDepositsLink } from "@/actions/subPay";
+import { checkSubDeposits, emailSubDepositsLink, paySubByCard, removeSubPayLink, saveSubPayLink, subDepositsLink } from "@/actions/subPay";
+import { payLinkWords } from "@/lib/subPay/payLink";
 import { REVIEW_LABEL, reviewStatusOf } from "@/lib/subQuotes/shared";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument, type UploadedFile } from "@/lib/subDocs/client";
@@ -250,6 +251,7 @@ export function SubsInvoices({ read, quotes, contracts, canManage, ramp, connect
                     {x.invoiceNumber ? `#${x.invoiceNumber} · ` : ""}
                     {x.milestoneName ?? x.stageName ?? "the work"} · {shortDay(x.receivedAt)}
                     {x.source === "EMAIL" ? " · by email" : x.source === "OFFICE" ? " · entered by the office" : ""}
+                    {x.payLink ? ` · has a Pay button${x.payLink.site ? ` (${x.payLink.site})` : ""}` : ""}
                   </div>
                 </div>
                 <div className={s.amt}>
@@ -338,6 +340,8 @@ function InvoiceSheet({
   const [how, setHow] = useState<PayMethod | null>(null);
   const [waiverOpen, setWaiverOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  // The box where the office pastes the sub's own "Pay now" link: null = closed.
+  const [linkDraft, setLinkDraft] = useState<string | null>(null);
   const [pay, setPay] = useState(() => ({ amount: x?.suggest ? String(x.suggest.amount) : "", held: x?.suggest ? String(x.suggest.held) : "0", reference: "", paidAt: todayIso(), waiverKind: waiverKindFor(false) as WaiverKind, waiver: null as File | null, key: newKey() }));
   const up = useOfficeUpload(projectId);
   const waiverRef = useRef<HTMLInputElement | null>(null);
@@ -498,7 +502,15 @@ function InvoiceSheet({
               </div>
             ) : (
               <p className={p.cant} data-subs-invoice-nofile>
-                No file with it — {x.source === "PORTAL" ? "they typed the amount on their page." : "the amount was typed in."}
+                No file with it — {x.source === "PORTAL" ? "they typed the amount on their page." : x.source === "EMAIL" ? "it came as an email." : "the amount was typed in."}
+                {x.payLink ? (
+                  <>
+                    {" "}
+                    <a href={x.payLink.url} target="_blank" rel="noopener noreferrer" className={h.link} style={{ textDecoration: "underline" }} data-subs-invoice-nofile-link>
+                      See it on their {x.payLink.site ?? x.payLink.host} page ↗
+                    </a>
+                  </>
+                ) : null}
               </p>
             )}
 
@@ -634,6 +646,51 @@ function InvoiceSheet({
                   {x.milestoneName ? ` · ${x.milestoneName}` : ""}
                   {x.suggest && x.suggest.held > 0 ? ` · ${usd(x.suggest.held)} retainage kept back (${keptPct ?? ""}% under ${x.contractNumber ? contractNo(x.contractNumber) : "the contract"})` : ""}
                 </span>
+                {/* ON THEIR OWN INVOICE PAGE (2026-11-20, lib/subPay/payLink — owner: "an invoice from QuickBooks with the
+                    button Pay Now … can I just put my card info and pay it?"): the sub's own pay link — found in their
+                    email or PDF on a payment site JobFlex knows, or pasted here — opened in one click; the card is typed
+                    on their page (no app can type it there), and the payment is marked here in one more. */}
+                {x.payLink
+                  ? (() => {
+                      const link = x.payLink;
+                      const lw = payLinkWords(x.contractorName, link);
+                      const where = link.site ?? link.host;
+                      const mark = (method: PayMethod) =>
+                        void act(`linkpaid:${method}`, async () => {
+                          const r = await recordSubPayment({ invoiceId: x.id, amount: toPay, held: x.suggest?.held ?? 0, method, reference: `on their ${where} page`.slice(0, 60), paidAt: todayIso(), waiverKind: null, waiverFile: null, note: null, key: pay.key });
+                          setPay((cur) => ({ ...cur, key: newKey() }));
+                          if (r.duplicate) return "That payment was recorded already.";
+                          const paid = `${r.payment.words} — ${x.contractorName}${r.email === "sent" ? ", who was emailed" : ""}.`;
+                          return { note: `${paid}${r.stage ? ` ${r.stage}` : ""}`, panel: paid };
+                        });
+                      return (
+                        <div className={p.way} data-kind={link.known ? undefined : "caution"} data-subs-pay-way="link" data-subs-pay-link={link.known ? "known" : "unknown"}>
+                          <div className={p.wayWords}>
+                            <span className={p.wayName}>
+                              Pay on their invoice page <small data-tone={link.known ? undefined : "caution"}>{lw.tag}</small>
+                            </span>
+                            <span className={p.wayHow} data-subs-pay-link-words>
+                              {lw.words}
+                            </span>
+                          </div>
+                          <div className={p.acts}>
+                            <a className={`${p.btn} ${p.btnPay}`} href={link.url} target="_blank" rel="noopener noreferrer" data-subs-pay-link-open>
+                              {lw.button} ↗
+                            </a>
+                            <button type="button" className={`${p.btn} ${p.btnRamp}`} disabled={busy !== null} onClick={() => mark("CARD")} data-subs-pay-link-paid="CARD">
+                              {busy === "linkpaid:CARD" ? "Recording…" : `Paid there — mark ${usd(toPay)} paid`}
+                            </button>
+                            <button type="button" className={`${p.btn} ${p.btnQuiet}`} disabled={busy !== null} onClick={() => mark("ACH")} data-subs-pay-link-paid="ACH">
+                              I paid by bank there
+                            </button>
+                            <button type="button" className={`${p.btn} ${p.btnQuiet}`} disabled={busy !== null} onClick={() => void act("linkdrop", async () => { const r = await removeSubPayLink(x.id); if (!r.ok) throw new Error(r.error); return r.words; })} data-subs-pay-link-remove>
+                              Remove the link
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  : null}
                 {/* BY CARD THROUGH JOBFLEX (2026-11-20, lib/subPay): the sub set up deposits once → Pay $X by card (Stripe's
                     page; the payment records itself); not yet → the setup link, by email or copied. */}
                 {cardOn ? (
@@ -722,7 +779,7 @@ function InvoiceSheet({
                 ) : null}
 
                 <div className={p.section}>
-                  <span className={p.label}>{ramp || cardOn ? "Or paid another way? Pick how" : "Paid it? Pick how"}</span>
+                  <span className={p.label}>{ramp || cardOn || x.payLink ? "Or paid another way? Pick how" : "Paid it? Pick how"}</span>
                   <div className={p.chips} role="group" aria-label="How it was paid">
                     {PAY_CHOICES.map((m) => (
                       <button key={m} type="button" className={p.chip} aria-pressed={how === m} onClick={() => setHow(how === m ? null : m)} data-subs-pay-how={m}>
@@ -804,6 +861,32 @@ function InvoiceSheet({
                       <span className={p.payNote}>Records it here, puts the cost on the budget, and tells {x.contractorName}.</span>
                     </div>
                   </div>
+                ) : null}
+
+                {!x.payLink ? (
+                  linkDraft === null ? (
+                    <div className={p.acts}>
+                      <button type="button" className={`${p.btn} ${p.btnQuiet}`} onClick={() => setLinkDraft("")} data-subs-pay-link-add>
+                        + Their invoice has a Pay Now button? Paste its link
+                      </button>
+                    </div>
+                  ) : (
+                    <div className={p.section} data-subs-pay-link-form>
+                      <label className={p.field}>
+                        <span className={h.lab}>Their Pay Now link</span>
+                        <input className={h.input} inputMode="url" placeholder="https://…" value={linkDraft} maxLength={2000} onChange={(e) => setLinkDraft(e.target.value)} data-subs-pay-link-input />
+                      </label>
+                      <span className={p.payNote}>In their invoice email, right-click the Pay button, choose Copy link address, and paste it here. JobFlex then opens their page from this box.</span>
+                      <div className={p.acts}>
+                        <button type="button" className={`${p.btn} ${p.btnRamp}`} disabled={busy !== null || !linkDraft.trim()} onClick={() => void act("linksave", async () => { const r = await saveSubPayLink(x.id, linkDraft.trim()); if (!r.ok) throw new Error(r.error); setLinkDraft(null); return r.words; })} data-subs-pay-link-save>
+                          {busy === "linksave" ? "Saving…" : "Save the link"}
+                        </button>
+                        <button type="button" className={p.btn} onClick={() => setLinkDraft(null)}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )
                 ) : null}
 
                 {x.contractorEmail || x.contractorPhone || read?.remitTo ? (
@@ -1020,9 +1103,10 @@ function PaymentLine({ p, canManage, projectId, busy, act }: { p: PaymentRow; ca
 
 function EnterSheet({ open, quotes, contracts, projectId, onClose, onDone }: { open: boolean; quotes: QuoteRow[]; contracts: ContractRow[]; projectId: string; onClose: () => void; onDone: (row: InvoiceRow) => void }) {
   const billable = quotes.filter((q) => q.status === "AWARDED" || q.status === "INVOICED");
-  const [d, setD] = useState({ quoteId: billable[0]?.id ?? "", amount: "", invoiceNumber: "", milestone: "", issuedAt: todayIso(), file: null as File | null });
+  const [d, setD] = useState({ quoteId: billable[0]?.id ?? "", amount: "", invoiceNumber: "", milestone: "", issuedAt: todayIso(), file: null as File | null, payLink: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLInputElement | null>(null);
   const up = useOfficeUpload(projectId);
   const q = billable.find((x) => x.id === d.quoteId) ?? billable[0] ?? null;
@@ -1036,8 +1120,8 @@ function EnterSheet({ open, quotes, contracts, projectId, onClose, onDone }: { o
       if (!q) throw new Error("Pick the work it bills.");
       const file = d.file ? await up.up(d.file) : null;
       if (!file && !d.amount.trim()) throw new Error("Type the amount, or attach the invoice for the AI to read.");
-      const row = await enterSubInvoice({ quoteId: q.id, amount: d.amount.trim() ? num(d.amount) : null, invoiceNumber: d.invoiceNumber.trim() || null, milestone: d.milestone === "" ? null : Number(d.milestone), issuedAt: d.issuedAt || null, dueAt: null, note: null, file });
-      setD({ ...d, amount: "", invoiceNumber: "", milestone: "", file: null });
+      const row = await enterSubInvoice({ quoteId: q.id, amount: d.amount.trim() ? num(d.amount) : null, invoiceNumber: d.invoiceNumber.trim() || null, milestone: d.milestone === "" ? null : Number(d.milestone), issuedAt: d.issuedAt || null, dueAt: null, note: null, file, payLink: d.payLink.trim() || null });
+      setD({ ...d, amount: "", invoiceNumber: "", milestone: "", file: null, payLink: "" });
       onDone(row);
     } catch (e) {
       setErr(e instanceof DocUploadError || e instanceof Error ? e.message : "That didn't go through.");
@@ -1084,6 +1168,30 @@ function EnterSheet({ open, quotes, contracts, projectId, onClose, onDone }: { o
             <button type="button" className="bps-btn bps-btn--ghost" onClick={() => ref.current?.click()} data-subs-enter-file-pick>
               {d.file ? `${d.file.name}${d.file.size ? ` · ${docSize(d.file.size)}` : ""} — change` : "+ Attach the invoice (the AI reads it)"}
             </button>
+            {/* Their own "Pay now" (2026-11-20, lib/subPay/payLink): the button's link from a QuickBooks, Square or Stripe
+                invoice email — the pay box then opens their page in one click. */}
+            <label className={h.field}>
+              <span className={h.lab}>Their Pay Now link (optional)</span>
+              <input className={h.input} inputMode="url" placeholder="https://… — in their email, right-click the Pay button → Copy link address" value={d.payLink} maxLength={2000} onChange={(e) => setD({ ...d, payLink: e.target.value })} data-subs-enter-paylink />
+            </label>
+            {q?.mailTo ? (
+              <p className={h.note} style={{ margin: 0 }} data-subs-enter-forward>
+                Or skip the typing: forward their invoice email to <b style={{ overflowWrap: "anywhere" }}>{q.mailTo}</b> — JobFlex files it as {q.contractorName}&apos;s invoice, with its file and its Pay button.{" "}
+                <button
+                  type="button"
+                  className={h.btnSm}
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(q.mailTo!)
+                      .then(() => setCopied(true))
+                      .catch(() => setCopied(false));
+                  }}
+                  data-subs-enter-forward-copy
+                >
+                  {copied ? "Copied" : "Copy the address"}
+                </button>
+              </p>
+            ) : null}
             {err ? <p className={h.err}>{err}</p> : null}
             <div className={h.stageActs}>
               <button type="button" className="bps-btn bps-btn--ghost" disabled={busy} onClick={onClose}>

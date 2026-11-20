@@ -19,13 +19,14 @@ import { localDayKey } from "@/lib/jobProgressShared";
 import { putPrivate, safePathname } from "@/lib/media/privateStore";
 import { isoDay } from "@/lib/projectTimeline/shared";
 import { getResendInbound, isResendInboundEnabled } from "@/lib/sdk/resend";
-import { isAutoReply } from "@/lib/supportInbound";
+import { emailAddressOf, isAutoReply } from "@/lib/supportInbound";
 import { linkClosed } from "@/lib/projectSubs/shared";
 import { addVersionFromEmail, quoteByToken, tellOffice } from "@/lib/projectSubs/server";
 import { DOC_SELECT, docRow, recordDocument, type DocRow } from "@/lib/subDocs/server";
 import { MAX_DOC_BYTES, docPathname, safeDocName } from "@/lib/subDocs/shared";
 import { inboundConfig } from "./config";
 import { excerptOf, inboundLine, pickDocuments, requestNumberFromSubject, senderMatches, sniffType, tokenFromAddresses, whyWords, type InboundAttachmentIn, type InboundWhy } from "./shared";
+import { amountDueIn, linksInHtml, linksInText, payLinkOf } from "@/lib/subPay/payLink";
 
 export type { InboundConfig } from "./config";
 export { inboundConfig, inboundReplyTo } from "./config";
@@ -107,6 +108,18 @@ async function keepRaw(url: string | null | undefined, organizationId: string | 
   return put.url;
 }
 
+/** The letter came from one of the company's own people (2026-11-20): the office forwarding a sub's invoice email —
+ *  its "Pay now" button and its PDF — to the request's address is taken as the sub's letter, not held as a stranger's. */
+async function fromTheOffice(organizationId: string, from: string | null | undefined): Promise<boolean> {
+  const addr = emailAddressOf(from ?? null)?.toLowerCase() ?? null;
+  if (!addr) return false;
+  const [seat, org] = await Promise.all([
+    db.membership.findFirst({ where: { organizationId, user: { email: addr } }, select: { id: true } }).catch(() => null),
+    db.organization.findUnique({ where: { id: organizationId }, select: { billingEmail: true } }).catch(() => null),
+  ]);
+  return !!seat || (org?.billingEmail ?? "").trim().toLowerCase() === addr;
+}
+
 export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResult> {
   const providerId = d.email_id?.trim();
   if (!providerId) throw new Error("The letter has no id.");
@@ -141,6 +154,9 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
   }
 
   const excerpt = excerptOf(text, html, 4000);
+  // The letter's own "Pay now" link (2026-11-20 — a QuickBooks, Stripe or Square invoice email carries a button):
+  // the button's address, kept on the invoice so the pay box opens it. A known payment site only (lib/subPay/payLink).
+  const mailLink = payLinkOf([...linksInHtml(html), ...linksInText(text)]);
   const now = new Date();
   const receivedAt = d.created_at ? new Date(d.created_at) : now;
   const organizationId = door?.organizationId ?? null;
@@ -153,7 +169,7 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
   if (!token) why = "no-address";
   else if (!door) why = "no-such-request";
   else if (door.closed && !invoicing) why = "request-closed";
-  else if (senderMatches(d.from, door.contractorEmail) === "other") why = "stranger";
+  else if (senderMatches(d.from, door.contractorEmail) === "other" && !(await fromTheOffice(door.organizationId, d.from))) why = "stranger";
   if (isAutoReply(subject ?? "", headers)) why = "auto-reply";
   const state = why === "matched" ? "MATCHED" : why === "auto-reply" ? "IGNORED" : "REVIEW";
 
@@ -225,7 +241,7 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
       if (k.scan !== "SKIPPED") await db.subDocument.update({ where: { id: other.id }, data: { scanStatus: k.scan } }).catch(() => undefined);
     }
     const { invoiceFromEmail } = await import("@/lib/subInvoices/server");
-    const inv = await invoiceFromEmail(door.quoteId, { documentId: doc.id, inboundEmailId: row.id, note: excerpt ? excerpt.slice(0, 1000) : null });
+    const inv = await invoiceFromEmail(door.quoteId, { documentId: doc.id, inboundEmailId: row.id, note: excerpt ? excerpt.slice(0, 1000) : null, payLink: mailLink?.url ?? null });
     return { outcome: "matched", inboundId: row.id, versionId: null, why, words: inv ? `${first.name} is ${door.contractorName}'s invoice SI-${inv.number}; the figures are being read.` : `${first.name} is kept on the letter.` };
   }
   if (first) {
@@ -238,6 +254,15 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
     await db.inboundEmail.update({ where: { id: row.id }, data: { versionId: r.version.id } });
     await tellOffice(door.organizationId, door.projectId, inboundLine(door.contractorName, door.what, door.projectName, first.name, excerpt), { quoteId: door.quoteId, requestId: door.requestId, versionId: r.version.id, inboundId: row.id });
     return { outcome: "matched", inboundId: row.id, versionId: r.version.id, why, words: `${first.name} is on ${door.contractorName}'s quote as V${r.version.version}; the figures are being read.` };
+  }
+
+  // No file, but a "Pay now" link on awarded work (2026-11-20): that letter IS the invoice — a QuickBooks or Square
+  // invoice email often attaches nothing. An invoice to review, with the amount the letter states when it states one
+  // plainly, and the button's address on it; the office is told as for any invoice.
+  if (invoicing && mailLink) {
+    const { invoiceFromEmail } = await import("@/lib/subInvoices/server");
+    const inv = await invoiceFromEmail(door.quoteId, { documentId: null, inboundEmailId: row.id, note: excerpt ? excerpt.slice(0, 1000) : null, amount: amountDueIn(excerpt), payLink: mailLink.url });
+    if (inv) return { outcome: "matched", inboundId: row.id, versionId: null, why, words: `${door.contractorName}'s invoice SI-${inv.number}, from the ${mailLink.site ?? "pay"} link in their email${inv.amount == null ? " — the amount is to confirm" : ""}.` };
   }
 
   // No document: the words are kept as a note on the quote — and the office hears it like a price, by text and email

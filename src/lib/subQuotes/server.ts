@@ -68,9 +68,10 @@ async function heicToJpeg(buf: Buffer): Promise<string | null> {
 /** A stored document as the model's input — the PDF's words when it has a text layer, the PDF itself when it is a scan,
  *  a picture as a picture (HEIC through sharp). Shared by the estimate reader here and the invoice reader
  *  (lib/subInvoices); `noun` only names the document in the words the model is given. Also the file's SHA-256, which
- *  finds the same file sent twice. */
+ *  finds the same file sent twice — and, for a PDF, the web addresses it links to or prints (`links`, 2026-11-20: an
+ *  invoice's own "Pay now"; the model is never given them, lib/subPay/payLink picks by the site). */
 export async function documentParts(document: { url: string; name: string; contentType: string | null }, noun: "estimate" | "invoice"): Promise<
-  { ok: true; parts: Array<Record<string, unknown>>; from: StoredRead["from"]; text: string | null; pages: number | null; sha256: string } | { ok: false; error: string }
+  { ok: true; parts: Array<Record<string, unknown>>; from: StoredRead["from"]; text: string | null; pages: number | null; sha256: string; links?: string[] } | { ok: false; error: string }
 > {
   const dataUrl = await readStoredAsDataUrl(document.url, MAX_READ_BYTES);
   if (!dataUrl) return { ok: false, error: "The file could not be opened — missing, or larger than 20 MB." };
@@ -102,13 +103,15 @@ export async function documentParts(document: { url: string; name: string; conte
         ],
       };
     }
+    // The addresses the pages link to, and the ones printed in their words (every page's, not only those read).
+    const links = [...new Set([...words.links, ...(words.text.match(/https:\/\/[^\s<>"'`)\]}]+/gi) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""))])].slice(0, 300);
     if (!words.sparse) {
       // Every page, each under its number; a long one within the reader's room, the pages that carry the money
       // first (shared pagesForRead — a total on page 39 of 39 is never cut off).
       const picked = pagesForRead(words.pageTexts, MAX_TEXT_CHARS);
       const text = picked.text;
       const which = picked.kept.length < words.pageTexts.length ? `; pages ${picked.kept.join(", ")} of ${words.pages} — the first, and those with figures and totals` : "";
-      return { ok: true, from: "text", text, pages: words.pages, sha256, parts: [{ type: "text", text: `${Noun}'s words, extracted from the PDF (${words.pages} page${words.pages === 1 ? "" : "s"}${which}). The total is often near the end — a summary, "Total", "Total Net Cost", "Amount due":\n\n${text}` }] };
+      return { ok: true, from: "text", text, pages: words.pages, sha256, links, parts: [{ type: "text", text: `${Noun}'s words, extracted from the PDF (${words.pages} page${words.pages === 1 ? "" : "s"}${which}). The total is often near the end — a summary, "Total", "Total Net Cost", "Amount due":\n\n${text}` }] };
     }
     return {
       ok: true,
@@ -116,6 +119,7 @@ export async function documentParts(document: { url: string; name: string; conte
       text: null,
       pages: words.pages,
       sha256,
+      links,
       parts: [
         { type: "text", text: `${Noun} is this PDF — a scan with no text layer (${words.pages} page${words.pages === 1 ? "" : "s"}); read the pages.` },
         { type: "file", file: { filename: document.name.replace(/[^A-Za-z0-9._-]/g, "-"), file_data: `data:application/pdf;base64,${m[2]}` } },
