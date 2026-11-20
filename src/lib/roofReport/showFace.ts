@@ -122,8 +122,11 @@ export function showcaseFace(model: FacetModel, minShare = 0.06, maxWallShare = 
     const lines: ShownFaceLine[] = mine.filter((e) => SHOWN.has(e.type)).map((e) => ({ type: e.type as ShownFaceLine["type"], a: { e: model.vertices[e.a].e, n: model.vertices[e.a].n }, b: { e: model.vertices[e.b].e, n: model.vertices[e.b].n }, lengthFt: e.lengthFt }));
     const feet: ShownFace["feet"] = {};
     for (const l of lines) feet[l.type] = Math.round(((feet[l.type] ?? 0) + l.lengthFt) * 10) / 10;
-    // The face that shows the most: its share of the roof, and a little for every kind of line on it.
-    const score = f.areaSqft / total + 0.06 * kinds.size + (kinds.has("VALLEY") ? 0.05 : 0);
+    // The face that shows the most: its share of the roof, and a tenth for every kind of line on it — a valley counts
+    // twice (owner: "where the edge, where the valley, where the hip, ridge"), so a smaller face with an eave, a
+    // rake, a ridge and a valley is shown before a bigger one with an eave and two hips.
+    const drawn = new Set(mine.filter((e) => SHOWN.has(e.type)).map((e) => e.type));
+    const score = f.areaSqft / total + 0.1 * drawn.size + (drawn.has("VALLEY") ? 0.1 : 0);
     if (!best || score > best.score) best = { score, face: { letter: f.letter, ring, lines, areaSqft: Math.round(f.areaSqft), pitchLabel: f.pitchLabel, facing: f.facing ? FACING_WORDS[f.facing] ?? f.facing : null, feet } };
   });
   return best ? (best as { score: number; face: ShownFace }).face : null;

@@ -24,7 +24,7 @@ import { Document, Font, Image, Line, Page, Path, Polygon, Rect, StyleSheet, Svg
 import type { RoofFamily } from "@/lib/roofPackage/catalog";
 import type { ReportMaterialChoice, ReportMaterialOption } from "@/lib/roofReport/materials";
 import { REPORT_CROP, WIDE_CROP, scaleBarFt } from "@/lib/roofReport/pictureFrame";
-import { squaresWords, type RoofLineKey, type RoofReportData } from "@/lib/roofReport/report";
+import { photoCredit, squaresWords, type RoofLineKey, type RoofReportData } from "@/lib/roofReport/report";
 import type { FaceOnPicture } from "@/lib/roofReport/showFace";
 
 /** Every picture the report prints, as data URLs. Each is absent when it could not be had; the pages follow. */
@@ -211,9 +211,11 @@ function Cover({ data, pictures, contents }: { data: RoofReportData; pictures: R
               <Text key={t} style={{ fontSize: 8.6, color: MUTED, marginTop: 2 }}>{t}</Text>
             ))}
             <Text style={[s.small, { marginTop: 9 }]}>
-              {h.areaFrom === "eagleview"
-                ? "Area and pitch are EagleView's aerial measurement of this roof. Confirm on site before ordering."
-                : "Area and pitch are an estimate from Google's aerial 3D data; EagleView had no measurement for this address. Confirm on site."}
+              {data.photo.from === "sample"
+                ? "A sample report. This house is drawn and its figures are its own; on your report they are the aerial measurement of your roof."
+                : h.areaFrom === "eagleview"
+                  ? "Area and pitch are EagleView's aerial measurement of this roof. Confirm on site before ordering."
+                  : "Area and pitch are an estimate from Google's aerial 3D data; EagleView had no measurement for this address. Confirm on site."}
             </Text>
           </View>
           <View style={{ flexGrow: 1, flexBasis: 0, paddingLeft: 20, borderLeftWidth: 0.5, borderLeftColor: RULE }}>
@@ -224,7 +226,7 @@ function Cover({ data, pictures, contents }: { data: RoofReportData; pictures: R
                 <Text style={{ fontSize: 8.6 }}>{t}</Text>
               </View>
             ))}
-            {pictures.hero ? <Text style={[s.small, { marginTop: 6 }]}>{`Aerial photo: ${data.photo.from === "eagleview" ? "EagleView" : "Google"}${data.photo.date ? `, flown ${data.photo.date}` : ""}. North is up.`}</Text> : null}
+            {pictures.hero ? <Text style={[s.small, { marginTop: 6 }]}>{`${photoCredit(data.photo.from, data.photo.date)}. North is up.`}</Text> : null}
           </View>
         </View>
       </View>
@@ -582,7 +584,7 @@ export function CloseUps({ data, pictures }: { data: RoofReportData; pictures: R
           </View>
         ))}
       </View>
-      <Text style={s.small}>{`${data.photo.from === "eagleview" ? "EagleView" : "Google"} aerial photo${data.photo.date ? `, flown ${data.photo.date}` : ""}. North is up in every picture; the quarters overlap a little so nothing falls on a seam.`}</Text>
+      <Text style={s.small}>{`${photoCredit(data.photo.from, data.photo.date)}. North is up in every picture; the quarters overlap a little so nothing falls on a seam.`}</Text>
       <Footer data={data} />
     </Page>
   );

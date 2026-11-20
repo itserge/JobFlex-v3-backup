@@ -9,6 +9,7 @@ import { showsTool, type SpotlightTool } from "@/lib/planSpotlight";
 import { isToolsCatalog } from "@/lib/toolPlans/cards";
 import type { Catalog, ToolId } from "@/lib/toolPlans/shared";
 import { VisitorToolsBuilder } from "@/components/v3/tools-plan/tools-builder";
+import { RoofReportPlate } from "@/components/v3/roof-report-shop/report-only";
 
 /* The price anchor before the footer (CRO stage 2, 2026-09-09). The plans
    are the Subscription page's own catalogue (PricingPlan, via
@@ -80,6 +81,15 @@ export function LandingPricing({
           <div className="mt-8 sm:mt-10">
             <DeckAddonPlate registerHref={registerHref} cta="landing-deck" delay={150} />
           </div>
+        ) : null}
+
+        {/* The roof report on its own (owner, 2026-11-19: "in the pricing on a landing page … show it that they can
+            buy only report"): under the plans, old and new. A roofer's thing: hidden while a fence, HVAC or deck ad
+            visit narrows the page to its own trade (lib/planSpotlight). */}
+        {showsTool("roof", narrow ? spotlight : null) ? (
+          <Reveal delay={160} className="mt-8 sm:mt-10">
+            <RoofReportPlate cta="landing-roof-report" />
+          </Reveal>
         ) : null}
 
         {customOffered && !tools ? (

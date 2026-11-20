@@ -1,0 +1,22 @@
+/* "Buy only a report" on the landing (2026-11-19) — report-only.tsx. The landing's own drawing (jf-lp, landing-e.css):
+   a paper strip between two hairlines, a sheet in a 2px ink frame on a hard offset, the blue primary with its ink
+   line. Phone first; one row from 900px. Classes doubled or nested so the landing's resets never outrank them. */
+.band.band { background: #f6f5f1; border-top: 1px solid rgba(15, 23, 42, 0.1); border-bottom: 1px solid rgba(15, 23, 42, 0.1); }
+.bandIn { display: grid; grid-template-columns: 84px minmax(0, 1fr); grid-template-areas: "pic head" "words words" "go go"; align-items: center; gap: 16px 18px; padding-top: 30px; padding-bottom: 32px; }
+.bandIn .bandPic { grid-area: pic; display: block; width: 84px; height: auto; border: 2px solid #0a0a0a; border-radius: 2px; background: #fff; box-shadow: 4px 4px 0 #1854a0; }
+.bandIn .bandHead { grid-area: head; min-width: 0; }
+.bandIn .bandH { margin: 10px 0 0; font-size: clamp(22px, 5.4vw, 30px); font-weight: 700; line-height: 1.1; letter-spacing: -0.025em; text-wrap: balance; }
+.bandIn .bandP { grid-area: words; margin: 0; max-width: 62ch; font-size: 15.5px; line-height: 1.6; color: #475569; }
+.bandIn .bandP b { color: #0a0a0a; font-weight: 700; }
+.bandIn .bandGo { grid-area: go; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 0 22px; border: 2px solid #0a0a0a; border-radius: 3px; background: #1854a0; color: #fff; font-size: 16px; font-weight: 700; white-space: nowrap; text-decoration: none; transition: background-color 0.2s; }
+.bandIn .bandGo:hover { background: #0e3d7a; }
+.plate.plate { text-align: left; }
+@media (min-width: 900px) {
+  .bandIn { grid-template-columns: 96px minmax(0, 1fr) auto; grid-template-areas: "pic head go" "pic words go"; gap: 6px 32px; padding-top: 34px; padding-bottom: 36px; }
+  .bandIn .bandPic { width: 96px; align-self: center; }
+  .bandIn .bandHead { align-self: end; }
+  .bandIn .bandP { align-self: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bandIn .bandGo { transition: none; }
+}

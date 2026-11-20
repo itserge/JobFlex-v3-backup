@@ -55,14 +55,22 @@ export interface RoofReportInput {
   facts: RoofFacts | null;
   /** the job's state, two letters, for the material prices; null when not known */
   state: string | null;
-  /** the aerial photo on the cover: whose it is, when it was flown, how much ground it shows across */
-  photo: { from: "eagleview" | "google" | null; date: string | null; widthFt: number | null };
+  /**
+   * the aerial photo on the cover: whose it is, when it was flown, how much ground it shows across. "sample": the
+   * public sample report's house, which is drawn — its pictures are never called anybody's aerial photo.
+   */
+  photo: { from: PhotoFrom | null; date: string | null; widthFt: number | null };
   /** when the imagery behind the measurement was flown, when the answer said */
   imageryDate: string | null;
   /** the roof's faces as Google's 3D data reads them, when a reading is on file — for "which way the roof faces" */
   faces?: RoofFaceReading[] | null;
   /** other buildings on the lot that the measurement saw and this report does not cover */
   others?: { count: number; sqft: number | null } | null;
+  /**
+   * the ONE FACE the report marks on the photo (./showFace), when it marks one: the feet of each kind of line round
+   * it. The roof has at least what its own face shows, so no total below is printed smaller than this face's.
+   */
+  markedFace?: { feet: Partial<Record<"EAVE" | "RAKE" | "RIDGE" | "HIP" | "VALLEY", number>> } | null;
   company: RoofReportCompany;
   /** when the report is made */
   now: Date;
@@ -76,6 +84,10 @@ export interface WasteRow {
 }
 
 export type RoofLineKey = "eave" | "rake" | "ridge" | "hip" | "valley";
+export type PhotoFrom = "eagleview" | "google" | "sample";
+/** Whose picture it is, as a caption says it. */
+export const photoCredit = (from: PhotoFrom | null, date: string | null): string =>
+  from === "sample" ? "A sample house, drawn for this sample report" : `${from === "eagleview" ? "EagleView" : "Google"} aerial photo${date ? `, flown ${date}` : ""}`;
 
 /**
  * THE ROOF AT A GLANCE (2026-11-19, owner on the first sample: "something else that would replace that we don't have
@@ -193,7 +205,7 @@ export interface RoofReportData {
   eaves: Array<{ side: string; feet: number }>;
   checkOnSite: string[];
   howMeasured: string[];
-  photo: { from: "eagleview" | "google" | null; date: string | null; widthFt: number | null };
+  photo: { from: PhotoFrom | null; date: string | null; widthFt: number | null };
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -270,12 +282,18 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   const line = (key: RoofLineKey, feet: number | null | undefined, count: number | null = null) => {
     if (feet != null && feet >= 0.5) lines.push({ key, ...LINE_WORDS[key], feet: Math.round(feet), count });
   };
+  // THE MARKED FACE IS A FLOOR. A page of this report shows one face with its own lines measured ("Ridge on this
+  // face 30 ft"); a total printed smaller than that would contradict the page before it. So each estimated total is
+  // at least its face's — a ridge, a hip and a valley are each one line shared by two faces, counted once; a rake has
+  // its twin down the other side of the same gable, so the face's rake counts twice.
+  const onFace = input.markedFace?.feet ?? {};
+  const atLeast = (feet: number | null | undefined, face: number | undefined, times = 1) => Math.max(feet ?? 0, (face ?? 0) * times);
   if (edges) {
     line("eave", edges.eaveFt);
-    line("rake", edges.rakeFt);
-    line("ridge", edges.ridgeFt);
-    line("hip", edges.hipFt);
-    line("valley", valleys?.totalFt ?? edges.valleyFt, valleys && valleys.count > 0 ? valleys.count : null);
+    line("rake", flat ? edges.rakeFt : atLeast(edges.rakeFt, onFace.RAKE, 2));
+    line("ridge", flat ? edges.ridgeFt : atLeast(edges.ridgeFt, onFace.RIDGE));
+    line("hip", flat ? edges.hipFt : atLeast(edges.hipFt, onFace.HIP));
+    line("valley", flat ? (valleys?.totalFt ?? edges.valleyFt) : atLeast(valleys?.totalFt ?? edges.valleyFt, onFace.VALLEY), valleys && valleys.count > 0 ? valleys.count : null);
   }
 
   const facts2: Array<{ label: string; value: string }> = [];
@@ -331,7 +349,9 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
 
   const howMeasured: string[] = [];
   howMeasured.push(
-    input.source === "eagleview"
+    input.photo.from === "sample"
+      ? "Total area and main pitch: in a real report, the aerial measurement of the roof. This sample's figures are its drawn house's own."
+      : input.source === "eagleview"
       ? `Total area and main pitch: EagleView's aerial measurement of the roof${input.imageryDate ? ` (imagery of ${input.imageryDate})` : ""}.`
       : "Total area and main pitch: an estimate from Google's aerial 3D data. EagleView had no measurement for this address, so treat the area as approximate.",
   );
@@ -343,7 +363,8 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
     );
   }
   howMeasured.push(`Waste and squares: arithmetic on the area. ${suggested}% is suggested for this roof's shape and cuts.`);
-  if (input.photo.from) howMeasured.push(`The photos: ${input.photo.from === "eagleview" ? "EagleView's" : "Google's"} aerial picture${input.photo.date ? `, flown ${input.photo.date}` : ""}, cropped to the house and sharpened. Nothing is drawn on them.`);
+  if (input.photo.from === "sample") howMeasured.push("The pictures: this is a sample report, and its house is drawn, not photographed. A real report shows the aerial photo of the roof itself.");
+  else if (input.photo.from) howMeasured.push(`The photos: ${input.photo.from === "eagleview" ? "EagleView's" : "Google's"} aerial picture${input.photo.date ? `, flown ${input.photo.date}` : ""}, cropped to the house and sharpened. Nothing is drawn on them.`);
   if (glance.facing || glance.steepness) howMeasured.push("Which way the roof faces, and its steepness by area: Google's 3D reading of the roof's faces, as shares of the roof.");
   howMeasured.push("Measured from above: confirm on site before ordering.");
 

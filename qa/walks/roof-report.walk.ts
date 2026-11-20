@@ -2,14 +2,19 @@
 // professional roof report without diagram, just good polished pic of the roof … material lists with pricing per local
 // state … pre-calculated material total cost").
 //
+// LIVE FOR EVERYBODY since the report was approved (owner, 2026-11-19: "make roof report live for everybody … roof
+// report to the old subscribers you can add"): the card under a measured roof is every contractor's, and its PDFs come
+// from the member's own route, GET /api/roof-report/pdf.
+//
 // The walk saves one measured roof for QA Co (a T-shaped hip house in Dallas, the answer EagleView would send) and
 // signs in as qa@acme.test, a platform admin:
-//   route      GET /api/admin/roof-report/pdf — the contractor's copy is a PDF of five pages here (cover, at a glance,
+//   admin      GET /api/admin/roof-report/pdf — the contractor's copy is a PDF of five pages here (cover, at a glance,
 //              the roof's lines, three ways to roof it, material list and cost), the homeowner's of four (no list);
 //              a made-up id is a 404 in words; nobody signed in gets 401; an owner who is not a JobFlex admin gets 403;
-//   estimator  the roof estimator, with that roof opened from Recent measurements: the "Roof report" admin card
-//              stands under it with both copies' links, and the "Roof diagram" card is gone — so no drawing starts;
-//              with the admin flag off the card is not there at all;
+//   estimator  the roof estimator, with that roof opened from Recent measurements: the "Roof report" card stands
+//              under it with both copies' links, and the "Roof diagram" card is gone — so no drawing starts;
+//   everybody  with the admin flag OFF the card is still there, and its links open the PDF by the member's route;
+//              that route gives nobody signed in a 401 and another company's roof a 404;
 //   phone      the card on a phone; the console clean.
 // The stand has no working Google key, no EagleView credentials and no height map of the made-up roof, so the report
 // prints WITHOUT its pictures ("No aerial photo of this address could be had today"; no marked face, no close-ups) —
@@ -82,9 +87,18 @@ async function main() {
     `insert into RoofMeasurement (id, organizationId, createdById, source, address, city, state, zip, lat, lng, areaSqft, squares, predominantPitch, facetCount, instantRequestId, instantJson, modelJson, createdAt, updatedAt) values (` +
       `${q(id)}, ${q(org)}, ${q(userId)}, 'instant-outline', '418 Pecan Hollow Dr', 'Dallas', 'TX', '75201', ${LAT0}, ${LNG0}, 2140, 21.4, '6/12', 9, 'walk-roof-report', ${q(JSON.stringify(instant))}, '{}', ${now}, ${now});`,
   );
+  const extra: Array<() => unknown> = [];
   const cleanUp = () => {
     sql(`update User set isPlatformAdmin = ${adminWas === "1" ? 1 : 0} where id = ${q(userId)};`);
     sql(`delete from RoofMeasurement where id = ${q(id)};`);
+    sql(`delete from SyncState where key like ${q(`roofReportFile:${id}:%`)};`);
+    for (const undo of extra) {
+      try {
+        undo();
+      } catch {
+        /* a row that was never made */
+      }
+    }
   };
 
   const browser = await chromium.launch();
@@ -123,9 +137,9 @@ async function main() {
     await row.click();
     const card = page.locator("[data-roof-report-card]");
     await card.waitFor({ timeout: 120_000 });
-    check("the saved roof opened: the Roof report card stands under it, marked as an admin test", /Roof report/.test((await card.textContent()) ?? "") && /Admin test/.test((await card.textContent()) ?? ""));
+    check("the saved roof opened: the Roof report card stands under it, as part of the estimator (no admin-test mark)", /Roof report/.test((await card.textContent()) ?? "") && /Included/.test((await card.textContent()) ?? "") && !/Admin test|Only JobFlex admins/.test((await card.textContent()) ?? ""));
     const links = await card.locator("a[data-roof-report]").evaluateAll((as) => as.map((a) => ({ copy: a.getAttribute("data-roof-report"), href: a.getAttribute("href"), target: a.getAttribute("target") })));
-    check("…with both copies' links to this roof, each in a new tab", links.length === 2 && links.some((l) => l.copy === "contractor" && l.href?.includes(id) && l.href.includes("copy=contractor") && l.target === "_blank") && links.some((l) => l.copy === "homeowner" && l.href?.includes("copy=homeowner")), links);
+    check("…with both copies' links to this roof, each in a new tab", links.length === 2 && links.some((l) => l.copy === "contractor" && l.href?.startsWith("/api/roof-report/pdf?") && l.href.includes(id) && l.href.includes("copy=contractor") && l.target === "_blank") && links.some((l) => l.copy === "homeowner" && l.href?.includes("copy=homeowner")), links);
     check("the Roof diagram card is gone: no drawing is started", (await page.locator("[data-roof-diagram-preview]").count()) === 0);
     const box = await card.boundingBox();
     check("the card fits the page", !!box && box.width > 300 && box.x >= 0);
@@ -133,7 +147,7 @@ async function main() {
     // ── an owner who is not a JobFlex admin ───────────────────────────────
     sql(`update User set isPlatformAdmin = 0 where id = ${q(userId)};`);
     const refused = await ctx.request.get(pdfUrl("contractor"));
-    check("an owner who is not a JobFlex admin: 403 on the route", refused.status() === 403, refused.status());
+    check("an owner who is not a JobFlex admin: 403 on the admin's route", refused.status() === 403, refused.status());
     await page.goto(`${BASE}/dashboard/roof-estimator`, NAV);
     const row2 = page.locator(".rf-recent-row", { hasText: "418 Pecan Hollow Dr" }).first();
     await row2.waitFor({ timeout: 180_000 });
@@ -142,9 +156,32 @@ async function main() {
       return !!el && Object.keys(el).some((k) => k.startsWith("__reactProps"));
     }, undefined, { timeout: 120_000 });
     await row2.click();
-    await page.locator('[data-panel="report"]:not(.is-hidden)').waitFor({ timeout: 120_000 });
-    await page.waitForTimeout(1500);
-    check("…and no card on the estimator: a contractor sees the roof exactly as before", (await page.locator("[data-roof-report-card]").count()) === 0 && (await page.locator("[data-roof-diagram-preview]").count()) === 0);
+    const card2 = page.locator("[data-roof-report-card]");
+    await card2.waitFor({ timeout: 120_000 });
+    check("…but the card is every contractor's now: it stands under the roof with the admin flag off", (await card2.locator("a[data-roof-report]").count()) === 2 && (await page.locator("[data-roof-diagram-preview]").count()) === 0);
+    const memberUrl = (copy: string, of = id) => `${BASE}/api/roof-report/pdf?id=${encodeURIComponent(of)}&copy=${copy}`;
+    const mine = await ctx.request.get(memberUrl("contractor"), { timeout: 180_000 });
+    const mBody = await mine.body();
+    check("…and its link opens the contractor's copy by the member's own route: a PDF of five pages", mine.status() === 200 && /application\/pdf/.test(mine.headers()["content-type"] ?? "") && pagesOf(mBody) === 5 && /no-store/.test(mine.headers()["cache-control"] ?? ""), [mine.status(), pagesOf(mBody)]);
+    const theirs = await ctx.request.get(memberUrl("homeowner"), { timeout: 180_000 });
+    check("…the homeowner's copy: four pages", theirs.status() === 200 && pagesOf(await theirs.body()) === 4, theirs.status());
+    const again = await ctx.request.get(memberUrl("contractor"), { timeout: 180_000 });
+    check("…opened again it is the same report (made once and kept, where the stand has a file store)", again.status() === 200 && pagesOf(await again.body()) === 5, again.status());
+    // another company's roof: saved under a company QA's owner has no seat in
+    const otherOrg = `walkorg${randomBytes(6).toString("hex")}`;
+    const otherId = `walkroof${randomBytes(8).toString("hex")}`;
+    sql(`insert into Organization (id, name, slug, createdAt, updatedAt) values (${q(otherOrg)}, 'Walk Other Roofing', ${q(otherOrg)}, ${now}, ${now});`);
+    sql(
+      `insert into RoofMeasurement (id, organizationId, createdById, source, address, city, state, zip, lat, lng, areaSqft, squares, predominantPitch, facetCount, instantRequestId, instantJson, modelJson, createdAt, updatedAt) values (` +
+        `${q(otherId)}, ${q(otherOrg)}, null, 'instant-outline', '9 Other Co Ln', 'Dallas', 'TX', '75201', ${LAT0}, ${LNG0}, 2140, 21.4, '6/12', 9, 'walk-roof-other', ${q(JSON.stringify(instant))}, '{}', ${now}, ${now});`,
+    );
+    extra.push(() => sql(`delete from RoofMeasurement where id = ${q(otherId)};`), () => sql(`delete from Organization where id = ${q(otherOrg)};`));
+    const notMine = await ctx.request.get(memberUrl("contractor", otherId));
+    check("another company's roof: 404, as if it were not on file", notMine.status() === 404 && /not on file/.test((await notMine.json()).error ?? ""), notMine.status());
+    const anon2 = await browser.newContext();
+    const nobody2 = await anon2.request.get(memberUrl("contractor"));
+    check("nobody signed in: 401 on the member's route", nobody2.status() === 401, nobody2.status());
+    await anon2.close();
     sql(`update User set isPlatformAdmin = 1 where id = ${q(userId)};`);
 
     // ── phone ──────────────────────────────────────────────────────────────

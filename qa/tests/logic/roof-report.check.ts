@@ -103,6 +103,19 @@ check("its number and date", /^RR-26-[A-Z0-9]{6}$/.test(data.number) && data.dat
 check("the lines are the estimator's own figures", data.lines.find((l) => l.key === "eave")?.feet === Math.round(edges.eaveFt) && data.lines.find((l) => l.key === "ridge")?.feet === Math.round(edges.ridgeFt) && data.lines.find((l) => l.key === "hip")?.feet === Math.round(edges.hipFt) && data.lines.find((l) => l.key === "valley")?.feet === Math.round(valleys.totalFt), data.lines);
 check("…the valleys with their count, a hip roof with no rake row", data.lines.find((l) => l.key === "valley")?.count === 4 && !data.lines.some((l) => l.key === "rake"));
 check("…and marked as estimates", data.linesEstimated === true);
+// The marked face is a floor (2026-11-19): a page shows one face with its own lines measured, and no total after it
+// may be smaller than that face's.
+{
+  const ridge = Math.round(edges.ridgeFt), hip = Math.round(edges.hipFt);
+  const floored = roofReportData(input({ markedFace: { feet: { EAVE: 18, RAKE: 13.4, RIDGE: ridge + 12, HIP: 4, VALLEY: 3 } } }));
+  const of = (k: string) => floored.lines.find((l) => l.key === k)?.feet;
+  check("a total is never printed smaller than the marked face's own line: the ridge rises to the face's", of("ridge") === ridge + 12, [of("ridge"), ridge]);
+  check("…a face's rake counts twice (its twin runs down the other side of the gable), so a hip roof with a gabled wing gets its rake row", of("rake") === 27, of("rake"));
+  check("…and a total already larger than the face's is left as the estimator has it", of("hip") === hip && of("valley") === data.lines.find((l) => l.key === "valley")?.feet && of("eave") === data.lines.find((l) => l.key === "eave")?.feet);
+  check("…with no marked face the lines are exactly the estimator's", JSON.stringify(roofReportData(input({ markedFace: null })).lines) === JSON.stringify(data.lines));
+}
+const sample = roofReportData(input({ photo: { from: "sample", date: null, widthFt: 120 } }));
+check("the public sample never says its drawn house was measured or photographed by anybody", !sample.howMeasured.some((t) => /EagleView's aerial measurement|Google's aerial picture|EagleView's aerial picture/.test(t)) && sample.howMeasured.some((t) => /drawn, not photographed/.test(t)) && sample.howMeasured.some((t) => /sample's figures are its drawn house's own/.test(t)));
 check("no drawing of the whole roof is left in the report's data", !("plan" in data) && !("facetsTable" in data) && !("traced" in data) && !("outline" in (data.photo as object)));
 check("the squares to order follow the suggested waste", data.suggestedWastePct === suggestedWaste(facts) && data.orderSquares === squaresToThird(2140 * (1 + data.suggestedWastePct / 100)));
 const fact = (label: string) => data.facts.find((f) => f.label === label)?.value;

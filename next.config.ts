@@ -38,7 +38,16 @@ const nextConfig: NextConfig = {
   // under a running `next start` — the sweep then measures half of someone else's build.
   ...(process.env.JOBFLEX_DIST_DIR ? { distDir: process.env.JOBFLEX_DIST_DIR } : {}),
   reactStrictMode: true,
-  typedRoutes: true,
+  // TYPED ROUTES OFF (2026-11-19). With `typedRoutes: true` Next types every <Link href> and every `x as Route`
+  // against one union of all the app's addresses. The app has outgrown it: at about 497 addresses (190 of them API
+  // routes) TypeScript gives up on that union — "TS2589: Type instantiation is excessively deep and possibly
+  // infinite" at the first `as Route` of each kind it meets. Measured on this tree: 496 addresses pass, 497 pass,
+  // 498 fail — so ONE more page anywhere failed the build's type check, in files nobody had touched (the roof
+  // report's buy page needed five). `Route` is now Next's own plain `string & {}`: the 433 `as Route` casts and
+  // every <Link> compile as before, and nothing at run time reads this flag. What is lost: a mistyped literal href
+  // is no longer a compile error — a dead link is caught by a walk, not by tsc. To turn it back on, the union has
+  // to shrink first.
+  typedRoutes: false,
   // pdf.js (lib/subQuotes/pdfText, 2026-11-08) runs in Node for the estimate reader: loaded from node_modules at
   // run time, not bundled — its legacy build carries browser globals the server bundle has no use for.
   serverExternalPackages: ["pdfjs-dist"],

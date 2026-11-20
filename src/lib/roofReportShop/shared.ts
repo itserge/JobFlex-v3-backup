@@ -1,0 +1,289 @@
+// THE ROOF REPORT, SOLD (2026-11-19) — what is sold, to whom, and the rules of a buyer's balance. Pure, browser-safe.
+//
+// Owner, 2026-11-19: "where the people going to order the report or buy it. We should show them a sample how they will
+// see the report. And make it smart presentable wow. With tariffs per bundle … add to admin statistics as well. How
+// many was bought? And make sure the Stripe connected." And the rule for a roof that will not measure: "give a chance
+// to remeasure one more time with no charge. And if it's still a problem with this address, then don't charge him, and
+// he can go to the next address."
+//
+// HOW IT IS SOLD. Anyone, with no JobFlex account: pick a pack on /roof-report, pay by card on Stripe's page, and land
+// on a PRIVATE LINK (/roof-report/my/<token>, also sent by email) — the buyer's page: how many reports are left, the
+// address form, every report made, more packs. Whoever holds the link holds the reports; there is no password and no
+// sign-up, because every JobFlex sign-up starts a plan's trial and a person who wants one $9.99 report should not have
+// to start one. The page offers JobFlex itself to whoever wants estimates and proposals from the same roof.
+//
+// A REPORT IS TAKEN FROM THE BALANCE ONLY WHEN IT COMES OUT. The report is set aside when the address is sent, and
+// given back the moment the roof cannot be measured. The same address may be tried again at once, for nothing; after a
+// second failure in a day that address is closed ("try another address") and the report stays on the balance.
+//
+// Everything is kept in SyncState rows (./store) — no table of its own:
+//   roofWallet:<token>          the buyer's page: who, the balance, the reports made, the tries;
+//   roofWalletMail:<hash>       the links an email holds, for "send me my link";
+//   roofBuy:<checkout session>  one paid pack — written once, so a pack lands once whoever reports it first;
+//   roofOrder:<id>              one report made, or one try that failed — what the admin's numbers count.
+
+export const REPORT_PURPOSE = "roof-report-pack";
+/** Where the report is sold, and a buyer's own page under it. */
+export const REPORT_SHOP_PATH = "/roof-report";
+export const walletPath = (token: string): string => `${REPORT_SHOP_PATH}/my/${token}`;
+
+/**
+ * THE SAMPLE (owner: "find or build any sample house roof and make a report … show them a sample how they will see
+ * the report"). A house that does not exist, drawn by code, run through the report's own code — nobody's home and
+ * nobody's aerial photo is published. The pages are pictures of that PDF (public/roof-report/sample).
+ */
+export const REPORT_SAMPLE = {
+  pdf: `${REPORT_SHOP_PATH}/sample/jobflex-roof-report-sample.pdf`,
+  page: (n: number): string => `${REPORT_SHOP_PATH}/sample/page-${n}.jpg`,
+  thumb: (n: 1 | 3 | 7): string => `${REPORT_SHOP_PATH}/sample/thumb-${n}.jpg`,
+  /** each page's picture is this size */
+  width: 1082,
+  height: 1400,
+  pages: [
+    { n: 1, name: "Cover", note: "The roof's photo, its area, squares and main pitch" },
+    { n: 2, name: "At a glance", note: "Shape, steepness, which way it faces, what to expect on it" },
+    { n: 3, name: "One face, marked", note: "Eave, rake, ridge and valley shown on the photo" },
+    { n: 4, name: "Close up", note: "The roof in four quarters, to look for wear" },
+    { n: 5, name: "The roof's lines", note: "Eaves, rakes, ridges, hips, valleys, waste and squares" },
+    { n: 6, name: "Three ways to roof it", note: "30-year shingle, Presidential, metal" },
+    { n: 7, name: "Material list and cost", note: "Every line priced for the job's state" },
+  ],
+} as const;
+
+export interface ReportPack {
+  id: "one" | "five" | "twenty";
+  reports: number;
+  cents: number;
+  /** on the pack's card */
+  name: string;
+  blurb: string;
+}
+
+/** The tariffs (owner: "tariffs per bundle"). One report is $9.99; a pack lowers the price of each. */
+export const REPORT_PACKS: readonly ReportPack[] = [
+  { id: "one", reports: 1, cents: 999, name: "One report", blurb: "For the roof in front of you" },
+  { id: "five", reports: 5, cents: 3900, name: "Pack of 5", blurb: "For a week of bids" },
+  { id: "twenty", reports: 20, cents: 12900, name: "Pack of 20", blurb: "For a busy month" },
+];
+
+export const packById = (id: string | null | undefined): ReportPack | null => REPORT_PACKS.find((p) => p.id === id) ?? null;
+export const dollars = (cents: number): string => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
+/** What one report costs in a pack, cents — rounded to the cent. */
+export const centsEach = (p: ReportPack): number => Math.round(p.cents / p.reports);
+/** How much a pack saves against buying its reports one at a time, whole percent (0 for the single report). */
+export function packSaves(p: ReportPack): number {
+  const one = REPORT_PACKS[0];
+  return p.reports <= 1 ? 0 : Math.round((1 - p.cents / (one.cents * p.reports)) * 100);
+}
+
+/** Reports never expire; a balance is whole reports. */
+export interface WalletReport {
+  /** the order's id (./store roofOrder:<id>) */
+  id: string;
+  at: string;
+  /** "1742 Harlow Pine Ct, Spokane, WA 99208" */
+  address: string;
+  areaSqft: number | null;
+}
+
+export interface ReportWallet {
+  /** the private link's secret, and the row's key */
+  token: string;
+  /** a short public name for it in the admin's lists — never the token */
+  ref: string;
+  email: string;
+  /** who the reports are prepared by — printed on each */
+  company: { name: string; phone: string | null };
+  /** reports left to make */
+  credits: number;
+  bought: number;
+  used: number;
+  /** newest first */
+  reports: WalletReport[];
+  /** tries that failed, by address key: how many, and when the last one was */
+  tries: Record<string, { n: number; at: string }>;
+  mode: "live" | "test";
+  createdAt: string;
+}
+
+/** What a buyer's page is drawn from — the row without its secret (the token stays in the address bar) and its tries. */
+export interface WalletView {
+  company: { name: string; phone: string | null };
+  email: string;
+  credits: number;
+  used: number;
+  reports: WalletReport[];
+}
+export const walletView = (w: ReportWallet): WalletView => ({ company: w.company, email: w.email, credits: w.credits, used: w.used, reports: w.reports });
+
+/** A buyer's page keeps this many reports listed; older ones stay on file under the admin's numbers. */
+export const WALLET_REPORTS_KEPT = 200;
+/** An address that fails this many times in a day is closed for the day. */
+export const TRIES_A_DAY = 2;
+/**
+ * A page whose addresses fail this many times in a day rests until tomorrow. A failed try takes no report from the
+ * buyer, but a lookup that finds no roof can still cost JobFlex its price — so one paid report cannot be turned into
+ * an endless run of free lookups. Six is three addresses tried twice: more than a roofer's honest bad day.
+ */
+export const FAILS_A_DAY = 6;
+const DAY_MS = 24 * 3_600_000;
+
+const TOKEN_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+export const TOKEN_LENGTH = 28;
+export const isWalletToken = (v: unknown): v is string => typeof v === "string" && v.length === TOKEN_LENGTH && [...v].every((c) => TOKEN_ALPHABET.includes(c));
+/** A token from random bytes (the caller brings them: crypto on the server, a fixed list in a check). */
+export function tokenFrom(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < TOKEN_LENGTH; i++) out += TOKEN_ALPHABET[bytes[i % bytes.length] % TOKEN_ALPHABET.length];
+  return out;
+}
+
+export const cleanEmail = (v: unknown): string | null => {
+  const t = typeof v === "string" ? v.trim().toLowerCase() : "";
+  return t.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(t) ? t : null;
+};
+export const cleanCompany = (name: unknown, phone: unknown): { name: string; phone: string | null } | null => {
+  const n = typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
+  const p = typeof phone === "string" ? phone.replace(/[^\d+().\- x]/g, "").trim().slice(0, 30) : "";
+  return n.length >= 2 ? { name: n, phone: p.replace(/\D/g, "").length >= 7 ? p : null } : null;
+};
+
+export interface ReportAddress {
+  address: string;
+  city: string;
+  state: string;
+  zip: string;
+}
+/** A US street address in four parts, tidied; null when a part is missing or plainly not one. */
+export function cleanAddress(v: { address?: unknown; city?: unknown; state?: unknown; zip?: unknown }): ReportAddress | null {
+  const s = (x: unknown, max: number) => (typeof x === "string" ? x.replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const address = s(v.address, 120), city = s(v.city, 60), state = s(v.state, 2).toUpperCase(), zip = s(v.zip, 10);
+  if (!/\d/.test(address) || address.length < 5 || city.length < 2 || !/^[A-Z]{2}$/.test(state) || !/^\d{5}(-\d{4})?$/.test(zip)) return null;
+  return { address, city, state, zip };
+}
+export const addressLine = (a: ReportAddress): string => `${a.address}, ${a.city}, ${a.state} ${a.zip}`;
+/** One address, however it was typed: the key its tries are counted under. */
+export const addressKey = (a: ReportAddress): string => [a.address, a.city, a.state, a.zip.slice(0, 5)].map((p) => p.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim()).join("|");
+
+/* ── The balance's rules: each takes a wallet and gives the next one, or says why not ─────────────────────────── */
+
+export type Refusal = { ok: false; error: string; code: "no-reports" | "closed-address" | "too-many-failures" };
+
+/** A pack paid: its reports go on the balance. */
+export function addPack(w: ReportWallet, pack: ReportPack): ReportWallet {
+  return { ...w, credits: w.credits + pack.reports, bought: w.bought + pack.reports };
+}
+
+/** Whether this address may be tried now, and the words when it may not. */
+export function mayTry(w: ReportWallet, a: ReportAddress, now: Date): { ok: true } | Refusal {
+  const t = w.tries[addressKey(a)];
+  if (t && t.n >= TRIES_A_DAY && now.getTime() - new Date(t.at).getTime() < DAY_MS) {
+    return { ok: false, code: "closed-address", error: "We could not measure this address, twice. Nothing was taken from your reports. Please try another address — this one can be tried again tomorrow." };
+  }
+  if (w.credits < 1) return { ok: false, code: "no-reports", error: "There are no reports left on this page. Add a pack to make more." };
+  const failsToday = Object.values(w.tries).reduce((a, x) => a + (now.getTime() - new Date(x.at).getTime() < DAY_MS ? x.n : 0), 0);
+  if (failsToday >= FAILS_A_DAY) {
+    return { ok: false, code: "too-many-failures", error: "Several addresses could not be measured today, so this page is resting until tomorrow. Nothing was taken from your reports. If the addresses are right, write to support@jobflex.app and we will look at them." };
+  }
+  return { ok: true };
+}
+
+/** The address is sent: one report is set aside. Call only after mayTry. */
+export function setAside(w: ReportWallet): ReportWallet {
+  return { ...w, credits: w.credits - 1 };
+}
+
+/** The roof was measured: the report set aside is used, and listed. The address's failed tries are forgotten. */
+export function reportMade(w: ReportWallet, a: ReportAddress, report: Omit<WalletReport, "address">): ReportWallet {
+  const tries = { ...w.tries };
+  delete tries[addressKey(a)];
+  return { ...w, used: w.used + 1, reports: [{ ...report, address: addressLine(a) }, ...w.reports].slice(0, WALLET_REPORTS_KEPT), tries };
+}
+
+/**
+ * The roof was not measured: the report set aside goes back, and the try is counted against the address (a count
+ * older than a day starts again). `counts` false: the failure was ours or the measuring service's (not the address's)
+ * — the report goes back and no try is counted.
+ */
+export function reportFailed(w: ReportWallet, a: ReportAddress, now: Date, counts = true): ReportWallet {
+  const key = addressKey(a);
+  const was = w.tries[key];
+  const fresh = was && now.getTime() - new Date(was.at).getTime() < DAY_MS ? was.n : 0;
+  const tries = counts ? { ...w.tries, [key]: { n: fresh + 1, at: now.toISOString() } } : w.tries;
+  // keep the map small: the newest forty addresses
+  const kept = Object.fromEntries(Object.entries(tries).sort((x, y) => (x[1].at < y[1].at ? 1 : -1)).slice(0, 40));
+  return { ...w, credits: w.credits + 1, tries: kept };
+}
+
+/** What the buyer reads after a failed try: the first time, try again; the second, another address. */
+export function failureWords(w: ReportWallet, a: ReportAddress, why: string | null): string {
+  const n = w.tries[addressKey(a)]?.n ?? 0;
+  const lead = why ? `${why.replace(/\.$/, "")}.` : "We could not measure this roof.";
+  return n >= TRIES_A_DAY
+    ? `${lead} That is twice for this address, so it is closed for today. Nothing was taken from your reports: please go on to another address.`
+    : `${lead} Nothing was taken from your reports. Check the address and try once more — the second try is free too.`;
+}
+
+/* ── What the admin's page counts ──────────────────────────────────────────────────────────────────────────────── */
+
+export interface ReportPurchase {
+  session: string;
+  wallet: string; // the wallet's ref
+  email: string;
+  company: string;
+  pack: ReportPack["id"];
+  reports: number;
+  cents: number;
+  at: string;
+  mode: "live" | "test";
+}
+
+export interface ReportOrder {
+  id: string;
+  wallet: string; // the wallet's ref
+  email: string;
+  address: string;
+  state: string;
+  at: string;
+  ok: boolean;
+  /** the roof measurement the report is made from, when it came out */
+  measurementId: string | null;
+  areaSqft: number | null;
+  /** the stored PDFs, when they could be stored */
+  files: { contractor: string | null; homeowner: string | null } | null;
+  /** why it failed, in words */
+  error: string | null;
+  mode: "live" | "test";
+}
+
+export interface ShopNumbers {
+  packs: number;
+  reportsSold: number;
+  cents: number;
+  reportsMade: number;
+  reportsLeft: number;
+  failedTries: number;
+  buyers: number;
+  byPack: Array<{ pack: ReportPack["id"]; name: string; count: number; reports: number; cents: number }>;
+}
+
+/** The admin page's figures from the rows. `mode`: count only live money, or only the test mode's. */
+export function shopNumbers(purchases: readonly ReportPurchase[], orders: readonly ReportOrder[], mode: "live" | "test"): ShopNumbers {
+  const buys = purchases.filter((p) => p.mode === mode);
+  const made = orders.filter((o) => o.mode === mode);
+  const reportsSold = buys.reduce((a, p) => a + p.reports, 0);
+  const reportsMade = made.filter((o) => o.ok).length;
+  return {
+    packs: buys.length,
+    reportsSold,
+    cents: buys.reduce((a, p) => a + p.cents, 0),
+    reportsMade,
+    reportsLeft: Math.max(0, reportsSold - reportsMade),
+    failedTries: made.filter((o) => !o.ok).length,
+    buyers: new Set(buys.map((p) => p.email)).size,
+    byPack: REPORT_PACKS.map((pk) => {
+      const of = buys.filter((p) => p.pack === pk.id);
+      return { pack: pk.id, name: pk.name, count: of.length, reports: of.reduce((a, p) => a + p.reports, 0), cents: of.reduce((a, p) => a + p.cents, 0) };
+    }),
+  };
+}

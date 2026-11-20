@@ -86,7 +86,12 @@ async function googleFaces(row: { address: string | null; city: string | null; s
 
 const jpegSrc = (jpeg: Buffer) => `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 
-export async function loadRoofReport(measurementId: string, copy: RoofReportCopy): Promise<{ ok: true; report: LoadedRoofReport } | { ok: false; reason: string }> {
+/**
+ * `preparedBy`: the name and phone the report carries in place of the measuring company's — a report bought on its
+ * own (lib/roofReportShop) is measured under the shop's company and prepared by its buyer. No logo, the report's own
+ * accent.
+ */
+export async function loadRoofReport(measurementId: string, copy: RoofReportCopy, opts: { preparedBy?: { name: string; phone: string | null } } = {}): Promise<{ ok: true; report: LoadedRoofReport } | { ok: false; reason: string }> {
   const row = await db.roofMeasurement.findUnique({ where: { id: measurementId }, include: { organization: { select: { name: true, phone: true, website: true, address: true, logoUrl: true, primaryColor: true } } } });
   if (!row) return { ok: false, reason: "That roof measurement is not on file." };
   const dto = toDTO(row);
@@ -125,7 +130,10 @@ export async function loadRoofReport(measurementId: string, copy: RoofReportCopy
     imageryDate: shotDateWords(flown),
     faces,
     others,
-    company: { name: org?.name ?? "JobFlex", phone: org?.phone ?? null, website: org?.website ?? null, address: org?.address ?? null, logoSrc: await pdfLogoSrc(org?.logoUrl ?? null), accent: brandAccent(org?.primaryColor)?.accent ?? null },
+    markedFace: face ? { feet: face.on.feet } : null,
+    company: opts.preparedBy
+      ? { name: opts.preparedBy.name, phone: opts.preparedBy.phone, website: null, address: null, logoSrc: null, accent: null }
+      : { name: org?.name ?? "JobFlex", phone: org?.phone ?? null, website: org?.website ?? null, address: org?.address ?? null, logoSrc: await pdfLogoSrc(org?.logoUrl ?? null), accent: brandAccent(org?.primaryColor)?.accent ?? null },
     now: new Date(),
   });
   const pictures: ReportPdfPictures = {

@@ -357,7 +357,7 @@ export class StillProcessingError extends Error {
  * processing is bought twice), and only when the address already has every
  * pack does it place a fresh full order.
  */
-export async function obtainInstant(input: EvOrderInput, organizationId: string, forceNewOrder: boolean, deadlineAt: number): Promise<ObtainedInstant> {
+export async function obtainInstant(input: EvOrderInput, organizationId: string, forceNewOrder: boolean, deadlineAt: number, prepaid = false): Promise<ObtainedInstant> {
   const addressKey = instantAddressKey(input);
   const keyed = addressKey !== "|||";
   const deps = orderDeps(organizationId, addressKey, input);
@@ -469,9 +469,14 @@ export async function obtainInstant(input: EvOrderInput, organizationId: string,
   // and never reaches this line.
   // THE PLAN'S MONTH (owner, 2026-10-26 — audit §1): a paid measurement is
   // one of the plan's roofMeasurements; the daily ceiling below still holds.
-  await enforcePlanLimit(organizationId, "roofMeasurements");
-  const cap = await takeRoofOrderCap(organizationId, forceNewOrder);
-  if (!cap.ok) throw new RoofCapError(cap.error);
+  // A PREPAID order (2026-11-19, lib/roofReportShop: a roof report bought on its own) is neither: it is paid for by
+  // the report it comes out of, the shop keeps its own ceilings per buyer, and the company it is ordered under is
+  // the shop's — whose plan and day are not the buyer's.
+  if (!prepaid) {
+    await enforcePlanLimit(organizationId, "roofMeasurements");
+    const cap = await takeRoofOrderCap(organizationId, forceNewOrder);
+    if (!cap.ok) throw new RoofCapError(cap.error);
+  }
   const skip = forceNewOrder && hasAll ? [] : [...have, ...stillPending];
   const base = skip.length && parts.length ? mergeInstantResults(parts) : null;
   // The area order is waited for under this budget; the other packs are placed
@@ -895,14 +900,16 @@ export async function instantMeasure(
   // reused (it is the same address), only which roof the report is about changes. `mainIndex` names that building
   // exactly ("Make main", 2026-10-26 — also off the lot, where a pin alone gives way to the vendor's point), and
   // `included` carries the buildings already ticked into the estimate over to the new measurement.
-  opts?: { forceNewOrder?: boolean; building?: LatLng; mainIndex?: number; included?: number[] },
+  // `prepaid`: the measurement is paid for by a roof report bought on its own (lib/roofReportShop) — the plan's month,
+  // the company's daily ceiling and the trial's allowance do not apply; the shop sets its own.
+  opts?: { forceNewOrder?: boolean; building?: LatLng; mainIndex?: number; included?: number[]; prepaid?: boolean },
 ): Promise<MeasureResult> {
   if (!isEagleViewEnabled()) return { ok: false, error: "Roof measurement is not configured" };
   if (!input.address && input.lat == null) return { ok: false, error: "Pick an address first" };
   // The card-less trial's ceilings (lib/trialMeter): a measurement is one
   // roof measurement — given back below when a stored order answers it — and
   // a paid re-measure is an EagleView order, which needs a card.
-  const trial = await takeTrialCap(organizationId, opts?.forceNewOrder ? "eagleViewOrders" : "roofMeasurements");
+  const trial = opts?.prepaid ? { ok: true as const, refund: async () => {} } : await takeTrialCap(organizationId, opts?.forceNewOrder ? "eagleViewOrders" : "roofMeasurements");
   if (!trial.ok) return trial.failure;
   const deadlineAt = Date.now() + ACTION_BUDGET_MS;
 
@@ -911,7 +918,7 @@ export async function instantMeasure(
   let reuse: { requestId: string; how: "stored" | "recovered" } | undefined;
   let packs: PackReport;
   try {
-    const got = await obtainInstant(input, organizationId, opts?.forceNewOrder === true, deadlineAt);
+    const got = await obtainInstant(input, organizationId, opts?.forceNewOrder === true, deadlineAt, opts?.prepaid === true);
     instant = got.instant;
     reuse = got.reuse;
     packs = got.packs;
