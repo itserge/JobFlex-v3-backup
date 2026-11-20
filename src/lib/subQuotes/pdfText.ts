@@ -6,7 +6,9 @@ import "server-only";
 
 import { readIsSparse } from "./shared";
 
-export type PdfText = { pages: number; text: string; sparse: boolean };
+/** `pageTexts`: each page's words, in order (2026-11-19: a 39-page closet proposal had its "Total Net Cost" on its
+ *  last pages; reading the first 20 never saw the price — the reader picks pages by them, ./shared pagesForRead). */
+export type PdfText = { pages: number; text: string; sparse: boolean; pageTexts: string[] };
 
 /** pdf.js in Node runs its worker in the same thread (a "fake worker") and loads pdf.worker.mjs by a path it builds
  *  at run time — a path a server function's file tracing never sees, so on the server the file can be missing and
@@ -18,22 +20,23 @@ async function ensureWorker(): Promise<void> {
   g.pdfjsWorker = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
 }
 
-/** The words of up to `maxPages` pages, tidied; `sparse` when a page carries almost no letters (a scan). Throws on a
- *  file that is not a PDF. */
-export async function pdfTextOf(bytes: Uint8Array, maxPages = 20): Promise<PdfText> {
+/** The words of up to `maxPages` pages — every page of an estimate, the price is often on the last — tidied, and each
+ *  page's own; `sparse` when the pages carry almost no letters (a scan). Throws on a file that is not a PDF. */
+export async function pdfTextOf(bytes: Uint8Array, maxPages = 300): Promise<PdfText> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   await ensureWorker();
   const doc = await pdfjs.getDocument({ data: bytes, useSystemFonts: true, disableFontFace: true, isEvalSupported: false }).promise;
   try {
-    let text = "";
+    const pageTexts: string[] = [];
     const n = Math.min(doc.numPages, maxPages);
     for (let i = 1; i <= n; i++) {
       const page = await doc.getPage(i);
       const content = await page.getTextContent();
-      text += content.items.map((it) => ("str" in it ? it.str : "")).join(" ") + "\n";
+      pageTexts.push(content.items.map((it) => ("str" in it ? it.str : "")).join(" ").replace(/[ \t]+/g, " ").trim());
+      page.cleanup();
     }
-    const clean = text.replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
-    return { pages: doc.numPages, text: clean, sparse: readIsSparse(clean, n) };
+    const clean = pageTexts.join("\n").replace(/\s*\n\s*/g, "\n").trim();
+    return { pages: doc.numPages, text: clean, sparse: readIsSparse(clean, n), pageTexts };
   } finally {
     await doc.destroy().catch(() => undefined);
   }

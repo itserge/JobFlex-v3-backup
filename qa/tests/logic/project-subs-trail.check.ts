@@ -5,7 +5,7 @@
 // day in words, the row's colour and word, and the four steps — sent, opened, price, awarded.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/project-subs-trail.check.ts
 import { attributeReplies, budgetChip, dueWords, emailReach, pillOf, priceHold, reachParts, replyWords, textReach, trailOf, whenWords, type TrailQuote } from "../../../src/lib/projectSubs/trail";
-import { awardWarning } from "../../../src/lib/subQuotes/shared";
+import { awardWarning, pagesForRead } from "../../../src/lib/subQuotes/shared";
 
 let bad = 0;
 const check = (name: string, ok: boolean, extra: unknown = "") => {
@@ -80,6 +80,17 @@ check("…read with a total: 'read', Use $4,850 in one click", JSON.stringify(pr
 check("…read with no total in it: 'unread' (no total in it)", priceHold({ amount: null, status: "QUOTED", versions: [vRead({ reviewStatus: "READ", read: total(null) })] })?.kind === "unread" && (priceHold({ amount: null, status: "QUOTED", versions: [vRead({ reviewStatus: "READ", read: total(null) })] }) as { why: string | null }).why === "no total in it");
 check("…nothing holds it: a price is on, no document, or not a quote in", priceHold({ amount: 4850, status: "QUOTED", versions: [vRead({})] }) === null && priceHold({ amount: null, status: "QUOTED", versions: [vRead({ document: null })] }) === null && priceHold({ amount: null, status: "ASKED", versions: [] }) === null && priceHold({ amount: null, status: "AWARDED", versions: [vRead({})] }) === null);
 check("…the newest version with a document is the one that counts", priceHold({ amount: null, status: "QUOTED", versions: [vRead({ id: "v1", reviewStatus: "READ", read: total(4000) }), vRead({ id: "v2" })] })?.versionId === "v2");
+
+check("…a read that says $0 (it found no pricing) is no total: 'unread', never 'Use $0'", priceHold({ amount: null, status: "QUOTED", versions: [vRead({ reviewStatus: "READ", read: total(0) })] })?.kind === "unread");
+
+// ── The pages the reader is given (owner, 2026-11-19: a 39-page proposal, "Total Net Cost $7,246.83" near its end,
+//    read as "no pricing — $0" because only its first 20 pages were read) ──────────────────────────────────────────
+const proposal = Array.from({ length: 39 }, (_, i) => (i === 37 ? "Order Sub Total $6,366.83 Tear Out $880.00 Net Sub Total $7,246.83 Tax TBD $0.00 Total Net Cost $7,246.83" : i === 0 ? "Proposal for Amy Hawkins — Closet Works — 34219" : `Design page ${i + 1}: White Melamine 3/4" shelving, matte aluminum accessories. `.repeat(30)));
+const all = pagesForRead(proposal, 1_000_000);
+check("a long estimate that fits: every page, each under its number", all.kept.length === 39 && all.text.startsWith("--- page 1 ---\nProposal for Amy Hawkins") && all.text.includes("--- page 38 ---\nOrder Sub Total $6,366.83"));
+const tight = pagesForRead(proposal, 9_000);
+check("…too long for the reader's room: the first page and the page with the money (38 of 39) are always given, in page order", tight.kept.includes(1) && tight.kept.includes(38) && tight.text.includes("Total Net Cost $7,246.83") && tight.text.length <= 9_000 && [...tight.kept].sort((a, b) => a - b).join() === tight.kept.join(), tight.kept);
+check("…pages with more money words come before plain design pages", pagesForRead(["intro", "plain", "Price $100 Total $100", "plain", "Deposit $50"], 70).kept.join() === "1,3", pagesForRead(["intro", "plain", "Price $100 Total $100", "plain", "Deposit $50"], 70).kept);
 
 // ── Over or under the stage's budget (owner: "check if they check the budget if it exists. For over budgeting") ─────
 check("a price over the stage's own budget line: '$350 over the $4,500 budget'", JSON.stringify(budgetChip({ amount: 4850, line: 4500, lineFrom: "stage" })) === JSON.stringify({ ok: false, words: "$350 over the $4,500 budget" }));
