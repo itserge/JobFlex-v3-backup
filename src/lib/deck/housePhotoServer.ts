@@ -11,12 +11,18 @@
 // what the picture IS — a room, a car, a plan drawing is refused with a word to the user and nothing is built (owner:
 // "first we gotta make sure it's the house") — and the house's own silhouette, so the passes after it read only the
 // house ("and we can copy only the house").
+//
+// ANY BUILDING IS READ (2026-11-20). A client's photo of a row of shops was refused as "a building, but not a house's
+// wall a deck could meet" — owner: "make sure it accepts all kinds … even if it's a commercial or any other
+// buildings". Only a picture with no building's outside wall in it is refused now (a room, or no building at all);
+// a shop, an office, a barn is read like a house, and a picture the model could not name is read for whatever wall
+// it shows. The card then still offers to mark the wall by hand.
 
 import { randomUUID } from "node:crypto";
 import { logServerError } from "@/lib/server-events";
 import { runVisionStructured, type VisionEffort } from "@/lib/sdk/openaiVision";
 import { ensureModel, friendlyAIError, getVisionModel, isOpenAIEnabled } from "@/lib/sdk/openai";
-import { HOUSE_READ_PROMPT_PX, HOUSE_ZOOM_NOTE_PX, fromStructured, houseReadSchema, lookPastOf, parseHouseRead, type HouseLookPast, type HouseRead, type HouseSubject, type SubjectKind } from "@/lib/deck/houseRead";
+import { HOUSE_READ_PROMPT_PX, HOUSE_ZOOM_NOTE_PX, fromStructured, houseReadSchema, lookPastOf, parseHouseRead, refusedSubject, type HouseLookPast, type HouseRead, type HouseSubject } from "@/lib/deck/houseRead";
 import { HOUSE_CORNER_PROMPT, houseCornerSchema, type HouseCornerAnswer } from "@/lib/deck/houseCorner";
 import { putPrivate } from "@/lib/media/privateStore";
 import { mediaHref } from "@/lib/media/signedLink";
@@ -30,7 +36,7 @@ export const HOUSE_MODEL_DEFAULT = "gpt-6-luna";
 export type DeckPhotoResult = { ok: true; url: string; href: string; w: number; h: number } | { ok: false; error: string };
 export type HousePhotoRead =
   | { ok: true; read: HouseRead; /** Which model answered. */ model: string; /** What the model said the picture is. */ subject?: HouseSubject; /** What stands in front of the wall, to keep out of the picture. */ lookPast?: HouseLookPast[] }
-  | { ok: false; error: string; configured: boolean; /** The picture is not the outside of a house: nothing to drag lines onto, the user is told. */ reason?: "not-a-house" };
+  | { ok: false; error: string; configured: boolean; /** The picture shows no building's outside wall (a room, or no building at all): the user is told, and may still mark the wall by hand. */ reason?: "not-a-building" };
 
 /** The picture in a form, checked: a JPEG, PNG or WebP the browser already shrank. */
 export function photoOf(form: FormData): { ok: true; file: File } | { ok: false; error: string } {
@@ -73,14 +79,7 @@ function houseModels(): { read: string; close: string; effort: VisionEffort } {
   return { read, close, effort: e === "low" || e === "high" ? e : "medium" };
 }
 
-/** What the user is told when the picture is not the outside of a house. */
-const NOT_A_HOUSE: Record<Exclude<SubjectKind, "house-exterior">, string> = {
-  "house-interior": "That's the inside of a house. Stand in the yard and take the outside wall the deck will meet, the whole wall in the picture.",
-  "other-building": "That looks like a building, but not a house's wall a deck could meet. Take the back (or side) wall of the house from the yard.",
-  "not-a-building": "There's no house in that picture. Stand in the yard and take the wall where the deck goes, the whole wall in the frame.",
-  unclear: "The house's wall can't be made out in that picture. Take it from the yard in daylight, square on, the whole wall in the frame.",
-};
-const NO_WALL = "The house's wall could not be found in that picture — take it square on from the yard, the whole wall in it.";
+const NO_WALL = "The wall could not be found in that picture — take it square on from outside, the whole wall in it.";
 
 /**
  * THE HOUSE READ OFF ITS PHOTO: the model says what the picture is, then reads the wall's lines and what the 3D house
@@ -127,9 +126,8 @@ export async function readHouseImage(form: FormData, logAs: { organizationId: st
     }
     if (!parsed) return { ok: false, error: NO_WALL, configured: true };
     const subject = parsed.subject;
-    if (!close && subject.kind !== "house-exterior" && subject.confidence >= 0.5) {
-      return { ok: false, error: NOT_A_HOUSE[subject.kind], configured: true, reason: "not-a-house" };
-    }
+    const refused = close ? null : refusedSubject(subject);
+    if (refused) return { ok: false, error: refused, configured: true, reason: "not-a-building" };
     const read = parseHouseRead(fromStructured(parsed, w, h));
     if (!read) return { ok: false, error: NO_WALL, configured: true };
     return { ok: true, read, model: used, subject, lookPast: lookPastOf(parsed, w, h) };
