@@ -19,7 +19,8 @@ import "server-only";
 // Outside production META_GRAPH_HOST may point at a local stand-in (the stand's
 // walks); in production the host is always graph.facebook.com.
 import { addDays } from "@/lib/investorModel";
-import { metaAdsConfigured, readInvestorSettings, readMetaStatus, writeMetaInsights, writeMetaSpend, writeMetaStatus, type MetaCampaign, type MetaDay } from "@/lib/investors";
+import { isCompCampaignName } from "@/lib/compPlan/shared";
+import { metaAdsConfigured, readInvestorSettings, readMetaInsights, readMetaStatus, writeMetaInsights, writeMetaSpend, writeMetaStatus, type MetaApart, type MetaApartDay, type MetaCampaign, type MetaDay } from "@/lib/investors";
 import { TRAFFIC_SINCE } from "@/lib/traffic-visitor";
 
 const GRAPH = () => (process.env.META_GRAPH_VERSION || "v21.0").replace(/[^v0-9.]/g, "");
@@ -86,9 +87,48 @@ export async function pullMetaSpend(days = 14): Promise<MetaPull> {
   }
   dayRows = dayRows.sort((a, b) => (a.date < b.date ? -1 : 1));
   campaigns = campaigns.sort((a, b) => b.spendCents - a.spendCents);
+  // THE GIVEAWAY'S OWN ADS ARE KEPT APART (owner, 2026-11-19: "do not count complimentary accounts into the statistic …
+  // separate totally … cost per customer"; lib/compPlan/shared isCompCampaignName — a campaign whose NAME says
+  // Complimentary, Thanksgiving or Giveaway). Its accounts are in no figure until they buy a plan, so its spend and
+  // its clicks leave the days' figures too — a cost per customer divides like by like — and are kept beside them
+  // (`apart`), for the complimentary plan's own numbers. A third read, by campaign and by day, only when there is such
+  // a campaign; if it fails the whole read fails, and the days stand as they last were.
+  const giveaway = campaigns.filter((c) => isCompCampaignName(c.name));
+  let apart: MetaApart | null = null;
+  if (giveaway.length) {
+    const ids = new Set(giveaway.map((c) => c.id));
+    const perDay = new Map<string, MetaApartDay>();
+    try {
+      const byCampaignDay = new URLSearchParams({ fields: "campaign_id,campaign_name,spend,impressions,clicks", level: "campaign", time_increment: "1", time_range: JSON.stringify({ since, until }), limit: "500", access_token: token });
+      for (const r of await readPages(`${base}?${byCampaignDay.toString()}`)) {
+        const date = typeof r.date_start === "string" && DATE.test(r.date_start) ? r.date_start : null;
+        if (!date || !((typeof r.campaign_id === "string" && ids.has(r.campaign_id)) || isCompCampaignName(r.campaign_name))) continue;
+        const d = perDay.get(date) ?? { date, spendCents: 0, impressions: 0, clicks: 0 };
+        perDay.set(date, { date, spendCents: d.spendCents + cents(r.spend), impressions: d.impressions + num(r.impressions), clicks: d.clicks + num(r.clicks) });
+      }
+    } catch (err) {
+      const message = err instanceof Error && err.name === "TimeoutError" ? "Meta took too long to answer." : err instanceof Error ? `Meta: ${err.message}` : "Meta did not answer.";
+      const was = await readMetaStatus().catch(() => null);
+      await writeMetaStatus({ lastPulledAt: was?.lastPulledAt ?? null, lastError: message, daysPulled: was?.daysPulled ?? 0 }).catch(() => undefined);
+      return { ok: false, days: 0, campaigns: 0, error: message };
+    }
+    dayRows = dayRows.map((d) => {
+      const a = perDay.get(d.date);
+      return a ? { ...d, spendCents: Math.max(0, d.spendCents - a.spendCents), impressions: Math.max(0, d.impressions - a.impressions), clicks: Math.max(0, d.clicks - a.clicks) } : d;
+    });
+    campaigns = campaigns.filter((c) => !ids.has(c.id));
+    apart = { campaigns: giveaway, days: [...perDay.values()].sort((a, b) => (a.date < b.date ? -1 : 1)) };
+  }
   // Days Meta lists with no spend are still Meta's word for that day: zero.
   await writeMetaSpend(dayRows.map((d) => ({ date: d.date, cents: d.spendCents })));
-  await writeMetaInsights({ at: new Date().toISOString(), since, until, campaignsSince, days: dayRows, campaigns });
+  // The giveaway's days are KEPT across reads: a read reaches back 14 or 30 days, the giveaway may run longer.
+  const before = (await readMetaInsights().catch(() => null))?.apart ?? null;
+  if (before) {
+    const fresh = new Set((apart?.days ?? []).map((d) => d.date));
+    const older = before.days.filter((d) => d.date < since && !fresh.has(d.date));
+    if (older.length || apart) apart = { campaigns: apart?.campaigns ?? [], days: [...older, ...(apart?.days ?? [])] };
+  }
+  await writeMetaInsights({ at: new Date().toISOString(), since, until, campaignsSince, days: dayRows, campaigns, ...(apart ? { apart } : {}) });
   await writeMetaStatus({ lastPulledAt: new Date().toISOString(), lastError: null, daysPulled: dayRows.length });
   return { ok: true, days: dayRows.length, campaigns: campaigns.length, error: null };
 }

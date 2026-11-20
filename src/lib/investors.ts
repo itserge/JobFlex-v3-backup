@@ -19,7 +19,8 @@ import { db } from "@/lib/db";
 import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
 // The complimentary plan (lib/compPlan, 2026-11-19): a company that only ever held it took no trial — it is no row of
 // the sign-ups list, no trial in "how each trial ended"; the day it starts a paid plan it counts like any other.
-import { compOnlyOrgIds } from "@/lib/compPlan/server";
+import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
 import { signupState, type SignupState } from "@/lib/traffic-live";
 import { TRAFFIC_SINCE, TRAFFIC_SINCE_MS, TRAFFIC_TZ } from "@/lib/traffic-visitor";
 import { fetchInvestorVisitors } from "@/lib/traffic-server";
@@ -175,7 +176,11 @@ export async function writeMetaSpend(days: Array<{ date: string; cents: number }
 export interface MetaSpendStatus { lastPulledAt: string | null; lastError: string | null; daysPulled: number }
 export interface MetaDay { date: string; spendCents: number; impressions: number; clicks: number; reach: number }
 export interface MetaCampaign { id: string; name: string; spendCents: number; impressions: number; clicks: number; reach: number }
-export interface MetaInsights { at: string; since: string; until: string; /** The campaign totals' first day (the investors' start day when inside the window). */ campaignsSince: string; days: MetaDay[]; campaigns: MetaCampaign[] }
+/** THE GIVEAWAY'S OWN ADS (lib/metaAdSpend; lib/compPlan/shared isCompCampaignName): the campaigns that sell the
+ *  complimentary plan and what they spent a day — already taken OUT of `days`, `campaigns` and the spend entries. */
+export interface MetaApartDay { date: string; spendCents: number; impressions: number; clicks: number }
+export interface MetaApart { campaigns: MetaCampaign[]; days: MetaApartDay[] }
+export interface MetaInsights { at: string; since: string; until: string; /** The campaign totals' first day (the investors' start day when inside the window). */ campaignsSince: string; days: MetaDay[]; campaigns: MetaCampaign[]; apart?: MetaApart }
 const n0 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : 0);
 export function cleanInsights(raw: unknown): MetaInsights | null {
   const r = (raw && typeof raw === "object" ? raw : null) as Record<string, unknown> | null;
@@ -183,7 +188,15 @@ export function cleanInsights(raw: unknown): MetaInsights | null {
   const days = Array.isArray(r.days) ? r.days.map((d) => d as Record<string, unknown>).filter((d) => typeof d.date === "string" && DATE.test(d.date)).map((d) => ({ date: d.date as string, spendCents: n0(d.spendCents), impressions: n0(d.impressions), clicks: n0(d.clicks), reach: n0(d.reach) })) : [];
   const campaigns = Array.isArray(r.campaigns) ? r.campaigns.map((c) => c as Record<string, unknown>).filter((c) => typeof c.id === "string").map((c) => ({ id: String(c.id).slice(0, 40), name: typeof c.name === "string" ? c.name.slice(0, 120) : "", spendCents: n0(c.spendCents), impressions: n0(c.impressions), clicks: n0(c.clicks), reach: n0(c.reach) })) : [];
   const since = typeof r.since === "string" ? r.since : "";
-  return { at: r.at, since, until: typeof r.until === "string" ? r.until : "", campaignsSince: typeof r.campaignsSince === "string" && DATE.test(r.campaignsSince) ? r.campaignsSince : since, days, campaigns };
+  const campaignOf = (c: Record<string, unknown>) => ({ id: String(c.id).slice(0, 40), name: typeof c.name === "string" ? c.name.slice(0, 120) : "", spendCents: n0(c.spendCents), impressions: n0(c.impressions), clicks: n0(c.clicks), reach: n0(c.reach) });
+  const ap = (r.apart && typeof r.apart === "object" ? r.apart : null) as Record<string, unknown> | null;
+  const apart: MetaApart | null = ap
+    ? {
+        campaigns: Array.isArray(ap.campaigns) ? ap.campaigns.map((c) => c as Record<string, unknown>).filter((c) => typeof c.id === "string").map(campaignOf) : [],
+        days: Array.isArray(ap.days) ? ap.days.map((d) => d as Record<string, unknown>).filter((d) => typeof d.date === "string" && DATE.test(d.date)).map((d) => ({ date: d.date as string, spendCents: n0(d.spendCents), impressions: n0(d.impressions), clicks: n0(d.clicks) })) : [],
+      }
+    : null;
+  return { at: r.at, since, until: typeof r.until === "string" ? r.until : "", campaignsSince: typeof r.campaignsSince === "string" && DATE.test(r.campaignsSince) ? r.campaignsSince : since, days, campaigns, ...(apart && (apart.days.length || apart.campaigns.length) ? { apart } : {}) };
 }
 export async function readMetaInsights(): Promise<MetaInsights | null> {
   return cleanInsights(parse(await readKey(META_INSIGHTS_KEY)));
@@ -334,6 +347,10 @@ export interface InvestorReport {
   /** PEOPLE USING JOBFLEX (owner, 2026-11-04): members at work, their companies, estimates made and proposals sent
    *  over 24 hours, 7 and 30 days, 3 months and a year (lib/investorUsage). null = not read. */
   usage: InvestorUsage | null;
+  /** KEPT APART (owner, 2026-11-19; lib/compPlan/stats): the companies on the complimentary plan that have bought
+   *  nothing, and the giveaway's own ads since the start day — in NO figure above. For the admin's page; a reader of
+   *  the shared link gets null (the method note says the rule, without the numbers). null also when there is nothing. */
+  keptApart: { accounts: number; adSpendCents: number; adClicks: number; campaigns: string[] } | null;
   /** When this was read. */
   at: string;
 }
@@ -343,7 +360,7 @@ export interface InvestorReport {
  *  which carry the no-card days' money and would ride along in the page's data. */
 export function forReaders(r: InvestorReport): InvestorReport {
   // The links stay with us (2026-11-04): a reader of one link never receives the others.
-  return { ...r, spend: { ...r.spend, entries: [] }, insights: null, settings: { ...r.settings, links: [], linkToken: null, linkMadeAt: null } };
+  return { ...r, spend: { ...r.spend, entries: [] }, insights: null, keptApart: null, settings: { ...r.settings, links: [], linkToken: null, linkMadeAt: null } };
 }
 
 /** Midnight of `date` in `tz`, as a timestamp (the day's offset read from Intl). */
@@ -393,7 +410,12 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     console.warn("[investors] usage read failed:", err instanceof Error ? err.message : err);
     return null;
   });
-  const [entries, settings, hidden, metaStatus, insights] = await Promise.all([readAdSpend(), readInvestorSettings(), statsHiddenIds().then(async (ids) => [...ids, ...(await compOnlyOrgIds())]), readMetaStatus(), readMetaInsights()]);
+  const [entries, settings, hidden, metaStatus, insights] = await Promise.all([readAdSpend(), readInvestorSettings(), statsHiddenIds(), readMetaStatus(), readMetaInsights()]);
+  // THE COMPLIMENTARY PLAN IS KEPT APART (owner, 2026-11-19; lib/compPlan/stats): a company on it that bought nothing is
+  // in no figure here (countedOrgs leaves it out); one that bought a plan is a sign-up of THE DAY IT BOUGHT IT — its
+  // trial began then — so every date below is `madeAt`, not the day it took the free plan.
+  const paidFrom = await compCountedFrom();
+  const madeAt = (o: { id: string; createdAt: Date }) => signupAt(paidFrom, o);
   const today = todayIn(TRAFFIC_TZ);
   // Every day on this page is a day on the page's clock (the ad spend's days are): a signup at 6 PM in Seattle is that day's.
   const dayIn = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: TRAFFIC_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -403,7 +425,7 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
 
   // The accounts since the start day, with their subscriptions — the signups list's rows.
   const orgs = await db.organization.findMany({
-    where: { createdAt: { gte: new Date(sinceMs) }, ...countedOrgs(hidden) },
+    where: signupsBetween(hidden, paidFrom, new Date(sinceMs)),
     orderBy: { createdAt: "desc" },
     take: 5000,
     select: { id: true, createdAt: true, utmCampaign: true, utmContent: true, utmSource: true, subscription: { select: { plan: true, status: true, trialEndsAt: true, canceledAt: true, currentPeriodEnd: true, stripePriceId: true, externalSubId: true, externalCustomerId: true, provider: true, createdAt: true } } },
@@ -414,12 +436,14 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     select: { organizationId: true, plan: true, status: true, trialEndsAt: true, canceledAt: true, currentPeriodEnd: true, stripePriceId: true, externalSubId: true, externalCustomerId: true, provider: true, createdAt: true, organization: { select: { createdAt: true } } },
   });
 
-  const payRow = (p: (typeof payingAll)[number]) => ({ orgId: p.organizationId, createdAt: p.organization.createdAt, state: "paying" as SignupState, sub: { plan: p.plan, status: p.status, trialEndsAt: p.trialEndsAt, stripePriceId: p.stripePriceId, externalSubId: p.externalSubId, provider: p.provider }, customer: p.externalCustomerId, subCreatedAt: p.createdAt, trialEndsAt: p.trialEndsAt, canceledAt: p.canceledAt, currentPeriodEnd: p.currentPeriodEnd });
+  const later = (a: Date, b: Date) => (a.getTime() >= b.getTime() ? a : b);
+  const payMade = (p: (typeof payingAll)[number]) => madeAt({ id: p.organizationId, createdAt: p.organization.createdAt });
+  const payRow = (p: (typeof payingAll)[number]) => ({ orgId: p.organizationId, createdAt: payMade(p), state: "paying" as SignupState, sub: { plan: p.plan, status: p.status, trialEndsAt: p.trialEndsAt, stripePriceId: p.stripePriceId, externalSubId: p.externalSubId, provider: p.provider }, customer: p.externalCustomerId, subCreatedAt: later(p.createdAt, payMade(p)), trialEndsAt: p.trialEndsAt, canceledAt: p.canceledAt, currentPeriodEnd: p.currentPeriodEnd });
   const listed = [
-    ...orgs.map((o) => ({ orgId: o.id, createdAt: o.createdAt, state: signupState(o.subscription?.status ?? ""), sub: o.subscription ? { plan: o.subscription.plan, status: o.subscription.status, trialEndsAt: o.subscription.trialEndsAt, stripePriceId: o.subscription.stripePriceId, externalSubId: o.subscription.externalSubId, provider: o.subscription.provider } : null, customer: o.subscription?.externalCustomerId ?? null, subCreatedAt: o.subscription?.createdAt ?? o.createdAt, trialEndsAt: o.subscription?.trialEndsAt ?? null, canceledAt: o.subscription?.canceledAt ?? null, currentPeriodEnd: o.subscription?.currentPeriodEnd ?? null })),
-    ...payingAll.filter((p) => p.organization.createdAt.getTime() >= sinceMs && !orgs.some((o) => o.id === p.organizationId)).map(payRow),
+    ...orgs.map((o) => ({ orgId: o.id, createdAt: madeAt(o), state: signupState(o.subscription?.status ?? ""), sub: o.subscription ? { plan: o.subscription.plan, status: o.subscription.status, trialEndsAt: o.subscription.trialEndsAt, stripePriceId: o.subscription.stripePriceId, externalSubId: o.subscription.externalSubId, provider: o.subscription.provider } : null, customer: o.subscription?.externalCustomerId ?? null, subCreatedAt: later(o.subscription?.createdAt ?? o.createdAt, madeAt(o)), trialEndsAt: o.subscription?.trialEndsAt ?? null, canceledAt: o.subscription?.canceledAt ?? null, currentPeriodEnd: o.subscription?.currentPeriodEnd ?? null })),
+    ...payingAll.filter((p) => payMade(p).getTime() >= sinceMs && !orgs.some((o) => o.id === p.organizationId)).map(payRow),
   ];
-  const listedBefore = payingAll.filter((p) => p.organization.createdAt.getTime() < sinceMs).map(payRow);
+  const listedBefore = payingAll.filter((p) => payMade(p).getTime() < sinceMs).map(payRow);
   // WHAT CAME IN: Stripe's payments from every account of the period and the ones paying from before it, net of what
   // went back — read once (beside the prices), for the money, for who has left already and for how each trial ended.
   const customers = new Set([...listed, ...listedBefore].map((r) => r.customer).filter((c): c is string => !!c));
@@ -584,7 +608,7 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // Only the signups the figures count (a trial, a paying account, a lapsed trial, on a card day with a card) — the same rows as "Signed up".
   const counted = new Set(rows.filter((r) => (r.state === "trial" || r.state === "paying" || r.state === "lapsed") && onCard(r)).map((r) => r.orgId));
   const signupsByDay = new Map<string, number>();
-  for (const o of orgs) { if (!counted.has(o.id)) continue; const d = dayIn(o.createdAt); signupsByDay.set(d, (signupsByDay.get(d) ?? 0) + 1); }
+  for (const o of orgs) { if (!counted.has(o.id)) continue; const d = dayIn(madeAt(o)); signupsByDay.set(d, (signupsByDay.get(d) ?? 0) + 1); }
   const clicksByDay = new Map((insights?.days ?? []).map((d) => [d.date, d.clicks]));
   const from30 = addDays(today, -29);
   const dailyRows = whole.curve.filter((p) => !p.projected && p.date >= from30 && p.date >= cardSince && p.date <= today && !apartSet.has(p.date)).map((p) => ({
@@ -658,5 +682,11 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
       churn: { left: due.filter((x) => (billedNow.get(x.r.orgId) ?? 0) === 0).length, due: due.length, firstRenewal: renewals[0] ?? null },
     };
   }
-  return { figures, settings, startDay: since, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
+  // What is kept apart, for the admin's page: the complimentary-only companies and the giveaway's ads since the start day.
+  const apartDays = (insights?.apart?.days ?? []).filter((d) => d.date >= since && d.date <= today);
+  const compAccounts = await db.organization.count({ where: { deletedAt: null, ...COMP_ONLY_ORG } }).catch(() => 0);
+  const keptApart = compAccounts > 0 || apartDays.length
+    ? { accounts: compAccounts, adSpendCents: apartDays.reduce((a, d) => a + d.spendCents, 0), adClicks: apartDays.reduce((a, d) => a + d.clicks, 0), campaigns: (insights?.apart?.campaigns ?? []).map((c) => c.name).filter(Boolean) }
+    : null;
+  return { figures, settings, startDay: since, keptApart, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
 }

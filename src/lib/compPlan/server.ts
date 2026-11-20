@@ -52,6 +52,24 @@ export async function startCompPlan(organizationId: string, opts: { offer?: stri
   return parseCompRecord(kept?.cursor) ?? rec;
 }
 
+/**
+ * THE COMPANY'S FIRST PAID PLAN STARTED (lib/subscriptionRecord recordMirrorReference — every way a company is put on
+ * a plan passes there: Stripe's mirror, a checkout's return, the admin's editor). Written once on the mark and never
+ * moved: the statistics count a complimentary company from this moment, not from the day it took the free plan
+ * (./stats). A company with no mark is not the offer's: nothing is written. Never throws.
+ */
+export async function markCompPaidStart(organizationId: string, at: Date = new Date()): Promise<void> {
+  try {
+    const row = await db.syncState.findUnique({ where: { key: compKey(organizationId) }, select: { cursor: true } });
+    const rec = parseCompRecord(row?.cursor);
+    if (!rec || rec.paidAt) return;
+    const paidAt = new Date(Math.max(at.getTime(), Date.parse(rec.since))).toISOString();
+    await db.syncState.update({ where: { key: compKey(organizationId) }, data: { cursor: JSON.stringify({ ...rec, paidAt }) } });
+  } catch (err) {
+    console.warn("[comp-plan] paid start not marked:", err);
+  }
+}
+
 /** Every company's mark, by organization — for the admin's tables (one read, not one a row). */
 export async function readCompRecords(): Promise<Map<string, CompRecord>> {
   const rows = await db.syncState.findMany({ where: { key: { startsWith: COMP_KEY_PREFIX } }, select: { key: true, cursor: true } });

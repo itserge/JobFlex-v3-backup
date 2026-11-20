@@ -867,6 +867,21 @@ monthly" is one 12px line (weight 600) under the price.
   "COMPLIMENTARY PLAN" plate, "Free until <day>", two columns — "What you
   have" green-ticked, "What a paid plan adds" with blue plus marks — and the
   dashed promise box; under it "Choose a paid plan" and the plan builder.
+- The Complimentary plan kept apart from the statistics (owner, 2026-11-19 —
+  "do not count complimentary accounts into the statistic … separate
+  totally"; [stats.ts](src/lib/compPlan/stats.ts)). Nothing new is drawn: each
+  page that counts says, in its own quiet line, what it left out. The admin
+  overview — one mono source line under "New orgs · This month": "+ 15
+  Complimentary, kept apart" (the full sentence in its title). The signups
+  list — a fold-open block under the list in the hidden accounts' own style
+  (`.ledgerHidden`): "Complimentary plan · 15 · kept apart", the rule in one
+  paragraph, then the newest forty by name, address and time; no button — a
+  company leaves it by starting a paid plan. The offer's panel (Admin →
+  Trials) — a fifth fact, "Its own ads" ($ · clicks · $ a claimed plan, or
+  "none read yet"), and the rule in the panel's paragraph with "Kept apart:"
+  and the three campaign words in bold. The investors' figures — one more
+  line in "How these are figured", the same on the shared link and the PDF;
+  only the admin's own page ends it with today's numbers.
 - Message a person from JobFlex, and what the subs did (owner, 2026-11-18 —
   "it redirects me to the phone SMS … it should be working all from one
   place", "the finder … no emails", "in control panel show what responded,

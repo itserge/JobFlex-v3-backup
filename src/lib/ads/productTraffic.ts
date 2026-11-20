@@ -15,7 +15,9 @@ import "server-only";
 //     and our own companies are left out, as everywhere else.
 // Every figure says where it is from: Meta (their report, their attribution) or JobFlex (our own first-ad rule).
 import { db } from "@/lib/db";
-import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
+import { isCompCampaignName } from "@/lib/compPlan/shared";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
+import { statsHiddenIds } from "@/lib/statsHidden";
 import { cachedRows, POSTHOG_TTL } from "@/lib/posthog-cache";
 import { runTrafficQuery } from "@/lib/traffic-server";
 import { HOST_SQL, UA_SQL, BROWSER_TYPE_SQL, visitorRuleSql } from "@/lib/traffic-visitor";
@@ -46,7 +48,8 @@ export function zonedMidnight(day: string, tz = TRAFFIC_TZ_LABEL): Date {
 
 export interface Money { spendCents: number; impressions: number; clicks: number; linkClicks: number; reach: number }
 export interface Funnel { visitors: number | null; visitorsFromAds: number | null; signups: number; trials: number; paying: number; newMrr: number }
-export interface CampaignRow { id: string; externalId: string; name: string; status: string; accountExternalId: string; accountName: string; productKey: string | null; money: Money; signups: number; trials: number; paying: number; newMrr: number }
+/** `apart`: the giveaway's own campaign (lib/compPlan/shared isCompCampaignName) — its figures are its row's alone, in no product's totals. */
+export interface CampaignRow { apart?: true; id: string; externalId: string; name: string; status: string; accountExternalId: string; accountName: string; productKey: string | null; money: Money; signups: number; trials: number; paying: number; newMrr: number }
 export interface CustomerRow {
   orgId: string; name: string; signedUpAt: string; source: "first-touch" | "signup-tags" | "unknown" | "before-tracking";
   platform: string | null; campaign: string | null; state: string | null; plan: string; status: string; paying: boolean; mrr: number;
@@ -225,15 +228,20 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
   };
 
   // Meta's figures.
+  // THE GIVEAWAY'S OWN ADS ARE KEPT APART (owner, 2026-11-19; lib/compPlan/shared isCompCampaignName): a campaign that
+  // sells the complimentary plan keeps its own row and its own figures below, but no product's spend, clicks or
+  // visitors take them — its accounts are no sign-ups either, so a cost per sign-up divides like by like.
+  const giveaway = new Set(campaigns.filter((c) => isCompCampaignName(c.name)).map((c) => c.id));
   const perCampaign = new Map<string, Money>();
   for (const s of stats) {
+    const m = perCampaign.get(s.campaignId) ?? zeroMoney();
+    addMoney(m, s);
+    perCampaign.set(s.campaignId, m);
+    if (giveaway.has(s.campaignId)) continue;
     const b = block(campaignKey.get(s.campaignId) ?? null);
     addMoney(b.money, s);
     const d = dayOf(b, s.date);
     d.spendCents += s.spendCents; d.clicks += s.clicks;
-    const m = perCampaign.get(s.campaignId) ?? zeroMoney();
-    addMoney(m, s);
-    perCampaign.set(s.campaignId, m);
   }
 
   // Visitors.
@@ -241,6 +249,7 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
   for (const v of visitors.rows) {
     const k = keyOfCampaignRef(v.cid || null, v.camp || null) ?? productForLandingKey(words, v.word)?.key ?? null;
     const vc = v.cid ? campaignByExt.get(v.cid) : v.camp && campaignsByName.get(v.camp)?.length === 1 ? campaignsByName.get(v.camp)![0] : undefined;
+    if ((vc && giveaway.has(vc.id)) || isCompCampaignName(v.camp)) continue;   // the giveaway's visitors: in no product's count
     visitorCells.push({ productKey: k, campaignId: vc?.id ?? null, country: v.country, state: v.country === "US" && /^[A-Z]{2}$/.test(v.region) ? v.region : null, visitors: v.visitors, fromAd: v.fromAd });
     const b = block(k);
     if (b.funnel.visitors !== null) b.funnel.visitors += v.visitors;
@@ -249,14 +258,17 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
   }
 
   // Companies.
-  const orgs = await db.organization.findMany({
-    where: { createdAt: { gte: fromDate, lt: toDate }, isInternal: false, ...countedOrgs(hidden) },
+  // A complimentary company is no sign-up until it buys a plan, and then it is one of that day (lib/compPlan/stats).
+  const paidFrom = await compCountedFrom();
+  const orgRows = await db.organization.findMany({
+    where: { isInternal: false, ...signupsBetween(hidden, paidFrom, fromDate, toDate) },
     select: {
       id: true, name: true, createdAt: true, address: true, utmSource: true, utmCampaign: true, landingIndustry: true,
       acquisition: { select: { productKey: true, source: true, platform: true, utmCampaign: true, campaignExternalId: true, correctedAt: true } },
       subscription: { select: { plan: true, status: true, provider: true, trialEndsAt: true, externalCustomerId: true } },
     },
   });
+  const orgs = orgRows.map((o) => ({ ...o, createdAt: signupAt(paidFrom, o) }));
   const revenue = await db.syncState.findUnique({ where: { key: "revenueReport" } }).catch(() => null);
   const mrrByCustomer = new Map<string, { monthly: number; status: string }>();
   let company: ProductTraffic["company"] = null;
@@ -330,6 +342,7 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     b.campaigns.push({
       id: c.id, externalId: c.externalId, name: c.name, status: c.effectiveStatus || c.status, accountExternalId: acc?.externalId ?? "",
       accountName: acc?.name ?? "", productKey: campaignKey.get(c.id) ?? null, money: perCampaign.get(c.id) ?? zeroMoney(), signups: cs.signups, trials: cs.trials, paying: cs.paying, newMrr: cs.newMrr,
+      ...(giveaway.has(c.id) ? { apart: true as const } : {}),
     });
   }
 

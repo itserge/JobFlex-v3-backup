@@ -6,6 +6,8 @@ import "server-only";
 // part is read on its own: a part that cannot be read is named in `gaps` and the board goes on.
 import { db } from "@/lib/db";
 import { statsHiddenIds } from "@/lib/statsHidden";
+import { compOnlyOrgIds } from "@/lib/compPlan/server";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
 import { readTrialBoard, screenWords } from "@/lib/trialBoardRead";
 import { readIntegrationsHealth } from "@/lib/integrationsHealth";
 import { fetchLiveTotals } from "@/lib/traffic-server";
@@ -48,9 +50,15 @@ export async function readOfficeScreen(now = Date.now()): Promise<OfficeScreenDa
   const tomorrowEnd = trafficDayStartMs(dayEnd + 30 * HOUR);
   const T = { gte: new Date(dayStart), lte: new Date(now) };
   const Y = { gte: new Date(yStart), lt: new Date(ySame) };
-  const hidden = await statsHiddenIds().catch(() => [] as string[]);
+  // THE COMPLIMENTARY PLAN IS KEPT APART (owner, 2026-11-19; lib/compPlan/stats): a company on it that bought nothing
+  // is in no figure on this screen — not a sign-up, not a person in the app, none of its proposals; one that bought a
+  // plan is a sign-up of the day it bought it.
+  const adminHidden = await statsHiddenIds().catch(() => [] as string[]);
+  const hidden = [...new Set([...adminHidden, ...(await compOnlyOrgIds())])];
+  const paidFrom = await compCountedFrom();
   const orgWhere = hidden.length ? { organizationId: { notIn: hidden } } : {};
-  const orgIdWhere = hidden.length ? { id: { notIn: hidden } } : {};
+  /** The accounts made in a range, as the statistics date them. (Deleted accounts stay in, as before.) */
+  const madeIn = (range: { gte: Date; lte?: Date; lt?: Date }) => ({ ...signupsBetween(adminHidden, paidFrom, range.gte, range.lt ?? (range.lte ? new Date(range.lte.getTime() + 1) : null)), deletedAt: undefined });
   const sparkFrom = trafficDayStartMs(dayStart - 13 * 24 * HOUR + 2 * HOUR);
 
   const count = (name: string, run: () => Promise<number>) => part(name, gaps, 0, run);
@@ -64,8 +72,8 @@ export async function readOfficeScreen(now = Date.now()): Promise<OfficeScreenDa
     part("trials", gaps, null, () => readTrialBoard(now), 15000),
     part("health", gaps, null, () => readIntegrationsHealth()),
     part("website visitors", gaps, null, async () => (await fetchLiveTotals(TRAFFIC_TZ)).production, 6000),
-    count("signups", () => db.organization.count({ where: { createdAt: T, ...orgIdWhere } })),
-    count("signups", () => db.organization.count({ where: { createdAt: Y, ...orgIdWhere } })),
+    count("signups", () => db.organization.count({ where: madeIn(T) })),
+    count("signups", () => db.organization.count({ where: madeIn(Y) })),
     part("people in the app", gaps, 0, () => people(T)),
     part("people in the app", gaps, 0, () => people(Y)),
     count("proposals", () => db.proposal.count({ where: { createdAt: T, ...orgWhere } })),
@@ -142,7 +150,7 @@ export async function readOfficeScreen(now = Date.now()): Promise<OfficeScreenDa
   const feedItems: OfficeFeedItem[] = [];
   await Promise.all([
     part("signups", gaps, null, async () => {
-      const orgs = await db.organization.findMany({ where: { createdAt: T, ...orgIdWhere }, orderBy: { createdAt: "desc" }, take: 40, select: { id: true, name: true, createdAt: true } });
+      const orgs = (await db.organization.findMany({ where: madeIn(T), orderBy: { createdAt: "desc" }, take: 40, select: { id: true, name: true, createdAt: true } })).map((o) => ({ ...o, createdAt: signupAt(paidFrom, o) }));
       for (const o of orgs) {
         const r = byOrg.get(o.id);
         const how = r?.kind === "card" ? " — trial with a card" : r?.phase === "trial" ? " — trial, no card yet" : "";
@@ -230,7 +238,7 @@ export async function readOfficeScreen(now = Date.now()): Promise<OfficeScreenDa
     const days: number[] = [];
     for (let d = sparkFrom; d <= dayStart; d = trafficDayStartMs(d + 30 * HOUR)) days.push(d);
     const [os, ps] = await Promise.all([
-      db.organization.findMany({ where: { createdAt: { gte: new Date(sparkFrom) }, ...orgIdWhere }, select: { createdAt: true } }),
+      db.organization.findMany({ where: madeIn({ gte: new Date(sparkFrom) }), select: { id: true, createdAt: true } }).then((rows) => rows.map((o) => ({ createdAt: signupAt(paidFrom, o) }))),
       db.proposal.findMany({ where: { createdAt: { gte: new Date(sparkFrom) }, ...orgWhere }, select: { createdAt: true }, take: 20000 }),
     ]);
     const bucket = (ts: number) => {

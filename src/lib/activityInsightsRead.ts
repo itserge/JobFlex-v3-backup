@@ -9,6 +9,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { qaOrgIds } from "@/lib/qaOrg";
 import { statsHiddenIds } from "@/lib/statsHidden";
+import { compOnlyOrgIds } from "@/lib/compPlan/server";
 import { screenWords } from "@/lib/trialBoardRead";
 import { analyseActivity, type ActivityInsights, type InsightEvent, type InsightOrg, type InsightProposal, type InsightView } from "@/lib/activityInsights";
 
@@ -44,8 +45,10 @@ export function readActivityInsights(since: Date | null, now: number, timezone: 
 }
 
 async function readNow(since: Date | null, now: number, timezone: string): Promise<ActivityInsights> {
+  // The complimentary plan is kept apart (owner, 2026-11-19; lib/compPlan/stats): a company on it that bought nothing
+  // is in none of these figures; from its first paid plan it is, like any other.
   const [hidden, qa, staff] = await Promise.all([
-    statsHiddenIds().catch(() => [] as string[]),
+    statsHiddenIds().then(async (ids) => [...ids, ...(await compOnlyOrgIds())]).catch(() => [] as string[]),
     qaOrgIds().catch(() => [] as string[]),
     db.user.findMany({ where: { isPlatformAdmin: true }, select: { id: true } }).catch(() => [] as { id: string }[]),
   ]);

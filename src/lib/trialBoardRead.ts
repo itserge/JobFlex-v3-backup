@@ -9,7 +9,8 @@ import "server-only";
 import { db } from "@/lib/db";
 import { toolPlanBySlug } from "@/lib/toolPlans/shared";
 import { statsHiddenIds } from "@/lib/statsHidden";
-import { compOnlyOrgIds } from "@/lib/compPlan/server";
+import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
 import { cardlessKey, type CardlessRecord } from "@/lib/trialState";
 import { valueSignups } from "@/lib/trialProjectionRead";
 import { TIER_LABEL } from "@/lib/trialProjection";
@@ -50,11 +51,15 @@ const countBy = (rows: ReadonlyArray<{ organizationId: string; _count: { _all: n
 
 export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
   const since = new Date(Math.max(now - WINDOW_DAYS * DAY_MS, TRAFFIC_SINCE_MS));
-  // A company that only ever held the complimentary plan took no trial (lib/compPlan): not on the board.
-  const hidden = new Set([...(await safe(statsHiddenIds(), [])), ...(await compOnlyOrgIds())]);
-  const found = await db.organization.findMany({
+  // A company that only ever held the complimentary plan took no trial: not on the board — left out in the query, so
+  // the giveaway's accounts never crowd the board's rows out. One that bought a plan is on it from the day it bought
+  // it: its trial began then (lib/compPlan/stats).
+  const hidden = new Set(await safe(statsHiddenIds(), []));
+  const paidFrom = await compCountedFrom();
+  const window = signupsBetween([], paidFrom, since);
+  const raw = await db.organization.findMany({
     // The window's accounts, and every trial still running however old it is.
-    where: { deletedAt: null, OR: [{ createdAt: { gte: since } }, { subscription: { is: { status: "TRIALING" } } }] },
+    where: { deletedAt: null, NOT: COMP_ONLY_ORG, OR: [...(Array.isArray(window.OR) ? window.OR : []), { subscription: { is: { status: "TRIALING" } } }] },
     orderBy: { createdAt: "desc" },
     take: LIMIT,
     select: {
@@ -68,6 +73,7 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
       subscription: { select: { plan: true, status: true, provider: true, externalSubId: true, trialEndsAt: true, canceledAt: true, stripePriceId: true, updatedAt: true } },
     },
   });
+  const found = raw.map((o) => ({ ...o, createdAt: signupAt(paidFrom, o) }));
   const orgs = found.filter((o) => !hidden.has(o.id));
   const ids = orgs.map((o) => o.id);
   const inOrgs = { organizationId: { in: ids } };
