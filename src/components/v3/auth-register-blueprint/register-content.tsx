@@ -46,6 +46,7 @@ import { annualDeal, dealDollars, offersYearly, planTerm, sharedDealWords, termF
 import { firstBillCents } from "@/lib/firstMonthDiscount";
 import { discountPhrase, termDiscountPhrase } from "@/lib/promoDiscount";
 import { PlanCardHead, PlanDealSlot, PlanPrice, PlanTermSwitch, recalledBillingTerm, rememberBillingTerm } from "@/components/billing/PlanTermSwitch";
+import { Price, PricedText } from "@/components/price/price";
 import type { UtmParams } from "@/components/v3/landing-e/landing-variants";
 import { GoogleOneTap } from "@/components/auth/google-one-tap";
 import { useInAppBrowser } from "@/components/auth/use-in-app-browser";
@@ -484,7 +485,9 @@ export function RegisterContent({
     };
     return (
       <span className="pw-when">
-        <span className="pw-when-now">{lineFor(interval)}</span>
+        <span className="pw-when-now">
+          <PricedText text={lineFor(interval)} />
+        </span>
         <span className="pw-when-ghost" aria-hidden="true">
           <span className="jf-ghost-t" data-c={lineFor(interval === "YEAR" ? "MONTH" : "YEAR")} />
         </span>
@@ -1922,7 +1925,10 @@ export function RegisterContent({
                         const v = firstBillCents(interval, cents, monthly, promo.percentOff ?? 0, promo.discountMonths) / 100;
                         return (
                           <span className="pw-save pw-save--code">
-                            <s>{dealDollars(cents)}</s> {termDiscountPhrase(promo.percentOff ?? 0, promo.discountMonths, interval)} · ${Number.isInteger(v) ? v.toFixed(0) : v.toFixed(2)}
+                            <s>
+                              <Price cents={cents} format={dealDollars} />
+                            </s>{" "}
+                            {termDiscountPhrase(promo.percentOff ?? 0, promo.discountMonths, interval)} · <PricedText text={`$${Number.isInteger(v) ? v.toFixed(0) : v.toFixed(2)}`} />
                             {interval === "YEAR" ? "/yr" : "/mo"}
                           </span>
                         );
@@ -1985,12 +1991,15 @@ export function RegisterContent({
                         shown here, against the price it applies to. */}
                     {promo?.percentOff ? (
                       <span className="pw-save pw-save--code">
-                        <s>{dealDollars(cents)}</s> {termDiscountPhrase(promo.percentOff, promo.discountMonths, term)} · $
+                        <s>
+                          <Price cents={cents} format={dealDollars} />
+                        </s>{" "}
+                        {termDiscountPhrase(promo.percentOff, promo.discountMonths, term)} ·{" "}
                         {(() => {
                           // Stripe's own number, to the cent: $22.50, not $23. On a year,
                           // N months' percent off the year (lib/firstMonthDiscount).
                           const v = firstBillCents(term, cents, p.priceCents, promo.percentOff, promo.discountMonths) / 100;
-                          return Number.isInteger(v) ? v.toFixed(0) : v.toFixed(2);
+                          return <PricedText text={`$${Number.isInteger(v) ? v.toFixed(0) : v.toFixed(2)}`} />;
                         })()}
                         {per}
                       </span>

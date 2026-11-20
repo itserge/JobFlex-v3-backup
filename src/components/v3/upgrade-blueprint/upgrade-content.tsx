@@ -41,6 +41,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { expandPlanFeatures } from "@/lib/planCatalog";
 import { SPOTLIGHT, SPOTLIGHT_MISSING, SPOTLIGHT_TAG, planCardRows, spotlightBanner, spotlightInPlan, type SpotlightTool } from "@/lib/planSpotlight";
 import { changePlan, previewPlanChange, updateCustomPages, type PlanChangePreviewResult } from "@/actions/billing";
+import { Price } from "@/components/price/price";
 import { CardDeclinedNote, PlanChangeMoney, ScheduledSwitchNote, longDay, money } from "@/components/billing/PlanChangeNotes";
 import { CustomChangeNote } from "./custom-change-note";
 import { ConfirmPlanChange } from "@/components/billing/ConfirmPlanChange";
@@ -829,9 +830,15 @@ export function UpgradeContent({
             <>
               You&rsquo;ll move to <b>{confirm.plan.name}</b> at{" "}
               <b>
-                {termFor(confirm.plan.slug) === "YEAR"
-                  ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                  : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                {termFor(confirm.plan.slug) === "YEAR" ? (
+                  <>
+                    <Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr
+                  </>
+                ) : (
+                  <>
+                    <Price cents={confirm.plan.priceCents} format={dealDollars} />/mo
+                  </>
+                )}
               </b>{" "}
               right away. Nothing is
               charged today; pages and limits that plan does not include close as soon as you
@@ -841,9 +848,15 @@ export function UpgradeContent({
             <>
               You&rsquo;ll be taken to Stripe to pay{" "}
               <b>
-                {termFor(confirm.plan.slug) === "YEAR"
-                  ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                  : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                {termFor(confirm.plan.slug) === "YEAR" ? (
+                  <>
+                    <Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr
+                  </>
+                ) : (
+                  <>
+                    <Price cents={confirm.plan.priceCents} format={dealDollars} />/mo
+                  </>
+                )}
               </b>{" "}
               for <b>{confirm.plan.name}</b>. Your current plan is replaced the moment the payment
               goes through.
@@ -959,7 +972,9 @@ export function UpgradeContent({
             </div>
             <div className="jf-up-pick-foot">
               <span className="jf-up-pick-total">
-                <b>{dealDollars(onCustom ? nextOwnCents : pickedTermCents)}</b>
+                <b>
+                  <Price cents={onCustom ? nextOwnCents : pickedTermCents} format={dealDollars} />
+                </b>
                 <i>
                   {onCustom
                     ? adds.length > 0
@@ -983,7 +998,7 @@ export function UpgradeContent({
                   }}
                 >
                   {adds.length > 0
-                    ? `Review · ${dealDollars(nextOwnCents)}${ownTerm === "YEAR" ? "/yr" : "/mo"}`
+                    ? <>Review · <Price cents={nextOwnCents} format={dealDollars} />{ownTerm === "YEAR" ? "/yr" : "/mo"}</>
                     : removes.length > 0
                       ? `Remove ${removes.length} page${removes.length === 1 ? "" : "s"}`
                       : "No changes"}
@@ -998,7 +1013,8 @@ export function UpgradeContent({
                     setConfirm({ kind: "custom", pages: picked });
                   }}
                 >
-                  {`Switch to Custom · ${dealDollars(pickedTermCents)}${termPer}`}
+                  Switch to Custom · <Price cents={pickedTermCents} format={dealDollars} />
+                  {termPer}
                 </button>
               )}
             </div>

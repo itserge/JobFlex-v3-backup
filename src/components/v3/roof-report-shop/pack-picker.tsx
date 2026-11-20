@@ -6,7 +6,7 @@
 // packs themselves (the price of each report, what the pack saves) — nothing is typed here.
 
 import { centsEach, packSaves, type ReportPack } from "@/lib/roofReportShop/shared";
-import { Price } from "./price";
+import { Price } from "@/components/price/price";
 import s from "./roof-report-shop.module.css";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");

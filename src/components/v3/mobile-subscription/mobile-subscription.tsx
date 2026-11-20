@@ -92,6 +92,7 @@ import { CancelFlow } from "@/components/billing/CancelFlow";
 import { UpdatePaymentCardButton } from "@/components/billing/PlanChangeNotes";
 import { MobileUpgradeContent } from "@/components/v3/mobile-upgrade/mobile-upgrade";
 import type { UpgradePlan } from "@/components/v3/upgrade-blueprint/upgrade-content";
+import { Price, PricedText } from "@/components/price/price";
 import "./mobile-subscription.css";
 import { DeckAddonCard } from "@/components/v3/deck-addon/deck-addon";
 import { WebAddonCard } from "@/components/v3/web-estimator/web-addon-card";
@@ -443,7 +444,7 @@ export function MobileSubscription({
               <h2 className="jfms-heroName">{planName}</h2>
               <div className="jfms-heroRow">
                 <span className="jfms-heroPrice">
-                  {complimentary ? "$0" : priceCents !== null ? formatPlanPrice(priceCents) : "—"}
+                  {complimentary ? "$0" : priceCents !== null ? <Price cents={priceCents} format={formatPlanPrice} /> : "—"}
                   {complimentary ? <i>free of charge</i> : priceCents !== null ? <i>{interval === "YEAR" ? "/yr" : priceCadence(true)}</i> : null}
                 </span>
               </div>
@@ -632,17 +633,27 @@ export function MobileSubscription({
                     </div>
                     <div className="jfms-nextR">
                       {nextCharge.amountDueCents < nextCharge.subtotalCents ? (
-                        <s className="jfms-nextWas">{usd(nextCharge.subtotalCents)}</s>
+                        <s className="jfms-nextWas">
+                          <Price cents={nextCharge.subtotalCents} format={usd} />
+                        </s>
                       ) : null}
-                      <span className="jfms-nextAmt">{usd(nextCharge.amountDueCents)}</span>
+                      <span className="jfms-nextAmt">
+                        <Price cents={nextCharge.amountDueCents} format={usd} />
+                      </span>
                     </div>
                   </div>
                   {nextChargeItems.length ? (
                     <ul className="jfms-nextLines">
                       {nextChargeItems.map((l) => (
                         <li key={l.label} className={l.tone === "note" ? "jfms-nextNote" : ""}>
-                          <span>{l.label}</span>
-                          {l.amount ? <b>{l.amount}</b> : null}
+                          <span>
+                            <PricedText text={l.label} />
+                          </span>
+                          {l.amount ? (
+                            <b>
+                              <PricedText text={l.amount} />
+                            </b>
+                          ) : null}
                         </li>
                       ))}
                     </ul>
@@ -749,7 +760,7 @@ function InvoiceRows({ data }: { data: { available: boolean; invoices: Subscript
             <span className="jfms-invBot">
               <span className="jfms-invDate">{longDate(new Date(inv.created * 1000))}</span>
               <span className="jfms-invAmt">
-                {money((inv.status === "open" ? inv.amountDueCents : inv.amountPaidCents) / 100, inv.currency)}
+                <PricedText text={money((inv.status === "open" ? inv.amountDueCents : inv.amountPaidCents) / 100, inv.currency)} />
               </span>
             </span>
           </>

@@ -10,7 +10,7 @@ import { isToolsCatalog } from "@/lib/toolPlans/cards";
 import type { Catalog, ToolId } from "@/lib/toolPlans/shared";
 import { VisitorToolsBuilder } from "@/components/v3/tools-plan/tools-builder";
 import { RoofReportPlate } from "@/components/v3/roof-report-shop/report-only";
-import { fromPrice, type ReportPack } from "@/lib/roofReportShop/shared";
+import { fromCents, type ReportPack } from "@/lib/roofReportShop/shared";
 
 /* The price anchor before the footer (CRO stage 2, 2026-09-09). The plans
    are the Subscription page's own catalogue (PricingPlan, via
@@ -73,7 +73,7 @@ export function LandingPricing({
 
         <Reveal delay={120} className="mt-9 sm:mt-11">
           {tools ? (
-            <VisitorToolsBuilder catalog={tools.catalog} adTool={tools.main} registerHref={registerHref} narrow={narrow} tone="ink" reportFrom={reportPacks?.length ? fromPrice(reportPacks) : null} />
+            <VisitorToolsBuilder catalog={tools.catalog} adTool={tools.main} registerHref={registerHref} narrow={narrow} tone="ink" reportFromCents={reportPacks?.length ? fromCents(reportPacks) : null} />
           ) : (
             <PricingPlans plans={sellable} registerHref={registerHref} tone="ink" spotlight={spotlight} narrow={narrow} fromUrl={fromUrl} />
           )}

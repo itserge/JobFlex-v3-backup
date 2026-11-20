@@ -64,6 +64,7 @@ import { DeckAddonPickBox } from "@/components/v3/deck-addon/deck-addon-pick";
 import { getDeckAddonPick } from "@/actions/deckAddon";
 import type { DeckAddonPick } from "@/lib/deckAddon";
 import "./mobile-upgrade.css";
+import { Price } from "@/components/price/price";
 
 /** How long the sheets take to leave. Must match the transition in the CSS. */
 const SHEET_EXIT_MS = 220;
@@ -745,8 +746,8 @@ export function MobileUpgradeContent({
                       You&rsquo;ll move to <b>{confirm.plan.name}</b> at{" "}
                       <b>
                         {termFor(confirm.plan.slug) === "YEAR"
-                          ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                          : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                          ? <><Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr</>
+                          : <><Price cents={confirm.plan.priceCents} format={dealDollars} />/mo</>}
                       </b>{" "}
                       right away. Nothing is charged
                       today; pages and limits that plan does not include close as soon as you
@@ -757,8 +758,8 @@ export function MobileUpgradeContent({
                       You&rsquo;ll be taken to Stripe to pay{" "}
                       <b>
                         {termFor(confirm.plan.slug) === "YEAR"
-                          ? `${dealDollars(confirm.plan.yearlyPriceCents ?? 0)}/yr`
-                          : `${dealDollars(confirm.plan.priceCents)}/mo`}
+                          ? <><Price cents={confirm.plan.yearlyPriceCents ?? 0} format={dealDollars} />/yr</>
+                          : <><Price cents={confirm.plan.priceCents} format={dealDollars} />/mo</>}
                       </b>{" "}
                       for <b>{confirm.plan.name}</b>. Your current plan is replaced the moment the
                       payment goes through.
@@ -948,7 +949,7 @@ export function MobileUpgradeContent({
                 </div>
                 <div className="mu-list-foot">
                   <span className="mu-total">
-                    <b>{dealDollars(onCustom ? nextOwnCents : pickedTermCents)}</b>
+                    <b><Price cents={onCustom ? nextOwnCents : pickedTermCents} format={dealDollars} /></b>
                     <i>
                       {onCustom
                         ? adds.length > 0
@@ -972,7 +973,7 @@ export function MobileUpgradeContent({
                       }}
                     >
                       {adds.length > 0
-                        ? `Review · ${dealDollars(nextOwnCents)}${ownTerm === "YEAR" ? "/yr" : "/mo"}`
+                        ? <>Review · <Price cents={nextOwnCents} format={dealDollars} />{ownTerm === "YEAR" ? "/yr" : "/mo"}</>
                         : removes.length > 0
                           ? `Remove ${removes.length} page${removes.length === 1 ? "" : "s"}`
                           : "No changes"}
@@ -987,7 +988,7 @@ export function MobileUpgradeContent({
                         setConfirm({ kind: "custom", pages: picked });
                       }}
                     >
-                      {`Switch to Custom · ${dealDollars(pickedTermCents)}${termPer}`}
+                      <>Switch to Custom · <Price cents={pickedTermCents} format={dealDollars} />{termPer}</>
                     </button>
                   )}
                 </div>

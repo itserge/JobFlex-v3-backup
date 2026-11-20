@@ -28,8 +28,9 @@ import {
   tryToolAction,
   type ToolActionResult,
 } from "@/actions/toolPlans";
-import { money, type ToolId, type ToolsModelOffer, type ToolsModelPlan, type ToolsModelTool, type ToolsSubscriptionModel } from "@/lib/toolPlans/shared";
+import { type ToolId, type ToolsModelOffer, type ToolsModelPlan, type ToolsModelTool, type ToolsSubscriptionModel } from "@/lib/toolPlans/shared";
 import { sourceInfo, type ImportSource } from "@/lib/import/sources";
+import { Price } from "@/components/price/price";
 import s from "./tools-plan.module.css";
 
 export type ToolsView = ToolsSubscriptionModel & { lapsed: boolean };
@@ -57,7 +58,13 @@ function MovingCard({ from }: { from: ImportSource | null }) {
 }
 
 const cx = (...names: Array<string | false | null | undefined>) => names.filter(Boolean).join(" ");
-const per = (cents: number) => `${money(cents)}/mo`;
+// a price a month, drawn by <Price> (its dot stands apart: components/price)
+const per = (cents: number): React.ReactNode => (
+  <>
+    <Price cents={cents} />
+    /mo
+  </>
+);
 const listAnd = (items: readonly string[]) => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
 // ── one place for every button's call, its answer and its ask ────────────────
@@ -103,7 +110,7 @@ function Note({ act, k }: { act: Act; k: string }) {
   );
 }
 
-function Confirm({ act, words, yes, onYes, busyWords }: { act: Act; words: string; yes: string; onYes: () => void; busyWords: string }) {
+function Confirm({ act, words, yes, onYes, busyWords }: { act: Act; words: React.ReactNode; yes: React.ReactNode; onYes: () => void; busyWords: string }) {
   const busy = act.busy !== null;
   return (
     <div className={s.confirm} data-tools-confirm="">
@@ -130,7 +137,7 @@ function PlanBlock({ model, act }: { model: ToolsView; act: Act }) {
       <p className={s.planName}>{p.label}</p>
       {/* The owner's words for the free days: "Free until Nov 17, then $154/mo." */}
       {model.inTrial && model.trialDay && !model.lapsed ? (
-        <p className={s.planBill} data-tools-free="">{`Free until ${model.trialDay}, then ${per(p.monthlyCents)}.`}</p>
+        <p className={s.planBill} data-tools-free="">Free until {model.trialDay}, then {per(p.monthlyCents)}.</p>
       ) : null}
       <dl className={s.facts}>
         {model.inTrial ? null : (
@@ -176,12 +183,12 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
   const asking = act.confirm === k;
   const live = !model.lapsed;
   let tag: React.ReactNode;
-  let state: string;
+  let state: React.ReactNode;
   let button: React.ReactNode = null;
   switch (t.state) {
     case "main":
       tag = <span className={cx(s.tag, s.tagMain)}>Main tool</span>;
-      state = t.inPlan ? `Included in ${model.plan.name}` : model.inTrial && t.day ? `Free until ${t.day}, then ${per(t.cents)} on your bill.` : `${per(t.cents)}, on your plan`;
+      state = t.inPlan ? `Included in ${model.plan.name}` : model.inTrial && t.day ? <>Free until {t.day}, then {per(t.cents)} on your bill.</> : <>{per(t.cents)}, on your plan</>;
       if (live && t.removable) button = <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.ask(k)} data-tools-remove={t.id}>Remove</button>;
       break;
     case "included":
@@ -200,7 +207,7 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
         if (live) button = <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.run(k, () => addToolAction(t.id))} disabled={act.busy !== null} data-tools-addback={t.id}>Add back</button>;
       } else {
         tag = <span className={cx(s.tag, s.tagTry)}>Free try</span>;
-        state = `Free until ${t.day}, then ${per(t.cents)} on your bill.`;
+        state = <>Free until {t.day}, then {per(t.cents)} on your bill.</>;
         if (live) button = <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.ask(k)} data-tools-remove={t.id}>Remove</button>;
       }
       break;
@@ -290,11 +297,11 @@ function OfferCard({ o, model, act }: { o: ToolsModelOffer; model: ToolsView; ac
   const k = `tool:${o.id}`;
   const busy = act.busy === k;
   const asking = act.confirm === k;
-  const addWords = !model.hasCard
+  const addWords: React.ReactNode = !model.hasCard
     ? "Adding a tool needs a card on file."
     : model.inTrial
-      ? `${o.label} goes on your bill with your plan on ${model.trialDay}: ${per(o.cents)}.`
-      : `Today you pay for the days left this month, then ${per(o.cents)}.`;
+      ? <>{o.label} goes on your bill with your plan on {model.trialDay}: {per(o.cents)}.</>
+      : <>Today you pay for the days left this month, then {per(o.cents)}.</>;
   return (
     <li className={cx(s.card, o.pair && s.cardPair)} data-tool-card={o.id}>
       <div className={s.cardTop}>
@@ -309,15 +316,15 @@ function OfferCard({ o, model, act }: { o: ToolsModelOffer; model: ToolsView; ac
               {busy ? "Starting…" : `Try free until ${o.tryDay}`}
             </button>
           </div>
-          <p className={s.cardFine}>{`Then ${per(o.cents)} on your bill. Remove it any time before.`}</p>
+          <p className={s.cardFine}>Then {per(o.cents)} on your bill. Remove it any time before.</p>
         </>
       ) : asking ? (
-        <Confirm act={act} words={addWords} yes={`Add · ${per(o.cents)}`} busyWords="Adding…" onYes={() => void act.run(k, () => addToolAction(o.id))} />
+        <Confirm act={act} words={addWords} yes={<>Add · {per(o.cents)}</>} busyWords="Adding…" onYes={() => void act.run(k, () => addToolAction(o.id))} />
       ) : (
         <>
           <div className={s.acts}>
             <button type="button" className={s.btn} disabled={act.busy !== null} onClick={() => act.ask(k)} data-tools-add={o.id}>
-              {`Add · ${per(o.cents)}`}
+              Add · {per(o.cents)}
             </button>
           </div>
           <p className={s.cardFine}>{"You've had its free try."}</p>
@@ -355,7 +362,7 @@ function People({ model, act }: { model: ToolsView; act: Act }) {
           ) : (
             <div className={s.acts}>
               <button type="button" className={s.btn} disabled={act.busy !== null} onClick={() => act.ask(k)} data-tools-move="professional">
-                {`Move to Professional · ${per(pro.cents)}`}
+                Move to Professional · {per(pro.cents)}
               </button>
             </div>
           )
@@ -377,7 +384,9 @@ function PeopleStepper({ model, act }: { model: ToolsView; act: Act }) {
   const busy = act.busy === "people";
   return (
     <div className={s.peopleBox} data-tools-people="stepper">
-      <p className={s.note}>{`${p.seats} people come with ${p.name}, you counted. Each person after that is ${per(seat)}. ${p.people} on your team now.`}</p>
+      <p className={s.note}>{`${p.seats} people come with ${p.name}, you counted. Each person after that is `}
+        {per(seat)}
+        {`. ${p.people} on your team now.`}</p>
       <div className={s.stepper}>
         <button type="button" className={cx(s.btn, s.btnSq)} aria-label="One person fewer" disabled={n <= min || act.busy !== null} onClick={() => setN((v) => Math.max(min, v - 1))}>
           −
@@ -388,7 +397,7 @@ function PeopleStepper({ model, act }: { model: ToolsView; act: Act }) {
         <button type="button" className={cx(s.btn, s.btnSq)} aria-label="One person more" disabled={n >= 500 || act.busy !== null} onClick={() => setN((v) => Math.min(500, v + 1))}>
           +
         </button>
-        <span className={s.note}>{extra ? `${extra} extra · ${per(extra * seat)}` : "No extra people"}</span>
+        <span className={s.note}>{extra ? <>{extra} extra · {per(extra * seat)}</> : "No extra people"}</span>
         {changed ? (
           <div className={s.acts}>
             <button type="button" className={cx(s.btn, s.btnPrimary)} disabled={act.busy !== null} onClick={() => void act.run("people", () => setPeopleAction(n))} data-tools-people-save="">
@@ -409,13 +418,13 @@ function PeopleStepper({ model, act }: { model: ToolsView; act: Act }) {
 
 // ── other sizes ──────────────────────────────────────────────────────────────
 
-function planWords(plan: ToolsModelPlan, model: ToolsView): string {
+function planWords(plan: ToolsModelPlan, model: ToolsView): React.ReactNode {
   const price = per(plan.cents);
   const gets = plan.includes.length ? ` ${listAnd(plan.includes)} ${plan.includes.length === 1 ? "comes" : "come"} included.` : "";
   const loses = plan.loses.length ? ` ${listAnd(plan.loses)} ${plan.loses.length === 1 ? "closes" : "close"}${model.inTrial ? "." : " at the end of this month."}` : "";
-  if (model.inTrial) return `Move to ${plan.name}? Free until ${model.trialDay}, then ${price}.${gets}${loses}`;
-  if (plan.bigger) return `Move to ${plan.name}? Today you pay the difference for the rest of this month, then ${price}.${gets}`;
-  return `Switch to ${plan.name}? ${price} from your next bill, no refund for this month.${loses}`;
+  if (model.inTrial) return <>Move to {plan.name}? Free until {model.trialDay}, then {price}.{gets}{loses}</>;
+  if (plan.bigger) return <>Move to {plan.name}? Today you pay the difference for the rest of this month, then {price}.{gets}</>;
+  return <>Switch to {plan.name}? {price} from your next bill, no refund for this month.{loses}</>;
 }
 
 function PlanConfirm({ plan, model, act, k = `plan:${plan.id}` }: { plan: ToolsModelPlan; model: ToolsView; act: Act; k?: string }) {
@@ -439,7 +448,7 @@ function BiggerPlans({ plans, model, act }: { plans: readonly ToolsModelPlan[]; 
           <li key={p.id} className={s.planCard} data-tools-plan-card={p.id}>
             <h4 className={s.cardName}>{p.name}</h4>
             <p className={s.planCardPrice}>
-              {money(p.cents)}
+              <Price cents={p.cents} />
               <small> /mo with your tools</small>
             </p>
             {p.includes.length ? <p className={s.cardFine}>{`${listAnd(p.includes)} ${p.includes.length === 1 ? "comes" : "come"} included.`}</p> : null}
@@ -475,7 +484,7 @@ function SmallerPlans({ plans, model, act }: { plans: readonly ToolsModelPlan[];
       {plans.map((p) =>
         p.canMove ? (
           <button key={p.id} type="button" className={cx(s.btn, s.btnQuiet)} disabled={act.busy !== null} onClick={() => act.ask(`plan:${p.id}`)} data-tools-move={p.id}>
-            {`Switch to ${p.name} · ${per(p.cents)}`}
+            Switch to {p.name} · {per(p.cents)}
           </button>
         ) : (
           <span key={p.id}>{`${p.name}: ${p.why}`}</span>

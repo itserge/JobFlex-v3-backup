@@ -3,6 +3,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { dollars, planDiff, type PlanLike } from "@/lib/planDiff";
 import "./confirm-plan-change.css";
+import { PricedText } from "@/components/price/price";
 
 /**
  * THE PLAN DIALOG — one box for an upgrade, a downgrade and the plan-limit
@@ -207,7 +208,7 @@ export function ConfirmPlanChange({
             {cancelLabel}
           </button>
           <button type="button" className="jf-confirm-btn primary" disabled={busy || confirmDisabled} onClick={onConfirm}>
-            {busy ? "Working…" : confirmLabel}
+            {busy ? "Working…" : <PricedText text={confirmLabel} />}
           </button>
         </div>
       </div>

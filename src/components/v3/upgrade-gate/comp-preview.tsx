@@ -15,6 +15,7 @@ import { compGateInfo, type CompGateInfo } from "@/actions/compPlan";
 import { COMP_PLAN_NAME, compPreviewFor } from "@/lib/compPlan/shared";
 import { minutes, tutorialBySlug } from "@/lib/tutorials/catalog";
 import { DEFAULT_CATALOG, isToolId, money, toolById, toolPlanById } from "@/lib/toolPlans/shared";
+import { PricedText } from "@/components/price/price";
 
 /** The paid plans, on the Subscription page (the builder, or the Classic cards). */
 export const COMP_UPGRADE_HREF = "/dashboard/subscription#plans";
@@ -80,7 +81,7 @@ export function CompPreviewCard({ href, label, isOwner }: { href: string | null;
           </Link>
         ) : null}
         <p className="jf-upgate-price" data-comp-preview-price>
-          {price}
+          <PricedText text={price} />
         </p>
         <p className="jf-upgate-note">
           {trialDays > 0

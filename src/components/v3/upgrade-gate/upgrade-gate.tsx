@@ -48,6 +48,7 @@ import {
   type GatedPage,
 } from "@/lib/customPlan";
 import { DEFAULT_CATALOG, money as toolMoney, toolOffering, type ToolId, type ToolPlanId } from "@/lib/toolPlans/shared";
+import { Price, PricedText } from "@/components/price/price";
 import "./upgrade-gate.css";
 import { BillingRecovery } from "../payment-ribbon/billing-recovery";
 import { COMP_MARK, compClosedPageForPath } from "@/lib/compPlan/shared";
@@ -161,7 +162,7 @@ export function UpgradeGate({
         <p className="jf-upgate-p">
           {page ? (
             <>
-              <b>{page.label}</b> ({page.note.toLowerCase()}) is a {money(CUSTOM_PAGE_CENTS)}/mo add-on to your custom plan.
+              <b>{page.label}</b> ({page.note.toLowerCase()}) is a <Price cents={CUSTOM_PAGE_CENTS} format={money} />/mo add-on to your custom plan.
             </>
           ) : (
             "Your custom plan doesn't include this page."
@@ -170,11 +171,15 @@ export function UpgradeGate({
         </p>
         {canAdd ? (
           <p className="jf-upgate-note" aria-live="polite">
-            {preview?.trialing
-              ? `Nothing is charged during your trial; your plan becomes ${money(preview.monthlyCents)}/mo.`
-              : preview && preview.dueNowCents !== null
-                ? `${money(preview.dueNowCents)} today for the rest of this billing period, then ${money(preview.monthlyCents)}/mo.`
-                : "Charged today for the rest of this billing period, prorated."}
+            <PricedText
+              text={
+                preview?.trialing
+                  ? `Nothing is charged during your trial; your plan becomes ${money(preview.monthlyCents)}/mo.`
+                  : preview && preview.dueNowCents !== null
+                    ? `${money(preview.dueNowCents)} today for the rest of this billing period, then ${money(preview.monthlyCents)}/mo.`
+                    : "Charged today for the rest of this billing period, prorated."
+              }
+            />
           </p>
         ) : null}
         {err ? (
@@ -185,7 +190,7 @@ export function UpgradeGate({
         <div className="jf-upgate-row">
           {canAdd ? (
             <button type="button" className="jf-upgate-go" disabled={busy} aria-busy={busy} onClick={() => void add()}>
-              {busy ? "Adding…" : `Add ${label} for ${money(CUSTOM_PAGE_CENTS)}/mo`}
+              {busy ? "Adding…" : <PricedText text={`Add ${label} for ${money(CUSTOM_PAGE_CENTS)}/mo`} />}
             </button>
           ) : (
             <Link className="jf-upgate-go" href={"/dashboard/upgrade" as Route}>
@@ -247,7 +252,7 @@ function ToolsOffer({ id, label, isOwner }: { id: string | null; label: string; 
         </p>
         {offer ? (
           <p className="jf-upgate-price">
-            {offer.kind === "tool" ? `${toolMoney(toolCents)}/mo on your bill` : `${offer.plan.name} is ${toolMoney(planCents)}/mo`}
+            <PricedText text={offer.kind === "tool" ? `${toolMoney(toolCents)}/mo on your bill` : `${offer.plan.name} is ${toolMoney(planCents)}/mo`} />
           </p>
         ) : null}
         {!isOwner ? <p className="jf-upgate-note">Ask the account owner to add it.</p> : null}

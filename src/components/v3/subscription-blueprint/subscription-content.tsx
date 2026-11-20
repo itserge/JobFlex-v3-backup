@@ -26,7 +26,7 @@ import styles from "./subscription.module.css";
 import { DeckAddonCard } from "@/components/v3/deck-addon/deck-addon";
 import { WebAddonCard } from "@/components/v3/web-estimator/web-addon-card";
 import { ToolsSubscriptionSection } from "@/components/v3/tools-plan/tools-plan";
-import { money as toolsMoney } from "@/lib/toolPlans/shared";
+import { Price, PricedText } from "@/components/price/price";
 
 const UPGRADE = "/dashboard/upgrade" as Route;
 /** Usage rows in view before "View all usage". */
@@ -259,7 +259,7 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
               ) : (
                 <>
                   {/* A new plan's bill is its own lines' sum, cents and all ($118.99); Classic rounds as it did. */}
-                  {props.tools ? toolsMoney(props.priceCents) : "$" + Math.round(props.priceCents / 100)}
+                  {props.tools ? <Price cents={props.priceCents} /> : "$" + Math.round(props.priceCents / 100)}
                   <i>{props.interval === "YEAR" ? "/ yr" : "/ mo"}</i>
                 </>
               )}
@@ -464,16 +464,26 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
               </div>
               <div className={cx("bill-next-r")}>
                 {nextCharge.amountDueCents < nextCharge.subtotalCents ? (
-                  <s className={cx("bill-next-was")}>{usd(nextCharge.subtotalCents)}</s>
+                  <s className={cx("bill-next-was")}>
+                    <Price cents={nextCharge.subtotalCents} format={usd} />
+                  </s>
                 ) : null}
-                <span className={cx("bill-next-amt")}>{usd(nextCharge.amountDueCents)}</span>
+                <span className={cx("bill-next-amt")}>
+                  <Price cents={nextCharge.amountDueCents} format={usd} />
+                </span>
               </div>
               {nextChargeItems.length ? (
                 <ul className={cx("bill-lines")}>
                   {nextChargeItems.map((l) => (
                     <li key={l.label} className={cx(l.tone === "note" && "bill-line-note")}>
-                      <span>{l.label}</span>
-                      {l.amount ? <b className={cx("bill-line-amt")}>{l.amount}</b> : null}
+                      <span>
+                        <PricedText text={l.label} />
+                      </span>
+                      {l.amount ? (
+                        <b className={cx("bill-line-amt")}>
+                          <PricedText text={l.amount} />
+                        </b>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -507,7 +517,9 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
                         {v.status ?? "—"}
                       </span>
                     </span>
-                    <span className={cx("inv-amt")}>{"$" + ((v.status === "open" ? v.amountDueCents : v.amountPaidCents) / 100).toFixed(2)}</span>
+                    <span className={cx("inv-amt")}>
+                      <Price cents={v.status === "open" ? v.amountDueCents : v.amountPaidCents} format={usd} />
+                    </span>
                   </div>
                 ))}
               </div>

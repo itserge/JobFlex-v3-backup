@@ -20,8 +20,9 @@ import { SPOTLIGHT_TAG } from "@/lib/planSpotlight";
 import { useTrialOffer } from "@/components/providers/trial-offer";
 import { withBillingTerm } from "@/lib/planDeal";
 import { TOOLS_DEFAULT_PLAN, toolsBuild, withPlanQuery, type ToolsBuild, type ToolsBuildTool } from "@/lib/toolPlans/cards";
-import { money, YEAR_MONTHS, type Catalog, type ToolId, type ToolPlanId } from "@/lib/toolPlans/shared";
+import { YEAR_MONTHS, type Catalog, type ToolId, type ToolPlanId } from "@/lib/toolPlans/shared";
 import { REPORT_SHOP_PATH } from "@/lib/roofReportShop/shared";
+import { Price, PricedText } from "@/components/price/price";
 import s from "./tools-builder.module.css";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
@@ -67,7 +68,7 @@ export interface ToolsBuilderProps {
    * they can buy only report"): where the report is sold on its own, and its price. Shown while the Roof estimator's
    * tile is in view. `newTab` in the sign-up, so the half-built plan is not lost.
    */
-  roofReportOnly?: { href: string; /** "$9.99" — the single report's price in force; left out where the page does not have it */ price?: string; newTab?: boolean };
+  roofReportOnly?: { href: string; /** 999 — the single report's price in force, cents; left out where the page does not have it */ priceCents?: number; newTab?: boolean };
   busy?: boolean;
 }
 
@@ -119,7 +120,7 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
           </span>
           <span className={s.tileNote}>{t.note}</span>
         </span>
-        <span className={cx(s.tilePrice, free && s.tileFree)}>{free ? (on ? "Included" : `Free on ${size.name}`) : `${money(t.cents)}/mo`}</span>
+        <span className={cx(s.tilePrice, free && s.tileFree)}>{free ? (on ? "Included" : `Free on ${size.name}`) : <><Price cents={t.cents} />/mo</>}</span>
       </button>
     );
   };
@@ -160,7 +161,7 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
                 {catalogLines(catalog, p.id).map((l) => (
                   <span key={l} className={s.line}>
                     <Tick />
-                    {l}
+                    <PricedText text={l} />
                   </span>
                 ))}
               </span>
@@ -200,7 +201,7 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
             {roofReportOnly && shownTrades.some((t) => t.id === "roof") ? (
               <a className={s.reportOnly} href={roofReportOnly.href} target={roofReportOnly.newTab ? "_blank" : undefined} rel={roofReportOnly.newTab ? "noopener" : undefined} data-tools-report-only="">
                 <span>
-                  <b>Only need an instant roof report?</b> Buy one without a plan{roofReportOnly.price ? `, from ${roofReportOnly.price}` : ""}.
+                  <b>Only need an instant roof report?</b> Buy one without a plan{roofReportOnly.priceCents ? <>, from <Price cents={roofReportOnly.priceCents} /></> : ""}.
                 </span>
                 <i>See the sample →</i>
               </a>
@@ -218,14 +219,16 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
             <ul className={s.rows}>
               <li className={s.row}>
                 <span>{size.name}</span>
-                <span>{money(size.cents)}/mo</span>
+                <span>
+                  <Price cents={size.cents} />/mo
+                </span>
               </li>
               {build.picks.map((id) => {
                 const t = build.tools.find((x) => x.id === id)!;
                 return (
                   <li key={id} className={s.row} data-tools-sum-row={id}>
                     <span>{`+ ${t.label}`}</span>
-                    <span className={t.included ? s.rowFree : undefined}>{t.included ? "Included" : `${money(t.cents)}/mo`}</span>
+                    <span className={t.included ? s.rowFree : undefined}>{t.included ? "Included" : <><Price cents={t.cents} />/mo</>}</span>
                   </li>
                 );
               })}
@@ -233,7 +236,7 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
             </ul>
             <div className={s.total} data-tools-total={year ? totalYear : build.cents}>
               <span>{year ? "Each year" : "Each month"}</span>
-              <b>{year ? `${money(totalYear)}/yr` : `${money(build.cents)}/mo`}</b>
+              <b>{year ? <><Price cents={totalYear} />/yr</> : <><Price cents={build.cents} />/mo</>}</b>
             </div>
             {year ? <p className={s.fine}>A year is 10 months: 2 months free.</p> : null}
             {below ? below(build) : null}
@@ -282,11 +285,11 @@ export function VisitorToolsBuilder({
   registerHref,
   narrow = false,
   tone = "paper",
-  reportFrom = null,
+  reportFromCents = null,
 }: {
   catalog: Catalog;
-  /** "$9.99": the instant roof report's single price in force (the server's, Admin → Instant roof reports). */
-  reportFrom?: string | null;
+  /** 999: the instant roof report's single price in force, cents (the server's, Admin → Instant roof reports). */
+  reportFromCents?: number | null;
   adTool?: ToolId | null;
   /** The register link with the visit's trade, campaign and ad key already on it. */
   registerHref: string;
@@ -318,7 +321,7 @@ export function VisitorToolsBuilder({
         adTool={adTool}
         narrow={narrow}
         tone={tone}
-        roofReportOnly={{ href: REPORT_SHOP_PATH, price: reportFrom ?? undefined }}
+        roofReportOnly={{ href: REPORT_SHOP_PATH, priceCents: reportFromCents ?? undefined }}
         action={(build) => (
           <a
             href={withBillingTerm(withPlanQuery(registerHref, build.slug, build.picks), term)}

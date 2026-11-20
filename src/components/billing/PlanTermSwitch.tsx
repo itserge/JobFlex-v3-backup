@@ -14,6 +14,7 @@
 
 import { useRef, type ReactNode } from "react";
 import { annualDeal, dealDollars, dealWords, planTerm, savedYearWords, type BillingTerm } from "@/lib/planDeal";
+import { Price } from "@/components/price/price";
 import "./plan-term-switch.css";
 
 const TERMS: { term: BillingTerm; label: string }[] = [
@@ -138,7 +139,7 @@ export function PlanPrice({
   const year = planTerm(term, yearlyCents) === "YEAR";
   return (
     <span className={`${figureClassName} jf-price`} data-plan-price>
-      {figure(dealDollars(year ? (yearlyCents ?? 0) : monthlyCents), year ? "/yr" : "/mo")}
+      {figure(<Price cents={year ? (yearlyCents ?? 0) : monthlyCents} format={dealDollars} />, year ? "/yr" : "/mo")}
     </span>
   );
 }

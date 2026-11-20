@@ -30,7 +30,7 @@ import { DeckAddonPlate } from "./deck-addon-plate";
 import type { PlanDTO } from "@/lib/planCatalog";
 import { VisitorToolsBuilder } from "@/components/v3/tools-plan/tools-builder";
 import { RoofReportPlate } from "@/components/v3/roof-report-shop/report-only";
-import { fromPrice, type ReportPack } from "@/lib/roofReportShop/shared";
+import { fromCents, type ReportPack } from "@/lib/roofReportShop/shared";
 import type { Catalog, ToolId } from "@/lib/toolPlans/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import "./pricing.css";
@@ -94,7 +94,7 @@ export function PricingPage({
                 <>
                   <Reveal className="pr-plans">
                     {tools ? (
-                      <VisitorToolsBuilder catalog={tools.catalog} adTool={tools.main} registerHref={tools.registerHref} narrow={narrow} reportFrom={reportPacks?.length ? fromPrice(reportPacks) : null} />
+                      <VisitorToolsBuilder catalog={tools.catalog} adTool={tools.main} registerHref={tools.registerHref} narrow={narrow} reportFromCents={reportPacks?.length ? fromCents(reportPacks) : null} />
                     ) : (
                       <PricingPlans plans={sellable} registerHref={REGISTER} spotlight={spotlight} narrow={narrow} fromUrl={spotlightUrl} />
                     )}

@@ -83,6 +83,7 @@ import { trackMetaLeadOnce } from "@/lib/metaLead";
 import { autoPlanAmount, type AutoPlanOffer } from "@/lib/signupAutoPlan";
 import { CARD_HOLD_NOTICE } from "@/lib/signupCardHoldWords";
 import { revealField } from "@/components/auth/reveal-field";
+import { Price } from "@/components/price/price";
 import { isActionHalt } from "@/lib/actionGuard";
 
 type Screen = "form" | "code" | "google" | "done";
@@ -755,7 +756,7 @@ export function PasswordlessStep({
   const trialText =
     auto && requiresCard && !auto.unpriced ? (
       <>
-        <b className={css.today}>$0 today</b>, then <span className={css.nowrap}>{autoPlanAmount(auto)} (with this plan)</span> after your free trial.
+        <b className={css.today}>$0 today</b>, then <span className={css.nowrap}><Price cents={auto.priceCents} /> (with this plan)</span> after your free trial.
       </>
     ) : (
       `${trialDays}-day free trial · ${requiresCard ? "Card required" : "No card needed"} · Cancel anytime`
@@ -912,7 +913,7 @@ export function PasswordlessStep({
               {/* Starter's price, typed in (owner, 2026-10-18) — when Starter's price changes, change it here. The new
                   plans (Plans switch on) say their own smallest card, priced with the ad's tool (lib/signupAutoPlan). */}
               <p className={css.priceHead} style={{ "--ph-len": `Plans start at ${fromPrice}`.length } as React.CSSProperties}>
-                <span className={css.priceLead}>Plans start at</span> <b>{fromPrice}</b>
+                <span className={css.priceLead}>Plans start at</span> <b>{auto?.tools ? <><Price cents={auto.tools.fromCents} />/month</> : fromPrice}</b>
               </p>
               <ul className={css.perks}>
                 <li>

@@ -18,7 +18,7 @@ import { Logo } from "@/components/v3/landing-e/logo";
 import { REPORT_SHOP_PATH, cleanAddress, packById, parseAddressLine, walletView, type ReportAddress, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import { PackPicker, firstPick } from "./pack-picker";
-import { Price } from "./price";
+import { Price } from "@/components/price/price";
 import { LinkForm, PLANS_FOR_ROOFERS, ShopFooter } from "./roof-report-page";
 import s from "./roof-report-shop.module.css";
 

@@ -25,7 +25,7 @@ import { Logo } from "@/components/v3/landing-e/logo";
 import { REPORT_SAMPLE, REPORT_SHOP_PATH, fromCents, packById, type ReportPack } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import { PackPicker, firstPick } from "./pack-picker";
-import { Price } from "./price";
+import { Price } from "@/components/price/price";
 import s from "./roof-report-shop.module.css";
 
 const TROUBLE = "Something went wrong on our side. Try again in a minute.";

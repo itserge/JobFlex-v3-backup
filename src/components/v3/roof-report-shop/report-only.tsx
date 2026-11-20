@@ -12,7 +12,8 @@
 // the prices set in Admin → Instant roof reports (lib/roofReportShop/prices), handed in as `packs`. No hooks: these
 // render on the server.
 
-import { REPORT_SAMPLE, REPORT_SHOP_PATH, fromPrice, packsLine, type ReportPack } from "@/lib/roofReportShop/shared";
+import { Price } from "@/components/price/price";
+import { REPORT_SAMPLE, REPORT_SHOP_PATH, fromCents, packsLine, type ReportPack } from "@/lib/roofReportShop/shared";
 import s from "./report-only.module.css";
 
 const WHAT = [
@@ -34,7 +35,7 @@ export function RoofReportTopBar({ packs }: { packs: readonly ReportPack[] }) {
       <span className={s.topWords}>
         <b>Instant roof report</b>
         <span className={s.topMore}> for any address: measured from the air in about a minute, no subscription.</span>
-        <span className={s.topFrom}> From {fromPrice(packs)}</span>
+        <span className={s.topFrom}> From <Price cents={fromCents(packs)} /></span>
       </span>
       <span className={s.topGo}>
         <span className={s.topMore}>See a sample </span>→
@@ -56,7 +57,7 @@ export function RoofReportBand({ packs }: { packs: readonly ReportPack[] }) {
           <h2 className={s.bandH}>Only need an instant roof report?</h2>
         </div>
         <p className={s.bandP}>
-          Type an address and in about a minute you have the roof&rsquo;s area, squares, pitch and lines, aerial photos, and the material list with its cost. <b>{fromPrice(packs)} a report</b>
+          Type an address and in about a minute you have the roof&rsquo;s area, squares, pitch and lines, aerial photos, and the material list with its cost. <b><Price cents={fromCents(packs)} /> a report</b>
           {more ? `, ${more}` : ""}. No subscription, no sign-up.
         </p>
         <a href={REPORT_SHOP_PATH} className={s.bandGo} data-cta="roof-report" data-cta-button="roof-report-band">
@@ -93,7 +94,7 @@ export function RoofReportPlate({ packs, cta = "pricing-roof-report" }: { packs:
         <div className="flex flex-col justify-between gap-6 border-slate-900/10 lg:border-l lg:pl-10">
           <div>
             <p className="lp-pw-price text-[#0a0a0a]">
-              {fromPrice(packs)}
+              <Price cents={fromCents(packs)} />
               <i>/report</i>
             </p>
             <p className="pr-desc mt-3">
