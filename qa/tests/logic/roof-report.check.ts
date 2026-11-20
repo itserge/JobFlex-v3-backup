@@ -24,7 +24,7 @@ import type { InstantStructure } from "../../../src/lib/eagleview";
 import { fromUtm, toUtm } from "../../../src/lib/roofFacets/geo";
 import { estimateEdges, estimateValleys, ringPerimeterFt, type RoofFacts } from "../../../src/lib/roofPackage/takeoff";
 import { STATE_MATERIAL_INDEX, SYSTEM_FACTS, reportChoices, reportMaterials } from "../../../src/lib/roofReport/materials";
-import { cutBboxPicture, cutPartsPicture, cutUtmPicture, googleAsk } from "../../../src/lib/roofReport/pictureCut";
+import { cutBboxPicture, cutPartsPicture, cutUtmPicture, googleAsk, holdsRoof } from "../../../src/lib/roofReport/pictureCut";
 import { PARTS_CROP, REPORT_CROP, WIDE_CROP, closeUpCrops, printSize, reportCrop, scaleBarFt } from "../../../src/lib/roofReport/pictureFrame";
 import { buildingBox, facingShares, pitchWords, roofReportData, squaresToThird, squaresWords, steepnessShares, storiesFromEave, suggestedWaste, waitingWords, wasteTable, type RoofFaceReading, type RoofReportInput } from "../../../src/lib/roofReport/report";
 import { distanceToRing, eaveHeightAboveGround, insidePoint, modelOutline, pointInRing, roofPins, type PinPoint } from "../../../src/lib/roofReport/roofPins";
@@ -277,6 +277,8 @@ check("no outline: a house-sized patch round the pin; nothing to centre on: no c
 check("a picture placed by a lat/lng box (pixels not square on the ground) keeps the cover's shape in METRES", (() => { const c = reportCrop({ width: 1000, height: 1000, mPerPxX: 0.05, mPerPxY: 0.06 }, [{ x: 400, y: 400 }, { x: 600, y: 400 }, { x: 600, y: 560 }, { x: 400, y: 560 }], null)!; return near(c.widthM / c.heightM, REPORT_CROP.aspect, 0.03); })());
 const wideCrop = reportCrop(src, roof, null, WIDE_CROP)!;
 check("the property view shows clearly more ground than the cover, in a wider shape", wideCrop.widthM > crop.widthM * 1.25 && wideCrop.width / wideCrop.height > 2);
+// 2026-11-20: a big house on a narrow photo — the wide strip could not hold it and printed it cut off at the bottom
+check("a cut holds the roof only with ground all round it; the property view is left out when it cannot", holdsRoof(wideCrop, roof, src, 2) && !holdsRoof({ left: 0, top: 600, width: 1200, height: 300 }, roof, src, 2) && holdsRoof(crop, null, src, 2));
 const ups = closeUpCrops(src, roof);
 check("the close-ups: the roof's four quarters, north-west first, each at the cover's shape and inside the picture", ups.length === 4 && ups.map((u) => u.label).join() === "North-west,North-east,South-west,South-east" && ups.every((u) => near(u.width / u.height, REPORT_CROP.aspect, 0.03) && u.left >= 0 && u.top >= 0 && u.left + u.width <= src.width && u.top + u.height <= src.height) && ups[0].left < ups[1].left && ups[0].top < ups[2].top, ups.map((u) => [u.label, u.left, u.top, u.width]));
 check("…together they cover the whole roof, overlapping a little", Math.min(...ups.map((u) => u.left)) <= 400 && Math.max(...ups.map((u) => u.left + u.width)) >= 800 && Math.min(...ups.map((u) => u.top)) <= 580 && Math.max(...ups.map((u) => u.top + u.height)) >= 820 && ups[0].left + ups[0].width > ups[1].left);
@@ -346,6 +348,9 @@ const pages = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Page[^s
   const rp = partsPic?.pins.find((p) => p.kind === "RIDGE");
   check("the parts' picture: the roof filling it, every pin where it stands on the roof (the ridge at mid-height)", !!partsPic && near(partsPic.width / partsPic.height, PARTS_CROP.aspect, 0.03) && !!rp && near(rp.at.y, 0.5, 0.04) && partsPic.pins.length === winPins.length, partsPic && partsPic.pins.map((p) => [p.kind, p.at]));
   check("…a pin off the picture is left out, never drawn at its edge", !!partsPic && !partsPic.pins.some((p) => p.kind === "VALLEY"));
+  check("…and the cut says whether it holds the whole roof (else a roomier photo is fetched)", partsPic?.holds === true);
+  const tight = await cutPartsPicture({ rgb: fraw.subarray(0, FW * 110 * 3), width: FW, height: 110, mPerPx: 0.1, outline: winHip, pins: winPins });
+  check("…a photo too short for the roof says it does not hold it", !!tight && tight.holds === false);
 
   console.log("── the PDF");
   // a real little picture, made here (the PDF reads the file it is given)
