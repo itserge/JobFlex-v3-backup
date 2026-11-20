@@ -4,7 +4,8 @@
 // done. Make it super smart."). The property read already has, for every address, a tree-HEIGHT map (metres, about a
 // metre a cell) and the aerial photo's near-infrared band. From them, inside the area the contractor drew:
 //   how wooded it is — the share of the ground under crowns 10 ft and taller;
-//   the trees — each crown's top found as a height that nothing taller stands near (the taller the tree, the wider
+//   the trees — since 2026-11-20 every tree SEEN on the photo (lib/lawn/treetops) whose top stands inside the line;
+//     on a property read before that, each crown's top found as a height that nothing taller stands near (the taller the tree, the wider
 //     the look), counted by size: small (10–25 ft), medium (25–60 ft), large (over 60 ft); a flat stretch of equal
 //     heights (the map is whole metres) is one top, or half the crowns that would fit on it when it is wider than
 //     a crown; under one closed canopy, where tops run together, half the crowns that would fit under it;
@@ -100,7 +101,15 @@ const sizeOf = (heightM: number): keyof TreeCounts => (heightM >= LARGE_M ? "lar
 
 /** The clearing areas read on the height map. `labels` is the photo's classes (for the buildings). Null when the
  *  areas don't touch the map. */
-export function readClearing(input: { grid: Grid; canopy: { k: number; w: number; h: number; cells: Uint8Array }; labels: Uint8Array; rings: LatLng[][] }): ClearingRead | null {
+export function readClearing(input: {
+  grid: Grid;
+  canopy: { k: number; w: number; h: number; cells: Uint8Array };
+  labels: Uint8Array;
+  rings: LatLng[][];
+  /** Every tree found on the photo (lib/lawn/treetops; photo pixels, metres) — when the property has them, the trees
+   *  counted are the ones SEEN standing inside the line, not a share of the height map's mounds. */
+  tops?: Array<{ x: number; y: number; m: number }> | null;
+}): ClearingRead | null {
   const { grid: g, canopy: c } = input;
   const cellM = g.gsdM * c.k;
   const cellSqft = (cellM * M_TO_FT) ** 2;
@@ -161,7 +170,18 @@ export function readClearing(input: { grid: Grid; canopy: { k: number; w: number
   // the area drawn is given its share of them, by how much of the stretch lies inside the line (one tree goes to the
   // side most of its top is on). A crown that only hangs over the line still has its top — something taller —
   // outside, and is not counted.
-  {
+  // Since 2026-11-20 a property read carries every tree found on the PHOTO (sharper than the height map: it shows the
+  // crowns themselves) — then those are the trees: each one whose top stands inside the line, at its own height.
+  if (input.tops) {
+    for (const t of input.tops) {
+      const cx = Math.floor(t.x / c.k);
+      const cy = Math.floor(t.y / c.k);
+      if (cx < 0 || cy < 0 || cx >= c.w || cy >= c.h || !mask[cy * c.w + cx] || t.m < TREE_M) continue;
+      tops[sizeOf(t.m)]++;
+      topAt.push({ x: cx, y: cy, m: t.m });
+      if (t.m > topMax) topMax = t.m;
+    }
+  } else {
     let x0 = c.w;
     let y0 = c.h;
     let x1 = -1;
@@ -259,9 +279,11 @@ export function readClearing(input: { grid: Grid; canopy: { k: number; w: number
   // crowns are counted instead, in the sizes the tops came in (or all at the canopy's mean height when no top stood
   // out at all). On open ground it is left alone: crowns with no top inside the line belong to trees standing
   // outside it — they hang over, they are not felled.
+  // With the trees SEEN on the photo (since 2026-11-20) the count is theirs and no more: each is marked on the map
+  // where it stands, and a count that said nine beside four marks would be believed by nobody.
   const trees: TreeCounts = { ...tops };
   const found = tops.small + tops.medium + tops.large;
-  if (canopy / cells >= 0.6) {
+  if (!input.tops && canopy / cells >= 0.6) {
     const mean = heightSum / canopy;
     const fit = (canopy * cellM * cellM) / (Math.PI * crownM(mean) ** 2);
     if (found < 0.35 * fit) {
