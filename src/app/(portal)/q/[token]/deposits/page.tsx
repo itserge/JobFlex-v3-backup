@@ -3,7 +3,7 @@
 // (made the first time), and Stripe sends them back here with ?done=1, where the account is read again and the page
 // says where it stands. ?again=1 is Stripe's way back when its link has expired: a fresh one, the same as opening it.
 // The token is the sub's quote link's (no sign-in); paused while the company is on the Free plan, as that page is.
-import type { Metadata } from "next";
+import type { Metadata, Route } from "next";
 import { notFound, redirect } from "next/navigation";
 import { appBaseUrl } from "@/lib/appUrl";
 import { publicLinkPaused } from "@/lib/publicLinks";
@@ -56,6 +56,7 @@ export default async function DepositsPage({ params, searchParams }: { params: P
     if (d.status !== "NONE") return <Card state="wait" title="Almost there" words={[`Stripe still needs ${d.dueWords ?? "a few more details"} before ${d.company} can pay you by card.`, "It takes a minute or two — pick up where you left off."]} button={{ href: again, label: "Finish setting up" }} />;
   }
   const r = await depositsStart(token, await appBaseUrl());
-  if (r.ok) redirect(r.url);
+  // Stripe's own address (not one of the app's routes) — typed as the other redirects to outside-the-list addresses are.
+  if (r.ok) redirect(r.url as Route);
   return <Card state="off" title="Card deposits" words={[r.error]} />;
 }
