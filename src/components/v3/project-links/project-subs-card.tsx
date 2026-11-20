@@ -56,6 +56,13 @@ function invoiceFileName(url: string): string {
   }
 }
 
+/** Two texts that begin with the same words (a quote's note and the letter it came in) — compared on their first 60
+ *  letters, spaces and case aside. */
+function sameStart(a: string, b: string): boolean {
+  const t = (x: string) => x.replace(/[“”"]/g, "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 60);
+  return t(a).length > 10 && t(a) === t(b);
+}
+
 /** A version's document as the viewer takes it. */
 export function viewerDocOf(v: QuoteRow["versions"][number], who: string): ViewerDoc | null {
   if (!v.document) return null;
@@ -106,6 +113,8 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
+  // A row's earlier replies, shown on a tap (the newest one always shows).
+  const [moreReplies, setMoreReplies] = useState<Record<string, boolean>>({});
   // The card's one line of news. A row's own button (Resend, Copy link, a revision asked) puts it under that row —
   // often far below the card's top, where it went unseen (2026-11-19); everything else on top.
   const [news, setNews] = useState<{ text: string; at: string | null } | null>(null);
@@ -347,7 +356,8 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                 // What holds the award (2026-11-19 — owner: "I cannot award it … make smart understandable"): their
                 // estimate is in with no price yet — being read, read (Use it), or not readable (type it).
                 const hold = canManage ? priceHold(q) : null;
-                const holdVersion = hold ? (q.versions.find((v) => v.id === hold.versionId) ?? null) : null;
+                // Their newest estimate with a file — shown as its own card.
+                const docV = [...q.versions].reverse().find((v) => v.document) ?? null;
                 const chip = budgetChip({ amount: q.amount, line: q.line, lineFrom: q.lineFrom });
                 const noun = q.lineFrom === "stage" ? ("budget" as const) : ("share" as const);
                 return (
@@ -369,6 +379,91 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         </li>
                       ))}
                     </ol>
+                    {/* THEIR ESTIMATE (2026-11-19 — owner: "that file when came in the quote, just it's very small … make it
+                        more prioritized"): the file they sent as a card right under the steps — its name, pages, size,
+                        how and when it came, Open — with what holds Award inside it (being read · Use $X · not read). */}
+                    {docV?.document ? (
+                      <div className={r.doc} data-subs-estimate data-kind={hold?.kind ?? (q.amount != null ? "priced" : "")}>
+                        <div className={r.docTop}>
+                          <span className={r.docIcon} aria-hidden="true">
+                            {/pdf/i.test(docV.document.contentType ?? docV.document.name) ? "PDF" : "IMG"}
+                          </span>
+                          <span className={r.docMain}>
+                            <span className={r.docLabel}>Their estimate{q.versions.length > 1 ? ` · V${docV.version}` : ""}</span>
+                            <button type="button" className={r.docName} onClick={() => { const d = viewerDocOf(docV, q.contractorName); if (d) setViewing({ doc: d, versionId: docV.id }); }} data-subs-estimate-name>
+                              {docV.document.name}
+                            </button>
+                            <span className={r.docMeta}>
+                              {[docV.read?.pages ? `${docV.read.pages} page${docV.read.pages === 1 ? "" : "s"}` : null, docV.document.bytes ? docSize(docV.document.bytes) : null, `${docV.source === "EMAIL" ? "emailed" : docV.source === "UPLOAD" ? "added by the office" : "sent from their page"} ${longDay(docV.submittedAt)}`].filter(Boolean).join(" · ")}
+                            </span>
+                          </span>
+                          <button type="button" className={r.docOpen} onClick={() => { const d = viewerDocOf(docV, q.contractorName); if (d) setViewing({ doc: d, versionId: docV.id }); }} data-subs-estimate-open>
+                            Open
+                          </button>
+                        </div>
+                        {hold ? (
+                          <div className={r.hold} data-kind={hold.kind} data-subs-hold={hold.kind}>
+                            <span className={r.holdWords}>
+                              {hold.kind === "reading" ? (
+                                <>Award opens once their price is in — it is being read from the estimate now, usually within a minute.</>
+                              ) : hold.kind === "read" ? (
+                                <>
+                                  The AI read <b>{dollars(hold.total)}</b> as their total. Use it as their price, then Award.
+                                </>
+                              ) : (
+                                <>
+                                  {hold.why === "no total in it" ? "The AI could not find their total in it" : "The estimate could not be read"}. Open it and type their total with <b>Add their price…</b> — Award opens once the price is in.
+                                </>
+                              )}
+                            </span>
+                            <span className={r.holdActs}>
+                              {hold.kind === "read" ? (
+                                <button
+                                  type="button"
+                                  className={r.holdMain}
+                                  disabled={busy !== null}
+                                  onClick={() =>
+                                    void run(`use:${q.id}`, async () => {
+                                      const res = await acceptQuoteRead(hold.versionId);
+                                      return res.amount != null ? `${q.contractorName}'s price is ${dollars(res.amount)} — Award is open.` : "The estimate states no total — type it with Add their price….";
+                                    }, q.id)
+                                  }
+                                  data-subs-hold-use
+                                >
+                                  Use {dollars(hold.total)}
+                                </button>
+                              ) : null}
+                              {hold.kind === "unread" ? (
+                                <button type="button" className={r.holdMain} disabled={busy !== null} onClick={() => setUploadFor({ id: q.id, amount: "", pct: null })} data-subs-hold-type>
+                                  Add their price…
+                                </button>
+                              ) : null}
+                              {hold.kind === "unread" ? (
+                                <button
+                                  type="button"
+                                  className={r.holdBtn}
+                                  disabled={busy !== null}
+                                  onClick={() =>
+                                    void run(`read:${q.id}`, async () => {
+                                      const res = await readQuoteVersionNow(hold.versionId);
+                                      return res.ok ? "Read — what it found is on the row now." : `Still could not read it — type their total with Add their price….`;
+                                    }, q.id)
+                                  }
+                                  data-subs-hold-read
+                                >
+                                  {busy === `read:${q.id}` ? "Reading…" : "Read it again"}
+                                </button>
+                              ) : null}
+                            </span>
+                          </div>
+                        ) : q.amount != null ? (
+                          <div className={r.docPrice} data-subs-estimate-price>
+                            Their price <b>{dollars(q.amount)}</b>
+                            {docV.amount != null && docV.reviewStatus === "REVIEWED" ? " · read from the estimate" : q.versions[q.versions.length - 1]?.source === "UPLOAD" ? " · put on by the office" : ""}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {reach.length || q.when.reminded || chip ? (
                       <div className={r.reach} data-subs-reach>
                         {chip ? (
@@ -384,9 +479,13 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         {q.when.reminded ? <span className={r.reminded}>Reminded {q.when.reminded}</span> : null}
                       </div>
                     ) : null}
-                    {q.replies.map((rep, i) => (
+                    {/* What they sent back — the newest on show, the earlier ones a tap away (2026-11-19: "organize a
+                        little bit more"). */}
+                    {(moreReplies[q.id] ? q.replies : q.replies.slice(0, 1)).map((rep, i) => (
                       <div key={`${rep.at}-${i}`} className={r.reply} data-via={rep.via} data-subs-reply={rep.via}>
-                        <span className={r.replyWords}>“{rep.words}”</span>
+                        <span className={r.replyWords} title={rep.words}>
+                          “{rep.words}”
+                        </span>
                         <span className={r.replyMeta}>
                           {rep.via === "text" ? "Texted back" : "Emailed back"} · {rep.when}
                         </span>
@@ -399,12 +498,18 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         ) : null}
                       </div>
                     ))}
+                    {q.replies.length > 1 ? (
+                      <button type="button" className={r.more} onClick={() => setMoreReplies((cur) => ({ ...cur, [q.id]: !cur[q.id] }))} data-subs-replies-more>
+                        {moreReplies[q.id] ? "Show only the newest" : `${q.replies.length - 1} earlier ${q.replies.length - 1 === 1 ? "reply" : "replies"}`}
+                      </button>
+                    ) : null}
                     {hint ? (
                       <p className={r.hint} data-subs-hint>
                         {hint}
                       </p>
                     ) : null}
-                    {q.note ? <div className={r.note}>{q.note}</div> : null}
+                    {/* Their note — unless it is their letter's words, already shown above. */}
+                    {q.note && !q.replies.some((rep) => sameStart(rep.words, q.note ?? "")) ? <div className={r.note}>{q.note}</div> : null}
                     {q.versions.length ? (
                       <div className={r.versions} data-subs-versions-list>
                         {q.versions.map((v) => (
@@ -425,70 +530,6 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                             {v.read?.read.total.value != null && v.amount == null ? ` · read ${dollars(v.read.read.total.value)}` : ""}
                           </div>
                         ))}
-                      </div>
-                    ) : null}
-                    {hold ? (
-                      <div className={r.hold} data-kind={hold.kind} data-subs-hold={hold.kind}>
-                        <span className={r.holdWords}>
-                          {hold.kind === "reading" ? (
-                            <>
-                              Award opens once their price is in — it is being read from <b>{hold.doc}</b> now, usually within a minute.
-                            </>
-                          ) : hold.kind === "read" ? (
-                            <>
-                              The AI read <b>{dollars(hold.total)}</b> from <b>{hold.doc}</b>. Use it as their price, then Award.
-                            </>
-                          ) : (
-                            <>
-                              The price could not be read from <b>{hold.doc}</b>
-                              {hold.why === "no total in it" ? " — it shows no total" : ""}. Open it and type their total with <b>Add their price…</b> — Award opens once the price is in.
-                            </>
-                          )}
-                        </span>
-                        <span className={r.holdActs}>
-                          {hold.kind === "read" ? (
-                            <button
-                              type="button"
-                              className={r.holdMain}
-                              disabled={busy !== null}
-                              onClick={() =>
-                                void run(`use:${q.id}`, async () => {
-                                  const res = await acceptQuoteRead(hold.versionId);
-                                  return res.amount != null ? `${q.contractorName}'s price is ${dollars(res.amount)} — Award is open.` : "The document states no total — type it with Add their price….";
-                                }, q.id)
-                              }
-                              data-subs-hold-use
-                            >
-                              Use {dollars(hold.total)}
-                            </button>
-                          ) : null}
-                          {hold.kind === "unread" ? (
-                            <button type="button" className={r.holdMain} disabled={busy !== null} onClick={() => setUploadFor({ id: q.id, amount: "", pct: null })} data-subs-hold-type>
-                              Add their price…
-                            </button>
-                          ) : null}
-                          {holdVersion ? (
-                            <button type="button" className={r.holdBtn} onClick={() => { const d = viewerDocOf(holdVersion, q.contractorName); if (d) setViewing({ doc: d, versionId: holdVersion.id }); }} data-subs-hold-open>
-                              Open the estimate
-                            </button>
-                          ) : null}
-                          {hold.kind === "unread" ? (
-                            <button
-                              type="button"
-                              className={r.holdBtn}
-                              disabled={busy !== null}
-                              onClick={() =>
-                                void run(`read:${q.id}`, async () => {
-                                  const res = await readQuoteVersionNow(hold.versionId);
-                                  return res.ok ? "Read — the price it found is on the row now." : `Still could not read it — type their total with Add their price….`;
-                                }, q.id)
-                              }
-                              data-subs-hold-read
-                            >
-                              {busy === `read:${q.id}` ? "Reading…" : "Read it again"}
-                            </button>
-                          ) : null}
-                        </span>
                       </div>
                     ) : null}
                     {q.invoiceUrl && /^https?:\/\//i.test(q.invoiceUrl) ? (

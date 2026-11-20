@@ -214,7 +214,8 @@ export function priceHold(q: {
   if (!v?.document || v.amount != null) return null;
   const doc = v.document.name;
   const total = v.read?.read.total.value ?? null;
-  if (v.reviewStatus === "READ" && total != null) return { kind: "read", doc, versionId: v.id, total };
+  // A total of $0 is no total (2026-11-19: a read that found "no pricing" offered "Use $0").
+  if (v.reviewStatus === "READ" && total != null && total > 0) return { kind: "read", doc, versionId: v.id, total };
   if (v.reviewStatus === "PENDING" && !v.readError) return { kind: "reading", doc, versionId: v.id };
   return { kind: "unread", doc, versionId: v.id, why: v.reviewStatus === "READ" || v.reviewStatus === "REVIEWED" ? "no total in it" : v.readError };
 }

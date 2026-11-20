@@ -33,6 +33,7 @@ import {
   compareTable,
   compareWordsInput,
   figureChecks,
+  pagesForRead,
   parseStoredCompare,
   parseStoredRead,
   type CompareIn,
@@ -102,8 +103,12 @@ export async function documentParts(document: { url: string; name: string; conte
       };
     }
     if (!words.sparse) {
-      const text = words.text.slice(0, MAX_TEXT_CHARS);
-      return { ok: true, from: "text", text, pages: words.pages, sha256, parts: [{ type: "text", text: `${Noun}'s words, extracted from the PDF (${words.pages} page${words.pages === 1 ? "" : "s"}):\n\n${text}` }] };
+      // Every page, each under its number; a long one within the reader's room, the pages that carry the money
+      // first (shared pagesForRead — a total on page 39 of 39 is never cut off).
+      const picked = pagesForRead(words.pageTexts, MAX_TEXT_CHARS);
+      const text = picked.text;
+      const which = picked.kept.length < words.pageTexts.length ? `; pages ${picked.kept.join(", ")} of ${words.pages} — the first, and those with figures and totals` : "";
+      return { ok: true, from: "text", text, pages: words.pages, sha256, parts: [{ type: "text", text: `${Noun}'s words, extracted from the PDF (${words.pages} page${words.pages === 1 ? "" : "s"}${which}). The total is often near the end — a summary, "Total", "Total Net Cost", "Amount due":\n\n${text}` }] };
     }
     return {
       ok: true,
@@ -215,7 +220,9 @@ export async function acceptRead(organizationId: string, versionId: string, acto
   const v = await versionOf(organizationId, versionId);
   const stored = parseStoredRead(v.extractedJson);
   if (!stored) throw new Error("There is no read to use yet.");
-  const total = stored.read.total.value != null && stored.read.total.value >= 0 ? Math.round(stored.read.total.value * 100) / 100 : null;
+  // A total of $0 is no total (2026-11-19: a read that found "no pricing" said $0, and "Use these" would have put $0
+  // on the quote and opened Award) — the price stays as it was.
+  const total = stored.read.total.value != null && stored.read.total.value > 0 ? Math.round(stored.read.total.value * 100) / 100 : null;
   const amount = total ?? v.amount;
   const now = new Date();
   await db.subQuoteVersion.update({ where: { id: v.id }, data: { amount, reviewStatus: "REVIEWED", reviewedById: actorId, reviewedAt: now } });
