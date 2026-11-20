@@ -12,21 +12,24 @@
 // THE SAMPLE IS THE PRODUCT. The seven pages shown are pictures of a real PDF made by the report's own code for a
 // house we drew (lib/roofReportShop/shared REPORT_SAMPLE) — nobody's home, nobody's aerial photo. The page says so.
 //
-// Every price is lib/roofReportShop/shared's tariff — the one Stripe is charged with (lib/roofReportShop/checkout).
+// Every price is the server's: the packs on sale at the prices set in Admin → Instant roof reports (`packs`,
+// lib/roofReportShop/prices) — the same place Stripe's amount is read from (lib/roofReportShop/checkout).
+//
+// "INSTANT" (owner, 2026-11-20: "say it everywhere, instant"): the product is named the instant roof report wherever
+// it is offered. The page still says how long it takes — about a minute — so the word is not a promise it breaks.
 
 import * as React from "react";
 import Link from "next/link";
 import { buyReportPack, sendMyReportLink } from "@/actions/roofReportShop";
 import { Logo } from "@/components/v3/landing-e/logo";
-import { REPORT_PACKS, REPORT_SAMPLE, REPORT_SHOP_PATH, dollars, packById, type ReportPack } from "@/lib/roofReportShop/shared";
+import { REPORT_SAMPLE, REPORT_SHOP_PATH, dollars, fromPrice, packById, type ReportPack } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
-import { PackPicker } from "./pack-picker";
+import { PackPicker, firstPick } from "./pack-picker";
 import s from "./roof-report-shop.module.css";
 
 const TROUBLE = "Something went wrong on our side. Try again in a minute.";
 /** The plans, opened for a roofer (the Roof estimator ticked or marked). A plain link: it carries a query. */
 export const PLANS_FOR_ROOFERS = "/pricing?tool=roof";
-const ONE = REPORT_PACKS[0];
 
 const INSIDE: ReadonlyArray<{ title: string; note: string }> = [
   { title: "Aerial photos", note: "The whole roof, the property round it, and four close-ups to look for wear before you drive out." },
@@ -38,6 +41,7 @@ const INSIDE: ReadonlyArray<{ title: string; note: string }> = [
 ];
 
 const FAQ: ReadonlyArray<{ q: string; a: string }> = [
+  { q: "How instant is it?", a: "You type the address and wait about a minute while the roof is measured from the air. Then both PDFs are ready to open. Nothing is ordered by hand and nobody calls you back." },
   { q: "Do I need a JobFlex account?", a: "No. You pay by card and get a private page with its own link, sent to your email too. That link is the key to your reports, so keep the email. There is no password and no subscription." },
   { q: "What if the roof can't be measured?", a: "Then the report is not used. You can try the same address once more for free. If it still can't be measured, nothing is taken and you go on to the next address." },
   { q: "Which addresses work?", a: "Houses and small buildings in the United States. Most roofs come back in about a minute. A new build that is not on the aerial imagery yet may not be found." },
@@ -49,14 +53,18 @@ const FAQ: ReadonlyArray<{ q: string; a: string }> = [
 ];
 
 export interface RoofReportPageProps {
+  /** The packs on sale now, at the prices in force (lib/roofReportShop/prices). */
+  packs: ReportPack[];
   /** Card payments are on (lib/roofReportShop/checkout reportShopOpen). */
   open: boolean;
   /** Back from Stripe's page without paying. */
   cancelled: boolean;
 }
 
-export function RoofReportPage({ open, cancelled }: RoofReportPageProps) {
-  const [pack, setPack] = React.useState<ReportPack["id"]>("five");
+export function RoofReportPage({ packs, open, cancelled }: RoofReportPageProps) {
+  const [pack, setPack] = React.useState<ReportPack["id"]>(() => firstPick(packs));
+  const from = fromPrice(packs);
+  const bundles = packs.length > 1;
   const toBuy = (e: React.MouseEvent, pick?: ReportPack["id"]) => {
     e.preventDefault();
     if (pick) setPack(pick);
@@ -75,7 +83,7 @@ export function RoofReportPage({ open, cancelled }: RoofReportPageProps) {
               See the sample
             </a>
             <a href="#buy" onClick={(e) => toBuy(e)} className={`lp-btn-dark ${s.navCta}`} data-report-nav-cta="">
-              Buy a report
+              Get a report
             </a>
           </div>
         </div>
@@ -86,17 +94,17 @@ export function RoofReportPage({ open, cancelled }: RoofReportPageProps) {
           <div className="lp-bg lp-bg--ridge" aria-hidden />
           <div className={`relative z-[1] mx-auto lp-wrap ${s.heroIn}`}>
             <div className={s.pitch}>
-              <p className="lp-eyebrow text-lp-sky">Roof report · no subscription</p>
+              <p className="lp-eyebrow text-lp-sky">Instant roof report · no subscription</p>
               <h1 className={s.h1}>
-                A roof report for any address. <span className="text-lp-sky">From {dollars(ONE.cents)}.</span>
+                An instant roof report for any address. <span className="text-lp-sky">From {from}.</span>
               </h1>
               <p className={s.sub}>
-                Type an address. Get the roof&rsquo;s area, squares and pitch, its lines, aerial photos, and a material list with its cost in your state. <b>Pay per report.</b> No sign-up.
+                Type an address. In about a minute you have the roof&rsquo;s area, squares and pitch, its lines, aerial photos, and a material list with its cost in your state. <b>Pay per report.</b> No sign-up.
               </p>
               <ul className={s.facts}>
                 <li>
-                  <b>{dollars(ONE.cents)}</b>
-                  <span>one report, less in a pack</span>
+                  <b>{from}</b>
+                  <span>{bundles ? "one report, less in a pack" : "one report, paid once"}</span>
                 </li>
                 <li>
                   <b>About 1 min</b>
@@ -109,7 +117,7 @@ export function RoofReportPage({ open, cancelled }: RoofReportPageProps) {
               </ul>
               <div className={s.heroActs}>
                 <a href="#buy" onClick={(e) => toBuy(e)} className={`lp-btn-lime ${s.heroBtn}`} data-report-hero-cta="">
-                  Buy a report
+                  Get an instant report
                   <span aria-hidden>→</span>
                 </a>
                 <a href="#sample" className={s.heroLink}>
@@ -122,7 +130,7 @@ export function RoofReportPage({ open, cancelled }: RoofReportPageProps) {
                 Sample
               </span>
               {/* eslint-disable-next-line @next/next/no-img-element -- a fixed picture of the sample report's cover, sized by its own attributes */}
-              <img src={REPORT_SAMPLE.thumb(1)} alt="The cover of a JobFlex roof report: the roof's aerial photo, its area, squares and main pitch" width={560} height={725} decoding="async" fetchPriority="high" />
+              <img src={REPORT_SAMPLE.thumb(1)} alt="The cover of a JobFlex instant roof report: the roof's aerial photo, its area, squares and main pitch" width={560} height={725} decoding="async" fetchPriority="high" />
             </a>
           </div>
         </section>
@@ -158,14 +166,14 @@ export function RoofReportPage({ open, cancelled }: RoofReportPageProps) {
         <section id="buy" className={`px-5 sm:px-6 ${s.anchor}`}>
           <div className={`mx-auto lp-wrap ${s.band}`}>
             <p className="lp-eyebrow text-lp-blue">Prices</p>
-            <h2 className={s.h2}>Pay per report. A pack costs less.</h2>
+            <h2 className={s.h2}>{bundles ? "Pay per report. A pack costs less." : "Pay per report."}</h2>
             <p className={s.lead}>Reports don&rsquo;t expire. Use them one address at a time, whenever a roof comes up.</p>
             {cancelled ? (
               <p className={s.notice} role="status" data-report-cancelled="">
                 The payment page was closed and nothing was charged. Your pack is still here when you are ready.
               </p>
             ) : null}
-            <BuyForm open={open} pack={pack} onPack={setPack} />
+            <BuyForm packs={packs} open={open} pack={pack} onPack={setPack} />
             <p className={s.net}>
               <b>A report is used only when it comes out.</b> If a roof can&rsquo;t be measured, try the address once more for free. If it still can&rsquo;t, nothing is taken and you go on to the next address.
             </p>
@@ -233,11 +241,11 @@ export function RoofReportPage({ open, cancelled }: RoofReportPageProps) {
 
         <section className="relative overflow-hidden bg-lp-base px-5 text-white sm:px-6">
           <div className={`relative z-[1] mx-auto flex max-w-[86rem] flex-col items-center text-center ${s.final}`}>
-            <p className="lp-eyebrow text-lp-sky">Roof report</p>
+            <p className="lp-eyebrow text-lp-sky">Instant roof report</p>
             <p className={s.finalLine}>Any roof you are asked to bid.</p>
             <p className={`${s.finalLine} text-lp-sky`}>Measured before you leave the office.</p>
             <a href="#buy" onClick={(e) => toBuy(e)} className={`lp-btn-lime ${s.finalBtn}`} data-report-final-cta="">
-              Buy a report · from {dollars(ONE.cents)}
+              Get an instant report · from {from}
               <span aria-hidden>→</span>
             </a>
           </div>
@@ -256,14 +264,14 @@ export function ShopFooter() {
         <div className={s.footRow}>
           <Logo dark />
           <nav aria-label="Footer" className={s.footNav}>
-            <a href={REPORT_SHOP_PATH}>Roof report</a>
+            <a href={REPORT_SHOP_PATH}>Instant roof report</a>
             <Link href="/pricing">JobFlex plans</Link>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
           </nav>
         </div>
         <p className={s.fine}>
-          A roof report is made from aerial imagery. Its figures are estimates: confirm on site before ordering materials. Material prices are typical supplier prices before sales tax, not a quote. The sample report shows a house we drew.
+          An instant roof report is made from aerial imagery. Its figures are estimates: confirm on site before ordering materials. Material prices are typical supplier prices before sales tax, not a quote. The sample report shows a house we drew.
         </p>
       </div>
     </footer>
@@ -316,13 +324,13 @@ function SampleViewer() {
 }
 
 /** The packs and the three things asked of a buyer: where the reports go, and whose name they carry. */
-function BuyForm({ open, pack, onPack }: { open: boolean; pack: ReportPack["id"]; onPack: (id: ReportPack["id"]) => void }) {
+function BuyForm({ packs, open, pack, onPack }: { packs: ReportPack[]; open: boolean; pack: ReportPack["id"]; onPack: (id: ReportPack["id"]) => void }) {
   const [email, setEmail] = React.useState("");
   const [company, setCompany] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const chosen = packById(pack) ?? REPORT_PACKS[0];
+  const chosen = packById(pack, packs) ?? packs[0];
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -344,7 +352,7 @@ function BuyForm({ open, pack, onPack }: { open: boolean; pack: ReportPack["id"]
 
   return (
     <form className={s.buy} onSubmit={submit} noValidate data-report-buy="">
-      <PackPicker value={pack} onChange={onPack} disabled={busy} />
+      <PackPicker packs={packs} value={pack} onChange={onPack} disabled={busy} />
       <div className={s.form}>
         <h3 className={s.formTitle}>Where do the reports go?</h3>
         <p className={s.formSub}>The link to your page is sent to this email. The company is printed on each report as “Prepared by”.</p>

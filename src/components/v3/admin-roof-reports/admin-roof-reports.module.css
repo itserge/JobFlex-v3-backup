@@ -8,3 +8,21 @@
 :global(.jf-blueprint .content) .clip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :global(.jf-blueprint .content) .open { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 :global(.jf-blueprint .content) .note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 100ch; }
+/* The prices (2026-11-20): one line a pack — its name, the price, what it comes to a report, on sale or not. The panel
+   itself is the Base + Tools price panel's (admin-plans/tool-prices.module.css). */
+:global(.jf-blueprint .content) .priceRows { display: grid; gap: 10px; }
+:global(.jf-blueprint .content) .priceRow { display: grid; grid-template-columns: minmax(120px, 180px) 110px minmax(0, 1fr) auto; gap: 8px 14px; align-items: center; font-size: 13.5px; }
+:global(.jf-blueprint .content) .priceRow[data-off="true"] .priceName, :global(.jf-blueprint .content) .priceRow[data-off="true"] .priceFacts { opacity: 0.55; }
+:global(.jf-blueprint .content) .priceName { display: grid; font-weight: 700; min-width: 0; }
+:global(.jf-blueprint .content) .priceName small { font-family: var(--font-mono); font-size: 11px; font-weight: 500; color: var(--muted); }
+:global(.jf-blueprint .content) .priceFacts { min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+:global(.jf-blueprint .content) .priceFacts b { color: var(--ink); font-weight: 700; }
+:global(.jf-blueprint .content) .onSale { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+:global(.jf-blueprint .content) .onSale input { width: 18px; height: 18px; accent-color: var(--blueprint); }
+:global(.jf-blueprint .content) .onSaleAlways { font-family: var(--font-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+@media (max-width: 768px) {
+  :global(.jf-blueprint .content) .priceRow { grid-template-columns: minmax(0, 1fr) 110px; }
+  :global(.jf-blueprint .content) .priceFacts { grid-column: 1 / -1; }
+  :global(.jf-blueprint .content) .onSale { min-height: 44px; }
+  :global(.jf-blueprint .content) .onSale, :global(.jf-blueprint .content) .onSaleAlways { grid-column: 1 / -1; }
+}

@@ -15,7 +15,7 @@ export function RoofReportCard({ measurementId }: { measurementId: string }) {
   return (
     <div className="card" data-roof-report-card>
       <div className="card-head">
-        <div className="card-title">Roof report</div>
+        <div className="card-title">Instant roof report</div>
         <span className="chip ok">Included</span>
       </div>
       <p style={{ margin: "0 0 14px", color: "var(--muted)", fontSize: 13, lineHeight: 1.5 }}>

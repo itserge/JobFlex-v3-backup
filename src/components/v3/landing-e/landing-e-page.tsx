@@ -41,7 +41,8 @@ import { CtaFooter } from "./cta-footer";
 import { LandingFaq } from "./landing-faq";
 import { groupContentFor } from "./landing-groups";
 import { LandingPricing } from "./landing-pricing";
-import { RoofReportBand } from "@/components/v3/roof-report-shop/report-only";
+import { RoofReportBand, RoofReportTopBar } from "@/components/v3/roof-report-shop/report-only";
+import { readReportPacks } from "@/lib/roofReportShop/prices";
 import { CtaTracker } from "./cta-tracker";
 import { SectionTracker } from "./section-tracker";
 import { LandingTiming } from "./landing-timing";
@@ -209,6 +210,10 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
   // null. The comparison is on the second screen in the usual order and is
   // rendered as it always was; a landing that moves it down the page gives
   // it a content-visibility box like every other section under the fold.
+  // THE INSTANT ROOF REPORT, sold on its own (/roof-report): its packs at the prices in force (Admin → Instant roof
+  // reports), read once for the bar at the top, the strip under the estimators, the plate under the plans and the
+  // builder's line. A read that fails leaves all four out rather than the page down.
+  const reportPacks = await readReportPacks().then((p) => (p.length ? p : null), () => null);
   const order = landingSectionOrder(variant);
   const compareBelow = order.indexOf("compare") > 1;
   const blocks: Record<string, ReactNode> = {
@@ -221,7 +226,7 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
     showcase: (
       <>
         {variant === "decking" ? <div className="lp-cv lp-cv--showcase"><DeckShots registerHref={register} cta={top} /></div> : <div className="lp-cv lp-cv--showcase"><EstimatorsShowcase slides={variant && isVariantReady(variant) ? v.showcaseSlides : undefined} ownSlide={variant && isVariantReady(variant) ? v.showcaseSlide : undefined} scenario={smart} registerHref={register} cta={top} /></div>}
-        {!variant || variant === "roofing" ? <RoofReportBand /> : null}
+        {reportPacks && (!variant || variant === "roofing") ? <RoofReportBand packs={reportPacks} /> : null}
       </>
     ),
     hvac: variant === "hvac" ? <div className="lp-cv lp-cv--hvac"><HvacServiceSection registerHref={register} cta={top} /></div> : null,
@@ -244,7 +249,7 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
     integrations: <div className="lp-cv lp-cv--integrations"><Integrations registerHref={register} /></div>,
     stats: <div className="lp-cv lp-cv--stats"><StatsSection rows={g?.stats} /></div>,
     built: <div className="lp-cv lp-cv--built"><BuiltSection jobs={g?.jobs} phoneJobs={g?.phoneJobs} /></div>,
-    pricing: <div className="lp-cv lp-cv--pricing"><LandingPricing plans={plans} registerHref={register} cta={low} customOffered={customPlanOffered()} spotlight={spotlight} narrow={narrow} fromUrl={spotlightUrl} mainTool={mainTool} toolsCatalog={toolsCatalog} /></div>,
+    pricing: <div className="lp-cv lp-cv--pricing"><LandingPricing plans={plans} registerHref={register} cta={low} customOffered={customPlanOffered()} spotlight={spotlight} narrow={narrow} fromUrl={spotlightUrl} mainTool={mainTool} toolsCatalog={toolsCatalog} reportPacks={reportPacks} /></div>,
     faq: <div className="lp-cv lp-cv--faq"><LandingFaq variant={variant} registerHref={register} cta={faqCta} requiresCard={requiresCard} /></div>,
     final: <CtaFooter registerHref={register} cta={low} />,
   };
@@ -253,7 +258,12 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
     <div className="jf-lp min-h-full bg-white">
       {/* The page's clock, first in the HTML (lib/pageClock): LandingTiming measures only the load it ran in, in visible time. */}
       <script dangerouslySetInnerHTML={{ __html: pageClockScript("landing") }} />
-      <Nav registerHref={register} pricingHref={pricing} cta={low} />
+      {/* "Instant roof report" at the very top of the MAIN landing (owner, 2026-11-20: "at the main landing page …
+          show somewhere on top instant roof report … so they can see that they can do the instant roof report"): one
+          line above the bar, and the same words as a link in the bar on a desk. A trade's ad landing keeps its first
+          screen for what its ad promised. */}
+      {reportPacks && !variant ? <RoofReportTopBar packs={reportPacks} /> : null}
+      <Nav registerHref={register} pricingHref={pricing} cta={low} roofReport={!!reportPacks && !variant} />
       <main>
         {order.map((key) => (blocks[key] ? <Fragment key={key}>{blocks[key]}</Fragment> : null))}
       </main>

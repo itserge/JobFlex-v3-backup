@@ -9,6 +9,7 @@ import type { Metadata } from "next";
 import { ReportWalletPage, WalletLost, type WalletNotice } from "@/components/v3/roof-report-shop/report-wallet";
 import { appBaseUrl } from "@/lib/appUrl";
 import { finishReportCheckout, reportShopOpen } from "@/lib/roofReportShop/checkout";
+import { readReportPacks } from "@/lib/roofReportShop/prices";
 import { isWalletToken, walletPath, walletView } from "@/lib/roofReportShop/shared";
 import { readWallet } from "@/lib/roofReportShop/store";
 
@@ -16,7 +17,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 export const metadata: Metadata = {
-  title: "Your roof reports — JobFlex",
+  title: "Your instant roof reports — JobFlex",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
 };
@@ -43,5 +44,5 @@ export default async function Page({ params, searchParams }: { params: Promise<{
 
   const wallet = await readWallet(token);
   if (!wallet) return <WalletLost />;
-  return <ReportWalletPage token={token} link={`${await appBaseUrl()}${walletPath(token)}`} initial={walletView(wallet)} notice={notice} open={reportShopOpen()} />;
+  return <ReportWalletPage token={token} link={`${await appBaseUrl()}${walletPath(token)}`} initial={walletView(wallet)} notice={notice} open={reportShopOpen()} packs={await readReportPacks()} />;
 }

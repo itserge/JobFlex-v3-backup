@@ -59,21 +59,101 @@ export interface ReportPack {
   blurb: string;
 }
 
-/** The tariffs (owner: "tariffs per bundle"). One report is $9.99; a pack lowers the price of each. */
+/**
+ * The tariffs AS SHIPPED (owner: "tariffs per bundle"): one report $9.99, a pack lowers the price of each. Since
+ * 2026-11-20 these are only the starting prices — THE PRICES IN FORCE ARE SET IN ADMIN → INSTANT ROOF REPORTS (owner:
+ * "where we can adjust the pricing at any time"; ./prices readReportPacks) and every page is handed its packs by the
+ * server. The pack ids and how many reports each holds never change, so a pack paid at an old price lands the same.
+ */
 export const REPORT_PACKS: readonly ReportPack[] = [
   { id: "one", reports: 1, cents: 999, name: "One report", blurb: "For the roof in front of you" },
   { id: "five", reports: 5, cents: 3900, name: "Pack of 5", blurb: "For a week of bids" },
   { id: "twenty", reports: 20, cents: 12900, name: "Pack of 20", blurb: "For a busy month" },
 ];
+const PACK_IDS: ReadonlyArray<ReportPack["id"]> = ["one", "five", "twenty"];
+/** The packs that may be taken off sale; a single report is always sold. */
+export const BUNDLE_IDS: ReadonlyArray<ReportPack["id"]> = ["five", "twenty"];
 
-export const packById = (id: string | null | undefined): ReportPack | null => REPORT_PACKS.find((p) => p.id === id) ?? null;
+/** `packs`: the packs on sale now (the server's); left out, the packs as shipped — a paid pack is found by its id whatever is on sale. */
+export const packById = (id: string | null | undefined, packs: readonly ReportPack[] = REPORT_PACKS): ReportPack | null => packs.find((p) => p.id === id) ?? null;
 export const dollars = (cents: number): string => (cents % 100 === 0 ? `$${cents / 100}` : `$${(cents / 100).toFixed(2)}`);
 /** What one report costs in a pack, cents — rounded to the cent. */
 export const centsEach = (p: ReportPack): number => Math.round(p.cents / p.reports);
-/** How much a pack saves against buying its reports one at a time, whole percent (0 for the single report). */
-export function packSaves(p: ReportPack): number {
-  const one = REPORT_PACKS[0];
-  return p.reports <= 1 ? 0 : Math.round((1 - p.cents / (one.cents * p.reports)) * 100);
+/** How much a pack saves against buying its reports one at a time at `packs`' single price, whole percent (0 for the single report). */
+export function packSaves(p: ReportPack, packs: readonly ReportPack[] = REPORT_PACKS): number {
+  const one = packs.find((x) => x.id === "one") ?? REPORT_PACKS[0];
+  return p.reports <= 1 ? 0 : Math.max(0, Math.round((1 - p.cents / (one.cents * p.reports)) * 100));
+}
+/** "5 for $39 · 20 for $129" — the packs beside the single report; "" when none is on sale. */
+export const packsLine = (packs: readonly ReportPack[]): string => packs.filter((p) => p.reports > 1).map((p) => `${p.reports} for ${dollars(p.cents)}`).join(" · ");
+/** The single report's price: what "from …" says everywhere. */
+export const fromPrice = (packs: readonly ReportPack[]): string => dollars((packs.find((p) => p.id === "one") ?? REPORT_PACKS[0]).cents);
+
+/* ── The prices, set in Admin ─────────────────────────────────────────────────────────────────────────────────── */
+
+/** What a measured roof costs JobFlex (the aerial measurement and the map lookups), cents. */
+export const ROOF_COST_CENTS = 250;
+/** No report is sold for less than this: under it a roof would be sold at a loss once the card's fee is paid. */
+export const MIN_CENTS_A_REPORT = 300;
+export const MAX_PACK_CENTS = 200_000;
+/** What is left of one report's price after the roof and the card's fee (2.9% + 30¢ a payment), cents. */
+export const keptPerReport = (p: ReportPack): number => Math.round((p.cents - (p.cents * 0.029 + 30)) / p.reports - ROOF_COST_CENTS);
+
+export interface ReportPriceSetting {
+  /** the price of each pack, cents */
+  cents: Record<ReportPack["id"], number>;
+  /** packs taken off sale (never the single report) */
+  off: Array<ReportPack["id"]>;
+  source: "admin" | "default";
+  by: string | null;
+  at: string | null;
+}
+export const DEFAULT_PRICE_SETTING: ReportPriceSetting = { cents: { one: REPORT_PACKS[0].cents, five: REPORT_PACKS[1].cents, twenty: REPORT_PACKS[2].cents }, off: [], source: "default", by: null, at: null };
+
+/** Every pack at the setting's price, each marked on sale or not — the admin's form. */
+export const allPacksFor = (setting: Pick<ReportPriceSetting, "cents" | "off">): Array<ReportPack & { on: boolean }> => REPORT_PACKS.map((p) => ({ ...p, cents: setting.cents[p.id], on: !setting.off.includes(p.id) }));
+/** The packs on sale at the setting's prices — what a page shows and what Stripe is asked for. */
+export const packsFor = (setting: Pick<ReportPriceSetting, "cents" | "off">): ReportPack[] => REPORT_PACKS.filter((p) => !setting.off.includes(p.id)).map((p) => ({ ...p, cents: setting.cents[p.id] }));
+
+/**
+ * What is wrong with a set of prices, in words; empty when it may be saved. The rules a price list has to keep to be
+ * true to its own page ("A pack costs less") and never sell a roof at a loss:
+ *   · every price is whole cents, and no report goes for less than $3 (a roof costs about $2.50, then the card's fee);
+ *   · a pack on sale costs less a report than a single report, and the bigger pack less a report than the smaller;
+ *   · the single report is always on sale.
+ */
+export function priceProblems(setting: Pick<ReportPriceSetting, "cents" | "off">): string[] {
+  const out: string[] = [];
+  const all = allPacksFor(setting);
+  for (const p of all) {
+    if (!Number.isInteger(p.cents) || p.cents <= 0) out.push(`${p.name}: type a price like 9.99.`);
+    else if (p.cents > MAX_PACK_CENTS) out.push(`${p.name}: ${dollars(p.cents)} is more than a pack may cost (${dollars(MAX_PACK_CENTS)}).`);
+    else if (centsEach(p) < MIN_CENTS_A_REPORT) out.push(`${p.name}: ${dollars(centsEach(p))} a report is under ${dollars(MIN_CENTS_A_REPORT)}. A roof costs us about ${dollars(ROOF_COST_CENTS)} to measure, then the card's fee, so this would sell at a loss.`);
+  }
+  if (out.length) return out;
+  if (setting.off.includes("one")) out.push("A single report is always on sale.");
+  const [one, five, twenty] = all;
+  if (five.on && centsEach(five) >= one.cents) out.push(`Pack of 5 is ${dollars(centsEach(five))} a report, not less than a single report (${dollars(one.cents)}). A pack must cost less a report.`);
+  if (twenty.on && centsEach(twenty) >= one.cents) out.push(`Pack of 20 is ${dollars(centsEach(twenty))} a report, not less than a single report (${dollars(one.cents)}). A pack must cost less a report.`);
+  if (five.on && twenty.on && centsEach(twenty) >= centsEach(five)) out.push(`Pack of 20 is ${dollars(centsEach(twenty))} a report, not less than Pack of 5 (${dollars(centsEach(five))}). The bigger pack must be the cheaper a report.`);
+  return out;
+}
+
+/** A stored or posted setting, tidied: known packs only, whole cents, known flags. Says nothing about whether it may be saved (priceProblems). */
+export function cleanPriceSetting(raw: unknown): Pick<ReportPriceSetting, "cents" | "off"> {
+  const r = (raw && typeof raw === "object" ? raw : {}) as { cents?: unknown; off?: unknown };
+  const c = (r.cents && typeof r.cents === "object" ? r.cents : {}) as Record<string, unknown>;
+  const cents = { ...DEFAULT_PRICE_SETTING.cents };
+  for (const id of PACK_IDS) if (typeof c[id] === "number" && Number.isFinite(c[id])) cents[id] = Math.round(c[id] as number);
+  const off = Array.isArray(r.off) ? PACK_IDS.filter((id) => (r.off as unknown[]).includes(id)) : [];
+  return { cents, off };
+}
+
+/** "9.99", "$39", "1,290.00" → cents; null when it is not a price. */
+export function centsFromText(text: string): number | null {
+  const t = text.replace(/[$,\s]/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  return Math.round(Number(t) * 100);
 }
 
 /** Reports never expire; a balance is whole reports. */
