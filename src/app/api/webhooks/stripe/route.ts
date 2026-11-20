@@ -19,6 +19,8 @@ import { finishCardCheckout } from "@/lib/cardlessTrial";
 import { CARD_UPDATE_PURPOSE, finishCardUpdate, sendDunningEmail } from "@/lib/cardUpdate";
 import { completeFromCheckoutSession, completeFromPaymentIntent } from "@/lib/leadCenter/purchase";
 import { completeFromPackSession } from "@/lib/aiDesk/packs";
+import { completeFromReportSession } from "@/lib/roofReportShop/checkout";
+import { appBaseUrl } from "@/lib/appUrl";
 import { cancelReplacedSubscription } from "@/lib/checkoutReturn";
 import { invoiceSubscriptionId, refId } from "@/lib/stripeCompat";
 import { capiPurchaseForInvoice, capiTestMoneyAllowed } from "@/lib/ads/capi";
@@ -76,6 +78,13 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       // An AI desk minute pack paid through Checkout (lib/aiDesk/packs): on the
       // balance here, or on the return page if it got there first.
       if (await completeFromPackSession(session)) {
+        await sessionChargeAlert(session, event.livemode);
+        break;
+      }
+      // A pack of roof reports paid through Checkout (lib/roofReportShop/checkout): on its buyer's page here, or on
+      // the return page if it got there first. The buyer has no account — the link to their page is emailed by
+      // whichever of the two lands the pack.
+      if (await completeFromReportSession(session, event.livemode, await appBaseUrl())) {
         await sessionChargeAlert(session, event.livemode);
         break;
       }
@@ -160,6 +169,7 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
     case "checkout.session.async_payment_succeeded": {
       const session = event.data.object as Stripe.Checkout.Session;
       if (await completeFromCheckoutSession(session)) await sessionChargeAlert(session, event.livemode);
+      else if (await completeFromReportSession(session, event.livemode, await appBaseUrl())) await sessionChargeAlert(session, event.livemode);
       break;
     }
     // The backstop for a lead charged to the card on file: the synchronous
@@ -266,6 +276,7 @@ async function sessionChargeAlert(session: Stripe.Checkout.Session, livemode: bo
     paymentIntentId: refId(session.payment_intent),
     purpose: session.metadata?.jf_purpose,
     organizationId: session.metadata?.organizationId,
+    who: session.customer_details?.email ?? session.customer_email ?? null,
     cents: session.amount_total ?? 0,
     currency: session.currency,
     livemode,

@@ -16,6 +16,7 @@
 //     kept — so switching it back on brings it back without a deploy.
 // Only digits ever reach the page or the cookie.
 import type { PixelMap } from "@/lib/ads/pixelMap";
+import { KEY_PAGE_PREFIXES } from "@/lib/keyPages";
 
 /** The cookie that binds a person to a Pixel (the Pixel id itself). */
 export const PIXEL_COOKIE = "jf_px";
@@ -115,8 +116,10 @@ const MAP_STORE_MS = 60_000;
  *  never holds the sign-up form. A landing visit (PageView on /) is counted for the panel (api/pixel-beacon). */
 export function pixelSnippet(fallback: string): string {
   const d = ID.test(fallback) ? fallback : "";
+  // A page whose address is its key (lib/keyPages — a roof report buyer's page): no Pixel is loaded on it, so Meta is
+  // never told that address.
   return `
-(function(){var F='${d}',done=false;${PIXEL_PICK_JS}
+(function(){if(${JSON.stringify(KEY_PAGE_PREFIXES)}.some(function(p){return location.pathname.indexOf(p)===0;}))return;var F='${d}',done=false;${PIXEL_PICK_JS}
 function ck(){var m=document.cookie.match(/(?:^|; )${PIXEL_COOKIE}=(\\d{10,20})(?:;|$)/);return m?m[1]:null;}
 function hn(){var e=document.querySelector('meta[name="${PIXEL_HINT_NAME}"]');return e?e.getAttribute('content'):null;}
 function go(M){if(done)return;done=true;

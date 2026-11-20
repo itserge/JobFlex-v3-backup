@@ -29,6 +29,7 @@ import { CustomPlanBlock } from "./custom-plan-block";
 import { DeckAddonPlate } from "./deck-addon-plate";
 import type { PlanDTO } from "@/lib/planCatalog";
 import { VisitorToolsBuilder } from "@/components/v3/tools-plan/tools-builder";
+import { RoofReportPlate } from "@/components/v3/roof-report-shop/report-only";
 import type { Catalog, ToolId } from "@/lib/toolPlans/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import "./pricing.css";
@@ -100,6 +101,13 @@ export function PricingPage({
                     <div className="mt-10 sm:mt-12">
                       <DeckAddonPlate registerHref={REGISTER} cta="pricing-deck" delay={120} />
                     </div>
+                  ) : null}
+                  {/* The roof report on its own (owner, 2026-11-19: "show it that they can buy only report"): under
+                      the plans, old and new; hidden while another trade's ad visit narrows the page. */}
+                  {showsTool("roof", narrow ? spotlight : null) ? (
+                    <Reveal delay={140} className="mt-10 sm:mt-12">
+                      <RoofReportPlate cta="pricing-roof-report" />
+                    </Reveal>
                   ) : null}
                 </>
               ) : (

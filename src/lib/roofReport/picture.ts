@@ -17,9 +17,12 @@ import type { InstantRoofData } from "@/lib/eagleview";
 import { isEagleViewEnabled } from "@/lib/eagleview";
 import { orthoImage } from "@/lib/roofPictureFetch";
 import { fetchRgbRaster, getDataLayers, isSolarEnabled, quantiseRadiusM, type SolarDate } from "@/lib/solar";
-import { cutBboxPicture, cutUtmPicture, googleAsk, type CutPicture, type LatLng } from "./pictureCut";
+import { roofDrawContext } from "@/lib/roofFacets/server";
+import { cutBboxPicture, cutFacePicture, cutUtmPicture, googleAsk, type CutPicture, type CutSet, type LatLng } from "./pictureCut";
+import { showcaseFace, type FaceOnPicture } from "./showFace";
 
-export interface ReportPicture extends CutPicture {
+/** The report's pictures of one roof (the cover's, the property view, the close-ups), and whose photograph they are. */
+export interface ReportPicture extends CutSet {
   from: "eagleview" | "google";
   /** when it was flown, in words; null when the source did not say */
   date: string | null;
@@ -98,4 +101,34 @@ export async function roofReportPicture(input: { measurementId: string; instant:
   if (picture) kept.set(input.measurementId, { at: Date.now(), picture });
   while (kept.size > KEEP_MAX) kept.delete(kept.keys().next().value!);
   return picture;
+}
+
+/** One face of the roof marked on its photo: the picture, and where the face's lines fall on it. */
+export type ReportFace = CutPicture & { on: FaceOnPicture; from: "eagleview" | "google" };
+
+const keptFace = new Map<string, { at: number; face: ReportFace | null }>();
+
+/**
+ * ONE FACE, MARKED (./showFace): the roof's reading off the height map (lib/roofFacets — the photo it was set on comes
+ * with it), the one face of it worth showing, and that face's picture. Null — and the report prints without it —
+ * when the roof has no height map, no photo, or no face clean enough to show.
+ */
+export async function roofReportFace(measurementId: string): Promise<ReportFace | null> {
+  const hit = keptFace.get(measurementId);
+  if (hit && Date.now() - hit.at < KEEP_MS) return hit.face;
+  let face: ReportFace | null = null;
+  try {
+    const ctx = await roofDrawContext(measurementId);
+    if (ctx.ok && !ctx.photoOnly && ctx.photo) {
+      const pick = showcaseFace(ctx.model);
+      const cut = pick ? await cutFacePicture({ rgb: ctx.photo.rgb, width: ctx.photo.width, height: ctx.photo.height, mPerPx: ctx.photo.mPerPx, window: ctx.window, face: pick }) : null;
+      if (cut) face = { ...cut, from: ctx.photo.from };
+    }
+  } catch (err) {
+    console.warn("[roof-report] no marked face:", err instanceof Error ? err.message : err);
+  }
+  keptFace.delete(measurementId);
+  keptFace.set(measurementId, { at: Date.now(), face });
+  while (keptFace.size > KEEP_MAX) keptFace.delete(keptFace.keys().next().value!);
+  return face;
 }

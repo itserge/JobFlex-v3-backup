@@ -1,0 +1,10 @@
+/* Admin → Roof reports (2026-11-19). Scoped like the other admin modules; the table rows are the shared admin kit's
+   (admin-influencers/admin-ui .tbl/.tr), these only set their columns and the small bits. */
+:global(.jf-blueprint .content) .root { display: grid; gap: 18px; }
+:global(.jf-blueprint .content) .packCols { grid-template-columns: minmax(0, 1.6fr) 90px 90px 90px 120px; align-items: center; }
+:global(.jf-blueprint .content) .buyCols { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.2fr) 100px 130px; align-items: center; }
+:global(.jf-blueprint .content) .madeCols { grid-template-columns: minmax(0, 2fr) minmax(0, 1.3fr) 120px 110px 130px; align-items: center; }
+:global(.jf-blueprint .content) .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 700; }
+:global(.jf-blueprint .content) .clip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:global(.jf-blueprint .content) .open { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+:global(.jf-blueprint .content) .note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 100ch; }

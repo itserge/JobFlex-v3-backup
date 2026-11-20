@@ -142,6 +142,12 @@
 .b .tileFree { color: var(--ok); }
 .b .more { margin-top: 8px; padding: 8px 12px; border: 1.5px dashed var(--ink); border-radius: 2px; background: #fff; font-size: 13px; font-weight: 700; }
 .b .more:hover { background: var(--paper); }
+/* "Only need a roof report?" (2026-11-19): a quiet dashed line under the trade tools, the way out for someone who wants one report and no plan. */
+.b .reportOnly { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; min-height: 44px; margin-top: 10px; padding: 9px 12px; border: 1.5px dashed var(--blue); border-radius: 2px; background: #f1f6fd; color: var(--ink); font-size: 13px; font-weight: 500; line-height: 1.4; text-decoration: none; }
+.b .reportOnly b { font-weight: 800; }
+.b .reportOnly i { font-style: normal; font-weight: 800; color: var(--blue); white-space: nowrap; }
+.b .reportOnly:hover { background: #e4eefb; }
+.b .reportOnly:focus-visible { outline: 2px solid #4a9eff; outline-offset: 2px; }
 
 .b .sum { display: flex; flex-direction: column; gap: 12px; }
 .b .rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }

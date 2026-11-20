@@ -71,6 +71,19 @@ check("snippet: the fallback written in, a bad one refused", snip.includes(`F='$
 check("snippet: binds by the jf_px cookie for 30 days", snip.includes("'jf_px='+r.bind+'; path=/; max-age=2592000; samesite=lax'"));
 check("snippet: reads the server's <meta name=jf-pixel>", snip.includes(`meta[name="jf-pixel"]`));
 check("snippet: counts a landing visit only on /", snip.includes("if(location.pathname==='/'){try{navigator.sendBeacon('/api/pixel-beacon'"));
+// A page whose address is its key (lib/keyPages, 2026-11-19 — a roof report buyer's page): Meta is never told it.
+{
+  const run = (pathname: string) => {
+    const loaded: string[] = [];
+    const fake = { location: { pathname, search: "", protocol: "https:" }, document: { cookie: "", querySelector: () => null, createElement: () => ({}), getElementsByTagName: () => [{ parentNode: { insertBefore: (t: { src?: string }) => loaded.push(String(t.src)) } }] }, sessionStorage: { getItem: () => JSON.stringify({ at: Date.now(), M: { d: DECK, w: {}, p: {} } }), setItem: () => undefined }, navigator: { sendBeacon: () => true }, console, fetch: () => Promise.resolve({ ok: false }), setTimeout: () => 0, CustomEvent: class {}, dispatchEvent: () => true } as Record<string, unknown>;
+    fake.window = fake;
+    // the snippet as a page runs it: every bare name (location, document, the fbq it defines) is the window's
+    new Function("window", `with (window) {${snip}}`)(fake);
+    return loaded;
+  };
+  check("snippet: on a roof report buyer's page no Pixel is loaded at all", run("/roof-report/my/abcdefghjkmnpqrstuvwxyz23456").length === 0 && snip.includes('["/roof-report/my/"]'));
+  check("snippet: …and on the page that sells the report it is, as on every other page", run("/roof-report").some((src) => src.includes("fbevents.js")) && run("/").some((src) => src.includes("fbevents.js")));
+}
 
 console.log(bad ? `\n${bad} FAILED` : "\nall good");
 process.exit(bad ? 1 : 0);

@@ -15,6 +15,8 @@ const LANDING = new Date("2026-09-30");
 const UPDATED: Array<[string, Date, number]> = [
   ["/", LANDING, 1],
   ["/pricing", LANDING, 0.9],
+  // The roof report sold on its own (2026-11-19): the sample and the packs. A buyer's own page under it is never listed.
+  ["/roof-report", new Date("2026-11-19"), 0.8],
   // The one homeowner page since 2026-10-02 (intake, status link, ?ref).
   ["/homeowner", new Date("2026-10-02"), 0.7],
   ["/about", new Date("2026-04-20"), 0.5],

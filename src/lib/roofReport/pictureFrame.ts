@@ -85,6 +85,53 @@ export function reportCrop(src: PictureSource, roof: ReadonlyArray<{ x: number; 
   };
 }
 
+/** The property view: the house small in its lot — the drive, the street, where a dumpster and a delivery go. */
+export const WIDE_CROP: CropOptions = { aspect: 2.25, marginShare: 0.9, minMarginM: 9, defaultSideM: 22 };
+
+/** The marked face's picture: the face with half its own size again of roof round it, so the reader sees where it sits. */
+export const FACE_CROP: CropOptions = { aspect: 1.6, marginShare: 0.5, minMarginM: 3, defaultSideM: 12 };
+
+/** A close-up is worth printing only from a picture this sharp (metres a pixel) — EagleView's, not Google's 10 cm. */
+export const CLOSE_UP_MAX_M_PER_PX = 0.075;
+
+export interface CloseUpCrop extends PictureCrop {
+  /** which part of the roof: "North-west" … */
+  label: string;
+}
+
+/**
+ * THE ROOF, CLOSE UP (2026-11-19, owner: "something else that would replace that we don't have diagram"): the roof
+ * cut into its four quarters, each enlarged to the cover's shape — every face, vent and skylight seen near, in the
+ * photograph itself. The quarters overlap a little so nothing falls on a seam. Empty when the picture is not sharp
+ * enough (CLOSE_UP_MAX_M_PER_PX), there is no outline, or the roof is too small for four cuts to show more than one.
+ */
+export function closeUpCrops(src: PictureSource, roof: ReadonlyArray<{ x: number; y: number }> | null, o: CropOptions = REPORT_CROP): CloseUpCrop[] {
+  const pts = (roof ?? []).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+  if (pts.length < 3 || Math.max(src.mPerPxX, src.mPerPxY) > CLOSE_UP_MAX_M_PER_PX) return [];
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  const pad = 1.5; // metres of yard kept outside the roof's edge
+  const x0 = Math.min(...xs) - pad / src.mPerPxX, x1 = Math.max(...xs) + pad / src.mPerPxX;
+  const y0 = Math.min(...ys) - pad / src.mPerPxY, y1 = Math.max(...ys) + pad / src.mPerPxY;
+  const wM = (x1 - x0) * src.mPerPxX, hM = (y1 - y0) * src.mPerPxY;
+  if (wM < 9 || hM < 6) return [];
+  // Each quarter: a little over half the roof each way, widened to the cover's shape.
+  const share = 0.56;
+  let qW = wM * share, qH = hM * share;
+  if (qW / qH < o.aspect) qW = qH * o.aspect;
+  else qH = qW / o.aspect;
+  const wPx = Math.round(qW / src.mPerPxX), hPx = Math.round(qH / src.mPerPxY);
+  if (wPx < 120 || hPx < 80 || wPx > src.width || hPx > src.height) return [];
+  const out: CloseUpCrop[] = [];
+  for (const [label, fx, fy] of [["North-west", 0, 0], ["North-east", 1, 0], ["South-west", 0, 1], ["South-east", 1, 1]] as Array<[string, number, number]>) {
+    // the quarter's own middle, then the cut round it, kept inside the picture
+    const cx = x0 + (x1 - x0) * (0.25 + 0.5 * fx), cy = y0 + (y1 - y0) * (0.25 + 0.5 * fy);
+    const left = Math.max(0, Math.min(src.width - wPx, Math.round(cx - wPx / 2)));
+    const top = Math.max(0, Math.min(src.height - hPx, Math.round(cy - hPx / 2)));
+    out.push({ label, left, top, width: wPx, height: hPx, widthM: wPx * src.mPerPxX, heightM: hPx * src.mPerPxY, focus: { x: 0.5, y: 0.5 } });
+  }
+  return out;
+}
+
 /**
  * The size the cut is printed at: wide enough for a sharp Letter page (about 1,650 px), never blown up more than
  * four times (a 10 cm photo enlarged further is only blur).

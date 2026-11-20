@@ -41,6 +41,7 @@ import { CtaFooter } from "./cta-footer";
 import { LandingFaq } from "./landing-faq";
 import { groupContentFor } from "./landing-groups";
 import { LandingPricing } from "./landing-pricing";
+import { RoofReportBand } from "@/components/v3/roof-report-shop/report-only";
 import { CtaTracker } from "./cta-tracker";
 import { SectionTracker } from "./section-tracker";
 import { LandingTiming } from "./landing-timing";
@@ -215,7 +216,14 @@ export async function LandingE({ variant, explicitVariant = false, utm = {}, fbc
     hero: <Hero variant={v} variantKey={variant} registerHref={register} cta={top} trialCta={low} priceLine={heroLine} hook={v.film ? hook : undefined} />,
     compare: compareBelow ? <div className="lp-cv lp-cv--compare"><Intro /></div> : <Intro />,
     // The Deck Studio's landing shows its own three shots where the other landings show the estimators (owner, 2026-10-11).
-    showcase: variant === "decking" ? <div className="lp-cv lp-cv--showcase"><DeckShots registerHref={register} cta={top} /></div> : <div className="lp-cv lp-cv--showcase"><EstimatorsShowcase slides={variant && isVariantReady(variant) ? v.showcaseSlides : undefined} ownSlide={variant && isVariantReady(variant) ? v.showcaseSlide : undefined} scenario={smart} registerHref={register} cta={top} /></div>,
+    // "Only need the roof report?" under the estimators (owner, 2026-11-19: "make it live on a landing page"): on the
+    // general landing and the roofers'. Outside the showcase's box, so the section tracker's "Estimators" is as it was.
+    showcase: (
+      <>
+        {variant === "decking" ? <div className="lp-cv lp-cv--showcase"><DeckShots registerHref={register} cta={top} /></div> : <div className="lp-cv lp-cv--showcase"><EstimatorsShowcase slides={variant && isVariantReady(variant) ? v.showcaseSlides : undefined} ownSlide={variant && isVariantReady(variant) ? v.showcaseSlide : undefined} scenario={smart} registerHref={register} cta={top} /></div>}
+        {!variant || variant === "roofing" ? <RoofReportBand /> : null}
+      </>
+    ),
     hvac: variant === "hvac" ? <div className="lp-cv lp-cv--hvac"><HvacServiceSection registerHref={register} cta={top} /></div> : null,
     // The Deck Studio's film plays in the hero now (demo-media "deck", 2026-10-19), so no landing renders
     // its own section (deck-demo-video.tsx, kept to bring back); the key stays in lib/landing-sections.
