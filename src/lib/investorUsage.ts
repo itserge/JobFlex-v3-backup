@@ -12,9 +12,10 @@ import "server-only";
 //   opened or worked on estimates without saving a new one (an estimator or a proposal on screen, a proposal written,
 //   changed or sent) — once per person per hour, so a busy hour is not a dozen.
 // Everyone is counted, JobFlex's own team and test companies included (owner's call); only deleted companies are
-// left out. Each range is cut into bars on the page's clock: 24 hours by the hour, 7 and 30 days by the day, 3 months
+// left out — and, since 2026-11-19, the companies on the complimentary plan that have bought nothing (owner). Each range is cut into bars on the page's clock: 24 hours by the hour, 7 and 30 days by the day, 3 months
 // by the week, a year by the month. Kept a few minutes per instance: the figures page, the shared link and the PDF
 // each ask.
+import { compOnlyOrgIds } from "@/lib/compPlan/server";
 import { db } from "@/lib/db";
 import { TRAFFIC_TZ } from "@/lib/traffic-visitor";
 
@@ -132,7 +133,10 @@ const md = (key: string) => asDate(key).toLocaleDateString("en-US", { month: "sh
 
 async function readNow(now: number): Promise<InvestorUsage> {
   const deleted = await db.organization.findMany({ where: { deletedAt: { not: null } }, select: { id: true } });
-  const leftOut = deleted.map((o) => o.id);
+  // The complimentary plan is kept apart (owner, 2026-11-19: "do not count complimentary accounts … into the investors
+  // link … only when somebody signs up for any paid tools"; lib/compPlan/stats): a company on it that bought nothing is
+  // not among the people using JobFlex here. From its first paid plan it is, like any other.
+  const leftOut = [...new Set([...deleted.map((o) => o.id), ...(await compOnlyOrgIds())])];
   // The year's twelve months reach back at most 372 days; rows before the first bar are read and not placed.
   const since = new Date(now - 372 * DAY);
   const counted = leftOut.length ? { organizationId: { notIn: leftOut } } : {};

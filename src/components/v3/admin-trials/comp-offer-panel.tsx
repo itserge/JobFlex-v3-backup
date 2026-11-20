@@ -15,6 +15,8 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-US", { dateStyle:
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
 const pct = (part: number, whole: number) => (whole > 0 ? ` · ${Math.round((part / whole) * 100)}%` : "");
 
+const usd = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+
 export function CompOfferPanel({ initial, numbers, origin }: { initial: CompOfferState; numbers: CompNumbers; origin: string }) {
   const [v, setV] = useState(initial);
   const [closes, setCloses] = useState(initial.closesAt ? initial.closesAt.slice(0, 10) : "");
@@ -92,6 +94,14 @@ export function CompOfferPanel({ initial, numbers, origin }: { initial: CompOffe
               {pct(numbers.payingNow, numbers.claimed)}
             </dd>
           </div>
+          <div>
+            <dt>Its own ads</dt>
+            <dd data-comp-n="ads">
+              {numbers.adSpendCents > 0
+                ? `${usd(numbers.adSpendCents)} · ${numbers.adClicks} clicks${numbers.claimed > 0 ? ` · ${usd(Math.round(numbers.adSpendCents / numbers.claimed))} a claimed plan` : ""}`
+                : "none read yet"}
+            </dd>
+          </div>
         </dl>
         <p className={t.why}>
           The page to advertise: <code data-comp-url="">{url}</code>{" "}
@@ -99,7 +109,7 @@ export function CompOfferPanel({ initial, numbers, origin }: { initial: CompOffe
             {copied ? "Copied" : "Copy"}
           </button>
           . It is the only way into the plan and is on no price list. The plan: manual proposals ({COMP_PROPOSALS_MONTH} new a month), clients, calendar, company setup, financials and tutorials, one user; every other tool is shown locked with a
-          preview. These companies took no trial, so the trial numbers (this page, Trial board, the investor page) leave them out until one starts a paid plan. Closing the offer never ends a plan already claimed.{" "}
+          preview. <b>Kept apart:</b> these companies are in no statistic — the admin&apos;s counts and lists, the trial pages, the investor page and its cost per customer — until one starts a paid plan; from that day it is counted as a sign-up of that day. The same for the offer&apos;s ads: name the campaign in Meta with the word <b>Complimentary</b>, <b>Thanksgiving</b> or <b>Giveaway</b> and its spend and clicks stay out of the cost per sign-up and per customer, and are counted here{numbers.adCampaigns.length ? ` (now: ${numbers.adCampaigns.join(", ")})` : ""}. Closing the offer never ends a plan already claimed.{" "}
           {v.updatedAt ? `Last changed ${when(v.updatedAt)}${v.by ? ` by ${v.by}` : ""}.` : "Nothing set here yet: open, with no closing day."}
         </p>
         {error && (

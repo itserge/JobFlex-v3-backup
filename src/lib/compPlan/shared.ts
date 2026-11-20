@@ -64,6 +64,9 @@ export interface CompRecord {
   since: string;
   /** ISO: two years on. */
   endsAt: string;
+  /** ISO: the moment the company's FIRST paid plan started (its trial counts) — written once, never moved
+   *  (./server markCompPaidStart). From it the statistics count the company (./stats); absent = nothing bought yet. */
+  paidAt?: string;
 }
 
 export function compEndsAt(since: Date): Date {
@@ -84,7 +87,8 @@ export function parseCompRecord(raw: string | null | undefined): CompRecord | nu
     if (!r || typeof r !== "object") return null;
     if (typeof r.since !== "string" || typeof r.endsAt !== "string") return null;
     if (!Number.isFinite(Date.parse(r.since)) || !Number.isFinite(Date.parse(r.endsAt))) return null;
-    return { v: 1, offer: typeof r.offer === "string" && r.offer ? r.offer : COMP_OFFER, since: r.since, endsAt: r.endsAt };
+    const paidAt = typeof r.paidAt === "string" && Number.isFinite(Date.parse(r.paidAt)) ? r.paidAt : undefined;
+    return { v: 1, offer: typeof r.offer === "string" && r.offer ? r.offer : COMP_OFFER, since: r.since, endsAt: r.endsAt, ...(paidAt ? { paidAt } : {}) };
   } catch {
     return null;
   }
@@ -105,6 +109,25 @@ export function isCompSlug(plan: string | null | undefined): boolean {
 export function isCompOnlyRow(sub: { plan?: string | null; externalSubId?: string | null; externalCustomerId?: string | null } | null | undefined): boolean {
   return !!sub && isCompSlug(sub.plan) && !sub.externalSubId && !sub.externalCustomerId;
 }
+
+/**
+ * THE GIVEAWAY'S OWN ADS (owner, 2026-11-19: "do not count complimentary accounts into the statistic … separate
+ * totally … cost per customer"). An ad campaign that sells the complimentary plan buys free accounts, not customers, so
+ * its spend, its clicks and its visitors are kept out of the cost per sign-up and the cost per customer, beside the
+ * accounts it brings. THE RULE IS THE CAMPAIGN'S NAME: one that says Complimentary, Thanksgiving or Giveaway. Nothing
+ * else about a campaign is read — name it so in Meta and it is kept apart; rename it and it is counted again from
+ * the next read.
+ */
+export const COMP_CAMPAIGN_WORDS = ["complimentary", "thanksgiving", "giveaway"] as const;
+export function isCompCampaignName(name: string | null | undefined): boolean {
+  const n = (name ?? "").toLowerCase();
+  return COMP_CAMPAIGN_WORDS.some((w) => n.includes(w));
+}
+
+/** The same question asked of the database (Prisma): the Subscription row a complimentary sign-up wrote, untouched. */
+export const COMP_ONLY_SUB = { plan: COMP_PLAN_SLUG, externalSubId: null, externalCustomerId: null } as const;
+/** …and of an Organization: `where: { NOT: COMP_ONLY_ORG }` leaves the complimentary-only companies out. */
+export const COMP_ONLY_ORG = { subscription: { is: COMP_ONLY_SUB } } as const;
 
 // ── what the plan opens ──────────────────────────────────────────────────────
 

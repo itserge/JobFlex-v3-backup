@@ -11,6 +11,7 @@ import "server-only";
 // collapsed), in the sidebar's words.
 import { db } from "@/lib/db";
 import { statsHiddenIds } from "@/lib/statsHidden";
+import { compOnlyIds } from "@/lib/compPlan/stats";
 import { screenWords } from "@/lib/trialBoardRead";
 
 export const ONLINE_MS = 10 * 60_000;
@@ -91,7 +92,10 @@ export async function readWorkingNow(now = Date.now()): Promise<WorkingNowRow[]>
       .catch(() => []),
   ]);
   const user = new Map(users.map((u) => [u.id, u]));
-  const org = new Map(orgs.map((o) => [o.id, o.name]));
+  // A company on the complimentary plan that has bought nothing is in no statistic (lib/compPlan/stats); here, where
+  // people are named one by one, it stays — said to be what it is.
+  const comp = await compOnlyIds().catch(() => new Set<string>());
+  const org = new Map(orgs.map((o) => [o.id, comp.has(o.id) ? `${o.name} · Complimentary plan` : o.name]));
   const last = new Map<string, (typeof events)[number]>();
   for (const e of events) if (e.actorId && !last.has(e.actorId)) last.set(e.actorId, e);
   return live.map(([id, list]) => {

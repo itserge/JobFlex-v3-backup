@@ -10,6 +10,7 @@ import "server-only";
 // Kept as ONE SyncState row (`statsHidden`, a JSON list) — no table, no
 // column, nothing to push to production by hand.
 import { db } from "@/lib/db";
+import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
 import { qaOrgIds } from "@/lib/qaTestMode";
 
 export const STATS_HIDDEN_KEY = "statsHidden";
@@ -43,7 +44,10 @@ export async function setStatsHidden(orgId: string, hidden: boolean, by: string 
   return next;
 }
 
-/** The organizations a statistic counts: not deleted, not hidden. */
-export function countedOrgs(hidden: readonly string[]): { deletedAt: null; id?: { notIn: string[] } } {
-  return hidden.length ? { deletedAt: null, id: { notIn: [...hidden] } } : { deletedAt: null };
+/** The organizations a statistic counts: not deleted, not hidden — and not a company that only ever held the
+ *  complimentary plan (owner, 2026-11-19: "do not count complimentary accounts into the statistic … only when somebody
+ *  signs up for any paid tools"; lib/compPlan/stats). That last one is asked of the row itself, not as a list of ids:
+ *  the giveaway is meant to bring many. */
+export function countedOrgs(hidden: readonly string[]): { deletedAt: null; id?: { notIn: string[] }; NOT: typeof COMP_ONLY_ORG } {
+  return hidden.length ? { deletedAt: null, id: { notIn: [...hidden] }, NOT: COMP_ONLY_ORG } : { deletedAt: null, NOT: COMP_ONLY_ORG };
 }
