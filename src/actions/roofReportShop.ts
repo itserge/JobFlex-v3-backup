@@ -6,9 +6,10 @@
 
 import { appBaseUrl } from "@/lib/appUrl";
 import { HOUR, clientIp, rateLimitShared } from "@/lib/rateLimit";
+import { pickAddress, suggestAddresses, type AddressSuggestion } from "@/lib/roofReportShop/addressFinder";
 import { sendMyLinks, startReportCheckout, type CheckoutStart } from "@/lib/roofReportShop/checkout";
 import { orderReport, type OrderResult } from "@/lib/roofReportShop/order";
-import { cleanAddress, cleanCompany, cleanEmail, isWalletToken } from "@/lib/roofReportShop/shared";
+import { cleanAddress, cleanCompany, cleanEmail, isWalletToken, type ReportAddress } from "@/lib/roofReportShop/shared";
 import { readWallet, walletsOfEmail } from "@/lib/roofReportShop/store";
 
 const busy = { ok: false as const, error: "Too many tries from this connection. Please wait a few minutes and try again." };
@@ -53,4 +54,40 @@ export async function sendMyReportLink(input: { email: string }): Promise<{ ok: 
     console.warn("[roof-report-shop] the link letter was not sent:", err instanceof Error ? err.message : err);
   }
   return { ok: true };
+}
+
+/** A typing session's id, made by the browser: Google's session token rides on it. */
+const isSession = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9-]{16,64}$/.test(v);
+
+/**
+ * A buyer's page's address finder: Google's suggestions for what is typed (lib/roofReportShop/addressFinder, asked
+ * from the server so the page's private link never leaves JobFlex). Only for a page that is on file; counted by
+ * connection. Nothing found, or Google not answering, is an empty list — the field still takes an address typed in full.
+ */
+export async function findRoofAddress(input: { token: string; q: string; session: string }): Promise<{ ok: true; suggestions: AddressSuggestion[] } | { ok: false }> {
+  const q = typeof input.q === "string" ? input.q.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+  if (!isWalletToken(input.token) || !isSession(input.session) || q.length < 3) return { ok: false };
+  if (!(await rateLimitShared(`roof-report-find:${await clientIp()}`, 600, HOUR)).ok) return { ok: false };
+  if (!(await readWallet(input.token))) return { ok: false };
+  try {
+    return { ok: true, suggestions: await suggestAddresses({ q, session: input.session }) };
+  } catch (err) {
+    console.warn("[roof-report-shop] address suggestions:", err instanceof Error ? err.message : err);
+    return { ok: false };
+  }
+}
+
+/** The suggestion picked: its address in the four parts an order takes, and its one line for the field. */
+export async function pickRoofAddress(input: { token: string; placeId: string; session: string }): Promise<{ ok: true; address: ReportAddress; line: string } | { ok: false; error: string }> {
+  const placeId = typeof input.placeId === "string" ? input.placeId.trim() : "";
+  if (!isWalletToken(input.token) || !isSession(input.session) || !/^[A-Za-z0-9_-]{8,300}$/.test(placeId)) return { ok: false, error: "Pick the address again." };
+  if (!(await rateLimitShared(`roof-report-find:${await clientIp()}`, 600, HOUR)).ok) return busy;
+  if (!(await readWallet(input.token))) return { ok: false, error: "This page's link is not on file." };
+  try {
+    const got = await pickAddress({ placeId, session: input.session });
+    return got ? { ok: true, ...got } : { ok: false, error: "That is not a street address with a ZIP. Pick the house itself, or type the address in full." };
+  } catch (err) {
+    console.warn("[roof-report-shop] address pick:", err instanceof Error ? err.message : err);
+    return { ok: false, error: "The address could not be looked up just now. Type it in full: street, city, state and ZIP." };
+  }
 }
