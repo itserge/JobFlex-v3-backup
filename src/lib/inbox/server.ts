@@ -9,7 +9,7 @@ import { db } from "@/lib/db";
 import { getResendInbound, isResendInboundEnabled, sendEmail } from "@/lib/sdk/resend";
 import { inboundConfig } from "@/lib/subInbound/config";
 import type { ReceivedEmail } from "@/lib/subInbound/server";
-import { excerptOf } from "@/lib/subInbound/shared";
+import { excerptOf, tokenFromAddresses } from "@/lib/subInbound/shared";
 import { emailAddressOf, isAutoReply } from "@/lib/supportInbound";
 import { putPrivate, safePathname } from "@/lib/media/privateStore";
 import { sendOrgEmail, type OrgEmailResult } from "@/lib/email/orgSend";
@@ -88,6 +88,10 @@ export async function claimsClientEmail(d: ReceivedEmail): Promise<{ thread?: { 
     const thread = await db.clientThread.findUnique({ where: { replyToken: token }, select: { id: true } });
     if (thread) return { thread };
   }
+  // A letter to a request's own address (rfq-<token>@…) is a sub's answer to that request, even when the sub's
+  // address is also a client's (owner, 2026-11-19: SmartSpace Closet's email was on a client too — their reply
+  // would have filed into that client's thread, never onto the quote). The request's ingest takes it.
+  if (tokenFromAddresses(addresses, cfg.domain)) return null;
   const from = emailAddressOf(d.from);
   if (!from) return null;
   const clients = await db.client.findMany({
