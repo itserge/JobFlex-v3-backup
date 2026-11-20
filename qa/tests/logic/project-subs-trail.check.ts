@@ -23,7 +23,9 @@ check("…failed and undelivered: did not go through", textReach({ status: "FAIL
 check("the reach in a few words: Email, Text delivered / Text held: no yes to texts yet", JSON.stringify(reachParts({ email: emailReach({ status: "sent", createdAt: at }), text: textReach({ status: "DELIVERED", createdAt: at }) }).map((p) => p.words)) === JSON.stringify(["Email", "Text delivered"]) && reachParts({ email: null, text: textReach({ status: "SKIPPED", error: "no-consent", createdAt: at }) })[0]?.words === "Text held: no yes to texts yet" && reachParts({ email: null, text: null }).length === 0);
 
 // ── The company's own time ───────────────────────────────────────────────────────────────────────────────────────
-check("the sub's text back at 14:46 UTC reads 'Nov 19, 6:46 AM' in the company's Pacific time, plain spaces", whenWords("2026-11-19T14:46:58.000Z", "America/Vancouver") === "Nov 19, 6:46 AM", whenWords("2026-11-19T14:46:58.000Z", "America/Vancouver"));
+// Los Angeles, not Vancouver: newer time-zone data keeps British Columbia on UTC−7 through the winter, so a Vancouver
+// answer depends on the machine's data; Seattle's Pacific time does not.
+check("the sub's text back at 14:46 UTC reads 'Nov 19, 6:46 AM' in the company's Pacific time, plain spaces", whenWords("2026-11-19T14:46:58.000Z", "America/Los_Angeles") === "Nov 19, 6:46 AM", whenWords("2026-11-19T14:46:58.000Z", "America/Los_Angeles"));
 check("…a zone that does not read falls back to UTC; no time, nothing", whenWords("2026-11-19T14:46:58.000Z", "Not/AZone") === "Nov 19, 2:46 PM" && whenWords(null, "UTC") === null && whenWords("soon", "UTC") === null);
 check("a text's words: one line, cut with … past the room", replyWords("  Amazing!\n\nWe would   love to help ") === "Amazing! We would love to help" && replyWords("x".repeat(300)).length === 280 && replyWords("x".repeat(300)).endsWith("…") && replyWords(null) === "");
 

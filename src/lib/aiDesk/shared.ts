@@ -95,7 +95,9 @@ export const US_TIMEZONES: ReadonlyArray<{ id: string; label: string }> = [
   { id: "Pacific/Honolulu", label: "Hawaii" },
   { id: "America/Toronto", label: "Eastern — Toronto" },
   { id: "America/Edmonton", label: "Mountain — Calgary, Edmonton" },
-  { id: "America/Vancouver", label: "Pacific — Vancouver" },
+  // British Columbia by name, not "Pacific" (2026-11-19): a Seattle shop picked "Pacific — Vancouver", and newer
+  // time-zone data keeps BC on UTC−7 through the winter, so every time it saw ran an hour ahead of Washington's.
+  { id: "America/Vancouver", label: "British Columbia — Vancouver, Victoria" },
 ];
 
 export function validTimezone(tz: string): boolean {
