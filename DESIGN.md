@@ -631,6 +631,14 @@ monthly" is one 12px line (weight 600) under the price.
   needs to be done" as a numbered list in a white framed block, with the
   permit and power-line reminder muted under it. With no height map there the
   card is one muted sentence and the three plain levels stay.
+- The lawn estimator's NAME is "Yard and Lawn Works" (owner, 2026-11-20 —
+  "let's rename lawn estimator for Yard and Lawn Works"): in the sidebar, the
+  green brand block of its tabs ("Jardín y pasto" in Spanish), the browser
+  titles, SmartHelp's page list and the sentences that name it. Its address
+  (`/dashboard/lawn-estimator`) and the code's own names are unchanged, and
+  this document still says "the lawn estimator" for the same screens. What a
+  client reads ("Lawn care", "Lawn job") names the work, not the tool, and
+  stays.
 - Gravel, pressure washing and the roof in the lawn estimator (owner,
   2026-11-20 — "if something needs to be regraveled or add gravel, like
   driveways or something else, that you can measure and this is where the

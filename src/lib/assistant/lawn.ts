@@ -50,7 +50,7 @@ type LawnRead = {
 
 async function lawnGate(actor: AssistantActor): Promise<string | null> {
   const user = await db.user.findUnique({ where: { id: actor.userId }, select: { id: true, email: true } });
-  if (!user || !(await canUseLawnEstimator(user))) return "The lawn estimator is in preview for admins, so I can't price lawns on your account yet. I can price it with Smart Proposal instead — say 'price it'.";
+  if (!user || !(await canUseLawnEstimator(user))) return "Yard and Lawn Works is in preview for admins, so I can't price lawns on your account yet. I can price it with Smart Proposal instead — say 'price it'.";
   return null;
 }
 

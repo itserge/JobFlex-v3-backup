@@ -47,7 +47,8 @@ const n0 = (n: number) => Math.round(n).toLocaleString("en-US");
 
 const EN = {
   // tabs
-  brand: "Lawn & landscape",
+  // The product's name (owner, 2026-11-20: "let's rename lawn estimator for Yard and Lawn Works").
+  brand: "Yard and Lawn Works",
   preview: "Admin preview",
   tabEstimate: "New estimate",
   tabClients: "My clients",
@@ -493,7 +494,7 @@ const EN = {
 export type Words = typeof EN;
 
 const ES: Words = {
-  brand: "Jardinería",
+  brand: "Jardín y pasto",
   preview: "Vista previa",
   tabEstimate: "Nueva cotización",
   tabClients: "Mis clientes",

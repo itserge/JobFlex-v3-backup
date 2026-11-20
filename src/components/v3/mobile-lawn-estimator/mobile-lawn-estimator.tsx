@@ -52,7 +52,7 @@ export function MobileLawnEstimator({ initialDraftId }: { initialDraftId?: strin
       <>
         <header className="lw-head">
           <div className="lw-head-text">
-            <h1 className="lw-title">Lawn estimator</h1>
+            <h1 className="lw-title">Yard and Lawn Works</h1>
             <p className="lw-sub">Measure a yard from its address and price the season.</p>
           </div>
         </header>
@@ -76,7 +76,7 @@ export function MobileLawnEstimator({ initialDraftId }: { initialDraftId?: strin
       <>
         <header className="lw-head">
           <div className="lw-head-text">
-            <h1 className="lw-title">Lawn estimator</h1>
+            <h1 className="lw-title">Yard and Lawn Works</h1>
             <p className="lw-sub">Reading the property from the air.</p>
           </div>
         </header>

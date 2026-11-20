@@ -49,11 +49,11 @@ type Gate = { ok: true; organizationId: string; userId: string; role: string } |
 async function gate(): Promise<Gate> {
   try {
     const ctx = await requireOrg();
-    if (isLimitedRole(ctx.role)) return { ok: false, error: "The lawn estimator isn't open to this role." };
-    if (!(await canUseLawnEstimator(ctx.user))) return { ok: false, error: "The lawn estimator is in preview for admins." };
+    if (isLimitedRole(ctx.role)) return { ok: false, error: "Yard and Lawn Works isn't open to this role." };
+    if (!(await canUseLawnEstimator(ctx.user))) return { ok: false, error: "Yard and Lawn Works is in preview for admins." };
     return { ok: true, organizationId: ctx.organizationId, userId: ctx.user.id, role: String(ctx.role) };
   } catch {
-    return { ok: false, error: "Sign in again to use the lawn estimator." };
+    return { ok: false, error: "Sign in again to use Yard and Lawn Works." };
   }
 }
 
@@ -852,7 +852,7 @@ export async function balanceMowingDays(input: { days?: number; startHour?: numb
     const tz = await tzOf(g.organizationId);
     const { plans, places } = await lawnPlans(g.organizationId);
     const located = plans.filter((p) => places.get(p.id));
-    if (!located.length) return { ok: false, error: "No lawn plan has its property's location yet — plans made from the lawn estimator carry it." };
+    if (!located.length) return { ok: false, error: "No lawn plan has its property's location yet — plans made in Yard and Lawn Works carry it." };
     const now = new Date();
     const mows = await db.servicePlanVisit.findMany({ where: { planId: { in: located.map((p) => p.id) }, status: "SCHEDULED", dueAt: { gt: now }, label: { startsWith: "Mow" } }, select: { id: true, planId: true, dueAt: true, appointment: { select: { id: true, startsAt: true, endsAt: true } } } });
     const minutesOf = new Map<string, number>();

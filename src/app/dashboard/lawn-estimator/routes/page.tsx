@@ -7,7 +7,7 @@ import { canUseLawnEstimator } from "@/lib/lawn/access";
 import { RouteWeek } from "@/components/v3/lawn-estimator/route-week";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "JobFlex · Lawn route days", description: "The week's lawn visits in driving order." };
+export const metadata: Metadata = { title: "JobFlex · Yard and Lawn Works · Schedule", description: "The week's lawn visits in driving order." };
 
 export default async function LawnRoutesPage() {
   let open = false;
