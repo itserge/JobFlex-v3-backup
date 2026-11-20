@@ -286,6 +286,17 @@ export function ProjectStagesCard({ projectId, stages: initial, canManage, kind 
                         {money.get(st.id)!.spent > 0 ? ` · spent ${dollars0(money.get(st.id)!.spent)}` : ""}
                       </span>
                     ) : null}
+                    {/* A closed stage's money against its budget (2026-11-20 — owner: "track the budget after the invoice
+                        paid and closed"). */}
+                    {status === "DONE" && money.get(st.id) && money.get(st.id)!.budget > 0 && money.get(st.id)!.spent > 0 ? (
+                      money.get(st.id)!.spent > money.get(st.id)!.budget + 0.5 ? (
+                        <span className={s.lateTag} data-stage-final="over">
+                          {dollars0(money.get(st.id)!.spent - money.get(st.id)!.budget)} over
+                        </span>
+                      ) : (
+                        <span data-stage-final="under">{dollars0(money.get(st.id)!.budget - money.get(st.id)!.spent)} under</span>
+                      )
+                    ) : null}
                     {when ? <span>{when}</span> : null}
                     {st.tasks.length ? <span>{`${ticked} of ${st.tasks.length} task${st.tasks.length === 1 ? "" : "s"}`}</span> : null}
                     {lateDays ? <span className={s.lateTag}>{lateWords(lateDays)}</span> : null}

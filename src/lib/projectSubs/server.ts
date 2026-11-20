@@ -27,6 +27,7 @@ import { inboundConfig, inboundReplyTo } from "@/lib/subInbound/config";
 import { attributeReplies, emailReach, replyWords, textReach, whenWords, type QuoteReach, type QuoteReply, type TrailWhen } from "./trail";
 // The budget a price is measured by (2026-11-19): the stage's own line, read as the Stages card reads it.
 import { stageBudgets } from "@/lib/projectStages/fromBudget";
+import { afterSubPaid, subCostKind, type StageAfterPay } from "@/lib/subInvoices/stage";
 import { categoryLabel } from "@/lib/projectBudget";
 import { REPLY_HINT, subjectTag } from "@/lib/subInbound/shared";
 import { committedOf, paidOf, parseStoredCompare, parseStoredRead, pendingOf, type StoredCompare, type StoredRead } from "@/lib/subQuotes/shared";
@@ -765,8 +766,10 @@ export async function requestRevision(organizationId: string, quoteId: string, n
   return { projectId: q.projectId, email: r.email, text: r.text };
 }
 
-/** The contractor is paid: a Subcontractors expense for the invoice (or the amount typed), dated today. */
-export async function markQuotePaid(organizationId: string, quoteId: string, amount: number | null, actorId: string | null): Promise<{ projectId: string; expenseId: string }> {
+/** The contractor is paid: an expense for the invoice (or the amount typed), dated today — on the stage's own budget
+ *  line when the budget names the work, else Subcontractors (lib/subInvoices/stage) — and then the stage, closed when
+ *  every sub on it is paid and no task is open. */
+export async function markQuotePaid(organizationId: string, quoteId: string, amount: number | null, actorId: string | null): Promise<{ projectId: string; expenseId: string; stage: StageAfterPay | null }> {
   const q = await quoteOf(organizationId, quoteId);
   if (!["AWARDED", "INVOICED", "PAID"].includes(q.status)) throw new Error("Award the quote first.");
   // Part 5a: a quote with invoices or recorded payments is paid on its invoices (the Invoices tab) — a lump "paid"
@@ -780,15 +783,17 @@ export async function markQuotePaid(organizationId: string, quoteId: string, amo
   const now = new Date();
   // The cost lands on the quote's stage's phase (part 5), so the Money card reads it per phase.
   const phaseId = q.stageId ? ((await db.projectStage.findUnique({ where: { id: q.stageId }, select: { phaseId: true } }))?.phaseId ?? null) : null;
+  const category = await subCostKind(q.projectId, q.stageId).catch(() => "SUBCONTRACTORS");
   let expenseId = q.expenseId;
   if (expenseId && (await db.projectExpense.findFirst({ where: { id: expenseId, projectId: q.projectId }, select: { id: true } }))) {
-    await db.projectExpense.update({ where: { id: expenseId }, data: { amount: amt, vendor, note, paidAt: now, phaseId } });
+    await db.projectExpense.update({ where: { id: expenseId }, data: { amount: amt, vendor, note, paidAt: now, phaseId, category } });
   } else {
-    expenseId = (await db.projectExpense.create({ data: { projectId: q.projectId, category: "SUBCONTRACTORS", amount: amt, vendor, note, spentAt: now, paidAt: now, phaseId, createdById: actorId }, select: { id: true } })).id;
+    expenseId = (await db.projectExpense.create({ data: { projectId: q.projectId, category, amount: amt, vendor, note, spentAt: now, paidAt: now, phaseId, createdById: actorId }, select: { id: true } })).id;
   }
   await db.projectSubQuote.update({ where: { id: q.id }, data: { status: "PAID", paidAt: now, expenseId, invoiceAmount: q.invoiceAmount ?? amt } });
   await logActivity({ organizationId, actorId, kind: TRAIL_KINDS.PROJECT, summary: `Paid ${q.contractor.name} ${dollars(amt)} on ${q.project.name}`, clientId: q.project.clientId, meta: { projectId: q.projectId, quoteId: q.id, expenseId } });
-  return { projectId: q.projectId, expenseId };
+  const stage = await afterSubPaid(organizationId, q.id, actorId);
+  return { projectId: q.projectId, expenseId, stage };
 }
 
 /** The request (or the award, or the revision ask) sent again — the request with the words and the ways it first

@@ -809,6 +809,37 @@ monthly" is one 12px line (weight 600) under the price.
   the row's own button style — `bps-btn` only works inside a sheet; on the
   card the page reset strips it to bare words.
 
+- A sub's invoice, on the right (owner, 2026-11-20 — "I don't like this
+  pop-out. Right in the middle of the screen … a sidebar on the right … only
+  see the Ramp to pay the invoice … I can do that real quickly";
+  [subs-pay.module.css](src/components/v3/subs-section/subs-pay.module.css)).
+  The project's Subcontractors page sits in `SheetsOnTheSide`, so on a desk
+  every one of its sheets is the right-hand panel of the project page (the
+  page pushed left and still in use; the phone keeps full-screen sheets).
+  Inside, `.pp.pp` scoped: a band with a 5px left rule in the state's colour
+  on its wash (`--accent` approved, `--amber` to review, `--emerald` paid,
+  `--rose` questioned, `--ink-faint` void) — the state in mono 11px 800
+  caps, the money in 26px 900 sans, and four steps (Received · Approved ·
+  Paid · Stage) as the quote row's segmented bars; their file as the
+  estimate card's twin (1.5px ink frame, a 44×54 badge — rose for a PDF,
+  accent for a picture — the name 16px 800 underlined, a black Open), its
+  read in a strip under it (green, amber when the AI found no amount: the
+  read's own sentence in quotes, Read it again white); To check as amber-
+  ruled lines; the PAY box framed 2px ink — the sub's name in 15px 900 caps,
+  what is left in 24px 900, Ramp as an accent-ruled strip on `--accent-soft`
+  with a filled accent button ("Pay $7,246.83 with Ramp", a green
+  "connected" tag), the ways as round chips (white, 1.5px ink at 20%; the
+  picked one filled ink), the labelled fields two or three a line, Mark $X
+  paid filled emerald, Pay to on a warm grey (#f7f5f0) with small Copy
+  buttons, and one muted 12.5px line that the Stripe / Square / Stax
+  connected for clients' payments cannot pay a sub. After the money the
+  stage sits in a 4px-ruled block — accent with Close <stage> (emerald)
+  when it can close, emerald "✓ Finish is closed.", amber when an inspection
+  holds it — its money line under it in 13px ink-soft. The panel's own note
+  says only what the blocks under it do not ("Paid $7,246.83 by Zelle …");
+  the page's note keeps the whole. The Stages card adds "$753 under" (or
+  rose "$350 over") to a closed stage's "budget · spent".
+
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the
   stages … budget for foundation, it's $20,000. So this stage probably could
