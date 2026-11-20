@@ -15,6 +15,10 @@ import type { PdShare } from "@/components/v3/project-detail-blueprint/project-d
 import type { PhotoRow } from "@/lib/projectClient/server";
 import { FILE_KINDS, FILE_KIND_LABEL, FILE_MAX_BYTES, bytesWords, guessFileKind, type FileKind } from "@/lib/projectClient/shared";
 import s from "./project-hub.module.css";
+import { looksLikePhoto, photoDataUrlForAction } from "@/lib/imageShrink";
+
+/** A non-photo file sent inside the action: base64 adds a third, Vercel stops at 4.5 MB. */
+const RAW_FILE_MAX_BYTES = 3.2 * 1024 * 1024;
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
@@ -90,7 +94,19 @@ export function ProjectClientCard({ projectId, share, canManage }: { projectId: 
   }
 
   function pickFile(f: File) {
-    if (f.size > FILE_MAX_BYTES) return setFileErr("That file is over 8 MB — paste a link to it instead.");
+    // A photo is redrawn small (lib/imageShrink); any other file rides the action raw, and Vercel refuses a body
+    // over 4.5 MB (a third bigger as a data URL) — so above ~3.3 MB it has to be a link.
+    if (looksLikePhoto(f)) {
+      void photoDataUrlForAction(f).then(
+        (dataUrl) => {
+          setFile((cur) => (cur ? { ...cur, dataUrl, fileName: f.name, bytes: Math.round((dataUrl.length * 3) / 4), link: "", name: cur.name || f.name.replace(/\.[a-z0-9]+$/i, ""), kind: cur.name ? cur.kind : guessFileKind(f.name) } : cur));
+          setFileErr(null);
+        },
+        (err) => setFileErr(err instanceof Error ? err.message : "Could not read that photo."),
+      );
+      return;
+    }
+    if (f.size > Math.min(FILE_MAX_BYTES, RAW_FILE_MAX_BYTES)) return setFileErr("That file is over 3 MB — paste a link to it instead.");
     const reader = new FileReader();
     reader.onload = () => {
       const dataUrl = typeof reader.result === "string" ? reader.result : null;

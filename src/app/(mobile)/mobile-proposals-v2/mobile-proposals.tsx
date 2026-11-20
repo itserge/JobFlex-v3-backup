@@ -49,6 +49,7 @@
 // components — so it loads the same book itself through ./proposals-actions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { photoDataUrlForAction } from "@/lib/imageShrink";
 import Link from "next/link";
 import { Fragment } from "react";
 import { useRouter } from "next/navigation";
@@ -1084,12 +1085,8 @@ export function MobileProposals({ rows }: { rows?: ProposalRow[] }) {
     if (writing) return;
     setWriting(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result));
-        fr.onerror = () => reject(new Error("Couldn't read that file."));
-        fr.readAsDataURL(file);
-      });
+      // Redrawn small first (lib/imageShrink): a raw iPhone photo as a data URL is over Vercel's 4.5 MB body limit.
+      const dataUrl = await photoDataUrlForAction(file);
       const photo = await uploadProposalPhoto(p.id, dataUrl, file.name, slot);
       patch(p.id, (x) => ({
         ...x,

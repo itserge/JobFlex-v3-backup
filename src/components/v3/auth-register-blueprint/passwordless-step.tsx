@@ -83,6 +83,7 @@ import { trackMetaLeadOnce } from "@/lib/metaLead";
 import { autoPlanAmount, type AutoPlanOffer } from "@/lib/signupAutoPlan";
 import { CARD_HOLD_NOTICE } from "@/lib/signupCardHoldWords";
 import { revealField } from "@/components/auth/reveal-field";
+import { isActionHalt } from "@/lib/actionGuard";
 
 type Screen = "form" | "code" | "google" | "done";
 /** The boxes step 1 checks before it sends anything (their element ids). */
@@ -544,10 +545,12 @@ export function PasswordlessStep({
       setScreen("code");
       setDraftInUrl(res.draft);
       window.setTimeout(() => codeRef.current?.focus(), 60);
-    } catch {
-      setErr(SERVER_TROUBLE);
+    } catch (e) {
+      // A stale build or a refused body (lib/actionGuard) says so in its own words; the banner offers Reload.
+      const halt = isActionHalt(e);
+      setErr(halt ? (e as Error).message : SERVER_TROUBLE);
       backToPhone();
-      track("error", "start_failed");
+      if (!halt) track("error", "start_failed");
     } finally {
       setBusy(false);
     }
@@ -630,10 +633,12 @@ export function PasswordlessStep({
       setScreen("code");
       setDraftInUrl(res.draft);
       window.setTimeout(() => codeRef.current?.focus(), 60);
-    } catch {
-      setErr(SERVER_TROUBLE);
+    } catch (e) {
+      // A stale build or a refused body (lib/actionGuard) says so in its own words; the banner offers Reload.
+      const halt = isActionHalt(e);
+      setErr(halt ? (e as Error).message : SERVER_TROUBLE);
       backToEmail();
-      track("error", "start_failed");
+      if (!halt) track("error", "start_failed");
     } finally {
       setBusy(false);
     }
@@ -673,9 +678,10 @@ export function PasswordlessStep({
       }
       writeStored(null);
       proceed(res.signupToken, sentBy === "sms" ? "phone" : "email");
-    } catch {
-      setCodeErr(SERVER_TROUBLE);
-      signupProblem("network", { message: SERVER_TROUBLE });
+    } catch (e) {
+      const halt = isActionHalt(e);
+      setCodeErr(halt ? (e as Error).message : SERVER_TROUBLE);
+      if (!halt) signupProblem("network", { message: SERVER_TROUBLE });
     } finally {
       verifying.current = false;
       setBusy(false);
@@ -709,9 +715,10 @@ export function PasswordlessStep({
       setSaid(sentBy === "sms" ? `A text with your code is on its way to ${sentTo}.` : `A new code is on its way to ${sentTo}. The one before it no longer works.`);
       track("code_resent");
       window.setTimeout(() => codeRef.current?.focus(), 30);
-    } catch {
-      setCodeErr(SERVER_TROUBLE);
-      signupProblem("network", { message: SERVER_TROUBLE });
+    } catch (e) {
+      const halt = isActionHalt(e);
+      setCodeErr(halt ? (e as Error).message : SERVER_TROUBLE);
+      if (!halt) signupProblem("network", { message: SERVER_TROUBLE });
     } finally {
       setBusy(false);
     }

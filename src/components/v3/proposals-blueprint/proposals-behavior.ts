@@ -41,6 +41,7 @@
 // and a row that LEAVES does so alone through leaveRow.
 
 import { ensureCompanyName } from "@/components/company-name/company-name-gate";
+import { photoDataUrlForAction } from "@/lib/imageShrink";
 import {
   bulkDeleteProposals,
   duplicateProposal,
@@ -2604,12 +2605,8 @@ export function initProposalsContent(
     pstate.writing = true;
     box?.classList.add("is-busy");
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const fr = new FileReader();
-        fr.onload = () => resolve(String(fr.result));
-        fr.onerror = () => reject(new Error("Couldn't read that file."));
-        fr.readAsDataURL(file);
-      });
+      // Redrawn small first (lib/imageShrink): a raw iPhone photo as a data URL is over Vercel's 4.5 MB body limit.
+      const dataUrl = await photoDataUrlForAction(file);
       const photo = await uploadProposalPhoto(p.id, dataUrl, file.name, slot);
       if (slot === "before") p.before = [...p.before, photo];
       else p.after = [...p.after, photo];

@@ -256,6 +256,14 @@ export const TRAFFIC_EVENTS = {
   priceLead: "price_lead",
   priceEmailOnly: "price_email_only",
   pricePick: "price_pick",
+  // A SERVER ACTION THAT NEVER REACHED OUR CODE (2026-11-20, lib/actionGuard — tickets 6MBXAY / EDEGDD): the page is
+  // from an older build (`deploy_skew`), the sign-in cookie is gone (`session_expired`), or Vercel refused the body as
+  // over 4.5 MB (`upload_too_large`). `route` is the page (ids folded). The person saw the shell's banner or the
+  // field's own words, never the raw error — and none of these is one of OUR errors: signup-watch and the error
+  // boundary skip them (isActionHalt), so they are never a signup_problem or an $exception.
+  deploySkew: "deploy_skew",
+  sessionExpired: "session_expired",
+  uploadTooLarge: "upload_too_large",
 } as const;
 
 /** Events that come several per visit: the report's `raw` CTE leaves them out (lib/traffic-query). */

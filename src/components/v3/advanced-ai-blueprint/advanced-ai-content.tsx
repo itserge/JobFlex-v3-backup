@@ -1,5 +1,6 @@
 "use client";
 import { clientErrorText } from "@/lib/staleDeploy";
+import { blobToDataUrl, looksLikePhoto, PhotoUnreadableError, REQUEST_PHOTO_BUDGET, shrinkPhoto } from "@/lib/imageShrink";
 
 // SMART PROPOSAL · ESTIMATE / BLUEPRINT — the page.
 // Route: /dashboard/advanced-ai.
@@ -149,13 +150,45 @@ type Photo = { id: string; name: string; size: number; dataUrl: string };
 
 const STATE_OPTIONS = STATES.map(([value, label]) => ({ value, label }));
 
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result as string);
-    r.onerror = reject;
-    r.readAsDataURL(file);
-  });
+const SMART_DRAFT_KEY = "jf:smart-draft:v1";
+const SMART_DRAFT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+type SmartDraft = { at: number; brief: string; addr: string; usState: string; photos: Photo[] };
+
+function readSmartDraft(): SmartDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem(SMART_DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as SmartDraft;
+    if (!d || Date.now() - (d.at ?? 0) > SMART_DRAFT_MAX_AGE_MS) return null;
+    return { at: d.at, brief: String(d.brief ?? ""), addr: String(d.addr ?? ""), usState: String(d.usState ?? ""), photos: Array.isArray(d.photos) ? d.photos.filter((p) => typeof p?.dataUrl === "string" && p.dataUrl.startsWith("data:image/")) : [] };
+  } catch {
+    return null;
+  }
+}
+
+/** Kept with the photos when they fit in the tab's storage, else the words alone. */
+function writeSmartDraft(d: Omit<SmartDraft, "at">) {
+  try {
+    if (!d.brief.trim() && !d.addr.trim() && !d.usState && !d.photos.length) {
+      window.sessionStorage.removeItem(SMART_DRAFT_KEY);
+      return;
+    }
+    try {
+      window.sessionStorage.setItem(SMART_DRAFT_KEY, JSON.stringify({ ...d, at: Date.now() }));
+    } catch {
+      window.sessionStorage.setItem(SMART_DRAFT_KEY, JSON.stringify({ ...d, photos: [], at: Date.now() }));
+    }
+  } catch {
+    /* storage blocked: the draft is a convenience */
+  }
+}
+
+function clearSmartDraft() {
+  try {
+    window.sessionStorage.removeItem(SMART_DRAFT_KEY);
+  } catch {
+    /* nothing to clear */
+  }
 }
 
 /** Clamp anything a paste can produce into a number the money cells can paint. */
@@ -179,6 +212,27 @@ export function AdvancedAiContent({ seed, web: webProp = null }: { seed?: { brie
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [photoErr, setPhotoErr] = useState("");
   const [dragOver, setDragOver] = useState(false);
+
+  // THE BRIEF SURVIVES A RELOAD (ticket EDEGDD, 2026-11-20: "spent time putting in job details, pics… got an error,
+  // twice"). What is typed and the photos (already shrunk) are kept in this tab's sessionStorage until the proposal is
+  // saved; a lead's hand-off (seed / web) wins over a kept draft.
+  const draftRead = useRef(false);
+  useEffect(() => {
+    if (draftRead.current) return;
+    draftRead.current = true;
+    if (seed || webProp) return;
+    const d = readSmartDraft();
+    if (!d) return;
+    if (d.brief) setBrief((b) => b || d.brief);
+    if (d.addr) setAddr((a) => a || d.addr);
+    if (d.usState) setUsState((v) => v || d.usState);
+    if (d.photos.length) setPhotos((p) => (p.length ? p : d.photos));
+  }, [seed, webProp]);
+  useEffect(() => {
+    if (!draftRead.current) return;
+    const t = window.setTimeout(() => writeSmartDraft({ brief, addr, usState, photos }), 400);
+    return () => window.clearTimeout(t);
+  }, [brief, addr, usState, photos]);
 
   // ── The run ──────────────────────────────────────────────────────
   const [generating, setGenerating] = useState(false);
@@ -598,6 +652,7 @@ export function AdvancedAiContent({ seed, web: webProp = null }: { seed?: { brie
         // The company's way: final prices, and the tax at the rate on this sheet.
         ...(pricing ? { pricing, taxPct: tax.pct } : {}),
       });
+      clearSmartDraft();
       toast.success("Proposal created", "Opening it now.");
       // The record is written; everything from here is navigation. Hold the
       // button in its "opening" state — do NOT release it in a `finally`, which
@@ -623,31 +678,45 @@ export function AdvancedAiContent({ seed, web: webProp = null }: { seed?: { brie
   }
 
   // ══════════════ PHOTOS ══════════════
+  // Every photo is redrawn in the browser (lib/imageShrink: ≤ 1600 px, JPEG, ≤ 400 KB) before it is kept, because
+  // the photos travel inside the action's body and Vercel refuses a body over 4.5 MB with a bare 413 — one 3.4 MB
+  // iPhone photo, a third bigger as a data URL, was enough (ticket 6MBXAY, 2026-11-20). The sum is held under
+  // REQUEST_PHOTO_BUDGET so Generate can never send more than passes.
   async function takeFiles(files: FileList | null) {
     if (!files?.length) return;
     setPhotoErr("");
-    const picked = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    const all = Array.from(files);
+    const picked = all.filter(looksLikePhoto);
     // A plan set is the blueprint estimator's, a tool of its own.
-    const pdfs = Array.from(files).some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
-    if (picked.length !== files.length) setPhotoErr(pdfs ? "Photos only here — plan sets (PDF) go in the Blueprint estimator." : "Images only — other files were skipped.");
+    const pdfs = all.some((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+    if (picked.length !== all.length) setPhotoErr(pdfs ? "Photos only here — plan sets (PDF) go in the Blueprint estimator." : "Images only — other files were skipped.");
     const next: Photo[] = [];
-    let bytes = photos.reduce((n, p) => n + p.size, 0);
+    let chars = photos.reduce((n, p) => n + p.dataUrl.length, 0);
     for (const f of picked) {
       if (photos.length + next.length >= PHOTO_MAX_COUNT) {
         setPhotoErr(`Up to ${PHOTO_MAX_COUNT} photos.`);
         break;
       }
-      if (bytes + f.size > PHOTO_MAX_TOTAL_BYTES) {
+      if (f.size > PHOTO_MAX_TOTAL_BYTES) {
+        setPhotoErr(`${f.name} is over ${Math.round(PHOTO_MAX_TOTAL_BYTES / (1024 * 1024))} MB — pick a smaller copy of it.`);
+        continue;
+      }
+      let dataUrl: string;
+      let size: number;
+      try {
+        const small = await shrinkPhoto(f, { maxSide: 1600, maxBytes: 400 * 1024 });
+        dataUrl = await blobToDataUrl(small.blob);
+        size = small.blob.size;
+      } catch (e) {
+        setPhotoErr(e instanceof PhotoUnreadableError ? e.message : `${f.name} couldn't be read. Try another photo.`);
+        continue;
+      }
+      if (chars + dataUrl.length > REQUEST_PHOTO_BUDGET) {
         setPhotoErr("That is more than the estimator can read in one run — drop a few.");
         break;
       }
-      bytes += f.size;
-      next.push({
-        id: newLineId("p"),
-        name: f.name,
-        size: f.size,
-        dataUrl: await fileToDataUrl(f),
-      });
+      chars += dataUrl.length;
+      next.push({ id: newLineId("p"), name: f.name, size, dataUrl });
     }
     if (next.length) setPhotos((p) => [...p, ...next]);
   }
@@ -953,7 +1022,7 @@ export function AdvancedAiContent({ seed, web: webProp = null }: { seed?: { brie
                     ref={photoInput}
                     className={cx("ph-file")}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,.heic,.heif"
                     multiple
                     onChange={(e) => {
                       void takeFiles(e.target.files);

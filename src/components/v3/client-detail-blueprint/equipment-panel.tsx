@@ -5,6 +5,7 @@
 // or read off a nameplate photo by the HVAC estimator's reader.
 
 import { useRef, useState, useTransition } from "react";
+import { photoDataUrlForAction } from "@/lib/imageShrink";
 import { readHvacNameplate } from "@/actions/hvacEstimator";
 import { deleteClientEquipment, saveClientEquipment } from "@/actions/equipment";
 import { EQUIPMENT_KINDS, equipmentFromNameplate } from "@/lib/equipment";
@@ -24,11 +25,11 @@ export function EquipmentPanel({ clientId, rows }: { clientId: string; rows: Equ
   const onPhoto = (file: File | undefined) => {
     if (!file) return;
     setMsg("Reading the plate…");
-    const fr = new FileReader();
-    fr.onload = () => {
-      start(async () => {
+    // Redrawn small first (lib/imageShrink): the action takes ≤ 2.5M characters, a raw iPhone photo is far more.
+    void photoDataUrlForAction(file, { maxSide: 1600, maxBytes: 700 * 1024 }).then(
+      (dataUrl) => start(async () => {
         try {
-          const res = await readHvacNameplate({ dataUrl: String(fr.result), hint: "outdoor" });
+          const res = await readHvacNameplate({ dataUrl, hint: "outdoor" });
           if (res.ok) {
             setRead(equipmentFromNameplate(res.read));
             setOpen(true);
@@ -37,9 +38,9 @@ export function EquipmentPanel({ clientId, rows }: { clientId: string; rows: Equ
         } catch (err) {
           setMsg(err instanceof Error ? err.message : "Could not read the plate.");
         }
-      });
-    };
-    fr.readAsDataURL(file);
+      }),
+      (err) => setMsg(err instanceof Error ? err.message : "Could not read that photo."),
+    );
   };
 
   return (

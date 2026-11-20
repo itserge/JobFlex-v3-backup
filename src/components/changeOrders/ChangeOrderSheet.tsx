@@ -14,6 +14,7 @@
 // everything under `.content`, which flattened the sheet's own layout when it
 // rendered in place (2026-09-13, live screenshot).
 import * as React from "react";
+import { photoDataUrlForAction } from "@/lib/imageShrink";
 import { createPortal } from "react-dom";
 import { Camera, Check, ChevronDown, Copy, ExternalLink, Link2, Pencil, Plus, Send, Trash2, Undo2 } from "lucide-react";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
@@ -207,12 +208,8 @@ export function ChangeOrderSheet({
     setUploading(true);
     try {
       for (const f of Array.from(files).slice(0, 6)) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const r = new FileReader();
-          r.onload = () => resolve(String(r.result));
-          r.onerror = () => reject(new Error("Couldn't read the photo"));
-          r.readAsDataURL(f);
-        });
+        // Redrawn small first (lib/imageShrink): a raw iPhone photo as a data URL is over Vercel's 4.5 MB limit.
+        const dataUrl = await photoDataUrlForAction(f);
         const up = await uploadChangeOrderPhoto(dataUrl, f.name);
         setPhotos((p) => [...p, up]);
       }

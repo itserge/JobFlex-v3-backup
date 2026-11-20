@@ -10,6 +10,7 @@ import { pixelLive, pixelSnippet } from "@/lib/ads/pixelPick";
 import { EXISTING_PIXEL_ID } from "@/lib/ads/shared";
 import { PostHogCapture } from "@/components/providers/posthog-capture";
 import { CookieBanner } from "@/components/consent/cookie-banner";
+import { ActionHaltBanner } from "@/components/action-halt-banner";
 
 /* Bundle the official variable fonts so local and production builds never
    depend on a Google Fonts request. Every weight and axis is kept; licenses
@@ -105,6 +106,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             recorded; the footer's "Cookie settings" opens it for everyone. */}
         <CookieBanner />
         <ToastHostLazy />
+        {/* A server action that never reached our code — a page from an older build, a sign-in that ran out, a body
+            Vercel refused (lib/actionGuard): "JobFlex was just updated. Reload to continue." / "Your session expired
+            — sign in again." instead of Next's raw words. Its import installs the fetch guard. */}
+        <ActionHaltBanner />
       </body>
     </html>
   );

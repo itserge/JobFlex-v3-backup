@@ -211,7 +211,10 @@ async function route(req: NextRequest): Promise<NextResponse> {
   // user) are the boundary; this is the redirect that keeps it from being felt.
   if (sessionToken) {
     try {
-      const principal = (await decodeSession(req))?.principal;
+      const claims = await decodeSession(req);
+      // A cookie that no longer decodes (run out, or signed with a secret since rotated) is no sign-in either.
+      if (!claims && isServerAction(req) && !pathname.startsWith("/admin")) return signInAgain();
+      const principal = claims?.principal;
       const home = principalRedirect(pathname, typeof principal === "string" ? principal : null);
       if (home) {
         const url = req.nextUrl.clone();
@@ -238,6 +241,7 @@ async function route(req: NextRequest): Promise<NextResponse> {
     const isLogin = pathname === "/admin/login" || pathname.startsWith("/admin/login/");
     const adminCookie = req.cookies.get("jf_admin")?.value;
     if (!isLogin && !sessionToken && !adminCookie) {
+      if (isServerAction(req)) return signInAgain();
       const url = req.nextUrl.clone();
       url.pathname = "/admin/login";
       url.search = "";
@@ -247,6 +251,11 @@ async function route(req: NextRequest): Promise<NextResponse> {
   }
 
   if (!sessionToken) {
+    // A SERVER ACTION WITH NO SIGN-IN (ticket 6MBXAY, 2026-11-20). A redirect is a 307: the browser re-sent the
+    // action's POST to /auth/login, which does not have that action and answered 404 — Next then printed "Server
+    // Action … was not found on the server" over the form, and it looked like a broken deploy. An action gets a 401
+    // the client reads (lib/actionGuard → "Your session expired — sign in again", back to this page after).
+    if (isServerAction(req)) return signInAgain();
     const url = req.nextUrl.clone();
     url.pathname = pathname.startsWith("/influencer") ? "/influencer/login" : "/auth/login";
     url.searchParams.set("next", pathname);
@@ -282,6 +291,19 @@ async function route(req: NextRequest): Promise<NextResponse> {
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-pathname", pathname);
   return NextResponse.next({ request: { headers: requestHeaders } });
+}
+
+/** A Server Action call (the POST Next's client sends with the action's id in a header). */
+function isServerAction(req: NextRequest): boolean {
+  return req.method === "POST" && req.headers.has("next-action");
+}
+
+/** The answer to an action that needs a sign-in it does not have: 401 + x-jf-auth: signin (lib/actionGuard). */
+function signInAgain(): NextResponse {
+  return new NextResponse("Your session expired — sign in again.", {
+    status: 401,
+    headers: { "content-type": "text/plain; charset=utf-8", "x-jf-auth": "signin", "cache-control": "no-store" },
+  });
 }
 
 /** The session JWT's claims, or null. Same cookie rules NextAuth uses. */

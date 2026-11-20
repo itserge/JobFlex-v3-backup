@@ -5,6 +5,7 @@ import { TRAFFIC_EVENTS } from "./traffic-contract";
 import { effectiveConsent } from "./consent";
 import { isQaVisitor } from "./qaEmail";
 import { isKeyPage } from "./keyPages";
+import { isActionHalt } from "./actionGuard";
 import { isBrowserFailure, ourWords } from "./signup-watch-shared";
 
 /* posthog-js is NOT imported here (landing-e pass C, 2026-09-11): it is a
@@ -198,6 +199,8 @@ const reported = new WeakSet<object>();
 /** `boundary: "global"` means the root layout is gone and the library with it: send now, by beacon. */
 export function trackException(error: Error & { digest?: string }, boundary: "route" | "global") {
   if (!KEY || typeof window === "undefined" || reported.has(error)) return;
+  // An action that never reached our code (lib/actionGuard) has its own event; it is not an exception of ours.
+  if (isActionHalt(error)) return;
   // The same choice the capture provider applies; a queued event never outruns it.
   if (!effectiveConsent().analytics) return;
   reported.add(error);
