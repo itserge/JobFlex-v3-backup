@@ -797,7 +797,17 @@ monthly" is one 12px line (weight 600) under the price.
   The stage over its rows is its name in 15px 900 sans with the budget line
   in mono and the waiting count as an accent pill, on a 2px ink rule. Below
   520px of row (a phone, the page beside a panel) the steps go two a line and
-  the pill sits under the name.
+  the pill sits under the name. What holds Award (their estimate in, no price
+  yet) is a box above the buttons with a 4px left rule — blue while it is
+  read, green when the AI read a total ("Use $4,850", filled emerald), amber
+  when it could not ("Add their price…" filled accent), the other buttons
+  white — and the Price step then waits ("estimate in, price to confirm").
+  Against the stage's budget a round chip leads the chips row: emerald on
+  its wash "✓ $650 under the $4,500 budget", rose "! $350 over …"; awarding
+  over it opens a rose-ruled box with the sentence in bold rose and Award
+  anyway (emerald) beside a quiet Cancel. Every button in a row's forms uses
+  the row's own button style — `bps-btn` only works inside a sheet; on the
+  card the page reset strips it to bare words.
 
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the

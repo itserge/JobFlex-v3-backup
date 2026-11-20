@@ -4,7 +4,8 @@
 // failed ways in the office's words), the company-time words of the trail, a reply on the right ask, the reply-by
 // day in words, the row's colour and word, and the four steps — sent, opened, price, awarded.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/project-subs-trail.check.ts
-import { attributeReplies, dueWords, emailReach, pillOf, reachParts, replyWords, textReach, trailOf, whenWords, type TrailQuote } from "../../../src/lib/projectSubs/trail";
+import { attributeReplies, budgetChip, dueWords, emailReach, pillOf, priceHold, reachParts, replyWords, textReach, trailOf, whenWords, type TrailQuote } from "../../../src/lib/projectSubs/trail";
+import { awardWarning } from "../../../src/lib/subQuotes/shared";
 
 let bad = 0;
 const check = (name: string, ok: boolean, extra: unknown = "") => {
@@ -63,11 +64,29 @@ check("sent, not opened: Sent done; Opened waited on ('not yet'); the price 'not
 check("SmartSpace on RFQ-1003 — opened, no price: Opened done at its time, the price waited on", states({ status: "VIEWED", viewedAt: "2026-11-19T14:51:00.000Z" }) === "done done now todo" && S({ status: "VIEWED", viewedAt: "x" })[1].caption === "Nov 19, 6:51 AM");
 check("a price in: Price done with the dollars, Awarded 'your pick'", states({ status: "QUOTED", amount: 4850, versions: 1, viewedAt: "x" }) === "done done done now" && S({ status: "QUOTED", amount: 4850, versions: 1 })[2].caption === "$4,850" && S({ status: "QUOTED", amount: 4850, versions: 1 })[3].caption === "your pick");
 check("…a price that came without the link opened (by email, or put on by the office): Opened greyed, never 'opened'", states({ status: "QUOTED", amount: 3900, versions: 1 }) === "done skip done now" && S({ status: "QUOTED", amount: 3900, versions: 1 })[1].caption === null);
-check("…an estimate with no typed price: 'estimate in, price to confirm', the award not yet", S({ status: "QUOTED", versions: 1 })[2].caption === "estimate in, price to confirm" && S({ status: "QUOTED", versions: 1 })[3].state === "todo");
+check("…an estimate with no typed price: the Price step still waited on ('estimate in, price to confirm'), the award not yet", S({ status: "QUOTED", versions: 1 })[2].caption === "estimate in, price to confirm" && S({ status: "QUOTED", versions: 1 })[2].state === "now" && S({ status: "QUOTED", versions: 1 })[3].state === "todo");
 check("a revision asked: the price waited on again ('$4,850 · revision asked')", S({ status: "REVISION", amount: 4850, versions: 1 })[2].caption === "$4,850 · revision asked" && S({ status: "REVISION" })[2].caption === "revision asked");
 check("awarded: all four done", states({ status: "AWARDED", amount: 4850, versions: 1, viewedAt: "x", when: { ...when, awarded: "Nov 20, 9:00 AM" } }) === "done done done done" && S({ status: "AWARDED", amount: 4850, versions: 1, when: { ...when, awarded: "Nov 20, 9:00 AM" } })[3].caption === "Nov 20, 9:00 AM");
 check("declined before opening: the rest skipped, the price says 'declined'; expired the same", states({ status: "DECLINED" }) === "done skip skip skip" && S({ status: "DECLINED" })[2].caption === "declined" && S({ status: "EXPIRED" })[2].caption === "expired");
 check("overdue: the price 'not yet · 2 days late'", S({ status: "VIEWED", viewedAt: "x", overdue: true, dueBy: "2026-11-17" })[2].caption === "not yet · 2 days late");
+
+// ── What holds the award (owner, 2026-11-19: "I got the quote … and I cannot award it") ──────────────────────────────
+const doc = { name: "Prop-34219.pdf" };
+const vRead = (over: Record<string, unknown>) => ({ id: "v1", amount: null, reviewStatus: "PENDING", readError: null, document: doc, read: null, ...over });
+const total = (n: number | null) => ({ read: { total: { value: n } } });
+check("their estimate in, no price, being read: 'reading'", JSON.stringify(priceHold({ amount: null, status: "QUOTED", versions: [vRead({})] })) === JSON.stringify({ kind: "reading", doc: "Prop-34219.pdf", versionId: "v1" }));
+check("…the read failed once ('The PDF could not be opened.'): 'unread', type it — never 'Reading…' again", JSON.stringify(priceHold({ amount: null, status: "QUOTED", versions: [vRead({ readError: "The PDF could not be opened." })] })) === JSON.stringify({ kind: "unread", doc: "Prop-34219.pdf", versionId: "v1", why: "The PDF could not be opened." }) && priceHold({ amount: null, status: "QUOTED", versions: [vRead({ reviewStatus: "FAILED", readError: "x" })] })?.kind === "unread");
+check("…read with a total: 'read', Use $4,850 in one click", JSON.stringify(priceHold({ amount: null, status: "QUOTED", versions: [vRead({ reviewStatus: "READ", read: total(4850) })] })) === JSON.stringify({ kind: "read", doc: "Prop-34219.pdf", versionId: "v1", total: 4850 }));
+check("…read with no total in it: 'unread' (no total in it)", priceHold({ amount: null, status: "QUOTED", versions: [vRead({ reviewStatus: "READ", read: total(null) })] })?.kind === "unread" && (priceHold({ amount: null, status: "QUOTED", versions: [vRead({ reviewStatus: "READ", read: total(null) })] }) as { why: string | null }).why === "no total in it");
+check("…nothing holds it: a price is on, no document, or not a quote in", priceHold({ amount: 4850, status: "QUOTED", versions: [vRead({})] }) === null && priceHold({ amount: null, status: "QUOTED", versions: [vRead({ document: null })] }) === null && priceHold({ amount: null, status: "ASKED", versions: [] }) === null && priceHold({ amount: null, status: "AWARDED", versions: [vRead({})] }) === null);
+check("…the newest version with a document is the one that counts", priceHold({ amount: null, status: "QUOTED", versions: [vRead({ id: "v1", reviewStatus: "READ", read: total(4000) }), vRead({ id: "v2" })] })?.versionId === "v2");
+
+// ── Over or under the stage's budget (owner: "check if they check the budget if it exists. For over budgeting") ─────
+check("a price over the stage's own budget line: '$350 over the $4,500 budget'", JSON.stringify(budgetChip({ amount: 4850, line: 4500, lineFrom: "stage" })) === JSON.stringify({ ok: false, words: "$350 over the $4,500 budget" }));
+check("…under: '$650 under the $4,500 budget'; on it: 'right on'", budgetChip({ amount: 3850, line: 4500, lineFrom: "stage" })?.words === "$650 under the $4,500 budget" && budgetChip({ amount: 3850, line: 4500, lineFrom: "stage" })?.ok === true && budgetChip({ amount: 4500, line: 4500, lineFrom: "stage" })?.words === "right on the $4,500 budget");
+check("…against a share of the Subcontractors budget it says so", budgetChip({ amount: 4850, line: 4500, lineFrom: "subs" })?.words === "$350 over the $4,500 share of the subs budget");
+check("…no price, or no budget: nothing said", budgetChip({ amount: null, line: 4500, lineFrom: "stage" }) === null && budgetChip({ amount: 4850, line: null, lineFrom: null }) === null && budgetChip({ amount: 4850, line: 0, lineFrom: "stage" }) === null);
+check("the award's warning names the stage's own budget", awardWarning(4850, 4500, "Drywall and paint", "budget") === "Awarding puts Drywall and paint $350 over its $4,500 budget (7.8%)." && awardWarning(4850, 4500, "Framing") === "Awarding puts Framing $350 over its $4,500 share (7.8%)." && awardWarning(4400, 4500, "Framing", "budget") === null);
 
 console.log(`\n${bad ? `${bad} FAILED` : "all passed"}`);
 process.exit(bad ? 1 : 0);

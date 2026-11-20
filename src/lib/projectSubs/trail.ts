@@ -160,7 +160,10 @@ const WON = new Set(["AWARDED", "INVOICED", "PAID"]);
 export function trailOf(q: TrailQuote, today: string): TrailStep[] {
   const closed = q.status === "DECLINED" || q.status === "EXPIRED" || q.status === "CANCELLED";
   const opened = Boolean(q.viewedAt);
-  const priced = q.amount != null || q.versions > 0;
+  // A price is in when it is on the quote; their estimate with no price on it yet is the step still waited on — on
+  // the office, to confirm the price (priceHold says how).
+  const priced = q.amount != null;
+  const estimateOnly = !priced && q.versions > 0;
   const due = dueWords(q.dueBy, today);
   const sent: TrailStep = { key: "sent", label: "Sent", state: "done", caption: q.when.sent };
   // A price that came without the link being opened (by email, or put on by the office from a call or a text): the
@@ -172,12 +175,14 @@ export function trailOf(q: TrailQuote, today: string): TrailStep[] {
       : { key: "opened", label: "Opened", state: closed ? "skip" : "now", caption: closed ? null : "not yet" };
   const closedWords = q.status === "DECLINED" ? "declined" : q.status === "EXPIRED" ? "expired" : "withdrawn";
   const price: TrailStep = priced
-    ? { key: "price", label: "Price", state: "done", caption: q.amount != null ? money(q.amount) : "estimate in, price to confirm" }
-    : closed
-      ? { key: "price", label: "Price", state: "skip", caption: closedWords }
-      : q.status === "REVISION"
-        ? { key: "price", label: "Price", state: "now", caption: "revision asked" }
-        : { key: "price", label: "Price", state: opened ? "now" : "todo", caption: due ? `not yet · ${due}` : "not yet" };
+    ? { key: "price", label: "Price", state: "done", caption: money(q.amount ?? 0) }
+    : estimateOnly && !closed
+      ? { key: "price", label: "Price", state: "now", caption: "estimate in, price to confirm" }
+      : closed
+        ? { key: "price", label: "Price", state: "skip", caption: closedWords }
+        : q.status === "REVISION"
+          ? { key: "price", label: "Price", state: "now", caption: "revision asked" }
+          : { key: "price", label: "Price", state: opened ? "now" : "todo", caption: due ? `not yet · ${due}` : "not yet" };
   const award: TrailStep = WON.has(q.status)
     ? { key: "awarded", label: "Awarded", state: "done", caption: q.when.awarded ?? (q.status === "PAID" ? "paid" : "awarded") }
     : closed
@@ -187,6 +192,42 @@ export function trailOf(q: TrailQuote, today: string): TrailStep[] {
         : { key: "awarded", label: "Awarded", state: "todo", caption: null };
   if (priced && q.status === "REVISION") price.caption = `${price.caption} · revision asked`;
   return [sent, open, price, award];
+}
+
+// ── What holds the award (2026-11-19 — owner: "I got the quote … and I cannot award it … make smart understandable") ──
+
+/** A quote whose estimate came in with no price on it yet — Award waits for the price. What the row says, and the one
+ *  step that unblocks it: the AI is still reading the document; it read a total (Use it, one click); or it could not
+ *  read one (type it from the document). Null when the quote has a price, or no document waiting. */
+export type PriceHold =
+  | { kind: "reading"; doc: string; versionId: string }
+  | { kind: "read"; doc: string; versionId: string; total: number }
+  | { kind: "unread"; doc: string; versionId: string; why: string | null };
+
+export function priceHold(q: {
+  amount: number | null;
+  status: string;
+  versions: ReadonlyArray<{ id: string; amount: number | null; reviewStatus: string; readError: string | null; document: { name: string } | null; read: { read: { total: { value: number | null } } } | null }>;
+}): PriceHold | null {
+  if (q.amount != null || !(q.status === "QUOTED" || q.status === "REVISION")) return null;
+  const v = [...q.versions].reverse().find((x) => x.document);
+  if (!v?.document || v.amount != null) return null;
+  const doc = v.document.name;
+  const total = v.read?.read.total.value ?? null;
+  if (v.reviewStatus === "READ" && total != null) return { kind: "read", doc, versionId: v.id, total };
+  if (v.reviewStatus === "PENDING" && !v.readError) return { kind: "reading", doc, versionId: v.id };
+  return { kind: "unread", doc, versionId: v.id, why: v.reviewStatus === "READ" || v.reviewStatus === "REVIEWED" ? "no total in it" : v.readError };
+}
+
+/** Where a price stands against the budget it is measured by — the stage's own budget line, else its share of the
+ *  project's Subcontractors budget: "$350 over the $4,500 budget", "$650 under …". Null with no price or no budget. */
+export function budgetChip(q: { amount: number | null; line: number | null; lineFrom: "stage" | "subs" | null }): { ok: boolean; words: string } | null {
+  if (q.amount == null || q.line == null || !(q.line > 0)) return null;
+  const noun = q.lineFrom === "stage" ? "budget" : "share of the subs budget";
+  const diff = Math.round(q.amount - q.line);
+  if (diff > 0) return { ok: false, words: `${money(diff)} over the ${money(q.line)} ${noun}` };
+  if (diff < 0) return { ok: true, words: `${money(-diff)} under the ${money(q.line)} ${noun}` };
+  return { ok: true, words: `right on the ${money(q.line)} ${noun}` };
 }
 
 /** How the ask went, each way in a few words: "Email", "Text delivered", "Text held: no yes to texts yet". */
