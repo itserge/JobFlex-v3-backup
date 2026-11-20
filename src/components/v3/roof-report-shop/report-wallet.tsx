@@ -15,9 +15,10 @@
 import * as React from "react";
 import { addReportPack, findRoofAddress, orderRoofReport, pickRoofAddress } from "@/actions/roofReportShop";
 import { Logo } from "@/components/v3/landing-e/logo";
-import { REPORT_SHOP_PATH, cleanAddress, dollars, packById, parseAddressLine, walletView, type ReportAddress, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
+import { REPORT_SHOP_PATH, cleanAddress, packById, parseAddressLine, walletView, type ReportAddress, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import { PackPicker, firstPick } from "./pack-picker";
+import { Price } from "./price";
 import { LinkForm, PLANS_FOR_ROOFERS, ShopFooter } from "./roof-report-page";
 import s from "./roof-report-shop.module.css";
 
@@ -446,7 +447,7 @@ function AddPack({ token, open, packs }: { token: string; open: boolean; packs: 
         ) : null}
         {open ? (
           <button type="button" className={s.go} style={{ maxWidth: 420, marginTop: error ? 14 : 0 }} disabled={busy} onClick={pay} data-report-add-pay="">
-            {busy ? "Opening the payment page…" : `Add ${chosen.reports === 1 ? "1 report" : `${chosen.reports} reports`} · ${dollars(chosen.cents)}`}
+            {busy ? "Opening the payment page…" : <span>{`Add ${chosen.reports === 1 ? "1 report" : `${chosen.reports} reports`} · `}<Price cents={chosen.cents} /></span>}
             {busy ? null : <span aria-hidden>→</span>}
           </button>
         ) : (

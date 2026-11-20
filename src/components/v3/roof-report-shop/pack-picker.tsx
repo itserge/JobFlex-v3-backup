@@ -5,7 +5,8 @@
 // page's "Buy" and a buyer's own "Add a pack" draw the same cards. Every number on a card is worked out from the
 // packs themselves (the price of each report, what the pack saves) — nothing is typed here.
 
-import { centsEach, dollars, packSaves, type ReportPack } from "@/lib/roofReportShop/shared";
+import { centsEach, packSaves, type ReportPack } from "@/lib/roofReportShop/shared";
+import { Price } from "./price";
 import s from "./roof-report-shop.module.css";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
@@ -26,8 +27,18 @@ export function PackPicker({ packs, value, onChange, disabled = false, label = "
               <span className={s.radio} aria-hidden />
               <span className={s.packName}>{p.name}</span>
             </span>
-            <span className={s.packPrice}>{dollars(p.cents)}</span>
-            <span className={s.packEach}>{p.reports === 1 ? "one report" : `${dollars(centsEach(p))} a report`}</span>
+            <span className={s.packPrice}>
+              <Price cents={p.cents} />
+            </span>
+            <span className={s.packEach}>
+              {p.reports === 1 ? (
+                "one report"
+              ) : (
+                <>
+                  <Price cents={centsEach(p)} /> a report
+                </>
+              )}
+            </span>
             <span className={s.packFoot}>
               <span>{p.blurb}</span>
               {saves > 0 ? <b>{`Save ${saves}%`}</b> : null}

@@ -86,8 +86,10 @@ export function packSaves(p: ReportPack, packs: readonly ReportPack[] = REPORT_P
 }
 /** "5 for $39 · 20 for $129" — the packs beside the single report; "" when none is on sale. */
 export const packsLine = (packs: readonly ReportPack[]): string => packs.filter((p) => p.reports > 1).map((p) => `${p.reports} for ${dollars(p.cents)}`).join(" · ");
-/** The single report's price: what "from …" says everywhere. */
-export const fromPrice = (packs: readonly ReportPack[]): string => dollars((packs.find((p) => p.id === "one") ?? REPORT_PACKS[0]).cents);
+/** The single report's price, cents: what "from …" says everywhere. */
+export const fromCents = (packs: readonly ReportPack[]): number => (packs.find((p) => p.id === "one") ?? REPORT_PACKS[0]).cents;
+/** The single report's price in words of a title or a letter ("$9.99"); on a page it is drawn by <Price>. */
+export const fromPrice = (packs: readonly ReportPack[]): string => dollars(fromCents(packs));
 
 /* ── The prices, set in Admin ─────────────────────────────────────────────────────────────────────────────────── */
 

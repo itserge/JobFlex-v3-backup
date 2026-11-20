@@ -15,6 +15,9 @@
   .navSample { display: none; }
 }
 
+/* a price (./price.tsx): no kerning, so the dot of "$9.99" keeps its room between the open 9s (they read "999") */
+.price.price { font-kerning: none; }
+
 /* a section the bar's links jump to: clear of the pinned bar on a desk */
 .anchor { scroll-margin-top: 80px; }
 

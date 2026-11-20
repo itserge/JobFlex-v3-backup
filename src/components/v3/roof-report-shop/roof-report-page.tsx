@@ -22,9 +22,10 @@ import * as React from "react";
 import Link from "next/link";
 import { buyReportPack, sendMyReportLink } from "@/actions/roofReportShop";
 import { Logo } from "@/components/v3/landing-e/logo";
-import { REPORT_SAMPLE, REPORT_SHOP_PATH, dollars, fromPrice, packById, type ReportPack } from "@/lib/roofReportShop/shared";
+import { REPORT_SAMPLE, REPORT_SHOP_PATH, fromCents, packById, type ReportPack } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import { PackPicker, firstPick } from "./pack-picker";
+import { Price } from "./price";
 import s from "./roof-report-shop.module.css";
 
 const TROUBLE = "Something went wrong on our side. Try again in a minute.";
@@ -63,7 +64,7 @@ export interface RoofReportPageProps {
 
 export function RoofReportPage({ packs, open, cancelled }: RoofReportPageProps) {
   const [pack, setPack] = React.useState<ReportPack["id"]>(() => firstPick(packs));
-  const from = fromPrice(packs);
+  const from = <Price cents={fromCents(packs)} />;
   const bundles = packs.length > 1;
   const toBuy = (e: React.MouseEvent, pick?: ReportPack["id"]) => {
     e.preventDefault();
@@ -379,7 +380,7 @@ function BuyForm({ packs, open, pack, onPack }: { packs: ReportPack[]; open: boo
         ) : null}
         {open ? (
           <button type="submit" className={s.go} disabled={busy} data-report-pay="">
-            {busy ? "Opening the payment page…" : `Pay ${dollars(chosen.cents)} by card`}
+            {busy ? "Opening the payment page…" : <span>Pay <Price cents={chosen.cents} /> by card</span>}
             {busy ? null : <span aria-hidden>→</span>}
           </button>
         ) : (
@@ -388,7 +389,7 @@ function BuyForm({ packs, open, pack, onPack }: { packs: ReportPack[]; open: boo
           </p>
         )}
         <p className={s.small}>
-          {chosen.reports === 1 ? "One report" : `${chosen.reports} reports`} for {dollars(chosen.cents)}, paid once. Card payment by Stripe. Your page opens right after, ready for the first address.
+          {chosen.reports === 1 ? "One report" : `${chosen.reports} reports`} for <Price cents={chosen.cents} />, paid once. Card payment by Stripe. Your page opens right after, ready for the first address.
         </p>
       </div>
     </form>
