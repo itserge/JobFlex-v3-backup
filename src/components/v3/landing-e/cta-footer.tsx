@@ -11,7 +11,7 @@ const LINKS: [string, string][] = [
   ["About", "/about"],
   ["Client portal", "/homeowner"],
   // The roof report sold on its own, no plan (2026-11-19): on every page that ends in this footer.
-  ["Roof report", "/roof-report"],
+  ["Instant roof report", "/roof-report"],
 ];
 
 /* 44 px targets on a phone; one text row on a desktop. */

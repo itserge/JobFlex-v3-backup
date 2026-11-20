@@ -19,7 +19,13 @@
 //              report, are 404; a cut-short link is 400;
 //   more       a second pack added from the page lands on the same balance; "Send me my link" answers the same for
 //              any email and sends the letter to one that holds reports;
-//   admin      Admin → Roof reports: 2 packs, $48.99, 6 reports sold, 1 made, the tries that failed;
+//   admin      Admin → Instant roof reports: 2 packs, $48.99, 6 reports sold, 1 made, the tries that failed;
+//   prices     the same page sets the prices (owner, 2026-11-20: "where we can adjust the pricing at any time"): a
+//              pack dearer than single reports and a report under cost are refused in words; $12.99 / 5 for $49 /
+//              the pack of 20 off sale is saved — and the buy page, the landing's three places and Stripe's amount
+//              all follow, a pack bought at the new price lands; then the starting prices are put back;
+//   top        "Instant roof report" at the very top of the MAIN landing, above the bar, and in the bar on a desk;
+//              not on a trade's ad landing;
 //   shown      "buy only a report" on the landing (the band), in its pricing section and on /pricing (the plate), and
 //              inside "Build your plan" with the new plans on (the walk turns the Plans switch on and puts it back);
 //              the landing's footer links the page; a fence ad's landing offers no roof report;
@@ -152,10 +158,10 @@ async function main() {
 
     // ── the page ──────────────────────────────────────────────────────────
     const res = await page.goto(`${BASE}/roof-report`, NAV);
-    check("/roof-report opens for a visitor, with its price in the title", res?.status() === 200 && /Roof report.*\$9\.99/.test(await page.title()), [res?.status(), await page.title()]);
+    check("/roof-report opens for a visitor, named the instant roof report, with its price in the title", res?.status() === 200 && /^Instant roof report.*\$9\.99/.test(await page.title()), [res?.status(), await page.title()]);
     await ready(page, "[data-report-sample-tab='3']");
     const hero = (await page.locator("#hero").textContent()) ?? "";
-    check("the first screen says what it is: a report for an address, from $9.99, pay per report, no sign-up", /roof report for any address/i.test(hero) && /\$9\.99/.test(hero) && /No sign-up/.test(hero) && /can.t be measured/.test(hero));
+    check("the first screen says what it is: an instant roof report for an address, about a minute, from $9.99, pay per report, no sign-up", /instant roof report for any address/i.test(hero) && /about a minute/i.test(hero) && /\$9\.99/.test(hero) && /No sign-up/.test(hero) && /can.t be measured/.test(hero));
     const tabs = page.locator("[data-report-sample-tab]");
     check("the sample has its seven pages listed", (await tabs.count()) === 7);
     const shown = () => page.locator("[data-report-sample] [role=tabpanel] img").getAttribute("src");
@@ -221,7 +227,7 @@ async function main() {
     check("the return address opened again adds nothing: still 5", (await credits()) === 5 && (await page.locator("[data-report-notice='paid']").count()) === 0, await credits());
     check("…one paid pack is on file for it", sql(`select count(*) from SyncState where key = ${q(`roofBuy:${first.id}`)};`) === "1");
     const linkLetters = letters(startedAt, `/roof-report/my/${token}`);
-    if (linkLetters) check("the link to the page was emailed to the buyer, once", linkLetters.filter((l) => l.text.includes(`to: ${email}`) && /Your JobFlex roof reports/.test(l.text)).length === 1, linkLetters.map((l) => l.f));
+    if (linkLetters) check("the link to the page was emailed to the buyer, once", linkLetters.filter((l) => l.text.includes(`to: ${email}`) && /Your JobFlex instant roof reports/.test(l.text)).length === 1, linkLetters.map((l) => l.f));
     check("the page is not for search engines and sends no referrer", (await page.locator('meta[name="robots"]').getAttribute("content"))?.includes("noindex") === true && (await page.locator('meta[name="referrer"]').getAttribute("content")) === "no-referrer");
 
     // ── order ─────────────────────────────────────────────────────────────
@@ -264,7 +270,7 @@ async function main() {
     check("…it is listed with its address, its roof area and both copies", (await rows.count()) === 1 && rowText.includes(`${GOOD.address}, ${GOOD.city}, ${GOOD.state} ${GOOD.zip}`) && /2,140 sq ft/.test(rowText) && (await rows.first().locator("a[data-report-pdf]").count()) === 2, rowText);
     const ok2 = await send(GOOD);
     check("the same address again: the report already made is shown, and no report is used", ok2.ok && /already have the report/.test(ok2.text) && (await credits()) === 4 && (await rows.count()) === 1, [ok2, await credits()]);
-    const readyLetters = letters(startedAt, "Roof report ready");
+    const readyLetters = letters(startedAt, "Instant roof report ready");
     if (readyLetters) check("the buyer is told by email when a report is ready, once", readyLetters.filter((l) => l.text.includes(`to: ${email}`) && l.text.includes(GOOD.address)).length === 1, readyLetters.map((l) => l.f));
 
     // ── the reports ───────────────────────────────────────────────────────
@@ -316,23 +322,36 @@ async function main() {
     await linkForm.locator("[role=status]").waitFor({ timeout: 60_000 });
     check("“Send me my link” answers the same for an email with reports and one without", /If that email holds reports/.test(said) && ((await linkForm.locator("[role=status]").textContent()) ?? "") === said, said);
     const again = letters(sentAt, `/roof-report/my/${token}`);
-    if (again) check("…and the letter with the link goes to the one that holds them", again.filter((l) => l.text.includes(`to: ${email}`) && /The link to your JobFlex roof reports/.test(l.text)).length === 1, again.map((l) => l.f));
+    if (again) check("…and the letter with the link goes to the one that holds them", again.filter((l) => l.text.includes(`to: ${email}`) && /The link to your JobFlex instant roof reports/.test(l.text)).length === 1, again.map((l) => l.f));
 
     // ── shown where the plans are sold ────────────────────────────────────
     await page.goto(`${BASE}/`, NAV);
     const band = page.locator("[data-roof-report-band]");
     await band.waitFor({ state: "attached", timeout: 180_000 });
     const bandText = ((await band.textContent()) ?? "").replace(/\s+/g, " ");
-    check("the landing says it: “Only need the roof report?” with the price and the packs, linked to the page", /Only need the roof report\?/.test(bandText) && /\$9\.99 a report/.test(bandText) && /5 for \$39 · 20 for \$129/.test(bandText) && (await band.locator("a").getAttribute("href")) === "/roof-report", bandText);
+    check("the landing says it: “Only need an instant roof report?” with the price and the packs, linked to the page", /Only need an instant roof report\?/.test(bandText) && /\$9\.99 a report/.test(bandText) && /5 for \$39 · 20 for \$129/.test(bandText) && (await band.locator("a").getAttribute("href")) === "/roof-report", bandText);
+    // "at the main landing page … show somewhere on top instant roof report" (owner, 2026-11-20)
+    const topBar = page.locator("[data-roof-report-top]");
+    const topText = ((await topBar.textContent().catch(() => "")) ?? "").replace(/\s+/g, " ");
+    const topBox = await topBar.boundingBox();
+    const barBox = await page.locator("header.lp-nav").boundingBox();
+    check("the main landing opens on it: one line at the very top, above the bar — “Instant roof report”, about a minute, the price, a link to the sample", (await topBar.count()) === 1 && /Instant roof report/.test(topText) && /about a minute/.test(topText) && /From \$9\.99/.test(topText) && (await topBar.getAttribute("href")) === "/roof-report" && !!topBox && !!barBox && topBox.y === 0 && topBox.y + topBox.height <= barBox.y + 1, { topText, topBox, barBox });
+    const navLink = page.locator("header.lp-nav [data-roof-report-nav]");
+    check("…and “Instant roof report” is a link in the bar on a desk, beside Pricing", (await navLink.count()) === 1 && (await navLink.isVisible()) && (await navLink.getAttribute("href")) === "/roof-report");
     const plate = page.locator("#pricing [data-roof-report-plate]");
     const plateText = ((await plate.textContent().catch(() => "")) ?? "").replace(/\s+/g, " ");
-    check("…and again in its pricing section, under the plans", (await plate.count()) === 1 && /Only need a roof report\?/.test(plateText) && /\$9\.99\s*\/report/.test(plateText) && (await plate.locator("a").getAttribute("href")) === "/roof-report", plateText);
+    check("…and again in its pricing section, under the plans", (await plate.count()) === 1 && /Only need an instant roof report\?/.test(plateText) && /\$9\.99\s*\/report/.test(plateText) && (await plate.locator("a").getAttribute("href")) === "/roof-report", plateText);
     check("…the landing's footer links the page", (await page.locator("#final a[href='/roof-report']").count()) >= 1);
     const fence = await ctx.newPage();
     await fence.goto(`${BASE}/?industry=fencing`, NAV);
     await fence.locator("#pricing").waitFor({ state: "attached", timeout: 180_000 });
-    check("a fence ad's landing does not offer roof reports", (await fence.locator("[data-roof-report-band]").count()) === 0 && (await fence.locator("[data-roof-report-plate]").count()) === 0);
+    check("a fence ad's landing does not offer roof reports: no line at the top, no strip, no plate", (await fence.locator("[data-roof-report-top]").count()) === 0 && (await fence.locator("[data-roof-report-nav]").count()) === 0 && (await fence.locator("[data-roof-report-band]").count()) === 0 && (await fence.locator("[data-roof-report-plate]").count()) === 0);
     await fence.close();
+    const roofing = await ctx.newPage();
+    await roofing.goto(`${BASE}/?industry=roofing`, NAV);
+    await roofing.locator("#pricing").waitFor({ state: "attached", timeout: 180_000 });
+    check("the roofing ad's landing keeps its first screen for the ad: no line at the top; the strip under the estimators is there", (await roofing.locator("[data-roof-report-top]").count()) === 0 && (await roofing.locator("[data-roof-report-nav]").count()) === 0 && (await roofing.locator("[data-roof-report-band]").count()) === 1);
+    await roofing.close();
     await page.goto(`${BASE}/pricing`, NAV);
     await page.locator("[data-roof-report-plate]").waitFor({ state: "attached", timeout: 180_000 });
     check("/pricing shows the same plate under its plans", (await page.locator("[data-roof-report-plate] a").getAttribute("href")) === "/roof-report");
@@ -348,7 +367,7 @@ async function main() {
     await builder.waitFor({ timeout: 180_000 });
     const line = builder.locator("[data-tools-report-only]");
     const lineText = ((await line.textContent().catch(() => "")) ?? "").replace(/\s+/g, " ");
-    check("“Build your plan” says it under the trade tools: only a roof report, without a plan, from $9.99", (await line.count()) === 1 && /Only need a roof report\?/.test(lineText) && /without a plan, from \$9\.99/.test(lineText) && (await line.getAttribute("href")) === "/roof-report" && (await line.getAttribute("target")) === null, lineText);
+    check("“Build your plan” says it under the trade tools: only an instant roof report, without a plan, from $9.99", (await line.count()) === 1 && /Only need an instant roof report\?/.test(lineText) && /without a plan, from \$9\.99/.test(lineText) && (await line.getAttribute("href")) === "/roof-report" && (await line.getAttribute("target")) === null, lineText);
     const lineBox = await line.boundingBox();
     check("…a line a thumb can press, inside the tools' panel", !!lineBox && lineBox.height >= 44, lineBox);
     check("…with the plate under the builder as well", (await page.locator("[data-roof-report-plate]").count()) === 1);
@@ -378,7 +397,62 @@ async function main() {
     const orderRows = admin.locator("[data-roof-reports-order]", { hasText: email });
     const orderTexts = (await orderRows.allTextContents()).map((t) => t.replace(/\s+/g, " "));
     check("…one report made, and the three tries that failed with why", orderTexts.filter((t) => /Made/.test(t) && t.includes(GOOD.address)).length === 1 && orderTexts.filter((t) => /Not measured/.test(t) && t.includes(LOST.address) && /could not be found/.test(t)).length === 2 && orderTexts.filter((t) => /Not measured/.test(t) && t.includes(DOWN.address)).length === 1, orderTexts);
-    check("…the page is in the admin's menu", (await admin.locator("a[href='/admin/roof-reports']").count()) >= 1);
+    check("…the page is in the admin's menu, as Instant roof reports", (await admin.locator("a[href='/admin/roof-reports']", { hasText: "Instant roof reports" }).count()) >= 1);
+
+    // ── the prices, set in Admin ("where we can adjust the pricing at any time") ───────────────────────────────
+    restore.push(() => sql(`delete from SyncState where key = 'roofReportPrices';`));
+    const price = (id: string) => admin.locator(`[data-report-price='${id}']`);
+    await ready(admin, "[data-report-price='one']");
+    check("the admin's page opens on the prices in force: 9.99, 39, 129, nothing to save yet", (await price("one").inputValue()) === "9.99" && (await price("five").inputValue()) === "39" && (await price("twenty").inputValue()) === "129" && (await admin.locator("[data-report-prices-save]").isDisabled()) && /starting prices/.test((await admin.locator("[data-report-prices-saved]").textContent()) ?? ""));
+    const fiveRow = ((await admin.locator("[data-report-price-row='five']").textContent()) ?? "").replace(/\s+/g, " ");
+    check("…each line says what a report comes to, what the pack saves the buyer and what JobFlex keeps", /\$7\.80 a report/.test(fiveRow) && /saves the buyer 22%/.test(fiveRow) && /you keep about \$\d+\.\d\d a report/.test(fiveRow), fiveRow);
+    await price("five").fill("60");
+    await admin.locator("[data-report-prices-problem]").waitFor({ timeout: 30_000 });
+    check("a pack priced over single reports is refused before it is saved, in words", /Pack of 5/.test((await admin.locator("[data-report-prices-problem]").textContent()) ?? "") && /must cost less a report/.test((await admin.locator("[data-report-prices-problem]").textContent()) ?? "") && (await admin.locator("[data-report-prices-save]").isDisabled()));
+    await price("one").fill("2");
+    check("…and so is a report under cost", /at a loss/.test((await admin.locator("[data-report-prices-problem]").textContent()) ?? "") && (await admin.locator("[data-report-prices-save]").isDisabled()));
+    await price("one").fill("12.99");
+    await price("five").fill("49");
+    await admin.locator("[data-report-on-sale='twenty']").uncheck();
+    check("new prices that keep the rules can be saved: $12.99, 5 for $49, the pack of 20 off sale", (await admin.locator("[data-report-prices-problem]").count()) === 0 && (await admin.locator("[data-report-prices-save]").isEnabled()));
+    await admin.locator("[data-report-prices-save]").click();
+    await admin.locator("[data-report-prices-ok]").waitFor({ timeout: 60_000 });
+    const kept = JSON.parse(sql(`select cursor from SyncState where key = 'roofReportPrices';`)) as { cents: Record<string, number>; off: string[]; by: string | null };
+    check("…saved, with who saved it", kept.cents.one === 1299 && kept.cents.five === 4900 && kept.off.join() === "twenty" && !!kept.by && /Saved/.test((await admin.locator("[data-report-prices-saved]").textContent()) ?? ""), kept);
+    await admin.reload(NAV);
+    await ready(admin, "[data-report-price='one']");
+    check("…and the form opens on them the next time", (await price("one").inputValue()) === "12.99" && (await price("five").inputValue()) === "49" && !(await admin.locator("[data-report-on-sale='twenty']").isChecked()));
+    // every page says the new prices, and Stripe is asked for them
+    const shopper = watch(await ctx.newPage());
+    await shopper.goto(`${BASE}/roof-report`, NAV);
+    await ready(shopper, "[data-report-pay]");
+    const cards = await shopper.locator("[data-report-buy] [data-report-pack]").evaluateAll((els) => els.map((e) => `${e.getAttribute("data-report-pack")}:${(e.textContent ?? "").replace(/\s+/g, " ")}`));
+    check("the buy page shows the new prices at once: $12.99 and 5 for $49 — and no pack of 20", cards.length === 2 && /^one:.*\$12\.99/.test(cards[0]) && /^five:.*\$49.*\$9\.80 a report/.test(cards[1]) && /Instant roof report.*\$12\.99/.test(await shopper.title()) && /From \$12\.99/.test((await shopper.locator("#hero").textContent()) ?? ""), [cards, await shopper.title()]);
+    check("…what the pack saves is worked out again from the new single price (25%)", /Save 25%/.test(cards[1]) && /Pay \$49 by card/.test((await shopper.locator("[data-report-pay]").textContent()) ?? ""), cards[1]);
+    const email2 = `kim.walk.${Date.now().toString(36)}@north-fork-roofing.test`;
+    await shopper.locator("[data-report-email]").fill(email2);
+    await shopper.locator("[data-report-company]").fill("North Fork Roofing");
+    await shopper.locator("[data-report-pay]").click();
+    await shopper.waitForURL(/checkout\.stripe\.mock/, { timeout: 120_000 });
+    const third = Object.values(store().checkouts).find((c) => c.customer_details?.email === email2);
+    check("…and Stripe is asked for the new price: $49 for the pack of five", !!third && third.amount_total === 4900 && third.metadata.pack === "five" && third.metadata.reports === "5", third?.amount_total);
+    pay(third!.id);
+    await shopper.goto(third!.success_url.replace("{CHECKOUT_SESSION_ID}", third!.id), NAV);
+    await shopper.locator("[data-report-notice='paid']").waitFor({ timeout: 180_000 });
+    check("…paid at the new price, the pack lands as five reports, and its page offers only the packs on sale", Number(await shopper.locator("[data-report-wallet]").getAttribute("data-report-credits")) === 5 && (await shopper.locator("[data-report-add-pack] [data-report-pack]").count()) === 2 && (JSON.parse(sql(`select cursor from SyncState where key = ${q(`roofBuy:${third!.id}`)};`)) as { cents: number }).cents === 4900);
+    await shopper.goto(`${BASE}/`, NAV);
+    await shopper.locator("[data-roof-report-band]").waitFor({ state: "attached", timeout: 180_000 });
+    const top2 = ((await shopper.locator("[data-roof-report-top]").textContent()) ?? "").replace(/\s+/g, " ");
+    const band2 = ((await shopper.locator("[data-roof-report-band]").textContent()) ?? "").replace(/\s+/g, " ");
+    const plate2 = ((await shopper.locator("#pricing [data-roof-report-plate]").textContent()) ?? "").replace(/\s+/g, " ");
+    check("the landing says the new prices in all three places: the top line, the strip, the plate", /From \$12\.99/.test(top2) && /\$12\.99 a report, 5 for \$49\./.test(band2) && !/20 for/.test(band2) && /\$12\.99\s*\/report/.test(plate2) && /5 for \$49\./.test(plate2) && !/20 for/.test(plate2), { top2, band2, plate2 });
+    await shopper.close();
+    // back to the prices as shipped
+    restore.pop()!();
+    await page.waitForTimeout(11_000);
+    await page.goto(`${BASE}/roof-report`, NAV);
+    await ready(page, "[data-report-pay]");
+    check("with the Admin's prices removed, the pages are back on the starting prices and all three packs", (await page.locator("[data-report-buy] [data-report-pack]").count()) === 3 && /\$9\.99/.test(await packText("one")) && /\$129/.test(await packText("twenty")));
     sql(`update User set isPlatformAdmin = 0 where id = ${q(userId)};`);
     const refused = await actx.request.get(`${BASE}/admin/roof-reports`, { maxRedirects: 0 }).catch(() => null);
     check("…and closed to anyone who is not a JobFlex admin", !refused || refused.status() !== 200 || !/data-roof-reports-sum/.test(await refused.text()), refused?.status());
@@ -395,6 +469,16 @@ async function main() {
       check(`on a phone, ${what}: nothing scrolls sideways, and every button and field is a thumb tall`, wide <= 1 && small.length === 0, { wide, small });
     }
     check("…the buyer's page shows the 5 reports left and the report made", Number(await pp.locator("[data-report-wallet]").getAttribute("data-report-credits")) === 5 && (await pp.locator("[data-report-row]").count()) === 1);
+    await pp.goto(`${BASE}/`, NAV);
+    await pp.locator("[data-roof-report-top]").waitFor({ timeout: 180_000 });
+    await pp.waitForTimeout(2500); // the first screen fits itself once the page's fonts and picture are in
+    const fold = await pp.evaluate(() => {
+      const top = document.querySelector("[data-roof-report-top]")!.getBoundingClientRect();
+      const cta = document.querySelector(".lp-fold-cta a")?.getBoundingClientRect();
+      return { topY: Math.round(top.y), topH: Math.round(top.height), topW: Math.round(top.width), ctaBottom: cta ? Math.round(cta.bottom) : null, screen: window.innerHeight, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth, words: (document.querySelector("[data-roof-report-top]")!.textContent ?? "").replace(/\s+/g, " ") };
+    });
+    check("on a phone the main landing opens on the line too: a thumb tall, one line across, name and price", fold.topY === 0 && fold.topH >= 44 && fold.topH <= 60 && fold.topW >= 389 && fold.wide <= 1 && /Instant roof report/.test(fold.words) && /From \$9\.99/.test(fold.words), fold);
+    check("…and the first screen still ends on its button: the sign-up button is inside the screen", fold.ctaBottom !== null && fold.ctaBottom <= fold.screen, fold);
     await phone.close();
     check("no errors in the browser's console", consoleErrors.length === 0, consoleErrors.slice(0, 3));
   } finally {

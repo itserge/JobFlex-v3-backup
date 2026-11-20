@@ -157,7 +157,7 @@ export async function alertOneTimeCharge(info: {
 }): Promise<void> {
   if (!info.paymentIntentId || info.cents <= 0) return;
   const report = info.purpose === REPORT_PURPOSE;
-  const what = info.purpose === LEAD_PURPOSE ? "Lead Center lead" : info.purpose === PACK_PURPOSE ? "AI desk minutes" : report ? "roof reports" : null;
+  const what = info.purpose === LEAD_PURPOSE ? "Lead Center lead" : info.purpose === PACK_PURPOSE ? "AI desk minutes" : report ? "instant roof reports" : null;
   if (!what) return; // not one of JobFlex's own one-time purchases
   const org = info.organizationId ? await db.organization.findUnique({ where: { id: info.organizationId }, select: { name: true } }).catch(() => null) : null;
   const from = org?.name ?? (report ? (info.who ?? "a roof report buyer") : "A company");

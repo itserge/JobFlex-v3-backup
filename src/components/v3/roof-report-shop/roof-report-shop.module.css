@@ -203,6 +203,9 @@
   .viewer .tabs { margin-inline: 0; padding-inline: 2px; }
   /* three cards in a row: each card stands tall, its price under its name */
   .packs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  /* a pack taken off sale in Admin: the cards left keep their width and stand at the left */
+  .packs[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 340px)); }
+  .packs[data-count="1"] { grid-template-columns: minmax(0, 340px); }
   .packs .pack { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "price" "each" "foot"; align-content: start; gap: 6px; padding: 22px 18px 18px; }
   .packs .packPrice { justify-self: start; margin-top: 12px; font-size: 44px; }
   .packs .packEach { justify-self: start; font-size: 13px; }

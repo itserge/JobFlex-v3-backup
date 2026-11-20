@@ -137,7 +137,7 @@ async function main() {
     await row.click();
     const card = page.locator("[data-roof-report-card]");
     await card.waitFor({ timeout: 120_000 });
-    check("the saved roof opened: the Roof report card stands under it, as part of the estimator (no admin-test mark)", /Roof report/.test((await card.textContent()) ?? "") && /Included/.test((await card.textContent()) ?? "") && !/Admin test|Only JobFlex admins/.test((await card.textContent()) ?? ""));
+    check("the saved roof opened: the Roof report card stands under it, as part of the estimator (no admin-test mark)", /Instant roof report/.test((await card.textContent()) ?? "") && /Included/.test((await card.textContent()) ?? "") && !/Admin test|Only JobFlex admins/.test((await card.textContent()) ?? ""));
     const links = await card.locator("a[data-roof-report]").evaluateAll((as) => as.map((a) => ({ copy: a.getAttribute("data-roof-report"), href: a.getAttribute("href"), target: a.getAttribute("target") })));
     check("…with both copies' links to this roof, each in a new tab", links.length === 2 && links.some((l) => l.copy === "contractor" && l.href?.startsWith("/api/roof-report/pdf?") && l.href.includes(id) && l.href.includes("copy=contractor") && l.target === "_blank") && links.some((l) => l.copy === "homeowner" && l.href?.includes("copy=homeowner")), links);
     check("the Roof diagram card is gone: no drawing is started", (await page.locator("[data-roof-diagram-preview]").count()) === 0);

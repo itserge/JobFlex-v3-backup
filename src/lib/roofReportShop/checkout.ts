@@ -9,6 +9,10 @@ import "server-only";
 // Stripe (finishReportCheckout), and Stripe's webhook (completeFromReportSession — the buyer who closes the tab still
 // gets their reports, and the link by email). ./store landPurchase lets only one of them add the reports.
 //
+// THE PRICE IS READ ON THE SERVER AT THE CLICK (./prices, Admin → Instant roof reports): the button's own number is
+// never trusted, and Stripe's page shows the buyer the amount before they pay. A pack is LANDED by its id — the ids
+// and their report counts never change — so one paid at an older price, or taken off sale since, lands the same.
+//
 // Runs on the mode Admin → Integrations has Stripe in (live or test); a pack bought in test mode is marked so and the
 // admin's numbers keep the two apart.
 
@@ -18,11 +22,12 @@ import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
 import { sendEmail } from "@/lib/sdk/resend";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
 import { REPORT_PURPOSE, REPORT_SHOP_PATH, dollars, isWalletToken, packById, walletPath, type ReportPack, type ReportPurchase, type ReportWallet } from "./shared";
+import { readReportPacks } from "./prices";
 import { createWallet, landPurchase, readWallet } from "./store";
 
 export const reportShopOpen = (): boolean => isStripeEnabled();
 
-const describe = (pack: ReportPack) => `JobFlex roof report · ${pack.name}`;
+const describe = (pack: ReportPack) => `JobFlex instant roof report · ${pack.name}`;
 
 /** A second request under the same key while the first is in flight is answered 409 by Stripe. */
 async function withIdempotencyRetry<T>(fn: () => Promise<T>): Promise<T> {
@@ -45,8 +50,10 @@ export type CheckoutStart = { ok: true; url: string } | { ok: false; error: stri
  * page is made for the email given. One session per page, pack and quarter-hour — a double click is one page.
  */
 export async function startReportCheckout(input: { packId: string; email: string; company: { name: string; phone: string | null }; token?: string | null; baseUrl: string }): Promise<CheckoutStart> {
-  const pack = packById(input.packId);
-  if (!pack) return { ok: false, error: "Pick a pack first." };
+  // The price in force NOW (Admin → Instant roof reports, ./prices) — never a number from the browser — and only a
+  // pack that is on sale.
+  const pack = packById(input.packId, await readReportPacks());
+  if (!pack) return { ok: false, error: "That pack is not on sale just now. Pick one of the packs shown and try again." };
   if (!reportShopOpen()) return { ok: false, error: "Card payments are not switched on yet. Please try again later." };
   const { stripe, mode } = await getStripeClient();
   let wallet: ReportWallet | null = input.token ? await readWallet(input.token) : null;
@@ -63,7 +70,7 @@ export async function startReportCheckout(input: { packId: string; email: string
         price_data: {
           currency: "usd",
           unit_amount: pack.cents,
-          product_data: { name: describe(pack), description: `${pack.reports === 1 ? "One roof report" : `${pack.reports} roof reports`}: the aerial photos, the measurements and the material list with its cost. A report is used only when it comes out. They don't expire.` },
+          product_data: { name: describe(pack), description: `${pack.reports === 1 ? "One instant roof report" : `${pack.reports} instant roof reports`}: the aerial photos, the measurements and the material list with its cost. A report is used only when it comes out. They don't expire.` },
         },
       },
     ],
@@ -98,7 +105,7 @@ async function land(session: Stripe.Checkout.Session, mode: "live" | "test", bas
   const purchase: ReportPurchase = { session: session.id, wallet: wallet.ref, email: wallet.email, company: wallet.company.name, pack: pack.id, reports: pack.reports, cents: session.amount_total ?? pack.cents, at: new Date().toISOString(), mode };
   const landed = await landPurchase(token, pack, purchase);
   if (!landed.wallet) return { status: "invalid" };
-  if (landed.added) await sendLink(landed.wallet, pack, baseUrl).catch((err) => console.warn("[roof-report-shop] the link was not sent by email:", err instanceof Error ? err.message : err));
+  if (landed.added) await sendLink(landed.wallet, pack, purchase.cents, baseUrl).catch((err) => console.warn("[roof-report-shop] the link was not sent by email:", err instanceof Error ? err.message : err));
   return { status: "added", already: !landed.added, wallet: landed.wallet, reports: pack.reports };
 }
 
@@ -135,30 +142,30 @@ function letter(lines: string[], link: string): { html: string; text: string } {
 }
 
 /** "Your roof reports": the private link, sent when a pack lands. */
-async function sendLink(wallet: ReportWallet, pack: ReportPack, baseUrl: string): Promise<void> {
+async function sendLink(wallet: ReportWallet, pack: ReportPack, paidCents: number, baseUrl: string): Promise<void> {
   const link = `${baseUrl}${walletPath(wallet.token)}`;
   const lines = [
-    `Thank you. ${pack.reports === 1 ? "One roof report is" : `${pack.reports} roof reports are`} on your page (${dollars(pack.cents)} paid).`,
+    `Thank you. ${pack.reports === 1 ? "One instant roof report is" : `${pack.reports} instant roof reports are`} on your page (${dollars(paidCents)} paid).`,
     `Your page: ${link}`,
     "Type an address there and the report is ready in about a minute. A report is used only when it comes out: if a roof cannot be measured, nothing is taken.",
     "Keep this email. The link is the key to your reports: anyone who has it can open them, and there is no password to remember.",
   ];
-  await sendEmail({ mailClass: "transactional", kind: "receipt", to: wallet.email, subject: "Your JobFlex roof reports", ...letter(lines, link) });
+  await sendEmail({ mailClass: "transactional", kind: "receipt", to: wallet.email, subject: "Your JobFlex instant roof reports", ...letter(lines, link) });
 }
 
 /** "A report is ready": sent when a roof has been measured. */
 export async function sendReady(wallet: ReportWallet, address: string, baseUrl: string): Promise<void> {
   const link = `${baseUrl}${walletPath(wallet.token)}`;
-  const lines = [`The roof report for ${address} is ready.`, `Open it on your page: ${link}`, `${wallet.credits === 0 ? "That was the last report on your page." : `${wallet.credits} ${wallet.credits === 1 ? "report is" : "reports are"} left on your page.`}`];
-  await sendEmail({ mailClass: "transactional", kind: "receipt", to: wallet.email, subject: `Roof report ready: ${address}`, ...letter(lines, link) });
+  const lines = [`The instant roof report for ${address} is ready.`, `Open it on your page: ${link}`, `${wallet.credits === 0 ? "That was the last report on your page." : `${wallet.credits} ${wallet.credits === 1 ? "report is" : "reports are"} left on your page.`}`];
+  await sendEmail({ mailClass: "transactional", kind: "receipt", to: wallet.email, subject: `Instant roof report ready: ${address}`, ...letter(lines, link) });
 }
 
 /** "Send me my link": every page an email holds, in one letter. Says nothing to the asker about whether there were any. */
 export async function sendMyLinks(wallets: ReportWallet[], email: string, baseUrl: string): Promise<void> {
   if (!wallets.length) return;
   const links = wallets.map((w) => `${baseUrl}${walletPath(w.token)}`);
-  const lines = ["Here is the link to your JobFlex roof reports:", ...links.map((l, i) => `${wallets[i].credits} left, ${wallets[i].reports.length} made: ${l}`), "Anyone who has a link can open its reports, so keep this email to yourself."];
+  const lines = ["Here is the link to your JobFlex instant roof reports:", ...links.map((l, i) => `${wallets[i].credits} left, ${wallets[i].reports.length} made: ${l}`), "Anyone who has a link can open its reports, so keep this email to yourself."];
   const text = `${lines.join("\n\n")}\n\n— JobFlex`;
   const html = `<div style="font-family:Inter,Arial,sans-serif;font-size:15px;line-height:1.55;color:#0a0a0a">${lines.map((x) => `<p>${links.reduce((h, l) => h.replace(esc(l), `<a href="${esc(l)}">${esc(l)}</a>`), esc(x))}</p>`).join("")}<p>— JobFlex</p></div>`;
-  await sendEmail({ mailClass: "transactional", kind: "receipt", to: email, subject: "The link to your JobFlex roof reports", html, text });
+  await sendEmail({ mailClass: "transactional", kind: "receipt", to: email, subject: "The link to your JobFlex instant roof reports", html, text });
 }

@@ -1,6 +1,25 @@
 /* "Buy only a report" on the landing (2026-11-19) — report-only.tsx. The landing's own drawing (jf-lp, landing-e.css):
    a paper strip between two hairlines, a sheet in a 2px ink frame on a hard offset, the blue primary with its ink
    line. Phone first; one row from 900px. Classes doubled or nested so the landing's resets never outrank them. */
+/* ── the top of the main landing: one line in the page's blue, above the black bar ── */
+.top.top { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; padding: 6px max(16px, env(safe-area-inset-right, 0px)) 6px max(16px, env(safe-area-inset-left, 0px)); background: #1854a0; color: #fff; font-size: 14px; line-height: 1.25; text-decoration: none; }
+.top.top:hover { background: #0e3d7a; }
+.top.top:focus-visible { outline: 3px solid #4a9eff; outline-offset: -3px; }
+.top .topNew { flex: none; padding: 3px 7px 2px; border: 1.5px solid #fff; border-radius: 2px; font-family: var(--font-mono), ui-monospace, monospace; font-size: 10.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+.top .topWords { min-width: 0; }
+.top .topWords b { font-weight: 700; }
+.top .topFrom { font-weight: 700; white-space: nowrap; }
+.top .topFrom::before { content: "·"; margin: 0 7px 0 5px; font-weight: 400; opacity: 0.7; }
+.top .topGo { flex: none; font-weight: 700; white-space: nowrap; }
+/* a phone has room for the name, the price and the arrow */
+.top .topMore { display: none; }
+@media (min-width: 900px) {
+  .top.top { min-height: 40px; gap: 14px; font-size: 14.5px; }
+  .top .topMore { display: inline; }
+  .top .topFrom::before { content: ""; margin: 0; }
+  .top .topGo { text-decoration: underline; text-underline-offset: 3px; }
+}
+
 .band.band { background: #f6f5f1; border-top: 1px solid rgba(15, 23, 42, 0.1); border-bottom: 1px solid rgba(15, 23, 42, 0.1); }
 .bandIn { display: grid; grid-template-columns: 84px minmax(0, 1fr); grid-template-areas: "pic head" "words words" "go go"; align-items: center; gap: 16px 18px; padding-top: 30px; padding-bottom: 32px; }
 .bandIn .bandPic { grid-area: pic; display: block; width: 84px; height: auto; border: 2px solid #0a0a0a; border-radius: 2px; background: #fff; box-shadow: 4px 4px 0 #1854a0; }

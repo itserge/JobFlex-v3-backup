@@ -1,6 +1,7 @@
 "use client";
 
-// ADMIN → ROOF REPORTS (owner, 2026-11-19: "add to admin statistics as well. How many was bought?"). On top the
+// ADMIN → INSTANT ROOF REPORTS (owner, 2026-11-19: "add to admin statistics as well. How many was bought?"). First the
+// prices, which are set here (report-prices-panel, owner 2026-11-20: "adjust the pricing at any time"). Then the
 // totals — packs sold, money in, reports sold, made and still to make, tries that failed; then the three tariffs side
 // by side; then every pack paid and every report made or tried, newest first. Live money and Stripe's test mode are
 // kept apart by the switch (it opens on the mode Stripe is in). Read-only; counted from lib/roofReportShop's rows.
@@ -12,16 +13,14 @@
 import { useMemo, useRef, useState } from "react";
 import { Chip, Empty, KpiStrip, Meta, Seg, cx, useReveal } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
-import { REPORT_SHOP_PATH, dollars, packById, shopNumbers, type ReportOrder, type ReportPurchase } from "@/lib/roofReportShop/shared";
+import { REPORT_SHOP_PATH, ROOF_COST_CENTS, dollars, packById, shopNumbers, type ReportOrder, type ReportPriceSetting, type ReportPurchase } from "@/lib/roofReportShop/shared";
+import { ReportPricesPanel } from "./report-prices-panel";
 import s from "./admin-roof-reports.module.css";
-
-/** What one measured roof costs JobFlex (the aerial measurement and the map lookups), cents. */
-const ROOF_COST_CENTS = 250;
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const money = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export function AdminRoofReportsContent({ purchases, orders, stripeMode }: { purchases: ReportPurchase[] | null; orders: ReportOrder[] | null; stripeMode: "live" | "test" }) {
+export function AdminRoofReportsContent({ purchases, orders, stripeMode, prices }: { purchases: ReportPurchase[] | null; orders: ReportOrder[] | null; stripeMode: "live" | "test"; prices: ReportPriceSetting }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useReveal(rootRef);
   const [mode, setMode] = useState<"live" | "test">(stripeMode);
@@ -37,7 +36,7 @@ export function AdminRoofReportsContent({ purchases, orders, stripeMode }: { pur
       <div className="page-head rv">
         <div>
           <div className="kicker">Platform · Sales</div>
-          <h1 className="page-title">Roof reports</h1>
+          <h1 className="page-title">Instant roof reports</h1>
         </div>
         <Seg
           label="Which payments"
@@ -49,6 +48,8 @@ export function AdminRoofReportsContent({ purchases, orders, stripeMode }: { pur
           ]}
         />
       </div>
+
+      <ReportPricesPanel initial={prices} />
 
       {purchases === null || orders === null ? (
         <section className="card rv">
@@ -78,13 +79,13 @@ export function AdminRoofReportsContent({ purchases, orders, stripeMode }: { pur
             <div className={cx("card-head", ui.cardHead)}>
               <div className="card-titles">
                 <div className="card-title">By pack</div>
-                <div className="card-sub">The three tariffs on {REPORT_SHOP_PATH}: how many of each were bought.</div>
+                <div className="card-sub">The three packs on {REPORT_SHOP_PATH}: how many of each were bought, whatever its price was that day.</div>
               </div>
             </div>
             <div className={ui.tbl} role="table" aria-label="By pack">
               <div className={cx(ui.tr, ui.th, s.packCols)} role="row">
                 <span>Pack</span>
-                <span>Price</span>
+                <span>Price now</span>
                 <span>Bought</span>
                 <span>Reports</span>
                 <span>Money in</span>
@@ -95,8 +96,9 @@ export function AdminRoofReportsContent({ purchases, orders, stripeMode }: { pur
                     <span className={ui.tdName}>{p.name}</span>
                   </span>
                   <span className={s.num}>
-                    <span className={ui.tdLbl}>Price</span>
-                    {dollars(packById(p.pack)?.cents ?? 0)}
+                    <span className={ui.tdLbl}>Price now</span>
+                    {dollars(prices.cents[p.pack])}
+                    {prices.off.includes(p.pack) ? <Meta>off sale</Meta> : null}
                   </span>
                   <span className={s.num}>
                     <span className={ui.tdLbl}>Bought</span>

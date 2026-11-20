@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
-  FAILS_A_DAY, REPORT_PACKS, REPORT_SAMPLE, REPORT_SHOP_PATH, TOKEN_LENGTH, TRIES_A_DAY, WALLET_REPORTS_KEPT, addPack, addressKey, addressLine, centsEach, cleanAddress, cleanCompany, cleanEmail, dollars, failureWords, isWalletToken, mayTry, packById,
+  DEFAULT_PRICE_SETTING, FAILS_A_DAY, MIN_CENTS_A_REPORT, REPORT_PACKS, REPORT_SAMPLE, REPORT_SHOP_PATH, TOKEN_LENGTH, TRIES_A_DAY, allPacksFor, centsFromText, cleanPriceSetting, fromPrice, keptPerReport, packsFor, packsLine, priceProblems, WALLET_REPORTS_KEPT, addPack, addressKey, addressLine, centsEach, cleanAddress, cleanCompany, cleanEmail, dollars, failureWords, isWalletToken, mayTry, packById,
   packSaves, reportFailed, reportMade, setAside, shopNumbers, tokenFrom, walletPath, walletView, type ReportOrder, type ReportPurchase, type ReportWallet,
 } from "../../../src/lib/roofReportShop/shared";
 import { isKeyPage, withoutKey } from "../../../src/lib/keyPages";
@@ -26,6 +26,30 @@ check("…and says what it saves against single reports: 22% and 35%", packSaves
 check("every report in every pack still pays for its roof ($2.50) and the card's fee", REPORT_PACKS.every((p) => centsEach(p) - 250 - Math.ceil((p.cents * 0.029 + 30) / p.reports) > 300), REPORT_PACKS.map((p) => centsEach(p)));
 check("money reads as money", dollars(999) === "$9.99" && dollars(3900) === "$39" && dollars(12900) === "$129");
 check("a pack is found by its id, and nothing else is", packById("five") === five && packById("fifty") === null && packById(null) === null);
+
+console.log("── the prices, set in Admin (owner, 2026-11-20: \"where we can adjust the pricing at any time\")");
+const shipped = packsFor(DEFAULT_PRICE_SETTING);
+check("nothing changed in Admin: the packs on sale are the three as shipped", JSON.stringify(shipped) === JSON.stringify(REPORT_PACKS) && priceProblems(DEFAULT_PRICE_SETTING).length === 0);
+const raised = { cents: { one: 1299, five: 4900, twenty: 14900 }, off: [] as Array<"one" | "five" | "twenty"> };
+const rp = packsFor(raised);
+check("new prices in Admin: every pack carries its new price, and the same number of reports as before", rp.map((p) => p.cents).join() === "1299,4900,14900" && rp.map((p) => p.reports).join() === "1,5,20" && priceProblems(raised).length === 0);
+check("…what a pack saves is worked out against the single price IN FORCE, not the shipped one", packSaves(rp[1], rp) === Math.round((1 - 4900 / (1299 * 5)) * 100) && packSaves(rp[1], rp) !== packSaves(five) && packSaves(rp[0], rp) === 0, [packSaves(rp[1], rp), packSaves(rp[2], rp)]);
+check("…“from” is the single report's price, and the line beside it lists the packs", fromPrice(rp) === "$12.99" && packsLine(rp) === "5 for $49 · 20 for $149" && fromPrice(shipped) === "$9.99" && packsLine(shipped) === "5 for $39 · 20 for $129");
+check("…a pack is found among the packs on sale by its id, at its price there", packById("five", rp)?.cents === 4900 && packById("five")?.cents === 3900);
+const noTwenty = { cents: DEFAULT_PRICE_SETTING.cents, off: ["twenty"] as Array<"one" | "five" | "twenty"> };
+check("a pack taken off sale is not shown and cannot be bought; its line leaves the words", packsFor(noTwenty).map((p) => p.id).join() === "one,five" && packById("twenty", packsFor(noTwenty)) === null && packsLine(packsFor(noTwenty)) === "5 for $39" && priceProblems(noTwenty).length === 0);
+check("…but a pack paid for before it came off sale is still found by its id, to be landed", packById("twenty")?.reports === 20);
+check("…both packs off: only the single report is sold, and no line of packs is said", packsFor({ ...noTwenty, off: ["five", "twenty"] }).length === 1 && packsLine(packsFor({ ...noTwenty, off: ["five", "twenty"] })) === "" && allPacksFor({ ...noTwenty, off: ["five", "twenty"] }).filter((p) => !p.on).length === 2);
+check("the single report can never be taken off sale", priceProblems({ cents: DEFAULT_PRICE_SETTING.cents, off: ["one"] }).some((t) => /always on sale/.test(t)));
+check("a report is never sold under cost: $2.50 for a single one is refused, in words that say why", (() => { const pr = priceProblems({ cents: { one: 250, five: 3900, twenty: 12900 }, off: [] }); return pr.length > 0 && /under \$3/.test(pr[0]) && /at a loss/.test(pr[0]); })());
+check("…and so is a pack whose reports would each go under cost (20 for $50 = $2.50 a report)", priceProblems({ cents: { one: 999, five: 3900, twenty: 5000 }, off: [] }).some((t) => /Pack of 20/.test(t) && /under/.test(t)) && MIN_CENTS_A_REPORT === 300);
+check("a pack must cost less a report than a single report (5 for $50 against $9.99 is refused)", priceProblems({ cents: { one: 999, five: 5000, twenty: 12900 }, off: [] }).some((t) => /Pack of 5/.test(t) && /must cost less a report/.test(t)));
+check("…and the bigger pack must be the cheaper a report (20 for $160 against 5 for $39 is refused)", priceProblems({ cents: { one: 999, five: 3900, twenty: 16000 }, off: [] }).some((t) => /bigger pack must be the cheaper/.test(t)));
+check("…a pack that is off sale is not held to that (its price may wait)", priceProblems({ cents: { one: 999, five: 3900, twenty: 16000 }, off: ["twenty"] }).length === 0);
+check("what is typed is read as money: 9.99, $39, 1,290.00 — and nothing else", centsFromText("9.99") === 999 && centsFromText("$39") === 3900 && centsFromText(" 1,290.00 ") === 129000 && centsFromText("9.999") === null && centsFromText("ten") === null && centsFromText("") === null && centsFromText("-5") === null);
+check("a stored row is tidied: unknown packs and words dropped, a missing price is the shipped one", (() => { const c = cleanPriceSetting({ cents: { one: 1099.4, five: "39", fifty: 100 }, off: ["twenty", "fifty", 3] }); return c.cents.one === 1099 && c.cents.five === 3900 && c.cents.twenty === 12900 && c.off.join() === "twenty" && !("fifty" in c.cents); })());
+check("…and nonsense reads as the shipped prices", JSON.stringify(cleanPriceSetting("x")) === JSON.stringify({ cents: DEFAULT_PRICE_SETTING.cents, off: [] }) && JSON.stringify(cleanPriceSetting(null).cents) === JSON.stringify(DEFAULT_PRICE_SETTING.cents));
+check("what JobFlex keeps of a report is shown beside each price: the price less the roof ($2.50) and the card's fee", keptPerReport(one) === Math.round(999 - (999 * 0.029 + 30) - 250) && keptPerReport(twenty) === Math.round((12900 - (12900 * 0.029 + 30)) / 20 - 250) && keptPerReport(one) > 600 && keptPerReport(twenty) > 300, [keptPerReport(one), keptPerReport(five), keptPerReport(twenty)]);
 
 console.log("── what a buyer may type");
 check("an email is tidied and checked", cleanEmail("  Pat@Summit-Roofing.COM ") === "pat@summit-roofing.com" && cleanEmail("pat@roofing") === null && cleanEmail("") === null && cleanEmail(42) === null);

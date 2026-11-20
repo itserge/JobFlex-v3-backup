@@ -13,9 +13,9 @@
 import * as React from "react";
 import { addReportPack, orderRoofReport } from "@/actions/roofReportShop";
 import { Logo } from "@/components/v3/landing-e/logo";
-import { REPORT_PACKS, REPORT_SHOP_PATH, dollars, packById, walletView, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
+import { REPORT_SHOP_PATH, dollars, packById, walletView, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
-import { PackPicker } from "./pack-picker";
+import { PackPicker, firstPick } from "./pack-picker";
 import { LinkForm, PLANS_FOR_ROOFERS, ShopFooter } from "./roof-report-page";
 import s from "./roof-report-shop.module.css";
 
@@ -30,10 +30,10 @@ function Bar() {
   return (
     <header className="lp-nav relative z-50">
       <div className="mx-auto flex h-[64px] max-w-[86rem] items-center justify-between px-5 sm:px-6 lg:h-[80px]">
-        <a href={REPORT_SHOP_PATH} aria-label="JobFlex roof report" className={s.brand}>
+        <a href={REPORT_SHOP_PATH} aria-label="JobFlex instant roof report" className={s.brand}>
           <Logo className="lp-brand--lg" />
         </a>
-        <span className="lp-eyebrow text-lp-blue">Your roof reports</span>
+        <span className="lp-eyebrow text-lp-blue">Your instant roof reports</span>
       </div>
     </header>
   );
@@ -47,7 +47,7 @@ export function WalletLost() {
       <main>
         <section className="px-5 sm:px-6">
           <div className={`mx-auto lp-wrap ${s.lost}`}>
-            <p className="lp-eyebrow text-lp-blue">Roof reports</p>
+            <p className="lp-eyebrow text-lp-blue">Instant roof reports</p>
             <h1 className={s.myH}>This link does not open a reports page</h1>
             <p className={s.myLead}>It may have been cut short when it was copied. Open it again from the email we sent, or have the link sent once more.</p>
             <div style={{ marginTop: 24 }}>
@@ -60,7 +60,7 @@ export function WalletLost() {
   );
 }
 
-export function ReportWalletPage({ token, link, initial, notice, open }: { token: string; /** this page's full address, to keep */ link: string; initial: WalletView; notice: WalletNotice; open: boolean }) {
+export function ReportWalletPage({ token, link, initial, notice, open, packs }: { token: string; /** this page's full address, to keep */ link: string; initial: WalletView; notice: WalletNotice; open: boolean; /** the packs on sale now, at the prices in force */ packs: ReportPack[] }) {
   const [wallet, setWallet] = React.useState(initial);
   const [fresh, setFresh] = React.useState<string | null>(null);
   // Back from Stripe: the payment's own words leave the address bar, so a refresh does not ask Stripe again.
@@ -76,7 +76,7 @@ export function ReportWalletPage({ token, link, initial, notice, open }: { token
         <section className="lp-hero px-5 sm:px-6">
           <div className={`relative z-[1] mx-auto lp-wrap ${s.myHead}`}>
             <div style={{ minWidth: 0 }}>
-              <p className="lp-eyebrow text-lp-sky">Roof reports · prepared by</p>
+              <p className="lp-eyebrow text-lp-sky">Instant roof reports · prepared by</p>
               <h1 className={s.myName}>{wallet.company.name}</h1>
               <p className={s.myMail}>{wallet.email}</p>
             </div>
@@ -93,7 +93,7 @@ export function ReportWalletPage({ token, link, initial, notice, open }: { token
             <Notice notice={notice} />
             <div className={s.myGrid}>
               <div style={{ minWidth: 0 }}>
-                <p className="lp-eyebrow text-lp-blue">New report</p>
+                <p className="lp-eyebrow text-lp-blue">New instant report</p>
                 <h2 className={s.myH}>Type the roof&rsquo;s address</h2>
                 <p className={s.myLead}>One address uses one report, and only when the report comes out. A roof that can&rsquo;t be measured costs nothing.</p>
                 <AddressForm
@@ -146,7 +146,7 @@ export function ReportWalletPage({ token, link, initial, notice, open }: { token
             <p className="lp-eyebrow text-lp-blue">More reports</p>
             <h2 className={s.myH}>Add a pack to this page</h2>
             <p className={s.myLead}>They are added to the reports you have left, and they don&rsquo;t expire.</p>
-            <AddPack token={token} open={open} />
+            <AddPack token={token} open={open} packs={packs} />
           </div>
         </section>
 
@@ -282,11 +282,11 @@ function AddressForm({ token, credits, onWallet, onMade }: { token: string; cred
   );
 }
 
-function AddPack({ token, open }: { token: string; open: boolean }) {
-  const [pack, setPack] = React.useState<ReportPack["id"]>("five");
+function AddPack({ token, open, packs }: { token: string; open: boolean; packs: ReportPack[] }) {
+  const [pack, setPack] = React.useState<ReportPack["id"]>(() => firstPick(packs));
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const chosen = packById(pack) ?? REPORT_PACKS[0];
+  const chosen = packById(pack, packs) ?? packs[0];
   const pay = async () => {
     if (busy || !open) return;
     setBusy(true);
@@ -305,7 +305,7 @@ function AddPack({ token, open }: { token: string; open: boolean }) {
   };
   return (
     <div className={s.buy} data-report-add-pack="">
-      <PackPicker value={pack} onChange={setPack} disabled={busy} label="Pick a pack to add" />
+      <PackPicker packs={packs} value={pack} onChange={setPack} disabled={busy} label="Pick a pack to add" />
       <div>
         {error ? (
           <p className={s.err} role="alert" style={{ marginTop: 0 }}>

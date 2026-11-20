@@ -14,6 +14,7 @@ import { isToolsCatalog, mainToolFor } from "@/lib/toolPlans/cards";
 import { REGISTER } from "@/components/v3/landing-e/routes";
 import { parseAdTool } from "@/lib/planSpotlight";
 import { PricingPage } from "@/components/v3/pricing-d/pricing-page";
+import { readReportPacks } from "@/lib/roofReportShop/prices";
 import { customPlanOffered } from "@/lib/customPlanFlag";
 import { cookies } from "next/headers";
 import { INDUSTRY_COOKIE, pickFbclid, pickUtm, resolveLandingVariant, signupHref } from "@/components/v3/landing-e/landing-variants";
@@ -69,6 +70,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       spotlightUrl={spotlightUrl}
       customOffered={customPlanOffered()}
       tools={toolsRegister && toolsCatalog ? { main: mainTool, registerHref: toolsRegister, catalog: toolsCatalog } : undefined}
+      // The instant roof report's packs at the prices in force (Admin → Instant roof reports): the plate under the
+      // plans and the line in the builder say the same price the buy page charges.
+      reportPacks={await readReportPacks().catch(() => null)}
     />
     </TrialOfferProvider>
   );
