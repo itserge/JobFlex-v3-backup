@@ -29,6 +29,7 @@ import { onSubscriptionDeleted, onSubscriptionUpdated } from "@/lib/subscription
 import { markFailuresRecovered, noteInvoiceFailure } from "@/lib/paymentFailures";
 import { textOwnerPaymentFailed } from "@/lib/billingProblemText";
 import { isSignupCardHoldObject } from "@/lib/signupCardHold";
+import { completeFromSubCardSession, subCardDisputed, subCardSessionExpired, subPayoutAccountUpdated } from "@/lib/subPay/server";
 
 export const runtime = "nodejs";
 
@@ -69,6 +70,9 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
+      // A sub paid by card through JobFlex (lib/subPay): the payment on its invoice here, or on the subs page's return
+      // if it got there first. The money is the sub's, not JobFlex's — no charge alert.
+      if (await completeFromSubCardSession(session)) break;
       // A Lead Center lead paid through Checkout (lib/leadCenter/purchase):
       // the contacts open here, or on the return page if it got there first.
       if (await completeFromCheckoutSession(session)) {
@@ -234,6 +238,8 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
     // fresh hold if it is won. The event's own time is the date the dispute
     // opened or closed — a retried delivery must not move the hold clock.
     case "charge.dispute.created": {
+      // A sub paid by card through JobFlex (lib/subPay): the card payment marked, the office told.
+      await subCardDisputed(event.data.object as Stripe.Dispute).catch((err) => console.warn("[subPay] dispute:", err));
       await holdForDispute(event.data.object as Stripe.Dispute, new Date(event.created * 1000));
       // The team's "Disputes" text (owner, 2026-10-29): who, how much, why, the evidence date (lib/disputeWords).
       await alertDisputeOpened(event.data.object as Stripe.Dispute, event.livemode, stripe).catch((err) => console.warn("[adminAlerts] dispute text:", err));
@@ -251,7 +257,13 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       break;
     }
     case "account.updated": {
+      // A sub's card-deposit account (lib/subPay), else a partner's payout account.
+      if (await subPayoutAccountUpdated(event.data.object as Stripe.Account)) break;
       await handleConnectAccountUpdate(event.data.object as Stripe.Account);
+      break;
+    }
+    case "checkout.session.expired": {
+      await subCardSessionExpired(event.data.object as Stripe.Checkout.Session);
       break;
     }
     case "transfer.created": {

@@ -840,6 +840,20 @@ monthly" is one 12px line (weight 600) under the price.
   the page's note keeps the whole. The Stages card adds "$753 under" (or
   rose "$350 over") to a closed stage's "budget · spent".
 
+- Paying a sub by card through JobFlex (owner, 2026-11-20 — "keep Ramp and
+  let the user just pay subs with a regular card"; lib/subPay). The PAY box's
+  first strip, in the Ramp strip's grammar (4px accent rule on
+  `--accent-soft`): "Pay by card" with a green mono tag ("ready" / "set up
+  once"), one 13px line — what the card is charged and what the sub gets, or
+  where their card deposits stand — and the buttons: "Pay $7,482.50 by card"
+  filled emerald when the sub is set up; else "Email them the setup link"
+  (filled accent), "Copy the link" (white) and a quiet "Check again". The
+  sub's own page (/q/<token>/deposits, self-scoped `.jf-deposits`) is the
+  paused-link card's frame: a round mark (green ✓ set up, amber … part way,
+  rose ! off), the heading in 22px 900, two lines of 15px muted ink, a filled
+  accent "Finish setting up" when Stripe still needs something, and a 12px
+  footnote ("the account is held by Stripe").
+
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the
   stages … budget for foundation, it's $20,000. So this stage probably could

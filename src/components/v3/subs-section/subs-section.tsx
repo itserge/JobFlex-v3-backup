@@ -7,7 +7,7 @@
 // card itself (every version, the viewer, award, revision, mark paid); History is the project's trail filtered to
 // subcontractor events. Every write is actions/projectSubs. The same component serves the desk and the phone.
 
-import { Fragment, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cancelProjectRequest, compareRequestWords } from "@/actions/projectSubs";
 import { COMPARE_FIELDS, REVIEW_LABEL, budgetRows, budgetTotals, compareTable, reviewStatusOf, type CompareIn } from "@/lib/subQuotes/shared";
@@ -38,11 +38,20 @@ const PATH: ReadonlyArray<{ n: number; title: string; words: string; button: str
   { n: 5, title: "Invoice and pay", words: "The sub sends the invoice on the same link. You check it, pay it and keep the waiver.", button: "Invoices", tab: "invoices" },
 ];
 
-export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "", initialContract = null }: { read: SubsSectionRead; canManage: boolean; initialTab: SubsTab; hrefs: { project: string; directory: string; quotes: string }; signerName?: string; initialContract?: string | null }) {
+export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "", initialContract = null, initialInvoice = null, initialNews = null }: { read: SubsSectionRead; canManage: boolean; initialTab: SubsTab; hrefs: { project: string; directory: string; quotes: string }; signerName?: string; initialContract?: string | null; initialInvoice?: string | null; initialNews?: { words: string; note?: string; err: boolean } | null }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
-  const [tab, setTab] = useState<SubsTab>(initialTab);
-  const [note, setNote] = useState<string | null>(null);
+  const [tab, setTab] = useState<SubsTab>(initialInvoice ? "invoices" : initialTab);
+  // The page's note keeps the whole of what happened; the invoice's panel says the part its blocks do not.
+  const [note, setNote] = useState<string | null>(initialNews?.note ?? initialNews?.words ?? null);
+  // Back from Stripe's card page: the payment is recorded (the page did it); the address loses Stripe's session so a
+  // reload does not ask again.
+  useEffect(() => {
+    if (!initialNews || typeof window === "undefined") return;
+    const u = new URL(window.location.href);
+    for (const k of ["card", "session_id", "invoice"]) u.searchParams.delete(k);
+    window.history.replaceState(null, "", `${u.pathname}${u.search}`);
+  }, [initialNews]);
   const [busy, setBusy] = useState<string | null>(null);
   const [contractors, setContractors] = useState<ContractorRow[]>(read.subs.contractors);
   const [docs, setDocs] = useState<DocRow[]>(read.subs.documents);
@@ -338,7 +347,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
 
       {tab === "invoices" ? (
         // Part 5a: the subs' invoices, read and checked; payments recorded against them, retainage, waivers, Ramp.
-        <SubsInvoices read={read.invoices} quotes={read.subs.quotes} contracts={read.contracts} canManage={canManage} ramp={read.ramp} connected={read.connected} projectId={read.project.id} onNote={setNote} refresh={refresh} />
+        <SubsInvoices read={read.invoices} quotes={read.subs.quotes} contracts={read.contracts} canManage={canManage} ramp={read.ramp} connected={read.connected} cardPay={read.cardPay} projectId={read.project.id} initialOpen={initialInvoice} initialNews={initialNews} onNote={setNote} refresh={refresh} />
       ) : null}
 
       {tab === "payments" ? <SubsPayments read={read.invoices} canManage={canManage} projectId={read.project.id} onNote={setNote} refresh={refresh} /> : null}

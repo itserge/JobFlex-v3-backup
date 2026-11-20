@@ -32,11 +32,15 @@ export const INVOICE_FIRST_NUMBER = 1001;
 export const invoiceNo = (n: number) => `SI-${n}`;
 export const DUPLICATE_DAYS = 90;
 
-export const PAY_METHODS = ["CHECK", "ACH", "WIRE", "ZELLE", "CASH", "CARD", "RAMP", "OTHER"] as const;
+// JFCARD (2026-11-20): paid by card through JobFlex (lib/subPay) — recorded by itself when Stripe confirms, never by hand.
+export const PAY_METHODS = ["CHECK", "ACH", "WIRE", "ZELLE", "CASH", "CARD", "RAMP", "JFCARD", "OTHER"] as const;
 export type PayMethod = (typeof PAY_METHODS)[number];
-export const METHOD_LABEL: Record<PayMethod, string> = { CHECK: "Check", ACH: "ACH", WIRE: "Wire", ZELLE: "Zelle", CASH: "Cash", CARD: "Card", RAMP: "Ramp Bill Pay", OTHER: "Other" };
+export const METHOD_LABEL: Record<PayMethod, string> = { CHECK: "Check", ACH: "ACH", WIRE: "Wire", ZELLE: "Zelle", CASH: "Cash", CARD: "Card", RAMP: "Ramp Bill Pay", JFCARD: "Card through JobFlex", OTHER: "Other" };
 /** The method inside a sentence ("by check #1043", "by ACH", "by Ramp Bill Pay"). */
-export const METHOD_WORD: Record<PayMethod, string> = { CHECK: "check", ACH: "ACH", WIRE: "wire", ZELLE: "Zelle", CASH: "cash", CARD: "card", RAMP: "Ramp Bill Pay", OTHER: "other means" };
+export const METHOD_WORD: Record<PayMethod, string> = { CHECK: "check", ACH: "ACH", WIRE: "wire", ZELLE: "Zelle", CASH: "cash", CARD: "card", RAMP: "Ramp Bill Pay", JFCARD: "card through JobFlex", OTHER: "other means" };
+/** The methods that moved the money themselves (Ramp, a card through JobFlex): recorded when the money moved, and
+ *  never voided by hand — a refund goes through them. */
+export const SELF_RECORDED: readonly PayMethod[] = ["RAMP", "JFCARD"];
 /** The methods the office records by hand (Ramp records itself when Ramp pays). */
 export const MANUAL_METHODS: readonly PayMethod[] = ["CHECK", "ACH", "WIRE", "ZELLE", "CASH", "CARD", "OTHER"];
 export const payMethodOf = (s: string | null | undefined): PayMethod => ((PAY_METHODS as readonly string[]).includes(s ?? "") ? (s as PayMethod) : "OTHER");
@@ -48,9 +52,9 @@ export const payMethodOf = (s: string | null | undefined): PayMethod => ((PAY_ME
 // one tap on how, then "Mark $X paid".
 /** The ways a payment made outside JobFlex is marked, most used first. */
 export const PAY_CHOICES: readonly PayMethod[] = ["ACH", "ZELLE", "CHECK", "CARD", "WIRE", "CASH", "OTHER"];
-export const CHOICE_LABEL: Record<PayMethod, string> = { ACH: "ACH / bank transfer", ZELLE: "Zelle", CHECK: "Check", CARD: "Card", WIRE: "Wire", CASH: "Cash", OTHER: "Other", RAMP: "Ramp Bill Pay" };
+export const CHOICE_LABEL: Record<PayMethod, string> = { ACH: "ACH / bank transfer", ZELLE: "Zelle", CHECK: "Check", CARD: "Card", WIRE: "Wire", CASH: "Cash", OTHER: "Other", RAMP: "Ramp Bill Pay", JFCARD: "Card through JobFlex" };
 /** What the reference box asks for, by how it was paid. */
-export const REFERENCE_LABEL: Record<PayMethod, string> = { CHECK: "Check #", ACH: "Confirmation # (optional)", ZELLE: "Confirmation # (optional)", CARD: "Card's last 4 or receipt # (optional)", WIRE: "Wire reference (optional)", CASH: "Receipt # (optional)", OTHER: "How it was paid (Venmo, PayPal…)", RAMP: "Ramp bill" };
+export const REFERENCE_LABEL: Record<PayMethod, string> = { CHECK: "Check #", ACH: "Confirmation # (optional)", ZELLE: "Confirmation # (optional)", CARD: "Card's last 4 or receipt # (optional)", WIRE: "Wire reference (optional)", CASH: "Receipt # (optional)", OTHER: "How it was paid (Venmo, PayPal…)", RAMP: "Ramp bill", JFCARD: "Stripe payment" };
 
 export type Connected = { stripe: boolean; square: boolean; stax: boolean };
 
