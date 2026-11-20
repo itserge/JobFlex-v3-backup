@@ -35,7 +35,7 @@ import { tellOffice } from "@/lib/projectSubs/server";
 import { recordPayment } from "@/lib/subInvoices/server";
 import { invoiceNo, paymentSuggestion, settledOf } from "@/lib/subInvoices/shared";
 import { afterPayWords } from "@/lib/subInvoices/stage";
-import { MIN_CARD_CENTS, SUB_CARD_PURPOSE, SUB_PAYOUT_PURPOSE, accountStatusOf, cardOffWords, cardTotals, cents, dueWordsOf, linkSentKey, money, payoutToKey, payoutToOf, type CardPayRead, type PayoutView } from "./shared";
+import { MIN_CARD_CENTS, SUB_CARD_PURPOSE, SUB_PAYOUT_PURPOSE, accountStatusOf, cardOffOperatorWords, cardOffWords, cardTotals, cents, dueWordsOf, linkSentKey, money, payoutToKey, payoutToOf, type CardPayRead, type PayoutView } from "./shared";
 
 const TOKEN = /^[A-Za-z0-9_-]{10,80}$/;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -45,10 +45,11 @@ function writesAllowed(mode: "live" | "test"): boolean {
   return mode === "test" || isStripeMocked() || isStripeWriteAllowed();
 }
 
-async function offWords(): Promise<{ off: string | null; mode: "live" | "test" }> {
+async function offWords(): Promise<{ off: string | null; mode: "live" | "test"; operator: string | null }> {
   const stripe = isStripeEnabled();
   const mode = stripe ? await getStripeMode() : "test";
-  return { off: cardOffWords({ stripe, liveWritesAllowed: writesAllowed(mode), mode }), mode };
+  const c = { stripe, liveWritesAllowed: writesAllowed(mode), mode };
+  return { off: cardOffWords(c), mode, operator: cardOffOperatorWords(c) };
 }
 
 const clientFor = (livemode: boolean): Stripe | null => stripeClientForMode(livemode ? "live" : "test");
@@ -63,10 +64,11 @@ const RECHECK_MAX = 3;
 
 /** The pay box's read: whether cards can be offered, and each sub's card deposits in the mode in force — the account
  *  when they have one (where it pays out, once ready), and when the setup link was last emailed. */
-export async function cardPayRead(organizationId: string, contractorIds: readonly string[]): Promise<CardPayRead> {
-  const { off, mode } = await offWords();
+export async function cardPayRead(organizationId: string, contractorIds: readonly string[], viewer: { operator?: boolean } = {}): Promise<CardPayRead> {
+  const { off, mode, operator } = await offWords();
   const accounts: Record<string, PayoutView> = {};
-  if (off || !contractorIds.length) return { off, mode, accounts };
+  // The setting that keeps cards off is named to a platform admin only — never to a customer's office.
+  if (off || !contractorIds.length) return { off, mode, accounts, operatorNote: off && viewer.operator ? operator : null };
   const livemode = mode === "live";
   let rows = await db.subPayoutAccount.findMany({ where: { organizationId, contractorId: { in: [...contractorIds] }, livemode } }).catch(() => []);
   const stale = rows.filter((r) => r.status !== "READY" && Date.now() - r.updatedAt.getTime() > RECHECK_MS).slice(0, RECHECK_MAX);

@@ -4,7 +4,7 @@
 // sub's deposit account read from Stripe, Stripe's requirements in a sub's words, why cards cannot be offered; and the
 // payment method it records (lib/subInvoices/shared: JFCARD, never picked or voided by hand).
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/sub-card-pay.check.ts
-import { CARD_FIXED_CENTS, CARD_PCT, PAYOUT_FIXED_CENTS, PAYOUT_PCT, accountStatusOf, cardChargeWords, cardOffWords, cardTotals, cents, depositsWords, dueWordsOf, linkSentKey, money, payoutToKey, payoutToOf, subPayPrefix } from "../../../src/lib/subPay/shared";
+import { CARD_FIXED_CENTS, CARD_PCT, PAYOUT_FIXED_CENTS, PAYOUT_PCT, accountStatusOf, cardChargeWords, cardOffOperatorWords, cardOffWords, cardTotals, cents, depositsWords, dueWordsOf, linkSentKey, money, payoutToKey, payoutToOf, subPayPrefix } from "../../../src/lib/subPay/shared";
 import { MANUAL_METHODS, METHOD_LABEL, PAY_CHOICES, SELF_RECORDED, paymentWords } from "../../../src/lib/subInvoices/shared";
 
 let bad = 0;
@@ -41,6 +41,7 @@ check("…restricted, and ready", depositsWords("SmartSpace Closet", { status: "
 // ── When cards cannot be offered ─────────────────────────────────────────────────────────────────────────────────
 check("no Stripe on the server: said plainly", cardOffWords({ stripe: false, liveWritesAllowed: true, mode: "live" }) === "Paying subs by card is not set up here yet.");
 check("live mode with live payments off: 'not switched on yet' — no setting's name in front of a customer", cardOffWords({ stripe: true, liveWritesAllowed: false, mode: "live" }) === "Paying subs by card is not switched on yet." && !/[A-Z]{3,}_[A-Z_]{3,}/.test(cardOffWords({ stripe: true, liveWritesAllowed: false, mode: "live" }) ?? ""));
+check("…the setting is named to JobFlex's own operator only (a platform admin), with where to set it", (cardOffOperatorWords({ stripe: true, liveWritesAllowed: false, mode: "live" }) ?? "").includes("STRIPE_ALLOW_LIVE_WRITES = true") && (cardOffOperatorWords({ stripe: true, liveWritesAllowed: false, mode: "live" }) ?? "").includes("Vercel") && cardOffOperatorWords({ stripe: true, liveWritesAllowed: true, mode: "live" }) === null && cardOffOperatorWords({ stripe: true, liveWritesAllowed: false, mode: "test" }) === null);
 check("…test mode, or live with writes allowed: cards are offered", cardOffWords({ stripe: true, liveWritesAllowed: false, mode: "test" }) === null && cardOffWords({ stripe: true, liveWritesAllowed: true, mode: "live" }) === null);
 
 check("the notes kept beside the tables all start with the company's prefix (a deleted company's go with it)", linkSentKey("org1", "ct1") === "subpay:org1:link:ct1" && payoutToKey("org1", "acct_1") === "subpay:org1:to:acct_1" && linkSentKey("org1", "ct1").startsWith(subPayPrefix("org1")) && payoutToKey("org1", "acct_1").startsWith(subPayPrefix("org1")));

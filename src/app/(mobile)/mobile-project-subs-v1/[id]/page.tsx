@@ -39,11 +39,14 @@ export default async function MobileProjectSubsPage({ params, searchParams }: { 
   let organizationId: string;
   let role: string;
   let signerName = "";
+  let operator = false;
   try {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
     role = ctx.role;
     signerName = ctx.user.name?.trim() ?? "";
+    // A platform admin (lib/fullAccess): the pay box names the server setting that keeps card payments off.
+    operator = ctx.fullAccess === true;
   } catch (err) {
     if (err instanceof UnauthorizedError) redirect(`/auth/login?next=${encodeURIComponent(`/mobile-project-subs-v1/${id}`)}`);
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");
@@ -51,7 +54,7 @@ export default async function MobileProjectSubsPage({ params, searchParams }: { 
   }
   // Back from Stripe's card page, paid from this page (lib/subPay, 2026-11-20): the payment recorded before the read.
   const back = await cardReturnOf(organizationId, await searchParams);
-  const read = await loadSubsSection(id, organizationId);
+  const read = await loadSubsSection(id, organizationId, { operator });
   if (!read) notFound();
   return (
     <main style={{ padding: "calc(12px + env(safe-area-inset-top, 0px)) 12px calc(24px + env(safe-area-inset-bottom, 0px))", background: "var(--paper, #f6f5f1)", minHeight: "100dvh" }}>

@@ -114,6 +114,14 @@ export function cardOffWords(c: { stripe: boolean; liveWritesAllowed: boolean; m
   return null;
 }
 
+/** The same, for JobFlex's own operator (a platform admin looking at the pay box): the setting to change. Customers
+ *  never see this line. */
+export function cardOffOperatorWords(c: { stripe: boolean; liveWritesAllowed: boolean; mode: "live" | "test" }): string | null {
+  if (!c.stripe) return "Operator note: this server has no Stripe key (STRIPE_SECRET_KEY).";
+  if (c.mode === "live" && !c.liveWritesAllowed) return "Operator note: Stripe's live writes are off on this server — add STRIPE_ALLOW_LIVE_WRITES = true to the server's settings (Vercel → Settings → Environment Variables → Production) and redeploy.";
+  return null;
+}
+
 /** The small key-value rows beside the tables (SyncState): when the setup link was emailed to a sub, where a ready
  *  account pays out. Every key starts with the company's prefix, so a deleted company's go with it. */
 export const subPayPrefix = (organizationId: string) => `subpay:${organizationId}:`;
@@ -123,6 +131,8 @@ export const payoutToKey = (organizationId: string, stripeAccountId: string) => 
 export type CardPayRead = {
   /** Null when cards can be offered; else why not. */
   off: string | null;
+  /** For a platform admin only: the setting that keeps cards off (cardOffOperatorWords); null for everyone else. */
+  operatorNote?: string | null;
   mode: "live" | "test";
   /** Each sub's deposit account in the current mode, by contractor id. */
   accounts: Record<string, PayoutView>;

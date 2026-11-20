@@ -44,7 +44,9 @@ async function connectedOf(organizationId: string): Promise<Connected> {
   return { stripe: live(c?.stripe), square: live(c?.square), stax: live(c?.stax) };
 }
 
-export async function loadSubsSection(projectId: string, organizationId: string): Promise<SubsSectionRead | null> {
+/** `viewer.operator`: the person looking is a platform admin (the page's own `fullAccess`) — the pay box then names
+ *  the server setting that keeps card payments off; nobody else ever sees it. */
+export async function loadSubsSection(projectId: string, organizationId: string, viewer: { operator?: boolean } = {}): Promise<SubsSectionRead | null> {
   const project = await db.project.findFirst({ where: { id: projectId, organizationId }, select: { id: true, name: true, number: true, kind: true, status: true } });
   if (!project) return null;
   const [stageRead, subs, history, siteAddress, contracts, invoices, ramp, connected] = await Promise.all([
@@ -58,6 +60,6 @@ export async function loadSubsSection(projectId: string, organizationId: string)
     connectedOf(organizationId),
   ]);
   const invoiced = [...new Set(invoices.invoices.map((x) => x.contractorId))];
-  const cardPay = await cardPayRead(organizationId, invoiced).catch((): CardPayRead => ({ off: "Card payments could not be read just now.", mode: "test", accounts: {} }));
+  const cardPay = await cardPayRead(organizationId, invoiced, viewer).catch((): CardPayRead => ({ off: "Card payments could not be read just now.", mode: "test", accounts: {} }));
   return { project, stages: stageRead.stages, subs, metrics: sectionMetrics(subs), history, siteAddress, contracts, invoices, ramp, connected, cardPay };
 }

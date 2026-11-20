@@ -29,11 +29,14 @@ export default async function ProjectSubsPage({ params, searchParams }: { params
   let organizationId: string;
   let role: string;
   let signerName = "";
+  let operator = false;
   try {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
     role = ctx.role;
     signerName = ctx.user.name?.trim() ?? "";
+    // A platform admin (lib/fullAccess): the pay box names the server setting that keeps card payments off.
+    operator = ctx.fullAccess === true;
   } catch (err) {
     if (err instanceof UnauthorizedError) redirect(`/auth/login?next=${encodeURIComponent(`/dashboard/projects/${id}/subs`)}`);
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");
@@ -42,7 +45,7 @@ export default async function ProjectSubsPage({ params, searchParams }: { params
   // Back from Stripe's card page (lib/subPay, 2026-11-20): ?invoice=<id>&card=<card payment id>&session_id=<cs_…> — the
   // payment recorded here, before the read, so the invoice opens paid; ?card=cancelled — nothing was charged.
   const back = await cardReturnOf(organizationId, await searchParams);
-  const read = await loadSubsSection(id, organizationId);
+  const read = await loadSubsSection(id, organizationId, { operator });
   if (!read) notFound();
   return <SubsSection read={read} canManage={isOwnerOrManager(role)} initialTab={tabOf(typeof tab === "string" ? tab : undefined)} signerName={signerName} initialContract={typeof contract === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(contract) ? contract : null} initialInvoice={back.invoice} initialNews={back.news} hrefs={{ project: `/dashboard/projects/${id}`, directory: "/dashboard/subcontractors", quotes: "/dashboard/quotes" }} />;
 }

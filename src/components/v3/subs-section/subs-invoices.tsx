@@ -855,6 +855,12 @@ function InvoiceSheet({
                     ) : null}
                   </p>
                 ) : null}
+                {/* For JobFlex's own operator only (a platform admin): the server setting that keeps cards off. */}
+                {cardPay.operatorNote ? (
+                  <p className={p.cant} style={{ fontFamily: "var(--font-mono)", fontSize: 11.5 }} data-subs-pay-operator>
+                    {cardPay.operatorNote}
+                  </p>
+                ) : null}
               </section>
             ) : null}
 
