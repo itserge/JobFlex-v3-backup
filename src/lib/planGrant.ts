@@ -71,6 +71,8 @@ export interface PlanGrant {
   } | null;
   /** The 7-day notice, once. */
   noticeSentAt: string | null;
+  /** An admin trial (lib/adminTrial): a grant with a trial's letters and a trial's end — back to the row as it was. */
+  trial?: boolean;
 }
 
 export interface SyncingMark {
@@ -349,6 +351,16 @@ export async function runPlanGrantExpiry(now = new Date()): Promise<GrantExpiryR
         summary: `Complimentary ${await getPlanDisplayName(grant.plan)} ended — the organization is on a paid subscription`,
         meta: { mode: "grant-superseded", grant },
       });
+      continue;
+    }
+    // An admin trial ends as a trial (lib/adminTrial): its own letters, and back to the row as it was.
+    if (grant.trial) {
+      const { sweepOne } = await import("@/lib/adminTrial");
+      const step = await sweepOne(organizationId, grant, now).catch((err) => {
+        console.warn(`[planGrant] admin trial ${organizationId}:`, err);
+        return null;
+      });
+      if (step === "ended") result.ended += 1;
       continue;
     }
     if (grant.endsAt === null) continue;

@@ -317,15 +317,28 @@ export async function trialUsage(organizationId: string, period: { start: Date; 
 
 export type DecideResult = { ok: true; until?: string; localOnly?: boolean } | { ok: false; error: string };
 
-export async function approveTrialRequest(id: string, days: number, actor: { id: string }): Promise<DecideResult> {
-  const req = await db.trialExtensionRequest.findUnique({ where: { id } });
-  if (!req) return { ok: false, error: "That request is gone." };
-  if (req.status !== "PENDING") return { ok: false, error: `This request was already ${req.status.toLowerCase()}.` };
-  const organizationId = req.organizationId;
+// ── moving the trial's end (the approve below, and the admin's "Extend trial", lib/adminTrial) ────────────────────────
+
+export type TrialMoveResult = { ok: true; until: Date; localOnly: boolean; was: Date | null } | { ok: false; error: string };
+
+/**
+ * Moves the trial's end: N days past its base (lib/trialExtension extensionBase — the trial's end while it runs, the
+ * paid period's end for a plan already paying after its trial), or to a set date. STRIPE FIRST: the subscription's
+ * trial_end with proration none, then the mirror from Stripe's reply; a plan with no Stripe subscription gets the local
+ * date only (`localOnly`). A card-less trial's record keeps the same end. `check` sees the base and the new end before
+ * anything is written and refuses with a sentence; `trialingOnly` refuses a Stripe subscription that is not trialing.
+ */
+export async function moveTrialEnd(
+  organizationId: string,
+  to: { days: number } | { until: Date },
+  opts: { check?: (was: Date | null, until: Date) => string | null; trialingOnly?: boolean } = {},
+): Promise<TrialMoveResult> {
   const sub = await db.subscription.findUnique({ where: { organizationId } });
   if (!sub) return { ok: false, error: "The company has no subscription to extend." };
+  const target = (was: Date | null) => ("days" in to ? extendedTrialEnd(was, to.days) : to.until);
 
   let until: Date;
+  let was: Date | null;
   let localOnly = false;
   if (sub.provider === "STRIPE" && sub.externalSubId && isStripeEnabled()) {
     try {
@@ -334,17 +347,22 @@ export async function approveTrialRequest(id: string, days: number, actor: { id:
       if (ENDED_STRIPE.has(live.status)) {
         return { ok: false, error: "The Stripe subscription has ended — there is no trial to move. Grant a plan from Users & subscriptions instead." };
       }
+      if (opts.trialingOnly && live.status !== "trialing") {
+        return { ok: false, error: `The Stripe subscription is ${live.status}, not on a trial — nothing was changed.` };
+      }
       // A trial runs on from its end; a plan already paying after its trial
       // gets the days after the period it paid for (lib/trialExtension
       // extensionBase) — trial_end on an active subscription restarts the
       // cycle there, so starting at now would charge the paid days twice.
-      const base =
-        live.status === "trialing"
+      was =
+        (live.status === "trialing"
           ? live.trial_end && new Date(live.trial_end * 1000)
           : live.status === "active"
             ? subscriptionPeriodEndDate(live)
-            : null;
-      until = extendedTrialEnd(base || null, days);
+            : null) || null;
+      until = target(was);
+      const refused = opts.check?.(was, until);
+      if (refused) return { ok: false, error: refused };
       const updated = await stripe.subscriptions.update(sub.externalSubId, {
         trial_end: Math.floor(until.getTime() / 1000),
         proration_behavior: "none",
@@ -359,7 +377,10 @@ export async function approveTrialRequest(id: string, days: number, actor: { id:
     }
   } else {
     localOnly = true;
-    until = extendedTrialEnd(extensionBase(sub), days);
+    was = extensionBase(sub);
+    until = target(was);
+    const refused = opts.check?.(was, until);
+    if (refused) return { ok: false, error: refused };
     await db.subscription.update({
       where: { organizationId },
       data: { trialEndsAt: until, ...(sub.status === "TRIALING" ? { currentPeriodEnd: until } : {}) },
@@ -370,6 +391,20 @@ export async function approveTrialRequest(id: string, days: number, actor: { id:
   if (rec && (!sub.externalSubId || rec.subId === sub.externalSubId)) {
     await patchCardlessRecord(organizationId, { endsAt: until.toISOString() }).catch(() => null);
   }
+  return { ok: true, until, localOnly, was };
+}
+
+export async function approveTrialRequest(id: string, days: number, actor: { id: string }): Promise<DecideResult> {
+  const req = await db.trialExtensionRequest.findUnique({ where: { id } });
+  if (!req) return { ok: false, error: "That request is gone." };
+  if (req.status !== "PENDING") return { ok: false, error: `This request was already ${req.status.toLowerCase()}.` };
+  const organizationId = req.organizationId;
+  const sub = await db.subscription.findUnique({ where: { organizationId } });
+  if (!sub) return { ok: false, error: "The company has no subscription to extend." };
+
+  const moved = await moveTrialEnd(organizationId, { days });
+  if (!moved.ok) return moved;
+  const { until, localOnly } = moved;
 
   const done = await db.trialExtensionRequest.updateMany({
     where: { id, status: "PENDING" },

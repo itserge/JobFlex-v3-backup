@@ -61,7 +61,8 @@ export default async function TrialPage({ searchParams }: { searchParams: Promis
   }
   // The card-less trial's own ceilings, while they apply (no card, not ended):
   // lib/trialCaps. A refused paid action sends the browser here with ?cap=.
-  const caps = view.kind === "trialing" && !view.hasCard ? await trialCapUsage(organizationId) : null;
+  // An admin trial (view.source "admin") has the plan's own limits: no card-less ceilings.
+  const caps = view.kind === "trialing" && !view.hasCard && view.source !== "admin" ? await trialCapUsage(organizationId) : null;
   const capHit = isTrialCapKey(sp.cap) ? sp.cap : null;
   return <TrialSheet view={view} isOwner={isOwnerRole(role)} notice={notice} caps={caps} capHit={capHit} />;
 }

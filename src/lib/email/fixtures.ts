@@ -15,6 +15,7 @@ import { buildOtpCode, buildOtpNoAccount } from "./build/otp";
 import { buildPasswordSet } from "./build/accountPassword";
 import { buildFreeSwitchBooked, buildPaymentFailed } from "./build/billing";
 import { buildTrialExtended, buildTrialExtensionAsked, buildTrialExtensionDenied } from "./build/trialExtension";
+import { buildAdminTrialEnded, buildAdminTrialExtended, buildAdminTrialGiven, buildAdminTrialReminder } from "./build/adminTrial";
 import { buildJobAssignment, buildWorkerInvite, buildTeamInvite } from "./build/worker";
 import {
   buildPasswordReset,
@@ -683,6 +684,30 @@ export const FIXTURES: { id: string; label: string; note?: string; doc: EmailDoc
     label: "18k · buildTrialExtensionDenied()",
     note: "To the owner: an admin denied the request, with the short reason they typed.",
     doc: buildTrialExtensionDenied({ name: "Jordan Rivera", planName: "Professional", reason: "Your account already had one extension this month.", href: "https://example.com/dashboard/subscription" }),
+  },
+  {
+    id: "b-admin-trial-given",
+    label: "18l · buildAdminTrialGiven()",
+    note: "To the owner: an admin started a trial without a card from Users & subscriptions → Give trial (lib/adminTrial).",
+    doc: buildAdminTrialGiven({ name: "Jordan Rivera", planName: "Professional", until: new Date("2026-12-04T17:00:00Z"), days: 14, href: "https://example.com/dashboard" }),
+  },
+  {
+    id: "b-admin-trial-extended",
+    label: "18m · buildAdminTrialExtended()",
+    note: "To the owner: an admin extended the running trial; a Stripe trial with a card says the first charge moves.",
+    doc: buildAdminTrialExtended({ name: "Jordan Rivera", planName: "Professional", until: new Date("2026-12-04T17:00:00Z"), days: 7, card: true, href: "https://example.com/dashboard" }),
+  },
+  {
+    id: "b-admin-trial-soon",
+    label: "18n · buildAdminTrialReminder({ when: 'soon' })",
+    note: "Two days before an admin trial ends (hourly, /api/cron/trials — lib/adminTrial runAdminTrialSweep).",
+    doc: buildAdminTrialReminder({ name: "Jordan Rivera", planName: "Professional", endsAt: new Date("2026-12-04T17:00:00Z"), when: "soon", href: "https://example.com/dashboard/upgrade" }),
+  },
+  {
+    id: "b-admin-trial-ended",
+    label: "18o · buildAdminTrialEnded()",
+    note: "On the end date: the account went back to the Free plan (lib/adminTrial endAdminTrial).",
+    doc: buildAdminTrialEnded({ name: "Jordan Rivera", planName: "Professional", endedAt: new Date("2026-12-04T17:00:00Z"), href: "https://example.com/dashboard/upgrade" }),
   },
   {
     id: "b-request-received",

@@ -222,6 +222,29 @@ export async function getSignupLedger(input: Record<string, unknown> = {}): Prom
       state: signupState(shape.subStatus),
     };
   });
+  // Admin trials without a card (lib/adminTrial): a grant flagged `trial`, still running — "admin trial", not "paying".
+  try {
+    const granted = records.filter((r) => { const x = subs.get(r.orgId); return x?.provider === "MANUAL" && x.status === "ACTIVE"; });
+    if (granted.length) {
+      const rows = await db.syncState.findMany({ where: { key: { in: granted.map((r) => `planGrant:${r.orgId}`) } }, select: { key: true, cursor: true } });
+      const now = Date.now();
+      const trialOrgs = new Set(
+        rows
+          .filter((row) => {
+            try {
+              const g = JSON.parse(row.cursor) as { trial?: boolean; endsAt?: string | null };
+              return !!g.trial && !!g.endsAt && Date.parse(g.endsAt) > now;
+            } catch {
+              return false;
+            }
+          })
+          .map((row) => row.key.slice("planGrant:".length)),
+      );
+      for (const r of granted) if (trialOrgs.has(r.orgId)) r.state = "admin-trial";
+    }
+  } catch {
+    /* the state stays as the row reads */
+  }
   // The new plans' sign-ups: the tools each picked, from its record (SyncState `orgTools:<orgId>`) — its own try, so
   // a failure costs the tools line and nothing else (owner, 2026-11-12).
   try {

@@ -135,7 +135,7 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
   const freeSwitch = props.freeSwitch ?? null;
   const freePlan = props.freePlan ?? null;
   const statusLabel = comp
-    ? "Complimentary"
+    ? comp.trial ? "Free trial" : "Complimentary"
     : freePlan
       ? "Free"
       : ended
@@ -270,7 +270,7 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
                  because nothing is billed (owner, 2026-09-22). */
               <>
                 <div>
-                  <span>Complimentary until</span>
+                  <span>{comp.trial ? "Free trial until" : "Complimentary until"}</span>
                   <b>{comp.endsAt ? longDate(comp.endsAt) : "No end date"}</b>
                 </div>
                 <div>

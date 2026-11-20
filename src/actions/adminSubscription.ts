@@ -19,7 +19,10 @@ import {
 } from "@/lib/subscriptionEditor";
 import { cancelAsAdmin, readAdminCancelState, undoCancelAsAdmin, type AdminCancelMode, type AdminCancelResult, type AdminCancelState } from "@/lib/adminCancel";
 
+import { giveAdminTrial, readAdminTrialState, type AdminTrialResult, type AdminTrialState } from "@/lib/adminTrial";
+
 export type { AdminCancelMode, AdminCancelResult, AdminCancelState } from "@/lib/adminCancel";
+export type { AdminTrialInput, AdminTrialResult, AdminTrialState, AdminTrialEntry, AdminTrialPlanOption, AdminTrialToolOption } from "@/lib/adminTrial";
 export type {
   AdminSubscriptionApplyResult,
   AdminSubscriptionChangeInput,
@@ -90,5 +93,23 @@ export async function endPlanGrantNow(
   const admin = await requirePlatformAdmin();
   const r = await endGrantNow(organizationId, fallback, reason, { id: admin.id, email: admin.email });
   if (r.ok) afterWrite();
+  return r;
+}
+
+/* Give a trial from the organization's card (lib/adminTrial): extend the one running, or start one without a card.
+   The state first — which mode, or why none, and what was given before. */
+export async function adminTrialState(orgId: string): Promise<AdminTrialState | { error: string }> {
+  await requirePlatformAdmin();
+  return readAdminTrialState(orgId);
+}
+
+export async function adminGiveTrial(raw: unknown): Promise<AdminTrialResult> {
+  const admin = await requirePlatformAdmin();
+  const r = await giveAdminTrial(raw, { id: admin.id, email: admin.email });
+  if (r.ok && !r.repeated) {
+    afterWrite();
+    revalidatePath("/admin/traffic/signups");
+    revalidatePath("/dashboard", "layout");
+  }
   return r;
 }

@@ -4,6 +4,7 @@ import { runCardlessTrialSweep } from "@/lib/cardlessTrial";
 import { runCardTrialReminders } from "@/lib/trialEndingMail";
 import { billEndedTries, sendTryReminders } from "@/lib/toolPlans/billing";
 import { sweepSignupCardHolds } from "@/lib/signupCardHold";
+import { runAdminTrialSweep } from "@/lib/adminTrial";
 
 export const runtime = "nodejs";
 
@@ -35,5 +36,11 @@ export async function GET(req: Request) {
     console.warn("[cron/trials] card holds sweep failed:", err instanceof Error ? err.message : err);
     return { failed: true };
   });
-  return NextResponse.json({ ok: true, ...res, cardTrials, toolReminders, toolTries, cardHolds });
+  // An admin's trial without a card (lib/adminTrial, 2026-11-20): "two days left", "ends today", and on the date the
+  // account goes back to where it was, with the "trial ended" letter. The six-hourly grant sweep runs the same end.
+  const adminTrials = await runAdminTrialSweep().catch((err) => {
+    console.warn("[cron/trials] admin trials sweep failed:", err instanceof Error ? err.message : err);
+    return { failed: true };
+  });
+  return NextResponse.json({ ok: true, ...res, cardTrials, toolReminders, toolTries, cardHolds, adminTrials });
 }

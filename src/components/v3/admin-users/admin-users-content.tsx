@@ -16,6 +16,7 @@
 // meters with the admin's reset in ./admin-usage-reset (actions/adminUsage).
 
 import { freeWasLabel, onFreePlan } from "@/lib/freePlan";
+import { adminTrialTag } from "@/lib/adminTrialRules";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -497,6 +498,11 @@ export function AdminUsersContent({
                             Stripe-only subscription are read differently. */}
                         {u.planSource === "stripe" && u.recordStatus === "NONE" ? (
                           <span className={cx("au-plan-src")}>Stripe only</span>
+                        ) : u.planSource === "record" && u.provider === "MANUAL" && u.grant?.trial && u.grant.endsAt && u.recordStatus === "ACTIVE" ? (
+                          // An admin trial (lib/adminTrial): a grant with a trial's end, told apart from a comp.
+                          <span className={cx("au-plan-src", "au-plan-trial")} data-admin-trial-tag="">
+                            {adminTrialTag(u.grant.endsAt)}
+                          </span>
                         ) : u.planSource === "record" && u.provider === "MANUAL" ? (
                           <span className={cx("au-plan-src")}>
                             {u.grant?.endsAt

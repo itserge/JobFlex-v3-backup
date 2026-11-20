@@ -26,7 +26,8 @@ import { isToolsSlug } from "@/lib/toolPlans/shared";
 export interface ValueInput {
   orgId: string;
   createdAt: Date;
-  state: "trial" | "paying" | "lapsed" | "free" | "unknown";
+  /** "admin-trial" (lib/adminTrial) is neither a trial nor a payer here: no price, no odds. */
+  state: "trial" | "paying" | "lapsed" | "free" | "unknown" | "admin-trial";
   sub: { plan: string; status: string; trialEndsAt: Date | null; stripePriceId: string | null; externalSubId: string | null; provider: string; canceledAt?: Date | null } | null;
 }
 

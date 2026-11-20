@@ -52,7 +52,8 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
   const hidden = new Set(await safe(statsHiddenIds(), []));
   const found = await db.organization.findMany({
     // The window's accounts, and every trial still running however old it is.
-    where: { deletedAt: null, OR: [{ createdAt: { gte: since } }, { subscription: { is: { status: "TRIALING" } } }] },
+    // …and every hand grant, so an admin trial (lib/adminTrial) is on its own line however old the account is.
+    where: { deletedAt: null, OR: [{ createdAt: { gte: since } }, { subscription: { is: { status: "TRIALING" } } }, { subscription: { is: { provider: "MANUAL", status: "ACTIVE" } } }] },
     orderBy: { createdAt: "desc" },
     take: LIMIT,
     select: {
@@ -71,7 +72,9 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
   const inOrgs = { organizationId: { in: ids } };
   const has = ids.length > 0;
 
-  const [cardlessRows, proposals, sent, roofs, hvacs, briefs, clients, leads, jobs, views, lastActs, valued] = await Promise.all([
+  const grantIds = orgs.filter((o) => o.subscription?.provider === "MANUAL" && o.subscription.status === "ACTIVE").map((o) => o.id);
+  const [grantRows, cardlessRows, proposals, sent, roofs, hvacs, briefs, clients, leads, jobs, views, lastActs, valued] = await Promise.all([
+    grantIds.length ? safe(db.syncState.findMany({ where: { key: { in: grantIds.map((id) => `planGrant:${id}`) } }, select: { key: true, cursor: true } }), []) : [],
     has ? safe(db.syncState.findMany({ where: { key: { in: ids.map(cardlessKey) } }, select: { key: true, cursor: true } }), []) : [],
     has ? safe(db.proposal.groupBy({ by: ["organizationId"], where: inOrgs, _count: { _all: true } }), []) : [],
     has ? safe(db.proposal.groupBy({ by: ["organizationId"], where: { ...inOrgs, sentAt: { not: null } }, _count: { _all: true } }), []) : [],
@@ -104,6 +107,12 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
   for (const row of cardlessRows) {
     const rec = parse<CardlessRecord>(row.cursor);
     if (rec?.subId) cardless.set(row.key.slice("cardlessTrial:".length), rec);
+  }
+  const adminTrialEnds = new Map<string, number>();
+  for (const row of grantRows) {
+    const g = parse<{ trial?: boolean; endsAt?: string | null }>(row.cursor);
+    const end = ms(g?.endsAt);
+    if (g?.trial && end !== null && end > now) adminTrialEnds.set(row.key.slice("planGrant:".length), end);
   }
   const proposalsBy = countBy(proposals);
   const sentBy = countBy(sent);
@@ -148,6 +157,7 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
       trialEndsAt: sub?.trialEndsAt?.getTime() ?? null,
       canceledAt: sub?.canceledAt?.getTime() ?? null,
       subUpdatedAt: sub?.updatedAt?.getTime() ?? null,
+      adminTrialEndsAt: adminTrialEnds.get(o.id) ?? null,
       cardless: rec
         ? { startedAt: ms(rec.startedAt), endsAt: ms(rec.endsAt), cardAt: ms(rec.cardAt), endedAt: ms(rec.endedAt), restartedAt: ms(rec.restartedAt), test: rec.mode === "test" }
         : null,

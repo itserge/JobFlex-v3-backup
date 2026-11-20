@@ -18,7 +18,7 @@ import s from "./traffic.module.css";
 
 const SPANS: Array<[number, string]> = [[1, "Today"], [7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "A year"]];
 const STATE_LABEL: Record<SignupState, string> = {
-  trial: "on trial", paying: "paying", lapsed: "lapsed", free: "free plan", unknown: "no plan row",
+  trial: "on trial", paying: "paying", lapsed: "lapsed", free: "free plan", unknown: "no plan row", "admin-trial": "admin trial · no card",
 };
 
 export function SignupLedgerPanel({ initial, timezone, fullHistory = false, title = "Signups", intro }: { initial: SignupLedger; timezone: string; fullHistory?: boolean; title?: string; intro?: string }) {
@@ -91,7 +91,7 @@ export function SignupLedgerPanel({ initial, timezone, fullHistory = false, titl
 
       <div className={s.ledgerSummary}>
         <div><span>Signups</span><strong>{sum.total.toLocaleString("en-US")}</strong><small>{sum.fromAds > 0 ? `${sum.fromAds} from ads` : "none from ads"}</small></div>
-        <div data-state="trial"><span>On trial</span><strong>{sum.trial}</strong><small>still deciding</small></div>
+        <div data-state="trial"><span>On trial</span><strong>{sum.trial}</strong><small>{sum.adminTrial ? `still deciding · ${sum.adminTrial} admin ${sum.adminTrial === 1 ? "trial" : "trials"} apart` : "still deciding"}</small></div>
         <div data-state="paying"><span>Paying</span><strong>{sum.paying}</strong><small>{proj && proj.paying > 0 ? `${dollars(proj.payingCents)}/mo at list price` : "subscription active"}</small></div>
         <div data-state="lapsed"><span>Lapsed</span><strong>{sum.lapsed}</strong><small>canceled, expired or failed</small></div>
         <div data-state="free"><span>Free plan</span><strong>{sum.free + sum.unknown}</strong><small>{sum.unknown > 0 ? `${sum.unknown} with no plan row` : "never upgraded"}</small></div>

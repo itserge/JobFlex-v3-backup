@@ -31,6 +31,7 @@ import s from "./admin-users.module.css";
 import { makeCx, Field, Select, Toggle, Note, errorMessage, toDay, fromDay } from "./admin-kit";
 import { planDisplayName } from "@/lib/planCatalog";
 import { AdminCancelSubscription } from "./admin-cancel-subscription";
+import { AdminGiveTrial } from "./admin-give-trial";
 
 const cx = makeCx(s, shared);
 const usd = (c: number) => "$" + (c / 100).toFixed(2);
@@ -258,6 +259,8 @@ export function SubscriptionEditor({ user, plans }: { user: AdminUserDTO; plans:
 
       {/* Cancel the live Stripe subscription (lib/adminCancel) — a grant has its own End below. */}
       <AdminCancelSubscription orgId={orgId} orgName={user.orgName} planName={planDisplayName(user.recordPlan, plans)} provider={user.provider} />
+      {/* Give a trial (lib/adminTrial): extend the running one, or start one without a card. */}
+      <AdminGiveTrial orgId={orgId} orgName={user.orgName} />
 
       {mark ? (
         <Note>
@@ -271,7 +274,7 @@ export function SubscriptionEditor({ user, plans }: { user: AdminUserDTO; plans:
 
       {liveGrant ? (
         <Note tone="ok">
-          Complimentary <b>{planDisplayName(user.recordPlan, plans)}</b>{" "}
+          {grant?.trial ? "Admin trial (no card)" : "Complimentary"} <b>{planDisplayName(user.recordPlan, plans)}</b>{" "}
           {grant?.endsAt ? <>until <b>{longDate(grant.endsAt)}</b></> : user.currentPeriodEnd ? <>until <b>{longDate(user.currentPeriodEnd)}</b></> : <b>with no end date</b>}
           {grant ? (
             <>

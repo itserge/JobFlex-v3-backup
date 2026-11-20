@@ -828,7 +828,9 @@ export function signupPlanLabel(sub: { plan: string; subStatus: string; trialEnd
  *  the landing's tags on it and a Subscription beside it. This is a reading
  *  of those rows over a span the owner picks, so the record lasts as long as
  *  the accounts do. */
-export type SignupState = "trial" | "paying" | "lapsed" | "free" | "unknown";
+/** "admin-trial": an admin gave the account a trial without a card (lib/adminTrial) — not a signup's trial, not a payer;
+ *  counted apart (getSignupLedger sets it, never signupState). */
+export type SignupState = "trial" | "paying" | "lapsed" | "free" | "unknown" | "admin-trial";
 
 export interface SignupRecord {
   orgId: string;
@@ -859,7 +861,7 @@ export interface SignupRecord {
 }
 
 /** The coarse state a subscription is in, for the colour and the counts. */
-export function signupState(subStatus: string): SignupState {
+export function signupState(subStatus: string): Exclude<SignupState, "admin-trial"> {
   switch ((subStatus || "").trim().toUpperCase()) {
     case "TRIALING": return "trial";
     case "ACTIVE": return "paying";
@@ -874,7 +876,7 @@ export function signupState(subStatus: string): SignupState {
 export interface SignupLedger {
   days: number;
   records: SignupRecord[];
-  summary: { total: number; fromAds: number; trial: number; paying: number; lapsed: number; free: number; unknown: number };
+  summary: { total: number; fromAds: number; trial: number; paying: number; lapsed: number; free: number; unknown: number; adminTrial?: number };
   /** True when the span held more accounts than the page asked for. */
   truncated: boolean;
   /** What the span's trials are likely to bring per month (lib/trialProjection); null when it could not be read. */
@@ -889,7 +891,7 @@ export function signupLedgerSummary(records: SignupRecord[]): SignupLedger["summ
   return {
     total: records.length,
     fromAds: records.filter((r) => r.fromAd).length,
-    trial: n("trial"), paying: n("paying"), lapsed: n("lapsed"), free: n("free"), unknown: n("unknown"),
+    trial: n("trial"), paying: n("paying"), lapsed: n("lapsed"), free: n("free"), unknown: n("unknown"), adminTrial: n("admin-trial"),
   };
 }
 

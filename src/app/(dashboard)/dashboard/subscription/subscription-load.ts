@@ -98,7 +98,7 @@ export interface SubscriptionViewProps {
   freePlan?: { since: string | null; wasName: string } | null;
   /** The plan is a complimentary grant from JobFlex (lib/planGrant): nobody
    *  pays, nothing is billed, and it ends on `endsAt` (null = no end date). */
-  complimentary: { endsAt: string | null; after: "free" | "expired" } | null;
+  complimentary: { endsAt: string | null; after: "free" | "expired"; /** An admin trial (lib/adminTrial): "Free trial", not "Complimentary". */ trial?: boolean } | null;
   /** The limits engine's enforced caps for this org (unlimited keys omitted). */
   usage: UsageRow[];
   /** Every accessible uncapped resource, including a real zero count. */
@@ -265,7 +265,7 @@ export async function loadSubscriptionData(
       : storedStatus;
   const complimentary =
     !accessBlocked && sub?.provider === "MANUAL" && sub.status === "ACTIVE"
-      ? { endsAt: grant ? grant.endsAt : sub.currentPeriodEnd?.toISOString() ?? null, after: grant?.fallback ?? ("free" as const) }
+      ? { endsAt: grant ? grant.endsAt : sub.currentPeriodEnd?.toISOString() ?? null, after: grant?.fallback ?? ("free" as const), ...(grant?.trial ? { trial: true } : {}) }
       : null;
   const { plan: planDto, rawPlan } = planContext;
 

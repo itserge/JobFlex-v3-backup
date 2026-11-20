@@ -321,10 +321,22 @@ export type TrialView = {
   price: string;
   /** The win-back's offer while it stands (lib/trialWinback): the trial page says so and the card step applies it. */
   offer: { pct: number; months: number; until: string } | null;
+  /** An admin trial (lib/adminTrial): no card and no Stripe subscription — the way on is a plan from
+   *  /dashboard/upgrade (billed from that day), never the card-less trial's card step. Absent on a card-less trial. */
+  source?: "admin";
 };
 
 export async function trialView(orgId: string): Promise<TrialView | null> {
   const state = await cardlessTrialState(orgId);
+  // No card-less trial: an admin trial, running or ended, draws the same ribbon (lib/adminTrial).
+  if (!state) {
+    const { adminTrialRibbon } = await import("@/lib/adminTrial");
+    const a = await adminTrialRibbon(orgId).catch(() => null);
+    if (!a) return null;
+    const leftMs = a.endsAt.getTime() - Date.now();
+    const daysLeft = a.kind === "ended" ? 0 : leftMs <= 24 * 60 * 60 * 1000 ? 0 : Math.ceil(leftMs / (24 * 60 * 60 * 1000));
+    return { offer: null, kind: a.kind, daysLeft, endsAt: a.endsAt.toISOString(), hasCard: false, toFree: false, planName: a.planName, price: a.price, source: "admin" };
+  }
   const { winbackOffer } = await import("@/lib/trialWinback");
   const offer = state?.kind === "ended" ? await winbackOffer(orgId).then((o) => (o ? { pct: o.pct, months: o.months, until: o.until } : null)).catch(() => null) : null;
   if (!state) return null;

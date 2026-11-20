@@ -314,7 +314,7 @@ export function MobileSubscription({
      switching on one — never a next bill. A grant that expired: when access
      ended. */
   const billLabel = complimentary
-    ? "Complimentary until"
+    ? complimentary.trial ? "Free trial until" : "Complimentary until"
     : freePlan
       ? "On Free since"
       : freeSwitch
@@ -429,7 +429,7 @@ export function MobileSubscription({
               <div className="jfms-heroHead">
                 <div className="jfms-heroMeta">Your plan</div>
                 <div className={`jfms-stamp ${complimentary ? "jfms-stOk" : freePlan ? "jfms-stNeutral" : freeSwitch ? "jfms-stWarn" : stampTone(cancellation ? "EXPIRED" : status)}`}>
-                  {complimentary ? "complimentary" : freePlan ? "free" : freeSwitch ? "switching to free" : cancellation ? "ended" : status.replace(/_/g, " ").toLowerCase()}
+                  {complimentary ? (complimentary.trial ? "free trial" : "complimentary") : freePlan ? "free" : freeSwitch ? "switching to free" : cancellation ? "ended" : status.replace(/_/g, " ").toLowerCase()}
                 </div>
               </div>
               <h2 className="jfms-heroName">{planName}</h2>
