@@ -57,8 +57,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, inbox: box.inbox?.outcome ?? null });
   }
 
-  // The read runs once the answer is out; the ten-minute sweep picks up whatever this misses.
-  if (box.result?.outcome === "matched" && box.result.versionId) {
+  // The read runs once the answer is out; the ten-minute sweep picks up whatever this misses. After ANY matched
+  // letter (2026-11-20): an estimate makes a version, an invoice makes none — and an emailed invoice's file waited for
+  // the sweep, its amount blank for up to ten minutes.
+  if (box.result?.outcome === "matched") {
     after(async () => {
       await runPendingReads(2).catch((err: unknown) => console.warn(`[inbound-email] read after the letter failed: ${err instanceof Error ? err.message : String(err)}`));
       // Part 5a: an invoice that came by email is read the same way.
