@@ -6,7 +6,7 @@
 // states as due, and the pay box's words — plain for a known site, a warning for one the office pasted that JobFlex
 // does not know.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/sub-pay-link.check.ts
-import { amountDueIn, cleanPayUrl, describePayLink, linksInHtml, linksInText, payLinkOf, payLinkWords, paySiteOf } from "../../../src/lib/subPay/payLink";
+import { amountDueIn, cleanPayUrl, describePayLink, linksInHtml, linksInText, payLinkMark, payLinkOf, payLinkWords, paySiteOf, readsAsInvoice } from "../../../src/lib/subPay/payLink";
 import { payLinkKey, subPayPrefix } from "../../../src/lib/subPay/shared";
 
 let bad = 0;
@@ -40,6 +40,14 @@ check("an address printed in a PDF's words (Stripe's 'Pay online: …'), its ful
 check("look-alike sites are never picked, whatever their words say", payLinkOf(linksInHtml(`<a href="https://quickbooks-pay.example.com/invoice/abcdef0123456789abcdef">Pay now</a><a href="https://intuit.com.evil.co/pay/abcdef0123456789abcdef">Review and pay</a>`)) === null);
 check("a known site's front door or help page alone is no pay link; nothing found is nothing", payLinkOf(linksInHtml(`<a href="https://quickbooks.intuit.com/">QuickBooks</a><a href="https://squareup.com/help/us/en">Help</a>`)) === null && payLinkOf([]) === null && payLinkOf(linksInHtml(null)) === null);
 check("of two on known sites, the one that says 'pay' loudest", payLinkOf([{ url: "https://app.qbo.intuit.com/app/invoice?txnId=12345678901234567", words: "View invoice" }, { url: QB, words: "Pay now" }])?.url === QB);
+// Whether the link's own words promised a payment: a QuickBooks "View invoice" opens the same page whether the sub
+// takes cards there or not, so the pay box must not promise a Pay button it has not seen.
+check("a found link says whether its own words promised a payment", fromQb?.pays === true && payLinkOf([{ url: QB, words: "View invoice" }])?.pays === false && payLinkOf([{ url: QB }])?.pays === false);
+const printed = linksInText("Invoice 12\nPay online: https://invoice.stripe.com/i/acct_1AbCdEfGhIjKlMnO/live_YWNjdF8xQWJDZEVmR2hJaktsTW5P0100abcdef. Thank you.");
+check("an address printed after 'Pay online:' carries those words — it pays", printed[0].words === "Pay online:" && payLinkOf(printed)?.pays === true, printed);
+check("…and 'Review and pay <https://…>' in a letter's plain part; a bare address wears no words", linksInText(`Review and pay <${QB}>`)[0].words === "Review and pay" && linksInText(QB)[0].words === undefined);
+check("the same address seen twice (the button, and printed under it): its loudest words count, in either order", payLinkOf([{ url: QB }, { url: QB, words: "Review and pay" }])?.pays === true && payLinkOf([{ url: QB, words: "Review and pay" }, { url: QB }])?.pays === true);
+check("a letter reads as an invoice by its subject or by an amount it states — a thank-you with 'Pay online' does not", readsAsInvoice("Fwd: Invoice 627284 from SmartSpace Closet", "") && readsAsInvoice("Re: Quote request [RFQ-1007]", "Balance due $500.00") && !readsAsInvoice("Re: Quote request [RFQ-1007]", "Thanks for the work! Pay online any time.") && !readsAsInvoice(null, null));
 
 // ── The amount a letter states ───────────────────────────────────────────────────────────────────────────────────
 check("the one dollar figure a QuickBooks email names: $7,246.83", amountDueIn("INVOICE 627284 DETAILS SmartSpace Closet DUE 12/20/2026 $7,246.83 Review and pay") === 7246.83);
@@ -47,9 +55,12 @@ check("'Balance due: $1,234.50 of $5,000.00' → 1234.5; two figures and no 'due
 
 // ── The pay box's words ──────────────────────────────────────────────────────────────────────────────────────────
 const known = payLinkWords("SmartSpace Closet", describePayLink(QB)!);
-check("a known site: where it opens, that the card is typed there, the money straight to the sub", known.tag === "QuickBooks" && known.button === "Open their QuickBooks pay page" && known.words === "Their invoice has its own Pay button. It opens connect.intuit.com (QuickBooks) — you type your card there and the money goes straight to SmartSpace Closet. Come back here and mark it paid.", known);
+check("a known site: where it opens, that the card is typed there — and to check the page names the sub", known.tag === "QuickBooks" && known.button === "Open their QuickBooks pay page" && known.words === "Their invoice has its own Pay button. It opens connect.intuit.com (QuickBooks) — you type your card there and pay SmartSpace Closet directly. Check that the page names them before you pay, then come back here and mark it paid.", known);
 const unknown = payLinkWords("SmartSpace Closet", describePayLink("https://pay.acmeplumbing.com/inv/123")!);
 check("a site JobFlex does not know (pasted by the office): said so, with the host, before a card is typed", unknown.tag === "check the address" && unknown.button === "Open pay.acmeplumbing.com" && unknown.words.includes("not a payment site JobFlex knows") && unknown.words.includes("pay.acmeplumbing.com"), unknown);
+const unsure = payLinkWords("SmartSpace Closet", { ...describePayLink(QB)!, pays: false });
+check("a found link whose words promised nothing: the invoice's page, 'if it has a Pay button'", unsure.tag === "QuickBooks" && unsure.button === "Open their QuickBooks invoice page" && unsure.words === "Their invoice is online at connect.intuit.com (QuickBooks). If it has a Pay button, you type your card there and pay SmartSpace Closet directly. Check that the page names them before you pay, then come back here and mark it paid." && payLinkWords("SmartSpace Closet", { ...describePayLink(QB)!, pays: true }).button === "Open their QuickBooks pay page", unsure);
+check("the list's mark: 'has a Pay button (QuickBooks)', or only 'online at QuickBooks'", payLinkMark({ ...describePayLink(QB)!, pays: true }) === "has a Pay button (QuickBooks)" && payLinkMark({ ...describePayLink(QB)!, pays: false }) === "online at QuickBooks" && payLinkMark(describePayLink("https://pay.acmeplumbing.com/inv/123")!) === "has a Pay button");
 check("the link is kept beside the tables under the company's prefix (a deleted company's goes with it)", payLinkKey("org1", "inv1") === "subpay:org1:paylink:inv1" && payLinkKey("org1", "inv1").startsWith(subPayPrefix("org1")));
 
 console.log(`\n${bad ? `${bad} FAILED` : "all passed"}`);

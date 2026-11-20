@@ -901,8 +901,8 @@ monthly" is one 12px line (weight 600) under the price.
   pay it?"; lib/subPay/payLink). The PAY box's first strip when the invoice
   carries the sub's own pay link, in the same strip grammar: "Pay on their
   invoice page" with the site as its green mono tag ("QuickBooks"), one 13px
-  line (where it opens, that the card is typed there, the money straight to
-  the sub), then the buttons — "Open their QuickBooks pay page ↗" filled
+  line (where it opens, that the card is typed there, and to check the page
+  names the sub before paying), then the buttons — "Open their QuickBooks pay page ↗" filled
   emerald (a link, new tab), "Paid there — mark $X paid" filled accent, and
   quiet "I paid by bank there" and "Remove the link". A link the office
   pasted to a site JobFlex does not know turns the strip amber (4px amber
@@ -911,6 +911,11 @@ monthly" is one 12px line (weight 600) under the price.
   one labelled field, its how-to line and Save. The list's mono line says
   "has a Pay button (QuickBooks)"; on a phone that line wraps (the row's
   phone rules carry the class three times, like the rules they answer).
+  A link JobFlex found whose own words did not say "pay" (QuickBooks' "View
+  invoice", an address printed on a PDF) promises nothing: the same strip,
+  its line "Their invoice is online at … If it has a Pay button, you type
+  your card there…", its button "Open their QuickBooks invoice page ↗", and
+  the list's mono line "online at QuickBooks".
 
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the

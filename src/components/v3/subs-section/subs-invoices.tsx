@@ -59,7 +59,7 @@ import {
 } from "@/lib/subInvoices/shared";
 import { MIN_CARD_CENTS, cardChargeWords, cardTotals, cents, depositsWords, money, type CardPayRead } from "@/lib/subPay/shared";
 import { checkSubDeposits, emailSubDepositsLink, paySubByCard, removeSubPayLink, saveSubPayLink, subDepositsLink } from "@/actions/subPay";
-import { payLinkWords } from "@/lib/subPay/payLink";
+import { payLinkMark, payLinkWords } from "@/lib/subPay/payLink";
 import { REVIEW_LABEL, reviewStatusOf } from "@/lib/subQuotes/shared";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument, type UploadedFile } from "@/lib/subDocs/client";
@@ -251,7 +251,7 @@ export function SubsInvoices({ read, quotes, contracts, canManage, ramp, connect
                     {x.invoiceNumber ? `#${x.invoiceNumber} · ` : ""}
                     {x.milestoneName ?? x.stageName ?? "the work"} · {shortDay(x.receivedAt)}
                     {x.source === "EMAIL" ? " · by email" : x.source === "OFFICE" ? " · entered by the office" : ""}
-                    {x.payLink ? ` · has a Pay button${x.payLink.site ? ` (${x.payLink.site})` : ""}` : ""}
+                    {x.payLink ? ` · ${payLinkMark(x.payLink)}` : ""}
                   </div>
                 </div>
                 <div className={s.amt}>

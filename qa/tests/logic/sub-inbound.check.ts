@@ -4,7 +4,7 @@
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/sub-inbound.check.ts
 import "../_lib/_server-only";
 import { createHmac } from "node:crypto";
-import { INBOUND_STATE_LABEL, MIN_INLINE_PICTURE_BYTES, excerptOf, inboundAddress, inboundLine, inboundStateOf, pickDocuments, requestNumberFromSubject, senderMatches, sniffType, subjectTag, tokenFromAddress, tokenFromAddresses, whyWords } from "../../../src/lib/subInbound/shared";
+import { INBOUND_STATE_LABEL, MIN_INLINE_PICTURE_BYTES, excerptOf, hostOfAddress, isForwarded, wholeWordsOf, inboundAddress, inboundLine, inboundStateOf, pickDocuments, requestNumberFromSubject, senderMatches, sniffType, subjectTag, tokenFromAddress, tokenFromAddresses, whyWords } from "../../../src/lib/subInbound/shared";
 import { inboundConfig, inboundReplyTo } from "../../../src/lib/subInbound/config";
 import { verifyWebhook, webhookHeaders } from "../../../src/lib/supportInbound";
 
@@ -61,6 +61,36 @@ check("the office's line with a document, with words, with nothing", /estimate\.
 const on = { SUBS_INBOUND_ENABLED: "true", SUBS_INBOUND_DOMAIN: "Quotes.JobFlex.app", SUBS_INBOUND_WEBHOOK_SECRET: "whsec_abc" } as NodeJS.ProcessEnv;
 check("off without the flag and the domain; on with both, the domain lower-cased", !inboundConfig({} as NodeJS.ProcessEnv).enabled && !inboundConfig({ SUBS_INBOUND_ENABLED: "true" } as NodeJS.ProcessEnv).enabled && inboundConfig(on).enabled && inboundConfig(on).domain === DOMAIN && inboundConfig(on).secret === "whsec_abc");
 check("the Reply-To follows the switch", inboundReplyTo(TOKEN, on) === `rfq-${TOKEN}@${DOMAIN}` && inboundReplyTo(TOKEN, {} as NodeJS.ProcessEnv) === null);
+
+// ── a forwarded letter, an invoicing service's letter (2026-11-20) ──
+// The office forwards a sub's QuickBooks invoice email to the request's address: the letter under the mail app's
+// header IS the letter. A reply's cut (excerptOf) would leave the note and a line of dashes — no amount, no words.
+const gmailFwd = [
+  "Here it is.",
+  "",
+  "---------- Forwarded message ---------",
+  "From: SmartSpace Closet <quickbooks@notification.intuit.com>",
+  "Date: Fri, Nov 20, 2026 at 9:14 AM",
+  "Subject: Invoice 627284 from SmartSpace Closet",
+  "To: <office@acme.test>",
+  "",
+  "INVOICE 627284 DETAILS",
+  "SmartSpace Closet",
+  "DUE 12/20/2026",
+  "$7,246.83",
+  "Review and pay <https://connect.intuit.com/portal/app/CommerceNetwork/view/scs-v1-0a1b2c3d4e5f60718293a4b5c6d7e8f9>",
+].join("\n");
+check("a forward is told by its subject or by the mail app's line; a reply is not one", isForwarded("Fwd: Invoice 627284", "") && isForwarded("FW: Invoice", null) && isForwarded("Invoice 627284", gmailFwd) && isForwarded(null, "Begin forwarded message:\n\nFrom: A <a@b.co>\nSubject: Invoice 9\nDate: November 20, 2026\nTo: office@acme.test\n\nAmount due $500.00") && !isForwarded("Re: Quote request [RFQ-1007]", "Here is my price.\n\nOn Fri, Oct 17 JobFlex wrote:\n> the ask"));
+check("…nor is a reply to a thread that once held a forward: the line is in what they quote, not in what they wrote", !isForwarded("Re: Fwd: the plans", "Looks good, $900.00.\n\nOn Fri, Oct 17, 2026 at 9:14 AM Office <office@acme.test> wrote:\n> see below\n>\n> ---------- Forwarded message ---------\n> From: Architect <a@b.co>") && !isForwarded("Re: the plans", "Looks good.\n\nOn Fri, Oct 17, 2026 at 9:14 AM Office <office@acme.test> wrote:\n---------- Forwarded message ---------\nFrom: Architect <a@b.co>"));
+check("a reply's cut loses a forwarded letter's amount", !excerptOf(gmailFwd, null).includes("$7,246.83"));
+const wholeFwd = wholeWordsOf(gmailFwd, null);
+check("the whole words of a Gmail forward: the note above, the letter under — the header block gone", wholeFwd.startsWith("Here it is.") && wholeFwd.includes("INVOICE 627284 DETAILS") && wholeFwd.includes("$7,246.83") && !/Forwarded message|^From:|^Date:|^Subject:|^To:/m.test(wholeFwd), wholeFwd);
+const outlookFwd = ["FYI", "", "________________________________", "From: SmartSpace Closet <quickbooks@notification.intuit.com>", "Sent: Friday, November 20, 2026 9:14 AM", "To: Office <office@acme.test>", "Subject: Invoice 627284 from SmartSpace Closet", "", "Balance due: $7,246.83"].join("\n");
+check("Outlook's forward (a rule, From / Sent / To / Subject) and Apple Mail's quoted one", wholeWordsOf(outlookFwd, null) === "FYI\n\nBalance due: $7,246.83" && wholeWordsOf("Begin forwarded message:\n\n> From: A <a@b.co>\n> Subject: Invoice 9\n> Date: November 20, 2026\n> To: office@acme.test\n> \n> Amount due $500.00", null) === "Amount due $500.00", [wholeWordsOf(outlookFwd, null)]);
+const htmlFwd = `<div dir="ltr">see below</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: <b>SmartSpace Closet</b> &lt;quickbooks@notification.intuit.com&gt;<br>Date: Fri, Nov 20, 2026<br>Subject: Invoice 627284<br>To: &lt;office@acme.test&gt;<br></div><table><tr><td>Balance due</td><td>$7,246.83</td></tr></table></div>`;
+check("an HTML-only forward: the quoted part is the letter and is not cut", wholeWordsOf(null, htmlFwd) === "see below\n\nBalance due\n$7,246.83" && isForwarded("Invoice", null, htmlFwd) && excerptOf(null, htmlFwd) === "see below", [wholeWordsOf(null, htmlFwd)]);
+check("an invoice's own words pass whole: nothing in it is a header block to take off", wholeWordsOf("INVOICE 9\nFrom: SmartSpace Closet\nBalance due $500.00\n-- \nsent by QuickBooks", null) === "INVOICE 9\nFrom: SmartSpace Closet\nBalance due $500.00\n--\nsent by QuickBooks");
+check("an address's host — a service sends in the sub's name from its own", hostOfAddress("SmartSpace Closet <quickbooks@notification.intuit.com>") === "notification.intuit.com" && hostOfAddress("not an address") === null && hostOfAddress(null) === null);
 
 // ── the signature (Standard Webhooks, the way Resend signs) ──
 const secret = "whsec_" + Buffer.from("a-32-byte-test-secret-for-hmac-00").toString("base64");

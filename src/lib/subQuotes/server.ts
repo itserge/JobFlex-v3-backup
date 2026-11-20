@@ -22,6 +22,7 @@ import { getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName, resol
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { dollars, stageSubsBudget } from "@/lib/projectSubs/shared";
 import { pdfTextOf } from "./pdfText";
+import { linksInText, type LinkSeen } from "@/lib/subPay/payLink";
 import {
   COMPARE_SCHEMA_NAME,
   COMPARE_SYSTEM,
@@ -71,7 +72,7 @@ async function heicToJpeg(buf: Buffer): Promise<string | null> {
  *  finds the same file sent twice — and, for a PDF, the web addresses it links to or prints (`links`, 2026-11-20: an
  *  invoice's own "Pay now"; the model is never given them, lib/subPay/payLink picks by the site). */
 export async function documentParts(document: { url: string; name: string; contentType: string | null }, noun: "estimate" | "invoice"): Promise<
-  { ok: true; parts: Array<Record<string, unknown>>; from: StoredRead["from"]; text: string | null; pages: number | null; sha256: string; links?: string[] } | { ok: false; error: string }
+  { ok: true; parts: Array<Record<string, unknown>>; from: StoredRead["from"]; text: string | null; pages: number | null; sha256: string; links?: LinkSeen[] } | { ok: false; error: string }
 > {
   const dataUrl = await readStoredAsDataUrl(document.url, MAX_READ_BYTES);
   if (!dataUrl) return { ok: false, error: "The file could not be opened — missing, or larger than 20 MB." };
@@ -104,7 +105,8 @@ export async function documentParts(document: { url: string; name: string; conte
       };
     }
     // The addresses the pages link to, and the ones printed in their words (every page's, not only those read).
-    const links = [...new Set([...words.links, ...(words.text.match(/https:\/\/[^\s<>"'`)\]}]+/gi) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""))])].slice(0, 300);
+    // Each with its words — the label under a link's box, the words before a printed address ("Pay online: …").
+    const links: LinkSeen[] = [...words.links, ...linksInText(words.text)].slice(0, 300);
     if (!words.sparse) {
       // Every page, each under its number; a long one within the reader's room, the pages that carry the money
       // first (shared pagesForRead — a total on page 39 of 39 is never cut off).

@@ -59,7 +59,7 @@ import {
   type WaiverKind,
 } from "./shared";
 import { afterSubPaid, stageStates, subCostKind, type StageAfterPay } from "./stage";
-import { linksInText, payLinkOf } from "@/lib/subPay/payLink";
+import { payLinkOf } from "@/lib/subPay/payLink";
 import { keepPayLink, payLinksOf, type InvoicePayLink } from "@/lib/subPay/payLinkServer";
 import { lapsedOrgIds } from "@/lib/customPageAccess";
 import { categoryLabel } from "@/lib/projectBudget";
@@ -434,8 +434,9 @@ export type NewInvoice = {
   documentId?: string | null;
   inboundEmailId?: string | null;
   actorId: string | null;
-  /** The sub's own "Pay now" link: pasted by the office with the invoice, or found in the email it came in. */
-  payLink?: { url: string; from: "office" | "email" } | null;
+  /** The sub's own "Pay now" link: pasted by the office with the invoice, or found in the email it came in (`pays`:
+   *  the found link's own words promised a payment — lib/subPay/payLink). */
+  payLink?: { url: string; from: "office" | "email"; pays?: boolean } | null;
 };
 
 /** One invoice recorded: its document kept, numbered, tied to the contract when there is one, checked, queued for the
@@ -495,7 +496,7 @@ export async function createInvoice(input: NewInvoice): Promise<InvoiceRow> {
   } else {
     await tellOffice(input.organizationId, q.projectId, invoiceInLine({ sub: q.contractor.name, number: created.number, amount: input.amount, what, project: q.project.name, flags: flags.length }), { quoteId: q.id, contractId: contract?.id ?? null, invoiceId: created.id, contractorId: q.contractorId, amount: input.amount }, `/dashboard/projects/${q.projectId}/subs?tab=invoices`);
   }
-  if (input.payLink?.url) await keepPayLink(input.organizationId, created.id, input.payLink.url, input.payLink.from).catch(() => null);
+  if (input.payLink?.url) await keepPayLink(input.organizationId, created.id, input.payLink.url, input.payLink.from, input.payLink.pays ?? false).catch(() => null);
   return invoiceById(input.organizationId, created.id);
 }
 
@@ -520,12 +521,12 @@ export async function invoiceFromContractPage(token: string, input: SubInvoiceIn
 }
 
 /** An invoice that came by email on an awarded quote's address (lib/subInbound): its document recorded already. */
-export async function invoiceFromEmail(quoteId: string, input: { documentId: string | null; inboundEmailId: string; note: string | null; amount?: number | null; payLink?: string | null }): Promise<InvoiceRow | null> {
+export async function invoiceFromEmail(quoteId: string, input: { documentId: string | null; inboundEmailId: string; note: string | null; amount?: number | null; payLink?: { url: string; pays: boolean } | null }): Promise<InvoiceRow | null> {
   const q = await db.projectSubQuote.findUnique({ where: { id: quoteId }, select: { organizationId: true, status: true } });
   if (!q || (q.status !== "AWARDED" && q.status !== "INVOICED")) return null;
   // `amount`: what the letter itself states as due, when it had no file to read (a "Pay now" email); `payLink`:
   // the pay button's address found in the letter (lib/subPay/payLink — a known payment site only).
-  return createInvoice({ organizationId: q.organizationId, quoteId, amount: input.amount ?? null, invoiceNumber: null, milestone: null, issuedAt: null, note: input.note, source: "EMAIL", file: null, documentId: input.documentId, inboundEmailId: input.inboundEmailId, actorId: null, payLink: input.payLink ? { url: input.payLink, from: "email" } : null });
+  return createInvoice({ organizationId: q.organizationId, quoteId, amount: input.amount ?? null, invoiceNumber: null, milestone: null, issuedAt: null, note: input.note, source: "EMAIL", file: null, documentId: input.documentId, inboundEmailId: input.inboundEmailId, actorId: null, payLink: input.payLink ? { url: input.payLink.url, from: "email", pays: input.payLink.pays } : null });
 }
 
 // ── the read ─────────────────────────────────────────────────────────────────
@@ -555,8 +556,8 @@ export async function readInvoice(invoiceId: string): Promise<{ ok: boolean; sta
     await db.subDocument.update({ where: { id: inv.document.id }, data: { sha256: doc.sha256 } }).catch(() => null);
     // Its own "Pay now" link, when the PDF carries one on a payment site JobFlex knows (2026-11-20) — kept before the
     // model is asked, so a failed read still leaves the button; never over a link the office pasted.
-    const payLink = payLinkOf([...(doc.links ?? []).map((url) => ({ url })), ...linksInText(doc.text)]);
-    if (payLink) await keepPayLink(inv.organizationId, inv.id, payLink.url, "pdf").catch(() => null);
+    const payLink = payLinkOf(doc.links ?? []);
+    if (payLink) await keepPayLink(inv.organizationId, inv.id, payLink.url, "pdf", payLink.pays).catch(() => null);
     const model = doc.from === "text" ? await resolveOpenAIModel() : getVisionModel();
     const reasoning = isReasoningModelName(model);
     const res = await getOpenAI().chat.completions.create({

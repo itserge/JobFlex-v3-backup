@@ -44,6 +44,10 @@ export function paySiteOf(host: string): string | null {
 }
 
 export type PayLink = { url: string; host: string; site: string | null; known: boolean };
+/** A link JobFlex found. `pays`: its own words said so ("Review and pay", "Pay now", "Pay online: …"). Without them
+ *  it is the invoice's page — a QuickBooks "View invoice" opens the same page whether the sub takes cards there or
+ *  not — and the pay box says "if it has a Pay button" instead of promising one. */
+export type FoundPayLink = PayLink & { pays: boolean };
 
 const ENTITIES: Record<string, string> = { "&amp;": "&", "&#38;": "&", "&#x26;": "&", "&quot;": '"', "&#34;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">" };
 const unescapeHtml = (s: string) => s.replace(/&(amp|quot|lt|gt|#38|#x26|#34|#39);/gi, (m) => ENTITIES[m.toLowerCase()] ?? m);
@@ -115,44 +119,65 @@ export function linksInHtml(html: string | null | undefined): LinkSeen[] {
   return out;
 }
 
-/** The https addresses printed in a text (a PDF's words, a plain letter); 200 at most. */
+/** The https addresses printed in a text (a PDF's words, a letter's plain part), each with the words right before it
+ *  on its line — forty characters: "Pay online: https://…", "Review and pay <https://…>"; 200 at most. */
 export function linksInText(text: string | null | undefined): LinkSeen[] {
-  const found = (text ?? "").match(/https:\/\/[^\s<>"'`)\]}]+/gi) ?? [];
-  return found.slice(0, 200).map((u) => ({ url: u.replace(/[.,;:!?]+$/, "") }));
+  const out: LinkSeen[] = [];
+  const t = text ?? "";
+  const re = /https:\/\/[^\s<>"'`)\]}]+/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t)) && out.length < 200) {
+    const before = t.slice(Math.max(0, m.index - 40), m.index);
+    const words = before.slice(before.lastIndexOf("\n") + 1).replace(/[<(\[]+\s*$/, "").replace(/\s+/g, " ").trim();
+    out.push({ url: m[0].replace(/[.,;:!?]+$/, ""), ...(words ? { words } : {}) });
+  }
+  return out;
 }
 
 const NOT_A_PAY_PAGE = /(^|[/._-])(privacy|terms|legal|security|unsubscribe|preferences|help|support|learn|about|sign-?up|log-?in|sign-?in|careers|blog|pricing|features|download|contact|community|resources|press|trust|status)([/._?-]|$)/i;
 const STATIC_FILE = /\.(png|jpe?g|gif|svg|ico|css|js|woff2?|webp)(\?|$)/i;
+/** Words that promise a payment on the other side of a link. */
+const SAYS_PAY = /\bpay\b|\bmake a payment\b/i;
 
-function scoreOf(link: PayLink, words: string): number {
+function scoreOf(link: PayLink, words: string): { score: number; pays: boolean } {
   const u = new URL(link.url);
   const path = `${u.pathname}${u.search}`;
-  if (STATIC_FILE.test(u.pathname) || NOT_A_PAY_PAGE.test(u.pathname)) return -1;
+  if (STATIC_FILE.test(u.pathname) || NOT_A_PAY_PAGE.test(u.pathname)) return { score: -1, pays: false };
   // A site's front door is not an invoice's pay page.
-  if ((u.pathname === "/" || u.pathname === "") && !u.search && !u.hash) return -1;
+  if ((u.pathname === "/" || u.pathname === "") && !u.search && !u.hash) return { score: -1, pays: false };
+  const pays = SAYS_PAY.test(words);
   let n = 0;
-  if (/\bpay\b|\bpay (now|invoice|online|this|bill)|review (and|&) pay|view (and|&) pay|make a payment/i.test(words)) n += 6;
+  if (pays) n += 6;
   else if (/\b(view|review|open|see)\b/i.test(words) && /\b(invoice|bill|statement)\b/i.test(words)) n += 3;
   if (/pay|invoice|checkout|portal|commerce|\/i\/|\/p\/|\/inv|billing/i.test(path)) n += 3;
   if (/^(connect|invoice|invoices|pay|checkout|buy|clienthub|app)\./i.test(u.hostname)) n += 2;
   if (/[A-Za-z0-9_-]{16,}/.test(path)) n += 1;
-  return n;
+  return { score: n, pays };
 }
 
 /** Of the links a sub's invoice carries (its email's, its PDF's), the one that pays it: on a payment site JobFlex
  *  knows, never a site's front door or its help and legal pages, the one whose words and address say "pay" loudest —
- *  the first of equals. Null when none is clearly it: better no button than a wrong one under a card. */
-export function payLinkOf(seen: ReadonlyArray<LinkSeen>): PayLink | null {
-  let best: { link: PayLink; score: number } | null = null;
-  const tried = new Set<string>();
+ *  the first of equals. Null when none is clearly it: better no button than a wrong one under a card. `pays` says
+ *  whether the link's own words promised a payment (FoundPayLink). */
+export function payLinkOf(seen: ReadonlyArray<LinkSeen>): FoundPayLink | null {
+  let best: { link: FoundPayLink; score: number } | null = null;
+  const at = new Map<string, number>();
   for (const s of seen) {
     const link = describePayLink(s.url);
-    if (!link || !link.known || tried.has(link.url)) continue;
-    tried.add(link.url);
-    const score = scoreOf(link, s.words ?? "");
-    if (score >= 3 && (!best || score > best.score)) best = { link, score };
+    if (!link || !link.known) continue;
+    const { score, pays } = scoreOf(link, s.words ?? "");
+    // The same address seen twice (the button, and the address printed under it): its loudest words count.
+    if ((at.get(link.url) ?? -Infinity) >= score) continue;
+    at.set(link.url, score);
+    if (score >= 3 && (!best || score > best.score || best.link.url === link.url)) best = { link: { ...link, pays }, score };
   }
   return best?.link ?? null;
+}
+
+/** A letter that reads as an invoice: its subject says so, or its words state an amount due. Guards the "no file,
+ *  but a pay link" rule — a thank-you note whose signature carries "Pay online" is not an invoice. */
+export function readsAsInvoice(subject: string | null | undefined, words: string | null | undefined): boolean {
+  return /\b(invoice|payment request|request for payment)\b/i.test(subject ?? "") || amountDueIn(words) !== null;
 }
 
 /** The amount a letter states as due: "Balance due $1,234.00", "Amount due: $500" — else the one dollar figure with
@@ -166,12 +191,22 @@ export function amountDueIn(text: string | null | undefined): number | null {
   return all.length === 1 ? all[0] : null;
 }
 
-/** The pay box's lines for a link. */
-export function payLinkWords(sub: string, link: PayLink): { tag: string; words: string; button: string } {
+/** The pay box's lines for a link. `pays: false` — a link JobFlex found whose words did not promise a payment (a
+ *  "View invoice", an address printed on a PDF): the invoice's page, with "if it has a Pay button". JobFlex knows the
+ *  SITE, never who is paid on that page — a forged invoice can carry a real QuickBooks link — so the words promise
+ *  nothing about where the money lands and ask for the one check that settles it: the name on the page. */
+export function payLinkWords(sub: string, link: PayLink & { pays?: boolean }): { tag: string; words: string; button: string } {
+  if (link.known && link.pays === false) {
+    return {
+      tag: link.site ?? "their page",
+      words: `Their invoice is online at ${link.host} (${link.site}). If it has a Pay button, you type your card there and pay ${sub} directly. Check that the page names them before you pay, then come back here and mark it paid.`,
+      button: `Open their ${link.site} invoice page`,
+    };
+  }
   if (link.known) {
     return {
       tag: link.site ?? "their page",
-      words: `Their invoice has its own Pay button. It opens ${link.host} (${link.site}) — you type your card there and the money goes straight to ${sub}. Come back here and mark it paid.`,
+      words: `Their invoice has its own Pay button. It opens ${link.host} (${link.site}) — you type your card there and pay ${sub} directly. Check that the page names them before you pay, then come back here and mark it paid.`,
       button: `Open their ${link.site} pay page`,
     };
   }
@@ -180,4 +215,11 @@ export function payLinkWords(sub: string, link: PayLink): { tag: string; words: 
     words: `This link opens ${link.host} — not a payment site JobFlex knows. Check that it is really ${sub}'s before you type a card there.`,
     button: `Open ${link.host}`,
   };
+}
+
+/** The invoice list's mark for a link: "has a Pay button (QuickBooks)" — or "online at QuickBooks" when its words
+ *  did not promise one. */
+export function payLinkMark(link: PayLink & { pays?: boolean }): string {
+  if (link.known && link.pays === false) return `online at ${link.site}`;
+  return `has a Pay button${link.site ? ` (${link.site})` : ""}`;
 }
