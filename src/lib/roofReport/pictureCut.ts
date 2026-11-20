@@ -53,11 +53,19 @@ async function cutSet(source: PictureBytes, src: PictureSource, roofPx: Array<{ 
   const pinOn = (c: PictureCrop) => (house ? onCut(house, c) : null);
   const hero = { ...(await polish(source, crop)), widthFt: crop.widthM * FT_PER_M, pin: pinOn(crop) };
   const wideCrop = reportCrop(src, roofPx, pinPx, WIDE_CROP);
-  // The property view is worth its place only when it shows clearly more ground than the cover does.
-  const wide = wideCrop && wideCrop.widthM > crop.widthM * 1.25 ? { ...(await polish(source, wideCrop, 1500)), widthFt: wideCrop.widthM * FT_PER_M, pin: pinOn(wideCrop) } : null;
+  // The property view is worth its place only when it shows clearly more ground than the cover does — and the whole
+  // house with yard round it (2026-11-20: a big house on a narrow photo came out cut off at the bottom).
+  const wide = wideCrop && wideCrop.widthM > crop.widthM * 1.25 && holdsRoof(wideCrop, roofPx, src, 2) ? { ...(await polish(source, wideCrop, 1500)), widthFt: wideCrop.widthM * FT_PER_M, pin: pinOn(wideCrop) } : null;
   const closeUps: CutSet["closeUps"] = [];
   for (const c of closeUpCrops(src, roofPx)) closeUps.push({ label: c.label, ...(await polish(source, c, 900)), widthFt: c.widthM * FT_PER_M });
   return { hero, wide, closeUps };
+}
+
+/** True when the cut holds the whole roof with `marginM` of ground round it (no outline: nothing to check). */
+export function holdsRoof(c: Pick<PictureCrop, "left" | "top" | "width" | "height">, roofPx: ReadonlyArray<{ x: number; y: number }> | null, src: Pick<PictureSource, "mPerPxX" | "mPerPxY">, marginM: number): boolean {
+  if (!roofPx || roofPx.length < 3) return true;
+  const mx = marginM / src.mPerPxX, my = marginM / src.mPerPxY;
+  return roofPx.every((p) => p.x >= c.left + mx && p.x <= c.left + c.width - mx && p.y >= c.top + my && p.y <= c.top + c.height - my);
 }
 
 /** A spot of the source picture in a cut's own frame (0..1 across and down); null when it falls outside the cut. */
@@ -138,7 +146,7 @@ export function googleAsk(outline: LatLng[] | null, pin: LatLng | null): { centr
  * roof, and where each pin falls on that cut. The pins are drawn by the PDF, over the picture; nothing is drawn into
  * the picture here. Pins that fall outside the cut are left out.
  */
-export async function cutPartsPicture(input: { rgb: Uint8Array; width: number; height: number; mPerPx: number; outline: ReadonlyArray<{ x: number; y: number }>; pins: ReadonlyArray<RoofPin> }): Promise<(CutPicture & { pins: Array<RoofPin & { at: { x: number; y: number } }> }) | null> {
+export async function cutPartsPicture(input: { rgb: Uint8Array; width: number; height: number; mPerPx: number; outline: ReadonlyArray<{ x: number; y: number }>; pins: ReadonlyArray<RoofPin> }): Promise<(CutPicture & { pins: Array<RoofPin & { at: { x: number; y: number } }>; holds: boolean }) | null> {
   const { mPerPx } = input;
   if (!(mPerPx > 0) || input.outline.length < 3) return null;
   const px = (p: { x: number; y: number }) => ({ x: p.x / mPerPx, y: p.y / mPerPx });
@@ -150,5 +158,5 @@ export async function cutPartsPicture(input: { rgb: Uint8Array; width: number; h
   });
   const house = insidePoint(input.outline.map(px));
   const cut = await polish({ raw: input.rgb, width: input.width, height: input.height }, { ...crop, focus: house ? { x: (house.x - crop.left) / crop.width, y: (house.y - crop.top) / crop.height } : { x: 0.5, y: 0.5 } }, 1400);
-  return { ...cut, widthFt: crop.widthM * FT_PER_M, pins };
+  return { ...cut, widthFt: crop.widthM * FT_PER_M, pins, holds: holdsRoof(crop, input.outline.map(px), { mPerPxX: mPerPx, mPerPxY: mPerPx }, 0.5) };
 }
