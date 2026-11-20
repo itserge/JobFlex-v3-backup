@@ -49,6 +49,7 @@ import { after } from "next/server";
 import { acceptInvoiceRead, approveInvoice, attachWaiver, createInvoice, disputeInvoice, editInvoice, invoiceFromContractPage, readInvoiceAgain, recordPayment, rejectInvoiceRead, releaseRetainage, runPendingInvoiceReads, sendInvoiceToRamp, voidInvoice, voidPayment, waiverFromContractPage, type InvoiceRow, type PaymentRow } from "@/lib/subInvoices/server";
 import { MANUAL_METHODS, WAIVER_KINDS, subInvoiceInput, type PayMethod } from "@/lib/subInvoices/shared";
 import { afterPayWords } from "@/lib/subInvoices/stage";
+import { cleanPayUrl } from "@/lib/subPay/payLink";
 import { markStage } from "@/lib/projectStages/server";
 import { requireFeatureOrThrow } from "@/lib/entitlements";
 import { getOrgPlanById } from "@/lib/orgPlan";
@@ -548,8 +549,10 @@ const invoicePatch = z.object({
 
 export async function enterSubInvoice(raw: unknown): Promise<InvoiceRow> {
   const { organizationId, user } = await withFeature(requireEstimatorOrManager(), "subcontractors");
-  const d = z.object({ quoteId: ID, amount: z.number().min(0).max(100_000_000).nullable(), invoiceNumber: z.string().trim().max(60).nullable(), milestone: z.number().int().min(0).max(20).nullable(), issuedAt: DAY.nullable(), dueAt: DAY.nullable(), note: z.string().trim().max(1000).nullable(), file: fileIn.nullable() }).parse(raw);
-  const row = await createInvoice({ organizationId, quoteId: d.quoteId, amount: d.amount, invoiceNumber: d.invoiceNumber, milestone: d.milestone, issuedAt: d.issuedAt, dueAt: d.dueAt, note: d.note, source: "OFFICE", file: d.file, actorId: user.id });
+  const d = z.object({ quoteId: ID, amount: z.number().min(0).max(100_000_000).nullable(), invoiceNumber: z.string().trim().max(60).nullable(), milestone: z.number().int().min(0).max(20).nullable(), issuedAt: DAY.nullable(), dueAt: DAY.nullable(), note: z.string().trim().max(1000).nullable(), file: fileIn.nullable(), payLink: z.string().trim().max(2000).nullable().optional() }).parse(raw);
+  // Their own "Pay now" link, pasted with the invoice (lib/subPay/payLink): only an address fit to open is kept.
+  const payLink = d.payLink ? cleanPayUrl(d.payLink) : null;
+  const row = await createInvoice({ organizationId, quoteId: d.quoteId, amount: d.amount, invoiceNumber: d.invoiceNumber, milestone: d.milestone, issuedAt: d.issuedAt, dueAt: d.dueAt, note: d.note, source: "OFFICE", file: d.file, actorId: user.id, payLink: payLink ? { url: payLink, from: "office" } : null });
   if (d.file) after(() => runPendingInvoiceReads(2).then(() => undefined));
   touched(row.projectId);
   return row;

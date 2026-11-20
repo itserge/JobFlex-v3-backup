@@ -5,7 +5,11 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireManager } from "@/lib/orgContext";
+import { requireEstimatorOrManager, requireManager } from "@/lib/orgContext";
+import { db } from "@/lib/db";
+import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
+import { invoiceNo } from "@/lib/subInvoices/shared";
+import { dropPayLink, keepPayLink } from "@/lib/subPay/payLinkServer";
 import { withFeature } from "@/lib/customPageAccess";
 import { requireFeatureOrThrow } from "@/lib/entitlements";
 import { getOrgPlanById } from "@/lib/orgPlan";
@@ -66,6 +70,43 @@ export async function checkSubDeposits(invoiceId: string): Promise<Done> {
     const words = await checkDeposits(organizationId, ID.parse(invoiceId));
     revalidatePath("/dashboard/projects", "layout");
     return { ok: true, words };
+  } catch (err) {
+    return { ok: false, error: said(err) };
+  }
+}
+
+// ── the sub's own "Pay now" link (lib/subPay/payLink) ───────────────────────────────────────────────────────────
+
+/** The office's own people who work the invoices (not only those who may move money): keeping a link moves none. */
+async function invoiceDesk(invoiceId: string) {
+  const ctx = await withFeature(requireEstimatorOrManager(), "subcontractors");
+  const id = ID.parse(invoiceId);
+  const inv = await db.subInvoice.findFirst({ where: { id, organizationId: ctx.organizationId }, select: { id: true, number: true, projectId: true, quoteId: true } });
+  if (!inv) throw new Error("Invoice not found");
+  return { ...ctx, inv };
+}
+
+/** "Save their Pay Now link": the address the office copied from the sub's invoice email, kept on the invoice. */
+export async function saveSubPayLink(invoiceId: string, url: string): Promise<Done> {
+  try {
+    const { organizationId, user, inv } = await invoiceDesk(invoiceId);
+    const kept = await keepPayLink(organizationId, inv.id, String(url ?? "").slice(0, 4000), "office");
+    if (!kept) return { ok: false, error: "That is not a link I can keep — it has to start with https:// (in their email, right-click the Pay button and choose Copy link address)." };
+    await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.PROJECT, summary: `Put the sub's own pay link (${kept.host}) on ${invoiceNo(inv.number)}`, meta: { projectId: inv.projectId, quoteId: inv.quoteId, invoiceId: inv.id } });
+    revalidatePath("/dashboard/projects", "layout");
+    return { ok: true, words: kept.known ? `Their ${kept.site} pay link is on the invoice.` : `The link is on the invoice — it opens ${kept.host}, not a payment site JobFlex knows; check it before you type a card there.` };
+  } catch (err) {
+    return { ok: false, error: said(err) };
+  }
+}
+
+/** "Remove the link". */
+export async function removeSubPayLink(invoiceId: string): Promise<Done> {
+  try {
+    const { organizationId, inv } = await invoiceDesk(invoiceId);
+    await dropPayLink(organizationId, inv.id);
+    revalidatePath("/dashboard/projects", "layout");
+    return { ok: true, words: "The pay link is off the invoice." };
   } catch (err) {
     return { ok: false, error: said(err) };
   }

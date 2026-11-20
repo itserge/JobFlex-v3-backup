@@ -19,13 +19,15 @@ import { localDayKey } from "@/lib/jobProgressShared";
 import { putPrivate, safePathname } from "@/lib/media/privateStore";
 import { isoDay } from "@/lib/projectTimeline/shared";
 import { getResendInbound, isResendInboundEnabled } from "@/lib/sdk/resend";
-import { isAutoReply } from "@/lib/supportInbound";
+import { emailAddressOf, isAutoReply } from "@/lib/supportInbound";
 import { linkClosed } from "@/lib/projectSubs/shared";
 import { addVersionFromEmail, quoteByToken, tellOffice } from "@/lib/projectSubs/server";
 import { DOC_SELECT, docRow, recordDocument, type DocRow } from "@/lib/subDocs/server";
 import { MAX_DOC_BYTES, docPathname, safeDocName } from "@/lib/subDocs/shared";
 import { inboundConfig } from "./config";
-import { excerptOf, inboundLine, pickDocuments, requestNumberFromSubject, senderMatches, sniffType, tokenFromAddresses, whyWords, type InboundAttachmentIn, type InboundWhy } from "./shared";
+import { excerptOf, hostOfAddress, inboundLine, isForwarded, pickDocuments, requestNumberFromSubject, senderMatches, sniffType, tokenFromAddresses, wholeWordsOf, whyWords, type InboundAttachmentIn, type InboundWhy } from "./shared";
+import { parseGmailSettings } from "@/lib/settings";
+import { amountDueIn, linksInHtml, linksInText, payLinkOf, paySiteOf, readsAsInvoice } from "@/lib/subPay/payLink";
 
 export type { InboundConfig } from "./config";
 export { inboundConfig, inboundReplyTo } from "./config";
@@ -38,6 +40,7 @@ export type ReceivedEmail = {
   to?: string[] | null;
   cc?: string[] | null;
   bcc?: string[] | null;
+  reply_to?: string[] | null;
   received_for?: string[] | null;
   subject?: string | null;
   message_id?: string | null;
@@ -107,6 +110,27 @@ async function keepRaw(url: string | null | undefined, organizationId: string | 
   return put.url;
 }
 
+/** The letter came from one of the company's own people (2026-11-20): the office forwarding a sub's invoice email —
+ *  its "Pay now" button and its PDF — to the request's address is taken as the sub's letter, not held as a stranger's.
+ *  Its people: a member's sign-in address, the billing address, the company's connected mailbox and its reply-to. */
+async function fromTheOffice(organizationId: string, from: string | null | undefined): Promise<boolean> {
+  const addr = emailAddressOf(from ?? null)?.toLowerCase() ?? null;
+  if (!addr) return false;
+  const [seat, org] = await Promise.all([
+    db.membership.findFirst({ where: { organizationId, user: { email: addr } }, select: { id: true } }).catch(() => null),
+    db.organization.findUnique({ where: { id: organizationId }, select: { billingEmail: true, gmailSettingsJson: true } }).catch(() => null),
+  ]);
+  if (seat) return true;
+  const mail = parseGmailSettings(org?.gmailSettingsJson);
+  return [org?.billingEmail, mail.connectedEmail, mail.replyTo].some((x) => (emailAddressOf(x ?? null) ?? "").toLowerCase() === addr);
+}
+
+/** One header's value, whatever case its name was sent in. */
+function headerOf(headers: Record<string, string> | null | undefined, name: string): string | null {
+  for (const [k, v] of Object.entries(headers ?? {})) if (k.toLowerCase() === name) return String(v);
+  return null;
+}
+
 export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResult> {
   const providerId = d.email_id?.trim();
   if (!providerId) throw new Error("The letter has no id.");
@@ -124,6 +148,7 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
   let headers = d.headers ?? null;
   let subject = d.subject ?? null;
   let rawUrl: string | null | undefined = d.raw_url ?? null;
+  let replyTo: string | null = d.reply_to?.[0] ?? null;
   let attachments: InboundAttachmentIn[] = (d.attachments ?? []).map((a) => ({ id: a.id, filename: a.filename ?? null, contentType: a.content_type ?? null, size: a.size ?? null, disposition: a.content_disposition ?? null, contentId: a.content_id ?? null, downloadUrl: a.download_url ?? null }));
   const carried = text != null || html != null || attachments.some((a) => a.downloadUrl);
   if (!carried && isResendInboundEnabled()) {
@@ -135,12 +160,24 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
     headers = got.data.headers;
     subject = got.data.subject || subject;
     rawUrl = got.data.raw?.download_url ?? null;
+    replyTo = got.data.reply_to?.[0] ?? replyTo;
     const list = await resend.emails.receiving.attachments.list({ emailId: providerId });
     const links = new Map((list.data?.data ?? []).map((x) => [x.id, x.download_url]));
     attachments = got.data.attachments.map((a) => ({ id: a.id, filename: a.filename, contentType: a.content_type, size: a.size, disposition: a.content_disposition, contentId: a.content_id, downloadUrl: links.get(a.id) ?? null }));
   }
 
-  const excerpt = excerptOf(text, html, 4000);
+  replyTo = replyTo ?? headerOf(headers, "reply-to");
+  // A reply quotes the letter it answers, and the quote is cut. A FORWARD is the other way round — the office (or the
+  // sub) forwarding the QuickBooks invoice email: the letter under the mail app's header IS the letter — and an
+  // invoicing service's own email (told by its sender's host) quotes nothing. For both the whole words are read.
+  const sentBy = paySiteOf(hostOfAddress(d.from) ?? "");
+  const service = sentBy !== null && sentBy !== "JobFlex";
+  const whole = service || isForwarded(subject, text, html);
+  const full = whole ? wholeWordsOf(text, html, 20_000) : null;
+  const excerpt = full === null ? excerptOf(text, html, 4000) : full.length > 4000 ? `${full.slice(0, 3999).trimEnd()}…` : full;
+  // The letter's own "Pay now" link (2026-11-20 — a QuickBooks, Stripe or Square invoice email carries a button):
+  // the button's address, kept on the invoice so the pay box opens it. A known payment site only (lib/subPay/payLink).
+  const mailLink = payLinkOf([...linksInHtml(html), ...linksInText(text)]);
   const now = new Date();
   const receivedAt = d.created_at ? new Date(d.created_at) : now;
   const organizationId = door?.organizationId ?? null;
@@ -148,13 +185,17 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
   // Part 5a: on awarded work the request is closed for prices but open for invoices — a letter with a document there
   // is the sub's invoice.
   const invoicing = !!door && (door.status === "AWARDED" || door.status === "INVOICED");
+  // An invoicing service sends in the sub's name (2026-11-20): QuickBooks' invoice email is From its own mailbox
+  // (quickbooks@notification.intuit.com) with the sub in Reply-To — the sub's letter when that address is theirs.
+  const viaService = !!door && service && senderMatches(replyTo, door.contractorEmail) === "match";
   // Why it would wait for a person.
   let why: InboundWhy = "matched";
   if (!token) why = "no-address";
   else if (!door) why = "no-such-request";
   else if (door.closed && !invoicing) why = "request-closed";
-  else if (senderMatches(d.from, door.contractorEmail) === "other") why = "stranger";
-  if (isAutoReply(subject ?? "", headers)) why = "auto-reply";
+  else if (senderMatches(d.from, door.contractorEmail) === "other" && !viaService && !(await fromTheOffice(door.organizationId, d.from))) why = "stranger";
+  // A service's invoice email is automatic by nature (its headers may say so) and is no auto-reply.
+  if (isAutoReply(subject ?? "", headers) && !(service && mailLink)) why = "auto-reply";
   const state = why === "matched" ? "MATCHED" : why === "auto-reply" ? "IGNORED" : "REVIEW";
 
   const keptRaw = await keepRaw(rawUrl, organizationId, providerId);
@@ -225,7 +266,7 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
       if (k.scan !== "SKIPPED") await db.subDocument.update({ where: { id: other.id }, data: { scanStatus: k.scan } }).catch(() => undefined);
     }
     const { invoiceFromEmail } = await import("@/lib/subInvoices/server");
-    const inv = await invoiceFromEmail(door.quoteId, { documentId: doc.id, inboundEmailId: row.id, note: excerpt ? excerpt.slice(0, 1000) : null });
+    const inv = await invoiceFromEmail(door.quoteId, { documentId: doc.id, inboundEmailId: row.id, note: excerpt ? excerpt.slice(0, 1000) : null, payLink: mailLink ? { url: mailLink.url, pays: mailLink.pays } : null });
     return { outcome: "matched", inboundId: row.id, versionId: null, why, words: inv ? `${first.name} is ${door.contractorName}'s invoice SI-${inv.number}; the figures are being read.` : `${first.name} is kept on the letter.` };
   }
   if (first) {
@@ -238,6 +279,17 @@ export async function ingestReceivedEmail(d: ReceivedEmail): Promise<IngestResul
     await db.inboundEmail.update({ where: { id: row.id }, data: { versionId: r.version.id } });
     await tellOffice(door.organizationId, door.projectId, inboundLine(door.contractorName, door.what, door.projectName, first.name, excerpt), { quoteId: door.quoteId, requestId: door.requestId, versionId: r.version.id, inboundId: row.id });
     return { outcome: "matched", inboundId: row.id, versionId: r.version.id, why, words: `${first.name} is on ${door.contractorName}'s quote as V${r.version.version}; the figures are being read.` };
+  }
+
+  // No file, but a "Pay now" link on awarded work (2026-11-20): that letter IS the invoice — a QuickBooks or Square
+  // invoice email often attaches nothing. An invoice to review, with the amount the letter states when it states one
+  // plainly, and the button's address on it; the office is told as for any invoice. Only a letter that reads as an
+  // invoice (its subject says so, or it states an amount): a thank-you whose signature says "Pay online" stays a note.
+  const stated = amountDueIn(full ?? excerpt) ?? (whole && text?.trim() && html ? amountDueIn(wholeWordsOf(null, html, 20_000)) : null);
+  if (invoicing && mailLink && (stated !== null || readsAsInvoice(subject, null))) {
+    const { invoiceFromEmail } = await import("@/lib/subInvoices/server");
+    const inv = await invoiceFromEmail(door.quoteId, { documentId: null, inboundEmailId: row.id, note: excerpt ? excerpt.slice(0, 1000) : null, amount: stated, payLink: { url: mailLink.url, pays: mailLink.pays } });
+    if (inv) return { outcome: "matched", inboundId: row.id, versionId: null, why, words: `${door.contractorName}'s invoice SI-${inv.number}, from the ${mailLink.site ?? "pay"} link in their email${inv.amount == null ? " — the amount is to confirm" : ""}.` };
   }
 
   // No document: the words are kept as a note on the quote — and the office hears it like a price, by text and email
