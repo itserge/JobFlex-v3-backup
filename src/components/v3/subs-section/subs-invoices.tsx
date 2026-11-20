@@ -2,15 +2,20 @@
 // THE INVOICES AND PAYMENTS TABS (2026-11-09, the subcontractors plan, part 5a). Invoices: the figures (billed, approved,
 // paid, retainage held, owed now), each signed contract's money with "Release retainage", then every invoice — SI-1001,
 // the sub, their number, the payment of the schedule it bills, the amount, its state and the rules' flags — and one
-// BlueprintSheet per invoice: the document in the viewer with "What the AI read" beside it (Use these, Not right, Read
-// again), the figures to correct, Approve (a second press when there are flags), Question it (the sub is told why),
-// Void, the payment form (what was paid, the retainage kept, how, the reference, the day, the sub's lien waiver), Pay
-// with Ramp when Ramp is connected, and the payments already on it. "+ Invoice" enters one the office received.
-// Payments: every payment with its waiver (or "waiver missing"), Void, + Waiver. Every write is actions/projectSubs.
+// panel per invoice (on the right on a desk — the page sits in SheetsOnTheSide; 2026-11-20, owner: "I don't like this
+// pop-out … right in the middle of the screen"): where it is (a band with the money and four steps: received, approved,
+// paid, the stage), their file as a card with what the AI read in it, what to check, the figures, Approve / Question
+// it / Void, then PAY — Ramp's Bill Pay when connected, or "Paid another way?": one tap on how (ACH, Zelle, check,
+// card…), the amount and day filled in, Mark $X paid — with where the money goes (their email, phone, the invoice's
+// remit-to) and, said once, that the Stripe / Square / Stax connected for clients' payments cannot pay a sub. After the
+// money: the stage — closed when every sub on it is paid (or "Close Site Prep" when tasks are open) and its money
+// against its budget. "+ Invoice" enters one the office received. Payments: every payment with its waiver (or "waiver
+// missing"), Void, + Waiver. Every write is actions/projectSubs.
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   approveSubInvoice,
+  closeStageWhenPaid,
   disputeSubInvoice,
   editSubInvoice,
   enterSubInvoice,
@@ -29,13 +34,34 @@ import { DocViewer, type ViewerDoc } from "@/components/v3/docs/doc-viewer";
 import type { QuoteRow } from "@/lib/projectSubs/server";
 import type { ContractRow } from "@/lib/subContracts/server";
 import { contractNo, milestoneAmounts } from "@/lib/subContracts/shared";
-import type { InvoiceRow, InvoicesRead, PaymentRow } from "@/lib/subInvoices/server";
-import { INVOICE_LABEL, MANUAL_METHODS, METHOD_LABEL, WAIVER_KINDS, WAIVER_LABEL, invoiceNo, invoiceReadSummary, invoiceStatusOf, usd, waiverKindFor, type PayMethod, type WaiverKind } from "@/lib/subInvoices/shared";
+import type { InvoiceRow, InvoiceStage, InvoicesRead, PaymentRow } from "@/lib/subInvoices/server";
+import {
+  CHOICE_LABEL,
+  INVOICE_LABEL,
+  MANUAL_METHODS,
+  METHOD_LABEL,
+  PAY_CHOICES,
+  REFERENCE_LABEL,
+  WAIVER_KINDS,
+  WAIVER_LABEL,
+  cantPayWords,
+  invoiceNo,
+  invoiceReadSummary,
+  invoiceStatusOf,
+  readAmountOf,
+  readEmptyOf,
+  usd,
+  waiverKindFor,
+  type Connected,
+  type PayMethod,
+  type WaiverKind,
+} from "@/lib/subInvoices/shared";
 import { REVIEW_LABEL, reviewStatusOf } from "@/lib/subQuotes/shared";
 import { DOC_ACCEPT, docSize } from "@/lib/subDocs/shared";
 import { DocUploadError, uploadSubDocument, type UploadedFile } from "@/lib/subDocs/client";
 import h from "@/components/v3/project-links/project-hub.module.css";
 import s from "./subs.module.css";
+import p from "./subs-pay.module.css";
 
 const shortDay = (iso: string) => new Date(`${iso.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -47,7 +73,19 @@ function tone(status: string): string {
   return st === "PAID" ? s.pillIn : st === "APPROVED" ? s.pillIn : st === "DISPUTED" || st === "VOID" ? s.pillLate : s.pillWait;
 }
 
-type Props = { read: InvoicesRead; quotes: QuoteRow[]; contracts: ContractRow[]; canManage: boolean; ramp: boolean; projectId: string; onNote: (w: string | null) => void; refresh: () => void };
+type Props = { read: InvoicesRead; quotes: QuoteRow[]; contracts: ContractRow[]; canManage: boolean; ramp: boolean; connected: Connected; projectId: string; onNote: (w: string | null) => void; refresh: () => void };
+
+/** The note inside the panel after a press — kept by the tab, since the panel starts afresh when the invoice's state
+ *  changes (paid → its key changes). */
+type PanelNews = { id: string; words: string; err: boolean };
+
+/** The file's kind for its badge: PDF, or a picture's own extension. */
+function fileBadge(d: { name: string; contentType: string | null }): { text: string; pic: boolean } {
+  const ext = (d.name.match(/\.([a-z0-9]{1,5})$/i)?.[1] ?? "").toUpperCase();
+  if ((d.contentType ?? "") === "application/pdf" || ext === "PDF") return { text: "PDF", pic: false };
+  if ((d.contentType ?? "").startsWith("image/") || /^(JPE?G|PNG|GIF|WEBP|HEIC|HEIF)$/.test(ext)) return { text: ext === "JPEG" || !ext ? "JPG" : ext.slice(0, 4), pic: true };
+  return { text: ext.slice(0, 4) || "FILE", pic: false };
+}
 
 /** One file picked and sent through the office's door, with a progress number. */
 function useOfficeUpload(projectId: string) {
@@ -63,8 +101,9 @@ function useOfficeUpload(projectId: string) {
   return { pct, up };
 }
 
-export function SubsInvoices({ read, quotes, contracts, canManage, ramp, projectId, onNote, refresh }: Props) {
+export function SubsInvoices({ read, quotes, contracts, canManage, ramp, connected, projectId, onNote, refresh }: Props) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [panelNews, setPanelNews] = useState<PanelNews | null>(null);
   const [entering, setEntering] = useState(false);
   const [releasing, setReleasing] = useState<{ contractId: string; amount: string; method: PayMethod; reference: string; paidAt: string; key: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -148,7 +187,7 @@ export function SubsInvoices({ read, quotes, contracts, canManage, ramp, project
                           void act("release", async () => {
                             const r = await releaseSubRetainage({ contractId: c.id, amount: num(releasing.amount) || null, method: releasing.method, reference: releasing.reference.trim() || null, paidAt: releasing.paidAt, key: releasing.key });
                             setReleasing(null);
-                            return `${r.payment.words} — ${c.contractorName}.`;
+                            return `${r.payment.words} — ${c.contractorName}.${r.stage ? ` ${r.stage}` : ""}`;
                           })
                         }
                         data-subs-release-send
@@ -209,8 +248,8 @@ export function SubsInvoices({ read, quotes, contracts, canManage, ramp, project
                   {x.document && x.reviewStatus !== "NONE" && x.status === "RECEIVED" ? <div className={s.muted} style={{ fontSize: 12.5, marginTop: 2 }}>{REVIEW_LABEL[reviewStatusOf(x.reviewStatus)]}</div> : null}
                 </div>
                 <div className={h.stageActs}>
-                  <button type="button" className={h.btnSm} onClick={() => setOpenId(x.id)} data-subs-invoice-open-btn>
-                    Open
+                  <button type="button" className={canManage && x.status === "APPROVED" ? h.btnPrimary : h.btnSm} onClick={() => { setPanelNews(null); setOpenId(x.id); }} data-subs-invoice-open-btn>
+                    {canManage && x.status === "APPROVED" ? "Pay" : "Open"}
                   </button>
                 </div>
               </div>
@@ -221,105 +260,282 @@ export function SubsInvoices({ read, quotes, contracts, canManage, ramp, project
         )}
       </section>
 
-      <InvoiceSheet key={open ? `${open.id}:${open.status}` : "none"} invoice={open} contracts={contracts} canManage={canManage} ramp={ramp} projectId={projectId} onClose={() => setOpenId(null)} onNote={onNote} refresh={refresh} />
+      <InvoiceSheet
+        key={open ? `${open.id}:${open.status}` : "none"}
+        invoice={open}
+        stage={open?.stageId ? (read.stages[open.stageId] ?? null) : null}
+        contracts={contracts}
+        canManage={canManage}
+        ramp={ramp}
+        connected={connected}
+        projectId={projectId}
+        news={open && panelNews?.id === open.id ? panelNews : null}
+        setNews={(words, err = false) => setPanelNews(open && words ? { id: open.id, words, err } : null)}
+        onClose={() => { setOpenId(null); setPanelNews(null); }}
+        onNote={onNote}
+        refresh={refresh}
+      />
       <EnterSheet open={entering} quotes={quotes} contracts={contracts} projectId={projectId} onClose={() => setEntering(false)} onDone={(row) => { setEntering(false); setOpenId(row.id); onNote(`${invoiceNo(row.number)} entered — check it, then approve it.`); refresh(); }} />
     </>
   );
 }
 
-function InvoiceSheet({ invoice, contracts, canManage, ramp, projectId, onClose, onNote, refresh }: { invoice: InvoiceRow | null; contracts: ContractRow[]; canManage: boolean; ramp: boolean; projectId: string; onClose: () => void; onNote: (w: string | null) => void; refresh: () => void }) {
+function InvoiceSheet({
+  invoice,
+  stage,
+  contracts,
+  canManage,
+  ramp,
+  connected,
+  projectId,
+  news,
+  setNews,
+  onClose,
+  onNote,
+  refresh,
+}: {
+  invoice: InvoiceRow | null;
+  stage: InvoiceStage | null;
+  contracts: ContractRow[];
+  canManage: boolean;
+  ramp: boolean;
+  connected: Connected;
+  projectId: string;
+  news: PanelNews | null;
+  setNews: (words: string | null, err?: boolean) => void;
+  onClose: () => void;
+  onNote: (w: string | null) => void;
+  refresh: () => void;
+}) {
   const x = invoice;
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
   const [viewing, setViewing] = useState<ViewerDoc | null>(null);
   const [edit, setEdit] = useState(() => ({ amount: x?.amount != null ? String(x.amount) : "", invoiceNumber: x?.invoiceNumber ?? "", milestone: x?.milestone != null ? String(x.milestone) : "", issuedAt: x?.issuedAt ?? "", dueAt: x?.dueAt ?? "" }));
+  const [showFigures, setShowFigures] = useState(() => x?.status === "RECEIVED");
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [disputing, setDisputing] = useState<string | null>(null);
-  const [pay, setPay] = useState(() => ({ amount: x?.suggest ? String(x.suggest.amount) : "", held: x?.suggest ? String(x.suggest.held) : "0", method: "CHECK" as PayMethod, reference: "", paidAt: todayIso(), waiverKind: waiverKindFor(false) as WaiverKind, waiver: null as File | null, key: newKey() }));
+  const [how, setHow] = useState<PayMethod | null>(null);
+  const [waiverOpen, setWaiverOpen] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [pay, setPay] = useState(() => ({ amount: x?.suggest ? String(x.suggest.amount) : "", held: x?.suggest ? String(x.suggest.held) : "0", reference: "", paidAt: todayIso(), waiverKind: waiverKindFor(false) as WaiverKind, waiver: null as File | null, key: newKey() }));
   const up = useOfficeUpload(projectId);
   const waiverRef = useRef<HTMLInputElement | null>(null);
   const contract = x?.contractId ? (contracts.find((c) => c.id === x.contractId) ?? null) : null;
   const msRows = useMemo(() => (contract ? milestoneAmounts(contract.amount, contract.milestones) : []), [contract]);
 
-  async function act(k: string, fn: () => Promise<string | null | void>) {
+  /** A press: its words to the page's note and the panel's — or, as { note, panel }, the whole to the page and the
+   *  panel only what its own blocks below do not already say (the stage's words sit in the stage block). */
+  async function act(k: string, fn: () => Promise<string | { note: string; panel: string } | null | void>) {
     setBusy(k);
-    setErr(null);
+    setNews(null);
     try {
       const words = await fn();
-      if (typeof words === "string") onNote(words);
+      if (typeof words === "string") {
+        onNote(words);
+        setNews(words);
+      } else if (words && typeof words === "object") {
+        onNote(words.note);
+        setNews(words.panel);
+      }
       refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "That didn't go through.");
+      setNews(e instanceof Error ? e.message : "That didn't go through.", true);
     } finally {
       setBusy(null);
     }
   }
 
+  async function copy(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(key);
+      window.setTimeout(() => setCopied((c) => (c === key ? null : c)), 1600);
+    } catch {
+      setCopied(null);
+    }
+  }
+
   if (!x) return <BlueprintSheet open={false} onClose={onClose} />;
   const st = invoiceStatusOf(x.status);
-  const editable = canManage && (st === "RECEIVED" || st === "APPROVED") && !x.payments.some((p) => p.status === "RECORDED");
+  const editable = canManage && (st === "RECEIVED" || st === "APPROVED") && !x.payments.some((pp) => pp.status === "RECORDED");
   const doc: ViewerDoc | null = x.document ? { id: x.document.id, name: x.document.name, href: `/api/subs/doc/${x.document.id}`, contentType: x.document.contentType, downloadHref: `/api/subs/doc/${x.document.id}?download=1`, meta: `${x.contractorName} · ${invoiceNo(x.number)}${x.document.bytes ? ` · ${docSize(x.document.bytes)}` : ""}` } : null;
-  const paidFull = st === "PAID";
+  const read = x.read?.read ?? null;
+  const empty = readEmptyOf(read);
+  const readAmount = readAmountOf(read);
+  const flags = st === "RECEIVED" || st === "APPROVED" ? x.flags.filter((f) => f.kind !== "read-empty") : [];
+  const came = x.source === "EMAIL" ? "emailed" : x.source === "OFFICE" ? "entered by the office" : "sent from their page";
+  const lastPaid = x.payments.filter((pp) => pp.status === "RECORDED").slice(-1)[0] ?? null;
+  const toPay = x.suggest?.amount ?? x.left ?? x.amount ?? 0;
+  const keptPct = x.retainagePct && x.retainagePct > 0 ? x.retainagePct : null;
+  const cant = cantPayWords(connected);
+  const tone = st === "PAID" ? "paid" : st === "RECEIVED" ? "review" : st === "DISPUTED" ? "disputed" : st === "VOID" ? "void" : "approved";
+  const band =
+    st === "RECEIVED"
+      ? { what: "To review", money: x.amount != null ? usd(x.amount) : "Amount to confirm", sub: "Check it, then approve it — then pay it here." }
+      : st === "APPROVED"
+        ? { what: "Approved — to pay", money: usd(x.left ?? x.amount ?? 0), sub: x.amount != null && x.left != null && x.left < x.amount ? `left of ${usd(x.amount)}` : `${x.milestoneName ?? x.stageName ?? "the work"}${x.dueAt ? ` · due ${shortDay(x.dueAt)}` : ""}` }
+        : st === "PAID"
+          ? { what: "Paid in full", money: usd(x.amount ?? x.paid), sub: `${lastPaid ? lastPaid.words : "paid"}${x.held ? ` · ${usd(x.held)} retainage held, paid with the last payment` : ""}` }
+          : st === "DISPUTED"
+            ? { what: "Questioned", money: x.amount != null ? usd(x.amount) : "—", sub: x.disputeReason ?? "The sub was told what is wrong." }
+            : { what: "Void", money: x.amount != null ? usd(x.amount) : "—", sub: x.voidReason ?? "Not counted." };
+  const steps: Array<{ key: string; label: string; cap: string; state: "done" | "now" | "next" }> = [
+    { key: "in", label: "Received", cap: `${shortDay(x.receivedAt)} · ${came}`, state: "done" },
+    { key: "ok", label: "Approved", cap: x.approvedAt ? shortDay(x.approvedAt) : st === "RECEIVED" ? "your check" : "—", state: st === "RECEIVED" ? "now" : st === "APPROVED" || st === "PAID" ? "done" : "next" },
+    { key: "paid", label: "Paid", cap: st === "PAID" ? (lastPaid ? shortDay(lastPaid.paidAt) : "yes") : x.paid > 0 ? `${usd(x.paid)} so far` : "—", state: st === "PAID" ? "done" : st === "APPROVED" ? "now" : "next" },
+  ];
+  if (stage) steps.push({ key: "stage", label: "Stage", cap: `${stage.name} · ${stage.status === "DONE" ? "closed" : "open"}`, state: stage.status === "DONE" ? "done" : st === "PAID" && stage.next.kind === "close" ? "now" : "next" });
+  const showStage = !!stage && stage.next.kind !== "none" && (st === "PAID" || stage.next.kind === "close" || stage.next.kind === "closed");
+  const badge = x.document ? fileBadge(x.document) : null;
+  const payAmount = num(pay.amount) || 0;
 
   return (
     <>
-      <BlueprintSheet open onClose={() => busy === null && onClose()} title={`${invoiceNo(x.number)} · ${x.contractorName}`} description={`${x.invoiceNumber ? `Their #${x.invoiceNumber} · ` : ""}${x.milestoneName ?? x.stageName ?? "the work"} · ${INVOICE_LABEL[st]}`} width="min(640px, 100%)">
+      <BlueprintSheet open onClose={() => busy === null && onClose()} title={`${invoiceNo(x.number)} · ${x.contractorName}`} description={`${x.invoiceNumber ? `Their #${x.invoiceNumber} · ` : ""}${x.milestoneName ?? x.stageName ?? "the work"}${x.contractNumber ? ` · ${contractNo(x.contractNumber)}` : ""}`} width="min(640px, 100%)">
         <div className={h.w}>
-          <div className={h.form} data-subs-invoice-sheet data-subs-invoice-sheet-status={x.status}>
-            <dl className={s.facts} data-subs-invoice-facts>
-              <Fact label="Amount" value={x.amount != null ? usd(x.amount) : "to confirm"} />
-              <Fact label="Paid" value={`${usd(x.paid)}${x.held ? ` · ${usd(x.held)} retainage held` : ""}${x.left != null && x.left > 0 && st !== "RECEIVED" ? ` · ${usd(x.left)} left` : ""}`} />
-              <Fact label="Received" value={`${shortDay(x.receivedAt)}${x.source === "EMAIL" ? " by email" : x.source === "OFFICE" ? ", entered by the office" : " from their page"}`} />
-              {x.dueAt ? <Fact label="Due" value={shortDay(x.dueAt)} /> : null}
-              {x.contractNumber ? <Fact label="Contract" value={`${contractNo(x.contractNumber)}${x.retainagePct ? ` · ${x.retainagePct}% retainage` : ""}`} /> : null}
-              {x.disputeReason ? <Fact label="Questioned" value={x.disputeReason} /> : null}
-              {x.note ? <Fact label="Note" value={x.note} /> : null}
-            </dl>
-            {x.flags.length && (st === "RECEIVED" || st === "APPROVED") ? (
-              <div className={h.field} data-subs-invoice-flags>
-                <span className={h.lab}>To check</span>
-                {x.flags.map((f, i) => (
-                  <p key={i} className={s.words} style={{ borderLeftColor: "var(--amber, #b7791f)" }} data-subs-invoice-flag={f.kind}>
-                    {f.text}
-                  </p>
+          <div className={p.pp} data-tone={tone} data-subs-invoice-sheet data-subs-invoice-sheet-status={x.status}>
+            {/* Where it is. */}
+            <div className={p.band} data-subs-invoice-band>
+              <div className={p.bandTop}>
+                <span className={p.bandWhat}>{band.what}</span>
+                <span className={p.bandSub}>{band.sub}</span>
+              </div>
+              <span className={p.bandMoney} data-subs-invoice-money>{band.money}</span>
+              <ol className={p.steps} style={{ ["--n" as string]: String(steps.length) } as CSSProperties}>
+                {steps.map((t) => (
+                  <li key={t.key} className={p.step} data-state={t.state} data-subs-invoice-step={t.key}>
+                    <span className={p.stepBar} />
+                    <span className={p.stepLabel}>{t.label}</span>
+                    <span className={p.stepCap}>{t.cap}</span>
+                  </li>
                 ))}
-              </div>
-            ) : null}
-            {doc ? (
-              <div className={h.stageActs} style={{ justifyContent: "flex-start" }}>
-                <button type="button" className="bps-btn bps-btn--ghost" onClick={() => setViewing(doc)} data-subs-invoice-doc>
-                  Open the invoice{x.read ? " and what the AI read" : ""}
-                </button>
-                <span className={s.muted} style={{ fontSize: 12.5 }}>
-                  {REVIEW_LABEL[reviewStatusOf(x.reviewStatus)]}
-                  {x.read ? ` · ${invoiceReadSummary(x.read.read)}` : ""}
-                </span>
-              </div>
+              </ol>
+            </div>
+
+            {news ? (
+              <p className={p.news} data-kind={news.err ? "err" : undefined} role="status" data-subs-invoice-news>
+                {news.words}
+              </p>
             ) : null}
 
-            {editable ? (
-              <div className={h.field} data-subs-invoice-edit>
-                <span className={h.lab}>The figures</span>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8 }}>
-                  <input className={h.input} inputMode="decimal" value={edit.amount} onChange={(e) => setEdit({ ...edit, amount: e.target.value })} placeholder="Amount $" aria-label="Amount" data-subs-invoice-amount />
-                  <input className={h.input} value={edit.invoiceNumber} maxLength={60} onChange={(e) => setEdit({ ...edit, invoiceNumber: e.target.value })} placeholder="Their invoice #" aria-label="Their invoice number" data-subs-invoice-number />
-                  <input className={h.input} type="date" value={edit.issuedAt} onChange={(e) => setEdit({ ...edit, issuedAt: e.target.value })} aria-label="Invoice date" />
-                  <input className={h.input} type="date" value={edit.dueAt} onChange={(e) => setEdit({ ...edit, dueAt: e.target.value })} aria-label="Due" data-subs-invoice-due />
+            {/* Their file, and what the AI read in it. */}
+            {x.document && doc && badge ? (
+              <div className={p.doc} data-kind={empty ? "empty" : undefined} data-subs-invoice-file>
+                <div className={p.docTop}>
+                  <span className={p.docIcon} data-kind={badge.pic ? "pic" : undefined} aria-hidden="true">
+                    {badge.text}
+                  </span>
+                  <div className={p.docMain}>
+                    <span className={p.label}>Their invoice</span>
+                    <button type="button" className={p.docName} onClick={() => setViewing(doc)} data-subs-invoice-file-name>
+                      {x.document.name}
+                    </button>
+                    <span className={p.docMeta}>
+                      {[x.document.bytes ? docSize(x.document.bytes) : null, `${came} ${shortDay(x.receivedAt)}`].filter(Boolean).join(" · ")}
+                    </span>
+                  </div>
+                  <button type="button" className={p.docOpen} onClick={() => setViewing(doc)} data-subs-invoice-doc>
+                    Open
+                  </button>
+                </div>
+                {x.reviewStatus === "PENDING" ? (
+                  <div className={p.read} data-kind="reading" data-subs-invoice-read="reading">
+                    <span className={p.readWords}>The AI is reading it…</span>
+                  </div>
+                ) : x.reviewStatus === "FAILED" ? (
+                  <div className={p.read} data-kind="failed" data-subs-invoice-read="failed">
+                    <span className={p.readWords}>It could not be read{x.readError ? ` — ${x.readError}` : ""}. Open it and check the amount yourself.</span>
+                    {canManage && (st === "RECEIVED" || st === "APPROVED") ? (
+                      <button type="button" className={p.btn} disabled={busy !== null} onClick={() => void act("reread", async () => { const o = await readSubInvoiceNow(x.id); return o.ok ? "Read again." : (o.error ?? "It could not be read."); })} data-subs-invoice-reread>
+                        {busy === "reread" ? "Reading…" : "Read it again"}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : read && empty ? (
+                  <div className={p.read} data-kind="empty" data-subs-invoice-read="empty">
+                    <span className={p.readWords}>
+                      <b>The AI found no amount in it</b> — it reads as: “{empty.replace(/[.\s]+$/, "")}.”{st === "RECEIVED" || st === "APPROVED" ? ` Open it before you pay${x.amount != null ? ` the ${usd(x.amount)} they typed` : ""}.` : ""}
+                    </span>
+                    {canManage && (st === "RECEIVED" || st === "APPROVED") ? (
+                      <button type="button" className={p.btn} disabled={busy !== null} onClick={() => void act("reread", async () => { const o = await readSubInvoiceNow(x.id); return o.ok ? "Read again." : (o.error ?? "It could not be read."); })} data-subs-invoice-reread>
+                        {busy === "reread" ? "Reading…" : "Read it again"}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : read ? (
+                  <div className={p.read} data-subs-invoice-read="read">
+                    <span className={p.readWords}>
+                      The AI read <b>{invoiceReadSummary(read) || "it"}</b>
+                      {readAmount != null && x.amount != null ? (Math.abs(readAmount - x.amount) < 0.51 ? " — the same as the amount on it." : ` — ${usd(x.amount)} is on it; check which is right.`) : "."}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <p className={p.cant} data-subs-invoice-nofile>
+                No file with it — {x.source === "PORTAL" ? "they typed the amount on their page." : "the amount was typed in."}
+              </p>
+            )}
+
+            {flags.length ? (
+              <section className={p.section} data-subs-invoice-flags>
+                <span className={p.label}>To check</span>
+                <ul className={p.flags}>
+                  {flags.map((f, i) => (
+                    <li key={i} className={p.flag} data-subs-invoice-flag={f.kind}>
+                      {f.text}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
+            {/* To review: the figures open, then Approve. */}
+            {editable && showFigures ? (
+              <section className={p.section} data-subs-invoice-edit>
+                <div className={p.sectionHead}>
+                  <span className={p.label}>The figures</span>
+                  {st !== "RECEIVED" ? (
+                    <button type="button" className={`${p.btn} ${p.btnQuiet}`} onClick={() => setShowFigures(false)}>
+                      Hide
+                    </button>
+                  ) : null}
+                </div>
+                <div className={p.fields}>
+                  <label className={p.field}>
+                    <span className={h.lab}>Amount $</span>
+                    <input className={h.input} inputMode="decimal" value={edit.amount} onChange={(e) => setEdit({ ...edit, amount: e.target.value })} data-subs-invoice-amount />
+                  </label>
+                  <label className={p.field}>
+                    <span className={h.lab}>Their invoice #</span>
+                    <input className={h.input} value={edit.invoiceNumber} maxLength={60} onChange={(e) => setEdit({ ...edit, invoiceNumber: e.target.value })} data-subs-invoice-number />
+                  </label>
+                  <label className={p.field}>
+                    <span className={h.lab}>Invoice date</span>
+                    <input className={h.input} type="date" value={edit.issuedAt} onChange={(e) => setEdit({ ...edit, issuedAt: e.target.value })} />
+                  </label>
+                  <label className={p.field}>
+                    <span className={h.lab}>Due</span>
+                    <input className={h.input} type="date" value={edit.dueAt} onChange={(e) => setEdit({ ...edit, dueAt: e.target.value })} data-subs-invoice-due />
+                  </label>
                 </div>
                 {msRows.length ? (
-                  <select className={h.input} value={edit.milestone} onChange={(e) => setEdit({ ...edit, milestone: e.target.value })} aria-label="Payment of the schedule" data-subs-invoice-milestone>
-                    <option value="">Not one payment of the schedule</option>
-                    {msRows.map((m, i) => (
-                      <option key={i} value={String(i)}>
-                        {m.name} · {m.pct}% · {usd(m.amount)}
-                      </option>
-                    ))}
-                  </select>
+                  <label className={p.field}>
+                    <span className={h.lab}>The payment of the schedule it bills</span>
+                    <select className={h.input} value={edit.milestone} onChange={(e) => setEdit({ ...edit, milestone: e.target.value })} data-subs-invoice-milestone>
+                      <option value="">Not one payment of the schedule</option>
+                      {msRows.map((m, i) => (
+                        <option key={i} value={String(i)}>
+                          {m.name} · {m.pct}% · {usd(m.amount)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 ) : null}
-                <div className={h.stageActs} style={{ justifyContent: "flex-start" }}>
+                <div className={p.acts}>
                   <button
                     type="button"
-                    className="bps-btn bps-btn--ghost"
+                    className={p.btn}
                     disabled={busy !== null}
                     onClick={() =>
                       void act("save", async () => {
@@ -332,25 +548,19 @@ function InvoiceSheet({ invoice, contracts, canManage, ramp, projectId, onClose,
                     {busy === "save" ? "Saving…" : "Save the figures"}
                   </button>
                 </div>
-              </div>
-            ) : null}
-
-            {err ? (
-              <p className={h.err} data-subs-invoice-err>
-                {err}
-              </p>
+              </section>
             ) : null}
 
             {canManage && st === "RECEIVED" ? (
-              <div className={h.stageActs} style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+              <div className={p.acts}>
                 <button
                   type="button"
-                  className="bps-btn bps-btn--primary"
+                  className={`${p.btn} ${p.btnPay}`}
                   disabled={busy !== null || x.amount == null}
                   title={x.amount == null ? "Confirm the amount first — use the AI's read, or type it." : undefined}
                   onClick={() => {
                     // Flags show first; with any, Approve asks once more.
-                    if (x.flags.length && !confirmApprove) {
+                    if (flags.length && !confirmApprove) {
                       setConfirmApprove(true);
                       return;
                     }
@@ -361,118 +571,243 @@ function InvoiceSheet({ invoice, contracts, canManage, ramp, projectId, onClose,
                   }}
                   data-subs-invoice-approve
                 >
-                  {busy === "approve" ? "Approving…" : x.flags.length && confirmApprove ? "Approve anyway" : "Approve"}
+                  {busy === "approve" ? "Approving…" : flags.length && confirmApprove ? "Approve anyway" : "Approve"}
                 </button>
-                <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => setDisputing("")} data-subs-invoice-dispute>
+                <button type="button" className={p.btn} disabled={busy !== null} onClick={() => setDisputing("")} data-subs-invoice-dispute>
                   Question it
                 </button>
-                <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => void act("void", async () => { await voidSubInvoice({ invoiceId: x.id, reason: null }); onClose(); return `${invoiceNo(x.number)} voided.`; })} data-subs-invoice-void>
+                <button type="button" className={`${p.btn} ${p.btnQuiet}`} disabled={busy !== null} onClick={() => void act("void", async () => { await voidSubInvoice({ invoiceId: x.id, reason: null }); onClose(); return `${invoiceNo(x.number)} voided.`; })} data-subs-invoice-void>
                   Void
                 </button>
               </div>
             ) : null}
             {disputing !== null ? (
-              <div className={h.form} data-subs-invoice-dispute-form>
+              <div className={p.section} data-subs-invoice-dispute-form>
                 <textarea className={h.input} rows={2} maxLength={500} value={disputing} onChange={(e) => setDisputing(e.target.value)} placeholder="What is wrong — the sub reads it (the rough-in is not done yet; the amount is above the payment)." data-subs-invoice-dispute-reason />
-                <div className={h.stageActs} style={{ justifyContent: "flex-start" }}>
-                  <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null || !disputing.trim()} onClick={() => void act("dispute", async () => { await disputeSubInvoice({ invoiceId: x.id, reason: disputing.trim() }); setDisputing(null); return `${x.contractorName} was told what is wrong with ${invoiceNo(x.number)}.`; })} data-subs-invoice-dispute-send>
+                <div className={p.acts}>
+                  <button type="button" className={`${p.btn} ${p.btnRamp}`} disabled={busy !== null || !disputing.trim()} onClick={() => void act("dispute", async () => { await disputeSubInvoice({ invoiceId: x.id, reason: disputing.trim() }); setDisputing(null); return `${x.contractorName} was told what is wrong with ${invoiceNo(x.number)}.`; })} data-subs-invoice-dispute-send>
                     Send to the sub
                   </button>
-                  <button type="button" className="bps-btn bps-btn--ghost" onClick={() => setDisputing(null)}>
+                  <button type="button" className={p.btn} onClick={() => setDisputing(null)}>
                     Cancel
                   </button>
                 </div>
               </div>
             ) : null}
 
+            {/* PAY: Ramp when connected; else (or as well) the payment made outside JobFlex, one tap on how. */}
             {canManage && st === "APPROVED" ? (
-              <div className={h.field} data-subs-pay-form>
-                <span className={h.lab}>Record a payment</span>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: 8 }}>
-                  <label className={h.field}>
-                    <span className={h.lab}>Paid $</span>
-                    <input className={h.input} inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} data-subs-pay-amount />
-                  </label>
-                  <label className={h.field}>
-                    <span className={h.lab}>Retainage kept $</span>
-                    <input className={h.input} inputMode="decimal" value={pay.held} onChange={(e) => setPay({ ...pay, held: e.target.value })} data-subs-pay-held />
-                  </label>
-                  <label className={h.field}>
-                    <span className={h.lab}>How</span>
-                    <select className={h.input} value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value as PayMethod })} data-subs-pay-method>
-                      {MANUAL_METHODS.map((m) => (
-                        <option key={m} value={m}>
-                          {METHOD_LABEL[m]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className={h.field}>
-                    <span className={h.lab}>Check # / reference</span>
-                    <input className={h.input} value={pay.reference} maxLength={60} onChange={(e) => setPay({ ...pay, reference: e.target.value })} data-subs-pay-reference />
-                  </label>
-                  <label className={h.field}>
-                    <span className={h.lab}>Paid on</span>
-                    <input className={h.input} type="date" value={pay.paidAt} onChange={(e) => setPay({ ...pay, paidAt: e.target.value })} data-subs-pay-date />
-                  </label>
+              <section className={p.pay} data-subs-pay-form>
+                <div className={p.payHead}>
+                  <span className={p.payTitle}>Pay {x.contractorName}</span>
+                  <span className={p.payAmount} data-subs-pay-total>
+                    {usd(toPay)}
+                  </span>
                 </div>
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 8, alignItems: "end" }}>
-                  <label className={h.field}>
-                    <span className={h.lab}>Their lien waiver (optional)</span>
-                    <select className={h.input} value={pay.waiverKind} onChange={(e) => setPay({ ...pay, waiverKind: e.target.value as WaiverKind })} aria-label="Kind of waiver">
-                      {WAIVER_KINDS.map((k) => (
-                        <option key={k} value={k}>
-                          {WAIVER_LABEL[k]}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div>
-                    <input ref={waiverRef} type="file" accept={DOC_ACCEPT} style={{ display: "none" }} onChange={(e) => setPay({ ...pay, waiver: e.target.files?.[0] ?? null })} data-subs-pay-waiver-input />
-                    <button type="button" className="bps-btn bps-btn--ghost" style={{ width: "100%" }} onClick={() => waiverRef.current?.click()} data-subs-pay-waiver-pick>
-                      {pay.waiver ? `${pay.waiver.name} — change` : "+ Attach the waiver"}
-                    </button>
+                <span className={p.payNote}>
+                  {invoiceNo(x.number)}
+                  {x.milestoneName ? ` · ${x.milestoneName}` : ""}
+                  {x.suggest && x.suggest.held > 0 ? ` · ${usd(x.suggest.held)} retainage kept back (${keptPct ?? ""}% under ${x.contractNumber ? contractNo(x.contractNumber) : "the contract"})` : ""}
+                </span>
+                {ramp ? (
+                  x.rampBillId ? (
+                    <div className={p.way} data-subs-pay-ramp-sent>
+                      <div className={p.wayWords}>
+                        <span className={p.wayName}>In Ramp&apos;s Bill Pay</span>
+                        <span className={p.wayHow}>Ramp pays them; the payment is recorded here when it does.</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={p.way} data-subs-pay-way="ramp">
+                      <div className={p.wayWords}>
+                        <span className={p.wayName}>
+                          Ramp Bill Pay <small>connected</small>
+                        </span>
+                        <span className={p.wayHow}>Ramp sends the money by ACH or check; it is recorded here when Ramp pays.</span>
+                      </div>
+                      <button type="button" className={`${p.btn} ${p.btnRamp}`} disabled={busy !== null} onClick={() => void act("ramp", async () => { const r = await sendSubInvoiceToRamp(x.id); if (!r.ok) throw new Error(r.error); return `${invoiceNo(x.number)} is in Ramp's Bill Pay — the payment is recorded here when Ramp pays.${r.warning ? ` ${r.warning}` : ""}`; })} data-subs-pay-ramp>
+                        {busy === "ramp" ? "Sending…" : `Pay ${usd(toPay)} with Ramp`}
+                      </button>
+                    </div>
+                  )
+                ) : null}
+
+                <div className={p.section}>
+                  <span className={p.label}>{ramp ? "Or paid another way? Pick how" : "Paid it? Pick how"}</span>
+                  <div className={p.chips} role="group" aria-label="How it was paid">
+                    {PAY_CHOICES.map((m) => (
+                      <button key={m} type="button" className={p.chip} aria-pressed={how === m} onClick={() => setHow(how === m ? null : m)} data-subs-pay-how={m}>
+                        {CHOICE_LABEL[m]}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <div className={h.stageActs} style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="bps-btn bps-btn--primary"
-                    disabled={busy !== null}
-                    onClick={() =>
-                      void act("pay", async () => {
-                        const waiverFile = pay.waiver ? await up.up(pay.waiver) : null;
-                        const r = await recordSubPayment({ invoiceId: x.id, amount: num(pay.amount) || 0, held: num(pay.held) || 0, method: pay.method, reference: pay.reference.trim() || null, paidAt: pay.paidAt, waiverKind: waiverFile ? pay.waiverKind : null, waiverFile, note: null, key: pay.key });
-                        setPay((cur) => ({ ...cur, key: newKey(), waiver: null }));
-                        return r.duplicate ? "That payment was recorded already." : `${r.payment.words} — ${x.contractorName}${r.email === "sent" ? ", who was told" : ""}.`;
-                      })
-                    }
-                    data-subs-pay-send
-                  >
-                    {busy === "pay" ? (up.pct != null ? `Uploading… ${up.pct}%` : "Recording…") : "Record the payment"}
-                  </button>
-                  {ramp && !x.rampBillId ? (
-                    <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => void act("ramp", async () => { const r = await sendSubInvoiceToRamp(x.id); if (!r.ok) throw new Error(r.error); return `${invoiceNo(x.number)} is in Ramp's Bill Pay — the payment is recorded here when Ramp pays.${r.warning ? ` ${r.warning}` : ""}`; })} data-subs-pay-ramp>
-                      {busy === "ramp" ? "Sending…" : "Pay with Ramp"}
+
+                {how ? (
+                  <div className={p.section} data-subs-pay-details={how}>
+                    <div className={p.fields}>
+                      <label className={p.field}>
+                        <span className={h.lab}>Paid $</span>
+                        <input className={h.input} inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} data-subs-pay-amount />
+                      </label>
+                      <label className={p.field}>
+                        <span className={h.lab}>Paid on</span>
+                        <input className={h.input} type="date" value={pay.paidAt} onChange={(e) => setPay({ ...pay, paidAt: e.target.value })} data-subs-pay-date />
+                      </label>
+                      <label className={p.field}>
+                        <span className={h.lab}>{REFERENCE_LABEL[how]}</span>
+                        <input className={h.input} value={pay.reference} maxLength={60} onChange={(e) => setPay({ ...pay, reference: e.target.value })} data-subs-pay-reference />
+                      </label>
+                      {keptPct || num(pay.held) > 0 ? (
+                        <label className={p.field}>
+                          <span className={h.lab}>Retainage kept $</span>
+                          <input className={h.input} inputMode="decimal" value={pay.held} onChange={(e) => setPay({ ...pay, held: e.target.value })} data-subs-pay-held />
+                        </label>
+                      ) : null}
+                    </div>
+                    {waiverOpen ? (
+                      <div className={p.fields}>
+                        <label className={p.field}>
+                          <span className={h.lab}>Their lien waiver</span>
+                          <select className={h.input} value={pay.waiverKind} onChange={(e) => setPay({ ...pay, waiverKind: e.target.value as WaiverKind })} aria-label="Kind of waiver">
+                            {WAIVER_KINDS.map((k) => (
+                              <option key={k} value={k}>
+                                {WAIVER_LABEL[k]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className={p.field}>
+                          <span className={h.lab}>The file</span>
+                          <input ref={waiverRef} type="file" accept={DOC_ACCEPT} style={{ display: "none" }} onChange={(e) => setPay({ ...pay, waiver: e.target.files?.[0] ?? null })} data-subs-pay-waiver-input />
+                          <button type="button" className={p.btn} onClick={() => waiverRef.current?.click()} data-subs-pay-waiver-pick>
+                            {pay.waiver ? `${pay.waiver.name} — change` : "+ Attach the waiver"}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={p.acts}>
+                        <button type="button" className={`${p.btn} ${p.btnQuiet}`} onClick={() => setWaiverOpen(true)} data-subs-pay-waiver-open>
+                          + Their lien waiver (optional)
+                        </button>
+                      </div>
+                    )}
+                    <div className={p.acts}>
+                      <button
+                        type="button"
+                        className={`${p.btn} ${p.btnPay}`}
+                        disabled={busy !== null || !(payAmount > 0 || num(pay.held) > 0) || (how === "OTHER" && !pay.reference.trim())}
+                        title={how === "OTHER" && !pay.reference.trim() ? "Say how it was paid." : undefined}
+                        onClick={() =>
+                          void act("pay", async () => {
+                            const waiverFile = pay.waiver ? await up.up(pay.waiver) : null;
+                            const r = await recordSubPayment({ invoiceId: x.id, amount: payAmount, held: num(pay.held) || 0, method: how, reference: pay.reference.trim() || null, paidAt: pay.paidAt, waiverKind: waiverFile ? pay.waiverKind : null, waiverFile, note: null, key: pay.key });
+                            setPay((cur) => ({ ...cur, key: newKey(), waiver: null }));
+                            if (r.duplicate) return "That payment was recorded already.";
+                            const paid = `${r.payment.words} — ${x.contractorName}${r.email === "sent" ? ", who was emailed" : ""}.`;
+                            return { note: `${paid}${r.stage ? ` ${r.stage}` : ""}`, panel: paid };
+                          })
+                        }
+                        data-subs-pay-send
+                      >
+                        {busy === "pay" ? (up.pct != null ? `Uploading… ${up.pct}%` : "Recording…") : `Mark ${usd(payAmount)} paid`}
+                      </button>
+                      <span className={p.payNote}>Records it here, puts the cost on the budget, and tells {x.contractorName}.</span>
+                    </div>
+                  </div>
+                ) : null}
+
+                {x.contractorEmail || x.contractorPhone || read?.remitTo ? (
+                  <div className={p.to} data-subs-pay-to>
+                    <span className={p.label}>Pay to</span>
+                    <div className={p.toLine}>
+                      <span>
+                        <b>{x.contractorName}</b>
+                      </span>
+                    </div>
+                    {x.contractorEmail ? (
+                      <div className={p.toLine}>
+                        <span>{x.contractorEmail}</span>
+                        <button type="button" className={p.copy} onClick={() => void copy("email", x.contractorEmail!)} data-subs-pay-copy="email">
+                          {copied === "email" ? "Copied" : "Copy"}
+                        </button>
+                      </div>
+                    ) : null}
+                    {x.contractorPhone ? (
+                      <div className={p.toLine}>
+                        <span>{x.contractorPhone}</span>
+                        <button type="button" className={p.copy} onClick={() => void copy("phone", x.contractorPhone!)} data-subs-pay-copy="phone">
+                          {copied === "phone" ? "Copied" : "Copy"}
+                        </button>
+                      </div>
+                    ) : null}
+                    {read?.remitTo ? (
+                      <div className={p.toLine}>
+                        <span>Remit to, on their invoice: {read.remitTo}</span>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {cant || !ramp ? (
+                  <p className={p.cant} data-subs-pay-cant>
+                    {cant ? `${cant} ` : ""}
+                    {!ramp ? (
+                      <>
+                        To pay subs by ACH or check from here, connect Ramp in{" "}
+                        <a href="/dashboard/settings?sub=ramp" className={h.link} style={{ textDecoration: "underline" }}>
+                          Settings → Integrations → Ramp
+                        </a>
+                        .
+                      </>
+                    ) : (
+                      "Ramp is the one that pays subs."
+                    )}
+                  </p>
+                ) : null}
+              </section>
+            ) : null}
+
+            {/* After the money: the stage, and its money against its budget. */}
+            {showStage && stage ? (
+              <section className={p.stage} data-kind={stage.next.kind} data-subs-invoice-stage={stage.next.kind}>
+                <span className={p.label}>The stage · {stage.name}</span>
+                {stage.next.words ? (
+                  <span className={p.stageWords} data-subs-invoice-stage-words>
+                    {stage.next.kind === "closed" ? "✓ " : ""}
+                    {stage.next.words}
+                  </span>
+                ) : null}
+                {stage.next.money ? (
+                  <span className={p.stageMoney} data-subs-invoice-stage-money>
+                    {stage.next.money}
+                  </span>
+                ) : null}
+                {canManage && stage.next.kind === "close" ? (
+                  <div className={p.acts}>
+                    <button type="button" className={`${p.btn} ${p.btnPay}`} disabled={busy !== null} onClick={() => void act("close", async () => { const r = await closeStageWhenPaid(stage.id); if (!r.ok) throw new Error(r.error); return r.words; })} data-subs-invoice-stage-close>
+                      {busy === "close" ? "Closing…" : `Close ${stage.name}`}
                     </button>
-                  ) : null}
-                  {x.rampBillId ? <span className={`${s.pill} ${s.pillWait}`} data-subs-pay-ramp-sent>In Ramp — recorded when Ramp pays</span> : null}
-                </div>
-              </div>
+                  </div>
+                ) : null}
+              </section>
             ) : null}
 
             {x.payments.length ? (
-              <div className={h.field} data-subs-invoice-payments>
-                <span className={h.lab}>Payments on it</span>
-                {x.payments.map((p) => (
-                  <PaymentLine key={p.id} p={p} canManage={canManage} projectId={projectId} busy={busy} act={act} />
+              <section className={p.section} data-subs-invoice-payments>
+                <span className={p.label}>Payments on it</span>
+                {x.payments.map((pp) => (
+                  <PaymentLine key={pp.id} p={pp} canManage={canManage} projectId={projectId} busy={busy} act={act} />
                 ))}
-              </div>
+              </section>
             ) : null}
-            {paidFull ? (
-              <p className={h.note} style={{ margin: 0 }} data-subs-invoice-paid>
-                Paid in full{x.held ? ` — ${usd(x.held)} retainage is held and paid with the last payment` : ""}.
-              </p>
+
+            {editable && !showFigures ? (
+              <div className={p.acts}>
+                <button type="button" className={`${p.btn} ${p.btnQuiet}`} onClick={() => setShowFigures(true)} data-subs-invoice-edit-open>
+                  Edit the figures
+                </button>
+              </div>
             ) : null}
           </div>
         </div>
@@ -527,7 +862,7 @@ function InvoiceReadPanel({ invoice, canManage, busy, act }: { invoice: InvoiceR
         ) : null}
         {canManage && invoice.status === "RECEIVED" ? (
           <div className={h.stageActs} style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
-            <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null || r.amountDue.value == null} onClick={() => void act("use", async () => { await adoptSubInvoiceRead(invoice.id); return `The AI's figures are on ${invoiceNo(invoice.number)}.`; })} data-invoice-read-use>
+            <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null || readAmountOf(r) == null} onClick={() => void act("use", async () => { await adoptSubInvoiceRead(invoice.id); return `The AI's figures are on ${invoiceNo(invoice.number)}.`; })} data-invoice-read-use>
               Use these
             </button>
             <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => void act("reject", async () => { await setAsideSubInvoiceRead(invoice.id); return "The read is set aside — type the figures."; })} data-invoice-read-reject>
@@ -716,15 +1051,6 @@ function Tile({ label, value, sub, warn }: { label: string; value: string; sub?:
       <div className={s.tileLbl}>{label}</div>
       <div className={s.tileVal}>{value}</div>
       {sub ? <div className={s.tileSub}>{sub}</div> : null}
-    </div>
-  );
-}
-
-function Fact({ label, value }: { label: string; value: string }) {
-  return (
-    <div className={s.fact}>
-      <dt className={s.factLbl}>{label}</dt>
-      <dd className={s.factVal}>{value}</dd>
     </div>
   );
 }

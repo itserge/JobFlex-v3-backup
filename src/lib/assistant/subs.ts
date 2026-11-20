@@ -23,6 +23,7 @@ import { QUOTE_LABEL, dollars, quoteStatusOf, requestNo } from "@/lib/projectSub
 import { compareRequest } from "@/lib/subQuotes/server";
 import { budgetRows } from "@/lib/subQuotes/shared";
 import { approveInvoice, invoiceById, invoicesOf, openInvoices, recordPayment, type InvoiceRow } from "@/lib/subInvoices/server";
+import { afterPayWords } from "@/lib/subInvoices/stage";
 import { INVOICE_LABEL, MANUAL_METHODS, METHOD_WORD, invoiceNo, invoiceStatusOf, paymentCheck, paymentSuggestion, usd, type PayMethod } from "@/lib/subInvoices/shared";
 
 const ID = z.string().min(1).max(64);
@@ -455,7 +456,8 @@ const payInvoiceTool: WriteTool<PayArgs, PayPayload> = {
   },
   async execute({ actor, now }, payload) {
     const r = await recordPayment(actor.organizationId, { invoiceId: payload.invoiceId, amount: payload.amount, held: payload.held, release: false, method: payload.method, reference: payload.reference, paidAt: dayOf(now, actor.timezone), waiverKind: null, waiverFile: null, note: "Recorded by the AI Operator", key: payload.key }, actor.userId);
-    return { say: r.duplicate ? "That payment was recorded already." : `${r.payment.words} — recorded${r.email === "sent" ? "; the sub was emailed and asked for the lien waiver" : ""}.`, result: { paymentId: r.payment.id } };
+    const stage = r.duplicate ? null : afterPayWords(r.stage);
+    return { say: r.duplicate ? "That payment was recorded already." : `${r.payment.words} — recorded${r.email === "sent" ? "; the sub was emailed and asked for the lien waiver" : ""}.${stage ? ` ${stage}` : ""}`, result: { paymentId: r.payment.id } };
   },
 };
 

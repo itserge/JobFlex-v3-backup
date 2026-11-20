@@ -48,6 +48,8 @@ import { changeDecisionInput, signInput } from "@/lib/subContracts/shared";
 import { after } from "next/server";
 import { acceptInvoiceRead, approveInvoice, attachWaiver, createInvoice, disputeInvoice, editInvoice, invoiceFromContractPage, readInvoiceAgain, recordPayment, rejectInvoiceRead, releaseRetainage, runPendingInvoiceReads, sendInvoiceToRamp, voidInvoice, voidPayment, waiverFromContractPage, type InvoiceRow, type PaymentRow } from "@/lib/subInvoices/server";
 import { MANUAL_METHODS, WAIVER_KINDS, subInvoiceInput, type PayMethod } from "@/lib/subInvoices/shared";
+import { afterPayWords } from "@/lib/subInvoices/stage";
+import { markStage } from "@/lib/projectStages/server";
 import { requireFeatureOrThrow } from "@/lib/entitlements";
 import { getOrgPlanById } from "@/lib/orgPlan";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
@@ -214,13 +216,14 @@ export async function addQuoteVersion(raw: unknown): Promise<VersionRow> {
   return r.version;
 }
 
-/** The contractor is paid: a Subcontractors expense on the project for the invoice (or the amount typed). */
-export async function markProjectQuotePaid(raw: unknown): Promise<{ expenseId: string }> {
+/** The contractor is paid: an expense on the project for the invoice (or the amount typed); `stage` says what that did
+ *  to the stage (closed, or what still waits) and its money against its budget. */
+export async function markProjectQuotePaid(raw: unknown): Promise<{ expenseId: string; stage: string | null }> {
   const { organizationId, user } = await withFeature(requireEstimatorOrManager(), "subcontractors");
   const d = z.object({ quoteId: ID, amount: z.number().min(0).max(100_000_000).nullable() }).parse(raw);
   const r = await markQuotePaid(organizationId, d.quoteId, d.amount, user.id);
   touched(r.projectId);
-  return { expenseId: r.expenseId };
+  return { expenseId: r.expenseId, stage: afterPayWords(r.stage) };
 }
 
 export async function resendProjectQuote(quoteId: string): Promise<{ email: "sent" | "none" | "failed"; text: "sent" | "none" | "failed"; note: string | null }> {
@@ -608,15 +611,33 @@ async function paymentsAllowed(organizationId: string): Promise<void> {
   requireFeatureOrThrow(await getOrgPlanById(organizationId), "sub_payments");
 }
 
-export async function recordSubPayment(raw: unknown): Promise<{ payment: PaymentRow; duplicate: boolean; email: "sent" | "none" | "failed" }> {
+/** A payment made outside JobFlex marked on an approved invoice. `stage`: the stage after it (closed, the close
+ *  offered, what still waits) and its money against its budget, in words for the panel's note; `stageId` + `close`
+ *  when the panel should offer "Close <stage>". */
+export async function recordSubPayment(raw: unknown): Promise<{ payment: PaymentRow; duplicate: boolean; email: "sent" | "none" | "failed"; stage: string | null }> {
   const { organizationId, user } = await withFeature(requireManager(), "subcontractors");
   await paymentsAllowed(organizationId);
   const d = z
     .object({ invoiceId: ID, amount: z.number().min(0).max(100_000_000), held: z.number().min(0).max(100_000_000), method: z.enum(MANUAL_METHODS as unknown as [PayMethod, ...PayMethod[]]), reference: z.string().trim().max(60).nullable(), paidAt: PAYDAY, waiverKind: z.enum(WAIVER_KINDS).nullable(), waiverFile: fileIn.nullable(), note: z.string().trim().max(500).nullable(), key: z.string().min(8).max(80) })
     .parse(raw);
   const r = await recordPayment(organizationId, { invoiceId: d.invoiceId, amount: d.amount, held: d.held, release: false, method: d.method, reference: d.reference, paidAt: d.paidAt, waiverKind: d.waiverKind, waiverFile: d.waiverFile, note: d.note, key: `office:${organizationId}:${d.key}` }, user.id);
-  touched(null);
-  return r;
+  touched(r.stage?.projectId ?? null);
+  return { payment: r.payment, duplicate: r.duplicate, email: r.email, stage: afterPayWords(r.stage) };
+}
+
+/** "Close Site Prep" from the payment panel once every sub on the stage is paid: the stage done, its open tasks ticked
+ *  (lib/projectStages/server markStage — a gating inspection not yet passed still keeps it open). The refusal comes
+ *  back as words, not a throw: a thrown message is hidden in production. */
+export async function closeStageWhenPaid(stageId: string): Promise<{ ok: true; words: string } | { ok: false; error: string }> {
+  const { organizationId, user } = await withFeature(requireEstimatorOrManager(), "project-tools");
+  const id = ID.parse(stageId);
+  try {
+    const r = await markStage(organizationId, id, "DONE", user.id);
+    touched(r.projectId);
+    return { ok: true, words: r.changed ? `${r.name} is closed — its tasks are ticked.` : `${r.name} was closed already.` };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "The stage could not be closed." };
+  }
 }
 
 export async function voidSubPayment(raw: unknown): Promise<PaymentRow> {
@@ -635,13 +656,13 @@ export async function keepSubWaiver(raw: unknown): Promise<PaymentRow> {
   return row;
 }
 
-export async function releaseSubRetainage(raw: unknown): Promise<{ payment: PaymentRow; duplicate: boolean }> {
+export async function releaseSubRetainage(raw: unknown): Promise<{ payment: PaymentRow; duplicate: boolean; stage: string | null }> {
   const { organizationId, user } = await withFeature(requireManager(), "subcontractors");
   await paymentsAllowed(organizationId);
   const d = z.object({ contractId: ID, amount: z.number().min(0.01).max(100_000_000).nullable(), method: z.enum(MANUAL_METHODS as unknown as [PayMethod, ...PayMethod[]]), reference: z.string().trim().max(60).nullable(), paidAt: PAYDAY, key: z.string().min(8).max(80) }).parse(raw);
   const r = await releaseRetainage(organizationId, d.contractId, { amount: d.amount, method: d.method, reference: d.reference, paidAt: d.paidAt, key: `office:${organizationId}:${d.key}` }, user.id);
-  touched(null);
-  return { payment: r.payment, duplicate: r.duplicate };
+  touched(r.stage?.projectId ?? null);
+  return { payment: r.payment, duplicate: r.duplicate, stage: afterPayWords(r.stage) };
 }
 
 export async function sendSubInvoiceToRamp(invoiceId: string): Promise<{ ok: true; warning: string | null } | { ok: false; error: string }> {

@@ -41,6 +41,27 @@ export const METHOD_WORD: Record<PayMethod, string> = { CHECK: "check", ACH: "AC
 export const MANUAL_METHODS: readonly PayMethod[] = ["CHECK", "ACH", "WIRE", "ZELLE", "CASH", "CARD", "OTHER"];
 export const payMethodOf = (s: string | null | undefined): PayMethod => ((PAY_METHODS as readonly string[]).includes(s ?? "") ? (s as PayMethod) : "OTHER");
 
+// PAYING FROM THE PANEL (owner, 2026-11-20: "only see the Ramp to pay the invoice. So I can pay with Stripe, Square,
+// Stax, ACH, or whatever I have connected … and I can do that real quickly"). Ramp's Bill Pay is the one connected
+// account that sends money OUT to a sub; Stripe, Square and Stax are connected to take the clients' payments IN and
+// none of them lets an app pay someone else. Money sent from the bank, Zelle, a check, a card on the sub's own link —
+// one tap on how, then "Mark $X paid".
+/** The ways a payment made outside JobFlex is marked, most used first. */
+export const PAY_CHOICES: readonly PayMethod[] = ["ACH", "ZELLE", "CHECK", "CARD", "WIRE", "CASH", "OTHER"];
+export const CHOICE_LABEL: Record<PayMethod, string> = { ACH: "ACH / bank transfer", ZELLE: "Zelle", CHECK: "Check", CARD: "Card", WIRE: "Wire", CASH: "Cash", OTHER: "Other", RAMP: "Ramp Bill Pay" };
+/** What the reference box asks for, by how it was paid. */
+export const REFERENCE_LABEL: Record<PayMethod, string> = { CHECK: "Check #", ACH: "Confirmation # (optional)", ZELLE: "Confirmation # (optional)", CARD: "Card's last 4 or receipt # (optional)", WIRE: "Wire reference (optional)", CASH: "Receipt # (optional)", OTHER: "How it was paid (Venmo, PayPal…)", RAMP: "Ramp bill" };
+
+export type Connected = { stripe: boolean; square: boolean; stax: boolean };
+
+/** The connected accounts that take clients' payments, said once: they do not pay a sub. Null when none is connected. */
+export function cantPayWords(c: Connected): string | null {
+  const names = [c.stripe ? "Stripe" : null, c.square ? "Square" : null, c.stax ? "Stax" : null].filter((x): x is string => !!x);
+  if (!names.length) return null;
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `Your ${list} ${names.length === 1 ? "takes" : "take"} your clients' payments — ${names.length === 1 ? "it" : "they"} can't send money out to a sub.`;
+}
+
 export const WAIVER_KINDS = ["CONDITIONAL_PROGRESS", "UNCONDITIONAL_PROGRESS", "CONDITIONAL_FINAL", "UNCONDITIONAL_FINAL"] as const;
 export type WaiverKind = (typeof WAIVER_KINDS)[number];
 export const WAIVER_LABEL: Record<WaiverKind, string> = {
@@ -113,7 +134,8 @@ export function parseStoredInvoiceRead(json: string | null | undefined): StoredI
  *  document as written, a due date already passed, a shaky amount. */
 export function invoiceReadChecks(read: InvoiceRead, text: string | null, todayIso: string): string[] {
   const out: string[] = [];
-  if (read.amountDue.value == null) out.push("No amount due found on the invoice.");
+  // A read of $0 is no amount (2026-11-20: a photo that was not an invoice came back "due $0").
+  if (readAmountOf(read) == null) out.push("No amount due found on the invoice.");
   const lineAmounts = read.lines.map((l) => l.amount).filter((x): x is number => x != null);
   const against = read.subtotal.value ?? (read.retainage.value == null && read.previouslyPaid.value == null ? read.amountDue.value : null);
   if (against != null && lineAmounts.length >= 2) {
@@ -123,21 +145,36 @@ export function invoiceReadChecks(read: InvoiceRead, text: string | null, todayI
   if (text) {
     const seen = amountsInText(text);
     for (const [label, v] of [["amount due", read.amountDue.value], ["subtotal", read.subtotal.value], ["retainage", read.retainage.value]] as const) {
-      if (v != null && !seen.some((x) => Math.abs(x - v) < 0.51)) out.push(`Not in the document as written: ${label} ${dollars(v)}.`);
+      if (v != null && v > 0 && !seen.some((x) => Math.abs(x - v) < 0.51)) out.push(`Not in the document as written: ${label} ${dollars(v)}.`);
     }
   }
   const due = isoDayOf(read.dueDate);
   if (due && due < todayIso) out.push(`Due ${due} — already passed.`);
-  if (read.amountDue.value != null && read.amountDue.confidence === "low") out.push("Low confidence on the amount due — check the page.");
+  if (readAmountOf(read) != null && read.amountDue.confidence === "low") out.push("Low confidence on the amount due — check the page.");
   return out;
+}
+
+/** The amount due the read found — over $0, else none (the model sometimes answers 0 for "not stated"). */
+export function readAmountOf(read: InvoiceRead | null | undefined): number | null {
+  const v = read?.amountDue.value;
+  return v != null && v > 0 ? v : null;
+}
+
+/** When the read found no amount: what the file is, in the read's own sentence ("A notice explaining why Bildr is
+ *  shutting down, not an invoice.") — the office should look before paying on it. Null when an amount was found. */
+export function readEmptyOf(read: InvoiceRead | null | undefined): string | null {
+  if (!read || readAmountOf(read) != null) return null;
+  const about = read.about.trim().replace(/\s+/g, " ");
+  return about ? (about.length > 180 ? `${about.slice(0, 179)}…` : about) : "nothing that looks like an invoice";
 }
 
 /** One line under an invoice: the figures that matter. */
 export function invoiceReadSummary(read: InvoiceRead): string {
   const bits: string[] = [];
   if (read.invoiceNumber) bits.push(`#${read.invoiceNumber.replace(/^#/, "")}`);
-  if (read.amountDue.value != null) bits.push(`due ${dollars(read.amountDue.value)}`);
-  if (read.retainage.value != null) bits.push(`retainage ${dollars(read.retainage.value)}`);
+  // With cents (2026-11-20): "due $7,246.83", not "$7,247" — the office checks it against the amount to the cent.
+  if (readAmountOf(read) != null) bits.push(`due ${usd(read.amountDue.value!)}`);
+  if (read.retainage.value != null && read.retainage.value > 0) bits.push(`retainage ${usd(read.retainage.value)}`);
   if (read.period) bits.push(read.period.length > 40 ? `${read.period.slice(0, 39)}…` : read.period);
   if (read.dueDate) bits.push(`by ${read.dueDate}`);
   return bits.join(" · ");
@@ -145,7 +182,7 @@ export function invoiceReadSummary(read: InvoiceRead): string {
 
 // ── the checks ───────────────────────────────────────────────────────────────
 
-export type InvoiceFlagKind = "no-amount" | "duplicate" | "same-file" | "over-milestone" | "over-balance" | "change-order" | "over-share" | "read-differs";
+export type InvoiceFlagKind = "no-amount" | "read-empty" | "duplicate" | "same-file" | "over-milestone" | "over-balance" | "change-order" | "over-share" | "read-differs";
 export type InvoiceFlag = { kind: InvoiceFlagKind; text: string; of?: string };
 
 export type OtherInvoice = { id: string; number: number; invoiceNumber: string | null; amount: number | null; sha256: string | null; receivedAt: string; status: string };
@@ -164,10 +201,13 @@ export type InvoiceCheckIn = {
   quoteAmount: number | null;
   /** Billed before on the same quote (the other invoices still counted). */
   billedBefore: number;
-  /** The stage's share of the Subcontractors budget and what its other quotes have billed or committed. */
-  stage: { name: string; line: number | null; usedElsewhere: number } | null;
-  /** The amount the model read, when there is a read. */
+  /** The stage's budget — its own line, else its share of the Subcontractors budget (`noun` says which) — and what
+   *  its other quotes have billed or committed. */
+  stage: { name: string; line: number | null; usedElsewhere: number; noun?: "budget" | "share" } | null;
+  /** The amount the model read, when there is a read and it found one (over $0 — readAmountOf). */
   readAmount: number | null;
+  /** The read found no amount: what the file is, in its words (readEmptyOf). */
+  readEmpty?: string | null;
 };
 
 const normNo = (s: string | null) => (s ?? "").replace(/^#/, "").replace(/\s+/g, "").toLowerCase();
@@ -178,6 +218,7 @@ export function invoiceChecks(i: InvoiceCheckIn): InvoiceFlag[] {
   const out: InvoiceFlag[] = [];
   const live = i.others.filter((o) => o.status !== "VOID");
   if (i.amount == null) out.push({ kind: "no-amount", text: "No amount yet — confirm it from the invoice." });
+  if (i.readEmpty) out.push(readEmptyFlag(i.readEmpty));
   if (i.sha256) {
     const same = live.find((o) => o.sha256 && o.sha256 === i.sha256);
     if (same) out.push({ kind: "same-file", text: `The same file as ${invoiceNo(same.number)}.`, of: same.id });
@@ -205,9 +246,25 @@ export function invoiceChecks(i: InvoiceCheckIn): InvoiceFlag[] {
     }
     if (i.stage?.line != null && i.stage.line > 0) {
       const after = r2(i.stage.usedElsewhere + i.billedBefore + i.amount);
-      if (after > i.stage.line + 0.5) out.push({ kind: "over-share", text: `Puts ${i.stage.name} ${usd(r2(after - i.stage.line))} over its ${usd(i.stage.line)} share.` });
+      if (after > i.stage.line + 0.5) out.push({ kind: "over-share", text: `Puts ${i.stage.name} ${usd(r2(after - i.stage.line))} over its ${usd(i.stage.line)} ${i.stage.noun ?? "share"}.` });
     }
-    if (i.readAmount != null && Math.abs(i.readAmount - i.amount) > 0.5) out.push({ kind: "read-differs", text: `The invoice reads ${usd(i.readAmount)}; ${usd(i.amount)} is entered.` });
+    if (i.readAmount != null && i.readAmount > 0 && Math.abs(i.readAmount - i.amount) > 0.5) out.push({ kind: "read-differs", text: `The invoice reads ${usd(i.readAmount)}; ${usd(i.amount)} is entered.` });
+  }
+  return out;
+}
+
+function readEmptyFlag(about: string): InvoiceFlag {
+  return { kind: "read-empty", text: `The AI found no amount in the file they sent — it reads as: “${about.replace(/[.\s]+$/, "")}.” Open it before you pay.` };
+}
+
+/** The flags as shown: the ones kept on the invoice, with a $0 read never called a difference (flags kept before
+ *  2026-11-20 said "The invoice reads $0; $7,246.83 is entered.") and an empty read always said. */
+export function displayFlags(flags: readonly InvoiceFlag[], read: InvoiceRead | null | undefined): InvoiceFlag[] {
+  const empty = readEmptyOf(read);
+  const out = flags.filter((f) => !(f.kind === "read-differs" && (readAmountOf(read) == null || /reads \$0[;.]/.test(f.text))));
+  if (empty && !out.some((f) => f.kind === "read-empty")) {
+    const at = out.findIndex((f) => f.kind !== "no-amount");
+    out.splice(at < 0 ? out.length : at, 0, readEmptyFlag(empty));
   }
   return out;
 }
@@ -307,4 +364,64 @@ export type SubInvoiceInput = z.infer<typeof subInvoiceInput>;
 /** The office's line when an invoice comes in. */
 export function invoiceInLine(i: { sub: string; number: number; amount: number | null; what: string | null; project: string; flags: number }): string {
   return `${i.sub} sent invoice ${invoiceNo(i.number)}${i.amount != null ? ` for ${usd(i.amount)}` : ""}${i.what ? ` (${i.what})` : ""} on ${i.project}${i.flags ? ` — ${i.flags} thing${i.flags === 1 ? "" : "s"} to check` : ""}.`;
+}
+
+// ── after the money: the stage ───────────────────────────────────────────────
+// Owner, 2026-11-20: "make sure when something paid and job done, it closes the stages, if they match. And track the
+// budget after the invoice paid and closed." A stage closes on its subs' money when every sub awarded work on it is
+// paid for that work: billed in full (the contract's price with its approved changes, else the awarded price) and
+// every invoice settled (paid, or retainage kept under the contract) — the schedule's last payment is the sub's word
+// that the work is done. With no task left open the stage closes at once; with tasks open it is one click ("Close Site
+// Prep"), since the crew may still have work on it; a gating inspection not yet passed keeps it open (markStage). Its
+// money then reads against its budget: the stage's own line, else its share of the Subcontractors line.
+
+/** One sub's work on a stage: the quote's status, the price (contract with approved changes, else awarded), what the
+ *  invoices bill, what is settled on them (paid + retainage kept), and the invoices still to review or to pay. */
+export type StageSub = { name: string; status: string; total: number; billed: number; settled: number; open: number };
+/** The stage's budget (its own line, else its share of the subs line; `from` says which) and the subs' money on it. */
+export type StageMoney = { budget: number | null; from: "stage" | "subs" | null; paid: number; held: number };
+export type StageState = { id: string; name: string; status: string; openTasks: number; held: string | null; subs: StageSub[]; money: StageMoney };
+export type StageNextKind = "closed" | "close" | "held" | "waiting" | "none";
+export type StageNext = { kind: StageNextKind; words: string; money: string | null };
+
+const COMMITTED_SUB = ["AWARDED", "INVOICED", "PAID"];
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+
+/** Whether the subs awarded work on a stage are all paid for it, and what still waits when they are not. A stage with
+ *  no sub awarded is not "settled" — its money says nothing about the work. */
+export function stageSubsSettled(subs: readonly StageSub[]): { settled: boolean; waiting: string[] } {
+  const mine = subs.filter((s) => COMMITTED_SUB.includes(s.status));
+  const waiting: string[] = [];
+  for (const s of mine) {
+    if (s.status === "PAID") continue;
+    if (s.open > 0) waiting.push(`${s.name} has ${s.open === 1 ? "an invoice" : `${s.open} invoices`} to pay`);
+    else if (s.billed + 0.5 < s.total) waiting.push(`${s.name} has ${usd(r2(s.total - s.billed))} still to bill`);
+    else if (s.settled + 0.5 < s.billed) waiting.push(`${s.name} is not paid in full`);
+  }
+  return { settled: mine.length > 0 && waiting.length === 0, waiting };
+}
+
+/** "$7,246.83 to subs on Site Prep — no budget for Site Prep yet …" / "… against its $8,000 budget — $753.17 under." */
+export function stageMoneyWords(name: string, m: StageMoney): string | null {
+  const cost = r2(m.paid + m.held);
+  if (!(cost > 0)) return null;
+  const held = m.held > 0 ? ` (${usd(m.held)} of it retainage still held)` : "";
+  if (m.budget == null || !(m.budget > 0)) return `${usd(cost)} to subs on ${name}${held} — no budget for ${name} yet; add it on the project's Budget card to track it.`;
+  const diff = r2(m.budget - cost);
+  const of = m.from === "stage" ? `its ${usd(m.budget)} budget` : `its ${usd(m.budget)} share of the subs budget`;
+  return `${usd(cost)} to subs on ${name}${held} against ${of} — ${diff >= 0 ? `${usd(diff)} under` : `${usd(-diff)} over`}.`;
+}
+
+/** What comes next for a stage once a sub on it is paid, in a sentence; `kind` "close" is the one the panel offers
+ *  as a button (and the server does by itself when no task is open). */
+export function stageNextOf(st: StageState): StageNext {
+  const money = stageMoneyWords(st.name, st.money);
+  if (st.status === "DONE") return { kind: "closed", words: `${st.name} is closed.`, money };
+  const { settled, waiting } = stageSubsSettled(st.subs);
+  if (!settled) return waiting.length ? { kind: "waiting", words: `${st.name} stays open — ${waiting.join("; ")}.`, money } : { kind: "none", words: "", money };
+  const subs = st.subs.filter((s) => COMMITTED_SUB.includes(s.status)).map((s) => s.name);
+  const who = subs.length === 1 ? `${subs[0]} is paid in full` : `every sub on ${st.name} is paid in full`;
+  if (st.held) return { kind: "held", words: `${cap(who)}. ${st.held}`, money };
+  if (st.openTasks > 0) return { kind: "close", words: `${cap(who)}. Close ${st.name}? Its ${st.openTasks} open task${st.openTasks === 1 ? "" : "s"} will be ticked.`, money };
+  return { kind: "close", words: `${cap(who)} — ${st.name} can close.`, money };
 }

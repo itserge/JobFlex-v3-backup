@@ -628,8 +628,8 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                               onClick={() =>
                                 void run(`paid:${q.id}`, async () => {
                                   const n = Number((paying[q.id] ?? String(q.invoiceAmount ?? q.amount ?? "")).replace(/[^\d.]/g, ""));
-                                  await markProjectQuotePaid({ quoteId: q.id, amount: Number.isFinite(n) && n > 0 ? n : null });
-                                  return `${q.contractorName} marked paid — a Subcontractors expense is on the project.`;
+                                  const r = await markProjectQuotePaid({ quoteId: q.id, amount: Number.isFinite(n) && n > 0 ? n : null });
+                                  return `${q.contractorName} marked paid — the cost is on the project's budget.${r.stage ? ` ${r.stage}` : ""}`;
                                 })
                               }
                               data-subs-mark-paid

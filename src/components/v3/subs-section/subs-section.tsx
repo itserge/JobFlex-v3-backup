@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { cancelProjectRequest, compareRequestWords } from "@/actions/projectSubs";
 import { COMPARE_FIELDS, REVIEW_LABEL, budgetRows, budgetTotals, compareTable, reviewStatusOf, type CompareIn } from "@/lib/subQuotes/shared";
 import { ProjectSubsCard } from "@/components/v3/project-links/project-subs-card";
+import { SheetsOnTheSide } from "@/components/ui/BlueprintSheet";
 import { RequestSheet, newRequestDraft, planFilesOf, requestDraftFor, type RequestDraft } from "@/components/v3/project-links/request-sheet";
 import type { ContractorRow, DocRow } from "@/lib/projectSubs/server";
 import { QUOTE_LABEL, contractorFlags, dollars, insuranceWords, quoteStatusOf, requestNo } from "@/lib/projectSubs/shared";
@@ -75,8 +76,12 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
 
   // `h.w` is the hub stylesheet's scope: its buttons, links, cards, heads and empty boxes are written `.w.w .x` and
   // apply only under it (project-hub.module.css); without it they render as plain text. A wrapper, since `.w` sets
-  // display: block and the page is a grid.
+  // display: block and the page is a grid. SheetsOnTheSide (2026-11-20 — owner: "I don't like this pop-out. Right in
+  // the middle of the screen … better … in a sidebar on the right"): on a desk every sheet of this page — an invoice,
+  // a request, a contract, a sub's card — opens as the panel on the right, the page beside it still in use, as on the
+  // project page; the phone keeps its full-screen sheets.
   return (
+    <SheetsOnTheSide>
     <div className={h.w}>
     <div className={s.page} data-subs-section data-subs-tab={tab}>
       <header className={s.head}>
@@ -333,7 +338,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
 
       {tab === "invoices" ? (
         // Part 5a: the subs' invoices, read and checked; payments recorded against them, retainage, waivers, Ramp.
-        <SubsInvoices read={read.invoices} quotes={read.subs.quotes} contracts={read.contracts} canManage={canManage} ramp={read.ramp} projectId={read.project.id} onNote={setNote} refresh={refresh} />
+        <SubsInvoices read={read.invoices} quotes={read.subs.quotes} contracts={read.contracts} canManage={canManage} ramp={read.ramp} connected={read.connected} projectId={read.project.id} onNote={setNote} refresh={refresh} />
       ) : null}
 
       {tab === "payments" ? <SubsPayments read={read.invoices} canManage={canManage} projectId={read.project.id} onNote={setNote} refresh={refresh} /> : null}
@@ -470,6 +475,11 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
                             <td>
                               {r.stageName}
                               <span className={s.muted}> · {r.quotes} quote{r.quotes === 1 ? "" : "s"}</span>
+                              {r.stageId && read.stages.find((x) => x.id === r.stageId)?.status === "DONE" ? (
+                                <span className={`${s.pill} ${s.pillIn}`} style={{ marginLeft: 6 }} data-subs-budget-closed>
+                                  closed
+                                </span>
+                              ) : null}
                             </td>
                             <td className={s.n}>{r.line != null ? money(r.line) : "—"}</td>
                             <td className={s.n} data-subs-budget-pending>{r.pending ? money(r.pending) : "—"}</td>
@@ -538,6 +548,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
       <RequestSheet projectId={read.project.id} draft={ask} setDraft={(fn) => setAsk((cur) => fn(cur))} stages={read.stages} contractors={contractors} setContractors={(fn) => setContractors((cur) => fn(cur))} files={read.subs.files} onFind={() => { setAsk(null); setTab("find"); }} onSent={(words) => { setAsk(null); setNote(words); setTab("requests"); refresh(); }} onClose={() => setAsk(null)} />
     </div>
     </div>
+    </SheetsOnTheSide>
   );
 }
 
