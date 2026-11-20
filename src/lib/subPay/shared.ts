@@ -35,9 +35,10 @@ export const cents = (dollars: number) => Math.round(dollars * 100);
 /** "$7,482.50" — always with cents. */
 export const money = (c: number) => "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** The line under "Pay by card": what the card is charged, what the sub gets, and why the fee. */
-export function cardChargeWords(sub: string, t: { amountCents: number; feeCents: number; totalCents: number }): string {
-  return `Your card is charged ${money(t.totalCents)}: ${money(t.amountCents)} to ${sub} plus a ${money(t.feeCents)} card fee (Stripe's own fees). They get the full ${money(t.amountCents)} in their bank, usually within 2 business days.`;
+/** The line under "Pay by card": what the card is charged, what the sub gets, whose the fee is — and, when Stripe
+ *  shows it, the bank account the money lands in, so the office sees where it goes before paying. */
+export function cardChargeWords(sub: string, t: { amountCents: number; feeCents: number; totalCents: number }, to: string | null = null): string {
+  return `Your card is charged ${money(t.totalCents)}: ${money(t.amountCents)} to ${sub} plus a ${money(t.feeCents)} card fee (Stripe's own fees). They get the full ${money(t.amountCents)} in their bank${to ? ` (${to})` : ""}, usually within 2 business days.`;
 }
 
 // ── the sub's deposit account ────────────────────────────────────────────────
@@ -80,23 +81,44 @@ export function dueWordsOf(keys: readonly string[] | null | undefined): string |
   return list.length === 1 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 }
 
-export type PayoutView = { status: PayoutStatus; dueWords: string | null; linkSentAt: string | null; readyAt: string | null };
+/** A sub's card deposits as the pay box shows them. `to`: where the money lands once set up ("CHASE ••••6789"), so
+ *  the office sees it before paying; `linkSentAt`: when the setup link was last emailed (known before any account). */
+export type PayoutView = { status: PayoutStatus; dueWords: string | null; linkSentAt: string | null; readyAt: string | null; to: string | null };
 
-/** The pay box's line about the sub's card deposits. */
-export function depositsWords(sub: string, v: PayoutView | null): string {
+/** The bank a Stripe account pays out to, in a few characters: "CHASE ••••6789"; null when Stripe shows none. */
+export function payoutToOf(a: { external_accounts?: { data?: ReadonlyArray<{ bank_name?: string | null; last4?: string | null; brand?: string | null }> | null } | null }): string | null {
+  const x = a.external_accounts?.data?.[0];
+  if (!x?.last4) return null;
+  const name = (x.bank_name ?? x.brand ?? "Bank account").trim().replace(/\s+/g, " ").slice(0, 40);
+  // A no-break space before the dots: the last four never sit alone on the next line.
+  return `${name} ••••${x.last4}`;
+}
+
+/** The pay box's line about the sub's card deposits. `sent`: the day the setup link was emailed, in words ("Nov 20"). */
+export function depositsWords(sub: string, v: PayoutView | null, sent: string | null = null): string {
   const st = v?.status ?? "NONE";
+  const mailed = sent ? ` The setup link was emailed ${sent}.` : "";
   if (st === "READY") return `${sub} is set up to be paid by card.`;
   if (st === "RESTRICTED") return `Stripe needs more from ${sub} before they can be paid by card${v?.dueWords ? `: ${v.dueWords}` : ""}.`;
-  if (st === "ONBOARDING") return `${sub} started setting up card deposits but hasn't finished${v?.dueWords ? ` — Stripe still needs ${v.dueWords}` : ""}.`;
-  return `${sub} hasn't set up card deposits yet. They do it once, on Stripe's secure page — about 5 minutes — and every card payment then goes to their bank.`;
+  if (st === "ONBOARDING") return `${sub} started setting up card deposits but hasn't finished${v?.dueWords ? ` — Stripe still needs ${v.dueWords}` : ""}.${mailed}`;
+  return sent
+    ? `${sub} hasn't set up card deposits yet.${mailed} They do it once, on Stripe's secure page — about 5 minutes.`
+    : `${sub} hasn't set up card deposits yet. They do it once, on Stripe's secure page — about 5 minutes — and every card payment then goes to their bank.`;
 }
 
-/** Why "Pay by card" cannot be offered on this server, in the office's words; null when it can. */
+/** Why "Pay by card" cannot be offered just now, in the office's words (no setting names — every company's office
+ *  reads this; the operator's reason is in the pull request and the server's own checks); null when it can. */
 export function cardOffWords(c: { stripe: boolean; liveWritesAllowed: boolean; mode: "live" | "test" }): string | null {
-  if (!c.stripe) return "Card payments to subs need Stripe, which is not set up on this server.";
-  if (c.mode === "live" && !c.liveWritesAllowed) return "Card payments to subs are switched off on this server — Stripe's live payments need STRIPE_ALLOW_LIVE_WRITES set to true.";
+  if (!c.stripe) return "Paying subs by card is not set up here yet.";
+  if (c.mode === "live" && !c.liveWritesAllowed) return "Paying subs by card is not switched on yet.";
   return null;
 }
+
+/** The small key-value rows beside the tables (SyncState): when the setup link was emailed to a sub, where a ready
+ *  account pays out. Every key starts with the company's prefix, so a deleted company's go with it. */
+export const subPayPrefix = (organizationId: string) => `subpay:${organizationId}:`;
+export const linkSentKey = (organizationId: string, contractorId: string) => `${subPayPrefix(organizationId)}link:${contractorId}`;
+export const payoutToKey = (organizationId: string, stripeAccountId: string) => `${subPayPrefix(organizationId)}to:${stripeAccountId}`;
 
 export type CardPayRead = {
   /** Null when cards can be offered; else why not. */

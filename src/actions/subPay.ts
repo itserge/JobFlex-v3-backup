@@ -26,11 +26,12 @@ function said(err: unknown): string {
   return err instanceof Error ? err.message : "That didn't go through.";
 }
 
-/** "Pay $X by card": Stripe's card page for the invoice — the browser goes there. */
-export async function paySubByCard(invoiceId: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+/** "Pay $X by card": Stripe's card page for the invoice — the browser goes there. `phone`: pressed on the handheld
+ *  page, so Stripe sends them back to that one. */
+export async function paySubByCard(invoiceId: string, phone = false): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   try {
     const { organizationId, user } = await office();
-    return await startCardPayment(organizationId, ID.parse(invoiceId), { userId: user.id, email: user.email ?? null }, await appBaseUrl());
+    return await startCardPayment(organizationId, ID.parse(invoiceId), { userId: user.id, email: user.email ?? null }, await appBaseUrl(), phone === true);
   } catch (err) {
     return { ok: false, error: said(err) };
   }

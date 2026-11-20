@@ -643,7 +643,7 @@ function InvoiceSheet({
                         Pay by card <small>{deposits?.status === "READY" ? "ready" : "set up once"}</small>
                       </span>
                       <span className={p.wayHow} data-subs-pay-card-words>
-                        {deposits?.status === "READY" ? cardChargeWords(x.contractorName, cardT) : depositsWords(x.contractorName, deposits)}
+                        {deposits?.status === "READY" ? cardChargeWords(x.contractorName, cardT, deposits.to) : depositsWords(x.contractorName, deposits, deposits?.linkSentAt ? shortDay(deposits.linkSentAt) : null)}
                       </span>
                     </div>
                     {deposits?.status === "READY" ? (
@@ -653,7 +653,8 @@ function InvoiceSheet({
                         disabled={busy !== null}
                         onClick={() =>
                           void act("card", async () => {
-                            const r = await paySubByCard(x.id);
+                            // From the phone's page Stripe sends them back to the phone's page.
+                            const r = await paySubByCard(x.id, window.location.pathname.startsWith("/mobile-"));
                             if (!r.ok) throw new Error(r.error);
                             window.location.assign(r.url);
                             return null;
@@ -666,7 +667,7 @@ function InvoiceSheet({
                     ) : (
                       <div className={p.acts}>
                         <button type="button" className={`${p.btn} ${p.btnRamp}`} disabled={busy !== null} onClick={() => void act("cardmail", async () => { const r = await emailSubDepositsLink(x.id); if (!r.ok) throw new Error(`${r.error}${r.link ? ` The link: ${r.link}` : ""}`); return r.words; })} data-subs-pay-card-email>
-                          {busy === "cardmail" ? "Sending…" : deposits ? "Email the link again" : "Email them the setup link"}
+                          {busy === "cardmail" ? "Sending…" : deposits?.linkSentAt ? "Email the link again" : "Email them the setup link"}
                         </button>
                         <button
                           type="button"
@@ -688,7 +689,7 @@ function InvoiceSheet({
                         >
                           Copy the link
                         </button>
-                        {deposits ? (
+                        {deposits && deposits.status !== "NONE" ? (
                           <button type="button" className={`${p.btn} ${p.btnQuiet}`} disabled={busy !== null} onClick={() => void act("cardcheck", async () => { const r = await checkSubDeposits(x.id); if (!r.ok) throw new Error(r.error); return r.words; })} data-subs-pay-card-check>
                             {busy === "cardcheck" ? "Checking…" : "Check again"}
                           </button>

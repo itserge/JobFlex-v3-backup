@@ -35,7 +35,7 @@ import { tellOffice } from "@/lib/projectSubs/server";
 import { recordPayment } from "@/lib/subInvoices/server";
 import { invoiceNo, paymentSuggestion, settledOf } from "@/lib/subInvoices/shared";
 import { afterPayWords } from "@/lib/subInvoices/stage";
-import { MIN_CARD_CENTS, SUB_CARD_PURPOSE, SUB_PAYOUT_PURPOSE, accountStatusOf, cardOffWords, cardTotals, cents, dueWordsOf, money, type CardPayRead, type PayoutView } from "./shared";
+import { MIN_CARD_CENTS, SUB_CARD_PURPOSE, SUB_PAYOUT_PURPOSE, accountStatusOf, cardOffWords, cardTotals, cents, dueWordsOf, linkSentKey, money, payoutToKey, payoutToOf, type CardPayRead, type PayoutView } from "./shared";
 
 const TOKEN = /^[A-Za-z0-9_-]{10,80}$/;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -53,20 +53,56 @@ async function offWords(): Promise<{ off: string | null; mode: "live" | "test" }
 
 const clientFor = (livemode: boolean): Stripe | null => stripeClientForMode(livemode ? "live" : "test");
 
-/** The pay box's read: whether cards can be offered, and each sub's deposit account in the mode in force. */
+const kvSet = (key: string, cursor: string) => db.syncState.upsert({ where: { key }, create: { key, cursor }, update: { cursor } }).catch(() => null);
+
+/** A sub part way through Stripe's onboarding is asked about again when the page is read — at most this often, and
+ *  only a few at a time — so the office sees "ready" on its next look even where Stripe's account.updated does not
+ *  reach us (the event has to be ticked on the Connect endpoint in Stripe's dashboard). */
+const RECHECK_MS = 60_000;
+const RECHECK_MAX = 3;
+
+/** The pay box's read: whether cards can be offered, and each sub's card deposits in the mode in force — the account
+ *  when they have one (where it pays out, once ready), and when the setup link was last emailed. */
 export async function cardPayRead(organizationId: string, contractorIds: readonly string[]): Promise<CardPayRead> {
   const { off, mode } = await offWords();
-  const rows = contractorIds.length ? await db.subPayoutAccount.findMany({ where: { organizationId, contractorId: { in: [...contractorIds] }, livemode: mode === "live" } }).catch(() => []) : [];
   const accounts: Record<string, PayoutView> = {};
-  for (const r of rows) accounts[r.contractorId] = { status: r.status === "READY" || r.status === "RESTRICTED" || r.status === "ONBOARDING" ? r.status : "ONBOARDING", dueWords: r.dueWords, linkSentAt: r.linkSentAt?.toISOString() ?? null, readyAt: r.readyAt?.toISOString() ?? null };
+  if (off || !contractorIds.length) return { off, mode, accounts };
+  const livemode = mode === "live";
+  let rows = await db.subPayoutAccount.findMany({ where: { organizationId, contractorId: { in: [...contractorIds] }, livemode } }).catch(() => []);
+  const stale = rows.filter((r) => r.status !== "READY" && Date.now() - r.updatedAt.getTime() > RECHECK_MS).slice(0, RECHECK_MAX);
+  if (stale.length) {
+    const stripe = clientFor(livemode);
+    if (stripe) {
+      await Promise.all(stale.map((r) => stripe.accounts.retrieve(r.stripeAccountId).then((a) => applyAccount(a as unknown as AccountLike)).catch(() => null)));
+      rows = await db.subPayoutAccount.findMany({ where: { organizationId, contractorId: { in: [...contractorIds] }, livemode } }).catch(() => rows);
+    }
+  }
+  const keys = [...contractorIds.map((c) => linkSentKey(organizationId, c)), ...rows.map((r) => payoutToKey(organizationId, r.stripeAccountId))];
+  const kv = new Map((await db.syncState.findMany({ where: { key: { in: keys } }, select: { key: true, cursor: true } }).catch(() => [])).map((x) => [x.key, x.cursor]));
+  for (const c of contractorIds) {
+    const r = rows.find((x) => x.contractorId === c);
+    const linkSentAt = kv.get(linkSentKey(organizationId, c)) ?? r?.linkSentAt?.toISOString() ?? null;
+    if (!r && !linkSentAt) continue;
+    accounts[c] = r
+      ? { status: r.status === "READY" || r.status === "RESTRICTED" ? r.status : "ONBOARDING", dueWords: r.dueWords, linkSentAt, readyAt: r.readyAt?.toISOString() ?? null, to: r.status === "READY" ? (kv.get(payoutToKey(organizationId, r.stripeAccountId)) ?? null) : null }
+      : { status: "NONE", dueWords: null, linkSentAt, readyAt: null, to: null };
+  }
   return { off, mode, accounts };
 }
 
 // ── the sub's deposits ───────────────────────────────────────────────────────
 
-type AccountLike = { id: string; details_submitted?: boolean | null; payouts_enabled?: boolean | null; capabilities?: { transfers?: string | null } | null; requirements?: { currently_due?: string[] | null; past_due?: string[] | null } | null };
+type AccountLike = {
+  id: string;
+  details_submitted?: boolean | null;
+  payouts_enabled?: boolean | null;
+  capabilities?: { transfers?: string | null } | null;
+  requirements?: { currently_due?: string[] | null; past_due?: string[] | null } | null;
+  external_accounts?: { data?: Array<{ bank_name?: string | null; last4?: string | null; brand?: string | null }> | null } | null;
+};
 
-/** A deposit account's row brought up to what Stripe says; the office is told the first time it is READY. */
+/** A deposit account's row brought up to what Stripe says — and where it pays out, kept for the pay box; the office is
+ *  told the first time it is READY. */
 async function applyAccount(a: AccountLike): Promise<{ status: string; dueWords: string | null } | null> {
   const row = await db.subPayoutAccount.findUnique({ where: { stripeAccountId: a.id }, select: { id: true, status: true, organizationId: true, contractorId: true, readyAt: true, contractor: { select: { name: true } } } });
   if (!row) return null;
@@ -77,6 +113,8 @@ async function applyAccount(a: AccountLike): Promise<{ status: string; dueWords:
     where: { id: row.id },
     data: { status, dueWords, detailsSubmitted: !!a.details_submitted, payoutsEnabled: !!a.payouts_enabled, transfersActive: a.capabilities?.transfers === "active", ...(firstReady ? { readyAt: new Date() } : {}) },
   });
+  const to = payoutToOf(a);
+  if (to) await kvSet(payoutToKey(row.organizationId, a.id), to);
   if (firstReady) {
     // The office hears it on the work it was waiting to pay: the sub's latest approved invoice, else their latest award.
     const inv = await db.subInvoice.findFirst({ where: { organizationId: row.organizationId, contractorId: row.contractorId, status: "APPROVED" }, orderBy: { receivedAt: "desc" }, select: { id: true, projectId: true, quoteId: true } });
@@ -104,7 +142,8 @@ async function doorOf(token: string): Promise<DoorQuote | null> {
 
 export type DepositsStart = { ok: true; url: string } | { ok: false; error: string; company: string | null };
 
-/** The sub opened the setup link: their deposit account (made the first time) and Stripe's onboarding page for it. */
+/** The sub opened the setup link: their deposit account (made the first time) and Stripe's onboarding page for it —
+ *  or, once they are set up, Stripe's own Express dashboard (their payouts; where the bank account is changed). */
 export async function depositsStart(token: string, baseUrl: string): Promise<DepositsStart> {
   const q = await doorOf(token);
   if (!q) return { ok: false, error: "This link is not valid. Ask the company for a new one.", company: null };
@@ -113,7 +152,11 @@ export async function depositsStart(token: string, baseUrl: string): Promise<Dep
   try {
     const { stripe } = await getStripeClient();
     const livemode = mode === "live";
-    let row = await db.subPayoutAccount.findUnique({ where: { contractorId_livemode: { contractorId: q.contractorId, livemode } }, select: { stripeAccountId: true } });
+    let row: { stripeAccountId: string; status?: string } | null = await db.subPayoutAccount.findUnique({ where: { contractorId_livemode: { contractorId: q.contractorId, livemode } }, select: { stripeAccountId: true, status: true } });
+    if (row?.status === "READY") {
+      const login = await stripe.accounts.createLoginLink(row.stripeAccountId);
+      return { ok: true, url: login.url };
+    }
     if (!row) {
       const acct = await stripe.accounts.create(
         {
@@ -142,17 +185,18 @@ export async function depositsStart(token: string, baseUrl: string): Promise<Dep
 
 export type DepositsDone = { ok: boolean; company: string; sub: string; status: string; dueWords: string | null };
 
-/** Back from Stripe's onboarding (?done=1): the account read again. */
-export async function depositsDone(token: string): Promise<DepositsDone | null> {
+/** Where the sub's deposits stand. `fresh`: asked of Stripe now (back from its onboarding, ?done=1); else as last
+ *  known here — the link opened again by a sub who is set up says so instead of sending them into Stripe again. */
+export async function depositsDone(token: string, fresh = true): Promise<DepositsDone | null> {
   const q = await doorOf(token);
   if (!q) return null;
   const { mode } = await offWords();
   const row = await db.subPayoutAccount.findUnique({ where: { contractorId_livemode: { contractorId: q.contractorId, livemode: mode === "live" } }, select: { stripeAccountId: true, livemode: true, status: true, dueWords: true } });
   if (!row) return { ok: false, company: q.organization.name, sub: q.contractor.name, status: "NONE", dueWords: null };
-  const stripe = clientFor(row.livemode);
-  const fresh = stripe ? await stripe.accounts.retrieve(row.stripeAccountId).then((a) => applyAccount(a as unknown as AccountLike)).catch(() => null) : null;
-  const status = fresh?.status ?? row.status;
-  return { ok: status === "READY", company: q.organization.name, sub: q.contractor.name, status, dueWords: fresh?.dueWords ?? row.dueWords };
+  const stripe = fresh ? clientFor(row.livemode) : null;
+  const now = stripe ? await stripe.accounts.retrieve(row.stripeAccountId).then((a) => applyAccount(a as unknown as AccountLike)).catch(() => null) : null;
+  const status = now?.status ?? row.status;
+  return { ok: status === "READY", company: q.organization.name, sub: q.contractor.name, status, dueWords: now ? now.dueWords : row.dueWords };
 }
 
 type OfficeInvoice = { id: string; number: number; projectId: string; quoteId: string; contractorId: string; status: string; contractor: { name: string; email: string | null }; quote: { publicToken: string }; project: { name: string } };
@@ -183,7 +227,9 @@ export async function sendDepositsLink(organizationId: string, invoiceId: string
     console.warn(`[subPay] the deposits link to ${inv.contractor.email} failed: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, error: "The email did not go out — copy the link and send it to them yourself.", link };
   }
+  // Kept beside the tables (the sub has no account row until they open the link), so the pay box says it was sent.
   const { mode } = await offWords();
+  await kvSet(linkSentKey(organizationId, inv.contractorId), new Date().toISOString());
   await db.subPayoutAccount.updateMany({ where: { contractorId: inv.contractorId, livemode: mode === "live" }, data: { linkSentAt: new Date() } }).catch(() => null);
   await logActivity({ organizationId, actorId, kind: TRAIL_KINDS.PROJECT, summary: `Sent ${inv.contractor.name} the link to set up card deposits`, meta: { projectId: inv.projectId, quoteId: inv.quoteId, invoiceId: inv.id, contractorId: inv.contractorId } });
   return { ok: true, words: `Sent ${inv.contractor.name} the link to set up card deposits (${inv.contractor.email}). You'll hear when they're set up.`, link };
@@ -203,10 +249,12 @@ export async function checkDeposits(organizationId: string, invoiceId: string): 
 
 // ── a card payment ───────────────────────────────────────────────────────────
 
-const cardBack = (baseUrl: string, projectId: string, invoiceId: string) => `${baseUrl}/dashboard/projects/${projectId}/subs?tab=invoices&invoice=${invoiceId}`;
+/** Where Stripe sends the payer back: the subs page they paid from — the phone's own when they paid on a phone. */
+const cardBack = (baseUrl: string, projectId: string, invoiceId: string, phone: boolean) => `${baseUrl}${phone ? `/mobile-project-subs-v1/${projectId}` : `/dashboard/projects/${projectId}/subs`}?tab=invoices&invoice=${invoiceId}`;
 
-/** "Pay $X by card": Stripe's card page for what is left on an approved invoice, the sub's account the destination. */
-export async function startCardPayment(organizationId: string, invoiceId: string, actor: { userId: string | null; email: string | null }, baseUrl: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+/** "Pay $X by card": Stripe's card page for what is left on an approved invoice, the sub's account the destination.
+ *  `phone`: pressed on the handheld page — Stripe sends them back to that one. */
+export async function startCardPayment(organizationId: string, invoiceId: string, actor: { userId: string | null; email: string | null }, baseUrl: string, phone = false): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   const inv = await db.subInvoice.findFirst({
     where: { id: invoiceId, organizationId },
     select: { id: true, number: true, status: true, amount: true, invoiceNumber: true, milestoneName: true, projectId: true, quoteId: true, contractorId: true, contract: { select: { retainagePct: true } }, contractor: { select: { name: true } }, project: { select: { name: true } }, payments: { select: { amount: true, retainageHeld: true, retainageRelease: true, status: true, invoiceId: true } } },
@@ -245,7 +293,7 @@ export async function startCardPayment(organizationId: string, invoiceId: string
   const cp = await db.subCardPayment.create({ data: { organizationId, projectId: inv.projectId, contractorId: inv.contractorId, quoteId: inv.quoteId, invoiceId: inv.id, stripeAccountId: acct.stripeAccountId, livemode, amountCents: t.amountCents, heldCents: cents(sug.held), feeCents: t.feeCents, totalCents: t.totalCents, createdById: actor.userId }, select: { id: true } });
   const metadata = { jf_purpose: SUB_CARD_PURPOSE, cardPaymentId: cp.id, invoiceId: inv.id, organizationId };
   const what = `${invoiceNo(inv.number)} · ${inv.contractor.name}`;
-  const back = cardBack(baseUrl, inv.projectId, inv.id);
+  const back = cardBack(baseUrl, inv.projectId, inv.id, phone);
   try {
     const session = await stripe.checkout.sessions.create(
       {
@@ -255,7 +303,7 @@ export async function startCardPayment(organizationId: string, invoiceId: string
           { quantity: 1, price_data: { currency: "usd", unit_amount: t.amountCents, product_data: { name: what, description: `${inv.project.name}${inv.milestoneName ? ` — ${inv.milestoneName}` : ""}${inv.invoiceNumber ? ` · their invoice #${inv.invoiceNumber}` : ""}`.slice(0, 500) } } },
           { quantity: 1, price_data: { currency: "usd", unit_amount: t.feeCents, product_data: { name: "Card fee", description: `Stripe's card fee and its fee for sending the money to ${inv.contractor.name}'s bank, so they get the full ${money(t.amountCents)}`.slice(0, 500) } } },
         ],
-        payment_intent_data: { transfer_data: { destination: acct.stripeAccountId, amount: t.amountCents }, description: `${what} · ${inv.project.name}`.slice(0, 500), metadata },
+        payment_intent_data: { transfer_data: { destination: acct.stripeAccountId, amount: t.amountCents }, description: `${what} · ${inv.project.name}`.slice(0, 500), metadata, ...(actor.email ? { receipt_email: actor.email } : {}) },
         metadata,
         client_reference_id: cp.id,
         ...(actor.email ? { customer_email: actor.email } : {}),
@@ -349,4 +397,20 @@ export async function subCardDisputed(dispute: Stripe.Dispute): Promise<boolean>
   await db.subCardPayment.update({ where: { id: cp.id }, data: { status: "DISPUTED", disputedAt: new Date() } });
   await tellOffice(cp.organizationId, cp.projectId, `The card payment of ${money(cp.totalCents)} to ${cp.contractor.name} for ${invoiceNo(cp.invoice.number)} is disputed by the card's bank. JobFlex support will be in touch.`, { quoteId: cp.quoteId, invoiceId: cp.invoiceId, cardPaymentId: cp.id }, `/dashboard/projects/${cp.projectId}/subs?tab=invoices`);
   return true;
+}
+
+export type CardReturn = { invoice: string | null; news: { words: string; note?: string; err: boolean } | null };
+
+/** A subs page's own address read for a return from Stripe's card page (the desk page and the phone's both call it):
+ *  ?invoice=<id> opens that invoice; ?card=<card payment id>&session_id=<cs_…> records the payment BEFORE the page's
+ *  read, so the invoice opens paid; ?card=cancelled says nothing was charged. `news.words` is the panel's line,
+ *  `news.note` the whole of it for the page's note. */
+export async function cardReturnOf(organizationId: string, sp: Record<string, string | string[] | undefined>): Promise<CardReturn> {
+  const invoice = typeof sp.invoice === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(sp.invoice) ? sp.invoice : null;
+  if (typeof sp.card === "string" && typeof sp.session_id === "string") {
+    const f = await finishCardPayment(organizationId, sp.card, sp.session_id).catch(() => null);
+    return { invoice: f?.invoiceId ?? invoice, news: f && f.status !== "invalid" ? { words: f.panel, note: f.words, err: false } : null };
+  }
+  if (sp.card === "cancelled") return { invoice, news: { words: "The card payment was cancelled — nothing was charged.", err: true } };
+  return { invoice, news: null };
 }

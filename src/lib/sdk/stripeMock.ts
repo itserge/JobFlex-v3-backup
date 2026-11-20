@@ -110,6 +110,8 @@ export interface MockConnectAccount {
   charges_enabled: boolean;
   capabilities: { transfers?: "active" | "inactive" | "pending" };
   requirements: { currently_due: string[]; past_due: string[]; disabled_reason: string | null };
+  /** The bank account the sub gave Stripe, as the platform sees it (its name and last four). */
+  external_accounts?: { object: "list"; data: Array<{ object: "bank_account"; bank_name: string; last4: string }> };
   /** The last onboarding link's return address, for completeMockOnboarding. */
   mock_return_url?: string | null;
   created: number;
@@ -431,6 +433,7 @@ export function completeMockOnboarding(file: string, accountId: string): { retur
   a.payouts_enabled = true;
   a.capabilities = { ...a.capabilities, transfers: "active" };
   a.requirements = { currently_due: [], past_due: [], disabled_reason: null };
+  a.external_accounts = { object: "list", data: [{ object: "bank_account", bank_name: "STRIPE TEST BANK", last4: "6789" }] };
   store.calls.push({ at: nowOf(store), method: "harness.completeOnboarding", args: [accountId] });
   writeMockStore(file, store);
   return { returnUrl: a.mock_return_url ?? null };
@@ -943,6 +946,14 @@ export function mockStripeClient(file: string): Stripe {
       s.connectAccounts[id] = a;
       save(s);
       return a;
+    },
+    /** The Express dashboard's one-time link (a set-up sub's payouts and bank details). */
+    async createLoginLink(id: string) {
+      const s = load();
+      record(s, "accounts.createLoginLink", [id]);
+      save(s);
+      if (!s.connectAccounts?.[id]) throw new MockStripeError(`No such account: '${id}'`);
+      return { object: "login_link", url: `https://connect.stripe.mock/express/${id}`, created: nowOf(s) };
     },
   };
 

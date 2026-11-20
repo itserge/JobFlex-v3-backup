@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-function Card({ title, words, button, state }: { title: string; words: string[]; button?: { href: string; label: string }; state: "ready" | "wait" | "off" }) {
+function Card({ title, words, button, state }: { title: string; words: string[]; button?: { href: string; label: string; quiet?: boolean }; state: "ready" | "wait" | "off" }) {
   return (
     <main className="jf-deposits" data-deposits={state}>
       <section className="jf-deposits-card" role="status">
@@ -33,7 +33,7 @@ function Card({ title, words, button, state }: { title: string; words: string[];
           </p>
         ))}
         {button ? (
-          <a className="jf-deposits-btn" href={button.href} data-deposits-again>
+          <a className={button.quiet ? "jf-deposits-link" : "jf-deposits-btn"} href={button.href} data-deposits-again>
             {button.label}
           </a>
         ) : null}
@@ -48,12 +48,14 @@ export default async function DepositsPage({ params, searchParams }: { params: P
   const sp = await searchParams;
   if (!/^[A-Za-z0-9_-]{10,80}$/.test(token)) notFound();
   if (await publicLinkPaused("sub-quote", token)) return <LinkPaused />;
-  const again = `/q/${token}/deposits`;
-  if (sp.done === "1") {
-    const d = await depositsDone(token);
+  const again = `/q/${token}/deposits?again=1`;
+  if (sp.again !== "1") {
+    // Back from Stripe (?done=1) the account is asked of Stripe now; the link opened again later is answered from
+    // what is known here — a sub who is set up is told so, not sent into Stripe a second time.
+    const d = await depositsDone(token, sp.done === "1");
     if (!d) notFound();
-    if (d.status === "READY") return <Card state="ready" title="You're set up to be paid by card" words={[`${d.company} can now pay you by card through JobFlex.`, "Each payment goes to your bank account, usually within 2 business days. There is no fee to you, and nothing else to do."]} />;
-    if (d.status !== "NONE") return <Card state="wait" title="Almost there" words={[`Stripe still needs ${d.dueWords ?? "a few more details"} before ${d.company} can pay you by card.`, "It takes a minute or two — pick up where you left off."]} button={{ href: again, label: "Finish setting up" }} />;
+    if (d.status === "READY") return <Card state="ready" title="You're set up to be paid by card" words={[`${d.company} can now pay you by card through JobFlex.`, "Each payment goes to your bank account, usually within 2 business days. There is no fee to you, and nothing else to do."]} button={{ href: again, label: "Change my bank details", quiet: true }} />;
+    if (sp.done === "1" && d.status !== "NONE") return <Card state="wait" title="Almost there" words={[`Stripe still needs ${d.dueWords ?? "a few more details"} before ${d.company} can pay you by card.`, "It takes a minute or two — pick up where you left off."]} button={{ href: again, label: "Finish setting up" }} />;
   }
   const r = await depositsStart(token, await appBaseUrl());
   // Stripe's own address (not one of the app's routes) — typed as the other redirects to outside-the-list addresses are.
