@@ -88,7 +88,7 @@ const NAV: Array<{ label: string; rows: Row[] }> = [
       { icon: "i-bulb", label: "Smart Proposal", tone: "#6a4bd1" },
       { icon: "i-plans", label: "Blueprint estimator", tone: "#2f4a7a" },
       { icon: "i-sofa", label: "Design Studio", tone: "#66702a", fold: true },
-      { icon: "i-leaf", label: "Lawn estimator", tone: "#2c7a5a" },
+      { icon: "i-leaf", label: "Yard and Lawn Works", tone: "#2c7a5a" },
       { icon: "i-roof", label: "Roof estimator", tone: "#1854a0", fold: true },
       { icon: "i-fence", label: "Fence estimator", tone: "#2c7a5a", fold: true },
       { icon: "i-video", label: "Video estimator", tone: "#b8406a" },

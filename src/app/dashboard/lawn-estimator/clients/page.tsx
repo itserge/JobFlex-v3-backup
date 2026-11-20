@@ -8,7 +8,7 @@ import { canUseLawnEstimator } from "@/lib/lawn/access";
 import { LawnClients } from "@/components/v3/lawn-estimator/lawn-clients";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "JobFlex · Lawn clients", description: "Who is on a lawn plan, who pays, who owes." };
+export const metadata: Metadata = { title: "JobFlex · Yard and Lawn Works · My clients", description: "Who is on a lawn plan, who pays, who owes." };
 
 export default async function LawnClientsPage() {
   let open = false;

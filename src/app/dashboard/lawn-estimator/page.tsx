@@ -8,7 +8,7 @@ import { canUseLawnEstimator } from "@/lib/lawn/access";
 import { LawnEstimatorHost } from "@/components/v3/lawn-estimator/lawn-estimator";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "JobFlex · Lawn & landscape estimator", description: "Measure a yard from its address and price the season." };
+export const metadata: Metadata = { title: "JobFlex · Yard and Lawn Works", description: "Measure a yard from its address and price the season." };
 
 export default async function LawnEstimatorPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   let open = false;

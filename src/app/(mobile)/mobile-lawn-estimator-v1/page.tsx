@@ -11,7 +11,7 @@ import { MobileLawnEstimator } from "@/components/v3/mobile-lawn-estimator/mobil
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = { title: "Lawn estimator · JobFlex Mobile", description: "Measure a yard from its address and price the season." };
+export const metadata: Metadata = { title: "Yard and Lawn Works · JobFlex Mobile", description: "Measure a yard from its address and price the season." };
 
 // Handheld build: lock the scale so the layout is read at true device width, and pay out the notch insets.
 export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, viewportFit: "cover", themeColor: "#0a0a0a" };

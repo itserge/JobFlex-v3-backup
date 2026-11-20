@@ -876,7 +876,7 @@ export function ManualBlueprintContent({ data }: { data: ManualBuilderData }) {
                 <Ic name="pen" />
                 Edit on the map
               </a>
-              <span>Opens the lawn estimator with this yard, its areas and prices. Add grass, beds, land clearing or any service, then Update re-prices this proposal — lines you added here stay.{note === NOTE_EDITED ? " Save first — changes not saved here are not carried over." : ""}</span>
+              <span>Opens Yard and Lawn Works with this yard, its areas and prices. Add grass, beds, land clearing or any service, then Update re-prices this proposal — lines you added here stay.{note === NOTE_EDITED ? " Save first — changes not saved here are not carried over." : ""}</span>
             </div>
           ) : null}
           <Lines

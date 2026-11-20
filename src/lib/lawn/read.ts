@@ -127,7 +127,7 @@ export async function readProperty(inp: ReadInput): Promise<LawnSite> {
     place = [g.city, state].filter(Boolean).join(", ");
     if ("formatted" in g && typeof g.formatted === "string" && g.formatted) address = g.formatted;
   }
-  if (lat < 17 || lat > 72 || lng > -64) throw new ReadError("The lawn estimator works in the United States only.");
+  if (lat < 17 || lat > 72 || lng > -64) throw new ReadError("Yard and Lawn Works measures addresses in the United States only.");
   // Onto the house itself — the county's lot lookup and the stand-in lot both go by it.
   const house = address && !inp.ring ? await snapToHouse({ lat, lng }, address).catch(() => null) : null;
   if (house) {
