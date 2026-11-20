@@ -10,8 +10,8 @@
 import { isUtm, toUtm } from "@/lib/roofFacets/geo";
 import { utmEpsgAt } from "@/lib/roofFacets/photoOnly";
 import type { RgbRaster } from "@/lib/solar";
-import { FACE_CROP, WIDE_CROP, closeUpCrops, printSize, reportCrop, type PictureCrop, type PictureSource } from "./pictureFrame";
-import { faceOnPicture, type FaceOnPicture, type ShownFace } from "./showFace";
+import { PARTS_CROP, WIDE_CROP, closeUpCrops, printSize, reportCrop, type PictureCrop, type PictureSource } from "./pictureFrame";
+import { insidePoint, type RoofPin } from "./roofPins";
 
 export type LatLng = { lat: number; lng: number };
 
@@ -21,6 +21,11 @@ export interface CutPicture {
   height: number;
   /** the ground it shows across, feet */
   widthFt: number;
+  /**
+   * where the measured house stands in the picture, 0..1 across and down — the pin the PDF sets on it (owner,
+   * 2026-11-20: "put a kind of a pin on the middle, which roof is it"); null when it is not known or off the picture
+   */
+  pin?: { x: number; y: number } | null;
 }
 
 /**
@@ -43,13 +48,22 @@ export type PictureBytes = { bytes: Uint8Array } | { raw: Uint8Array; width: num
 async function cutSet(source: PictureBytes, src: PictureSource, roofPx: Array<{ x: number; y: number }> | null, pinPx: { x: number; y: number } | null): Promise<CutSet | null> {
   const crop = reportCrop(src, roofPx, pinPx);
   if (!crop) return null;
-  const hero = { ...(await polish(source, crop)), widthFt: crop.widthM * FT_PER_M };
+  // The house's pin: a spot well inside its roof (an L's middle can fall in the yard), else the measurement's point.
+  const house = (roofPx && roofPx.length >= 3 ? insidePoint(roofPx) : null) ?? pinPx;
+  const pinOn = (c: PictureCrop) => (house ? onCut(house, c) : null);
+  const hero = { ...(await polish(source, crop)), widthFt: crop.widthM * FT_PER_M, pin: pinOn(crop) };
   const wideCrop = reportCrop(src, roofPx, pinPx, WIDE_CROP);
   // The property view is worth its place only when it shows clearly more ground than the cover does.
-  const wide = wideCrop && wideCrop.widthM > crop.widthM * 1.25 ? { ...(await polish(source, wideCrop, 1500)), widthFt: wideCrop.widthM * FT_PER_M } : null;
+  const wide = wideCrop && wideCrop.widthM > crop.widthM * 1.25 ? { ...(await polish(source, wideCrop, 1500)), widthFt: wideCrop.widthM * FT_PER_M, pin: pinOn(wideCrop) } : null;
   const closeUps: CutSet["closeUps"] = [];
   for (const c of closeUpCrops(src, roofPx)) closeUps.push({ label: c.label, ...(await polish(source, c, 900)), widthFt: c.widthM * FT_PER_M });
   return { hero, wide, closeUps };
+}
+
+/** A spot of the source picture in a cut's own frame (0..1 across and down); null when it falls outside the cut. */
+function onCut(p: { x: number; y: number }, c: Pick<PictureCrop, "left" | "top" | "width" | "height">, edge = 0.03): { x: number; y: number } | null {
+  const x = (p.x - c.left) / c.width, y = (p.y - c.top) / c.height;
+  return x >= edge && x <= 1 - edge && y >= edge && y <= 1 - edge ? { x, y } : null;
 }
 
 /** The cut, polished: enlarged smoothly, its tones stretched, a touch more colour, sharpened, the corners eased. */
@@ -119,19 +133,22 @@ export function googleAsk(outline: LatLng[] | null, pin: LatLng | null): { centr
 }
 
 /**
- * ONE FACE, MARKED — its picture: the photo the roof's reading was set on (bare pixels on the reading's own patch of
- * ground), cut round the chosen face, and where the face's lines fall on that cut. The lines themselves are drawn by
- * the PDF, over the picture; nothing is drawn into the picture here.
+ * THE ROOF'S PARTS, PINNED — the picture: the photo the roof's height map was lined up with (bare pixels on the
+ * reading's own patch of ground, `mPerPx` a pixel, x east and y south from its top-left corner), cut tight round the
+ * roof, and where each pin falls on that cut. The pins are drawn by the PDF, over the picture; nothing is drawn into
+ * the picture here. Pins that fall outside the cut are left out.
  */
-export async function cutFacePicture(input: { rgb: Uint8Array; width: number; height: number; mPerPx: number; window: { e0: number; n0: number }; face: ShownFace }): Promise<(CutPicture & { on: FaceOnPicture }) | null> {
-  const { face, window, mPerPx } = input;
-  if (!(mPerPx > 0)) return null;
-  const px = face.ring.map((p) => ({ x: (p.e - window.e0) / mPerPx, y: (window.n0 - p.n) / mPerPx }));
-  const crop = reportCrop({ width: input.width, height: input.height, mPerPxX: mPerPx, mPerPxY: mPerPx }, px, null, FACE_CROP);
+export async function cutPartsPicture(input: { rgb: Uint8Array; width: number; height: number; mPerPx: number; outline: ReadonlyArray<{ x: number; y: number }>; pins: ReadonlyArray<RoofPin> }): Promise<(CutPicture & { pins: Array<RoofPin & { at: { x: number; y: number } }> }) | null> {
+  const { mPerPx } = input;
+  if (!(mPerPx > 0) || input.outline.length < 3) return null;
+  const px = (p: { x: number; y: number }) => ({ x: p.x / mPerPx, y: p.y / mPerPx });
+  const crop = reportCrop({ width: input.width, height: input.height, mPerPxX: mPerPx, mPerPxY: mPerPx }, input.outline.map(px), null, PARTS_CROP);
   if (!crop) return null;
-  const on = faceOnPicture(face, window, mPerPx, crop);
-  // every corner of the face has to be inside the cut, or the picture would show half a face
-  if (on.ring.some((p) => p.x < 0.02 || p.x > 0.98 || p.y < 0.02 || p.y > 0.98)) return null;
-  const cut = await polish({ raw: input.rgb, width: input.width, height: input.height }, { ...crop, focus: { x: 0.5, y: 0.5 } }, 1200);
-  return { ...cut, widthFt: crop.widthM * FT_PER_M, on };
+  const pins = input.pins.flatMap((p) => {
+    const at = onCut(px(p), crop, 0.04);
+    return at ? [{ ...p, at }] : [];
+  });
+  const house = insidePoint(input.outline.map(px));
+  const cut = await polish({ raw: input.rgb, width: input.width, height: input.height }, { ...crop, focus: house ? { x: (house.x - crop.left) / crop.width, y: (house.y - crop.top) / crop.height } : { x: 0.5, y: 0.5 } }, 1400);
+  return { ...cut, widthFt: crop.widthM * FT_PER_M, pins };
 }

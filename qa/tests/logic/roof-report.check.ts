@@ -7,8 +7,13 @@
 // A measured roof turned into the report: the headline as the roof page shows it; the roof at a glance (size, pitch,
 // how cut-up, condition, which way it faces); the lines as the estimator has them (estimated, and said so); the waste
 // by its written rule; three ways to roof it with one recommended, and the recommended one's material list priced for
-// the state (money in the contractor's copy only); ONE face picked to mark on the photo, or none; the pictures' cuts —
-// and the whole laid out as a PDF. Pure, on a made-up T-shaped hip house in Texas.
+// the state (money in the contractor's copy only); the pictures' cuts — and the whole laid out as a PDF. Pure, on a
+// made-up T-shaped hip house in Texas.
+// 2026-11-20 (owner, on the first bought report: "missing pitch, missing facets … all measurements should be in a row
+// on the very first page … the house is too zoomed out … put a pin on the middle … don't draw any lines, but … pins
+// with the names above it … it shows one story but this house is 2-story"): the pitch is EagleView's, stories come
+// only from a measured eave, what EagleView had not sent is said, the cover is tight with the house pinned, and the
+// roof's parts are PINNED where its height map shows them (made-up hip, gable and L roofs below) — no line drawn.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/roof-report.check.ts
 // ROOF_REPORT_OUT=<folder> also writes the PDFs there to look at.
 import { writeFileSync } from "node:fs";
@@ -16,14 +21,13 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToBuffer } from "@react-pdf/renderer";
 import type { InstantStructure } from "../../../src/lib/eagleview";
-import type { FacetModel } from "../../../src/lib/roofFacets/model";
 import { fromUtm, toUtm } from "../../../src/lib/roofFacets/geo";
 import { estimateEdges, estimateValleys, ringPerimeterFt, type RoofFacts } from "../../../src/lib/roofPackage/takeoff";
 import { STATE_MATERIAL_INDEX, SYSTEM_FACTS, reportChoices, reportMaterials } from "../../../src/lib/roofReport/materials";
-import { cutBboxPicture, cutFacePicture, cutUtmPicture, googleAsk } from "../../../src/lib/roofReport/pictureCut";
-import { REPORT_CROP, WIDE_CROP, closeUpCrops, printSize, reportCrop, scaleBarFt } from "../../../src/lib/roofReport/pictureFrame";
-import { buildingBox, facingShares, pitchWords, roofReportData, squaresToThird, squaresWords, steepnessShares, storiesFromEave, suggestedWaste, wasteTable, type RoofFaceReading, type RoofReportInput } from "../../../src/lib/roofReport/report";
-import { faceOnPicture, showcaseFace } from "../../../src/lib/roofReport/showFace";
+import { cutBboxPicture, cutPartsPicture, cutUtmPicture, googleAsk } from "../../../src/lib/roofReport/pictureCut";
+import { PARTS_CROP, REPORT_CROP, WIDE_CROP, closeUpCrops, printSize, reportCrop, scaleBarFt } from "../../../src/lib/roofReport/pictureFrame";
+import { buildingBox, facingShares, pitchWords, roofReportData, squaresToThird, squaresWords, steepnessShares, storiesFromEave, suggestedWaste, waitingWords, wasteTable, type RoofFaceReading, type RoofReportInput } from "../../../src/lib/roofReport/report";
+import { distanceToRing, eaveHeightAboveGround, insidePoint, modelOutline, pointInRing, roofPins, type PinPoint } from "../../../src/lib/roofReport/roofPins";
 import { RoofReportPdfDocument, type ReportPdfPictures } from "../../../src/lib/pdf/RoofReportPdf";
 import { STATE_SALES_TAX } from "../../../src/lib/pricing/salesTax";
 
@@ -99,20 +103,28 @@ console.log("── the report");
 const data = roofReportData(input());
 const edges = estimateEdges(facts)!;
 check("the headline is the measurement's own: area, squares, pitch, faces, one storey, footprint", data.headline.areaSqft === 2140 && data.headline.squares === 21.4 && data.headline.pitch === "6/12" && data.headline.facets === 9 && data.headline.stories === 1 && data.headline.footprintSqft === 1820 && data.headline.areaFrom === "eagleview", data.headline);
+check("…each said whose: the pitch EagleView's, the stories from EagleView's 11-ft eave, nothing waiting", data.headline.pitchFrom === "eagleview" && data.headline.storiesFrom === "eagleview" && data.headline.eaveFt === 11 && data.waiting.length === 0, [data.headline.pitchFrom, data.headline.storiesFrom, data.headline.eaveFt]);
 check("its number and date", /^RR-26-[A-Z0-9]{6}$/.test(data.number) && data.dateWords === "November 19, 2026", [data.number, data.dateWords]);
 check("the lines are the estimator's own figures", data.lines.find((l) => l.key === "eave")?.feet === Math.round(edges.eaveFt) && data.lines.find((l) => l.key === "ridge")?.feet === Math.round(edges.ridgeFt) && data.lines.find((l) => l.key === "hip")?.feet === Math.round(edges.hipFt) && data.lines.find((l) => l.key === "valley")?.feet === Math.round(valleys.totalFt), data.lines);
 check("…the valleys with their count, a hip roof with no rake row", data.lines.find((l) => l.key === "valley")?.count === 4 && !data.lines.some((l) => l.key === "rake"));
 check("…and marked as estimates", data.linesEstimated === true);
-// The marked face is a floor (2026-11-19): a page shows one face with its own lines measured, and no total after it
-// may be smaller than that face's.
+// Stories are never assumed (2026-11-20: the first bought report printed "1 story" for a two-storey house whose eave
+// height had not come in yet — the estimator's working default of one storey had stood in for it).
 {
-  const ridge = Math.round(edges.ridgeFt), hip = Math.round(edges.hipFt);
-  const floored = roofReportData(input({ markedFace: { feet: { EAVE: 18, RAKE: 13.4, RIDGE: ridge + 12, HIP: 4, VALLEY: 3 } } }));
-  const of = (k: string) => floored.lines.find((l) => l.key === k)?.feet;
-  check("a total is never printed smaller than the marked face's own line: the ridge rises to the face's", of("ridge") === ridge + 12, [of("ridge"), ridge]);
-  check("…a face's rake counts twice (its twin runs down the other side of the gable), so a hip roof with a gabled wing gets its rake row", of("rake") === 27, of("rake"));
-  check("…and a total already larger than the face's is left as the estimator has it", of("hip") === hip && of("valley") === data.lines.find((l) => l.key === "valley")?.feet && of("eave") === data.lines.find((l) => l.key === "eave")?.feet);
-  check("…with no marked face the lines are exactly the estimator's", JSON.stringify(roofReportData(input({ markedFace: null })).lines) === JSON.stringify(data.lines));
+  const noEave = roofReportData(input({ main: { ...main, eaveHeightFt: null }, facts: { ...facts, storeys: 1 } }));
+  check("no eave height measured: stories '—', never the estimator's assumed one", noEave.headline.stories === null && noEave.headline.storiesFrom === null, noEave.headline);
+  const twoUp = roofReportData(input({ main: { ...main, eaveHeightFt: { N: 20, E: 20, S: 20, W: 20 } } }));
+  check("EagleView's 20-ft eaves: two stories", twoUp.headline.stories === 2 && twoUp.headline.eaveFt === 20, twoUp.headline);
+  const fromMap = roofReportData(input({ main: { ...main, eaveHeightFt: null }, eaveFromHeightsFt: 19.4 }));
+  check("…no eave from EagleView but the height map reads 19 ft: two stories, said to come from the height data", fromMap.headline.stories === 2 && fromMap.headline.storiesFrom === "heights" && fromMap.howMeasured.some((t) => /height data/.test(t) && /Stories/.test(t)), fromMap.headline);
+  const other = roofReportData(input({ pitchFrom: "eagleview", pitchOther: { label: "7/12", from: "measured" } }));
+  check("the pitch is EagleView's; the height map's other reading is said beside it, to check on site", other.headline.pitch === "6/12" && other.headline.pitchOther?.label === "7/12" && other.howMeasured.some((t) => /reads the main pitch as 7\/12: check it on site/.test(t)), other.howMeasured);
+  const measured = roofReportData(input({ pitchFrom: "measured" }));
+  check("…EagleView gave none: the height map's, said so — and the cover's 'EagleView' list leaves the pitch out", measured.headline.pitchFrom === "measured" && measured.howMeasured.some((t) => /EagleView gave none for this roof/.test(t)) && !measured.howMeasured[0].includes("main pitch"), measured.howMeasured[0]);
+  const waiting = roofReportData(input({ waiting: ["property_data_id_002", "property_data_id_007", "property_data_id_002", "nonsense"] }));
+  check("what EagleView had not sent is said in words, once each", JSON.stringify(waiting.waiting) === JSON.stringify(["the pitch and eave heights", "the building's outline"]) && waitingWords([]).length === 0 && waiting.waitingGone === false, waiting.waiting);
+  check("…and, ordered over an hour ago and still not in, said to be not coming (only when something is missing)", roofReportData(input({ waiting: ["property_data_id_002"], waitingGone: true })).waitingGone === true && roofReportData(input({ waiting: [], waitingGone: true })).waitingGone === false);
+  check("…no marked face is left in the report: the lines are exactly the estimator's", !("markedFace" in input()) && data.lines.every((l) => l.key !== "rake" || l.feet === Math.round(edges.rakeFt)));
 }
 const sample = roofReportData(input({ photo: { from: "sample", date: null, widthFt: 120 } }));
 check("the public sample never says its drawn house was measured or photographed by anybody", !sample.howMeasured.some((t) => /EagleView's aerial measurement|Google's aerial picture|EagleView's aerial picture/.test(t)) && sample.howMeasured.some((t) => /drawn, not photographed/.test(t)) && sample.howMeasured.some((t) => /sample's figures are its drawn house's own/.test(t)));
@@ -122,7 +134,7 @@ const fact = (label: string) => data.facts.find((f) => f.label === label)?.value
 check("the facts read in plain words", fact("Roofing now") === "Shingle" && fact("Condition") === "Fair" && fact("Roof age") === "About 17 years" && fact("Chimney") === "Yes" && fact("Solar panels") === "None" && fact("Rooftop AC units") === "None" && fact("Roof hidden from above") === "None" && fact("Trees over the roof") === "Minor", data.facts);
 check("eave heights by side", data.eaves.length === 4 && data.eaves.find((e) => e.side === "South")?.feet === 11);
 check("check on site: the chimney, the estimated lines, the trees", data.checkOnSite.some((t) => /chimney/i.test(t)) && data.checkOnSite.some((t) => /estimated/i.test(t)) && data.checkOnSite.some((t) => /Trees hang/i.test(t)));
-check("how it was measured says the lines were not traced, and that nothing is drawn on the photos", data.howMeasured.some((t) => /not traced line by line/i.test(t)) && data.howMeasured.some((t) => /Nothing is drawn on them/i.test(t)) && data.howMeasured.some((t) => /EagleView's aerial measurement/.test(t)) && data.howMeasured.some((t) => /Google's 3D reading/.test(t)));
+check("how it was measured says the lines were not traced, that no lines are drawn on the photos, and what the pins are", data.howMeasured.some((t) => /not traced line by line/i.test(t)) && data.howMeasured.some((t) => /No lines are drawn on them; the pins mark the house/i.test(t)) && data.howMeasured.some((t) => /^Total area, main pitch, facet count and eave heights: EagleView's aerial measurement/.test(t)) && data.howMeasured.some((t) => /Google's 3D reading/.test(t)), data.howMeasured);
 const google = roofReportData(input({ source: "google", photo: { from: "google", date: null, widthFt: 110 } }));
 check("a roof EagleView could not measure says so: an estimate from Google's data", google.headline.areaFrom === "google" && google.howMeasured.some((t) => /estimate from Google/i.test(t)));
 const bare = roofReportData(input({ main: null, facts: null, faces: null, others: null, figures: { areaSqft: 1800, squares: 18, pitch: null, facetCount: null }, photo: { from: null, date: null, widthFt: null } }));
@@ -187,32 +199,66 @@ const flat = reportMaterials({ ...facts, shape: "flat", pitchFamilies: [{ pitch1
 check("a flat roof is offered membranes only, never shingles", flat.options.length >= 2 && flat.options.every((o) => o.family === "low-slope") && !/shingle/i.test(flat.system) && flat.total > 0, flat.options.map((o) => o.label));
 check("every state has an index, the lower 48 within a few points of 1", Object.keys(STATE_MATERIAL_INDEX).length === 51 && Object.entries(STATE_MATERIAL_INDEX).every(([s, v]) => (s === "AK" || s === "HI" ? v > 1.1 : v >= 0.95 && v <= 1.05)) && Object.keys(STATE_MATERIAL_INDEX).every((s) => s in STATE_SALES_TAX));
 
-// ── One face, marked ──────────────────────────────────────────────────────────────────────────────────────────────
-console.log("── one face, marked");
-// A hip house 17 × 10 m in UTM metres: two long faces (south, north) and two hip ends (west, east).
-const E0 = 500000, N0 = 5280000, FT = 3.28084, SQ = 10.7639;
-const V: Array<[number, number]> = [[0, 0], [17, 0], [17, 10], [0, 10], [5, 5], [12, 5]];
-const vx = V.map(([e, n]) => ({ e: E0 + e, n: N0 + n, lat: 47.6, lng: -122.3 }));
-const facet = (letter: string, outer: number[], planM2: number, facingWord: string, az: number, googleSeg = true) => ({ letter, part: "Main roof", outer, holes: [], pitch12: 6, pitchLabel: "6/12", azimuthDeg: az, facing: facingWord, planSqft: planM2 * SQ, areaSqft: planM2 * SQ * Math.sqrt(1.25), google: googleSeg });
-const len = (a: number, b: number) => Math.hypot(V[a][0] - V[b][0], V[a][1] - V[b][1]) * FT;
-const hipEdges = (over: Record<string, string> = {}) =>
-  ([[0, 1, "EAVE", 0, -1], [1, 2, "EAVE", 3, -1], [2, 3, "EAVE", 1, -1], [3, 0, "EAVE", 2, -1], [4, 5, "RIDGE", 0, 1], [0, 4, "HIP", 0, 2], [1, 5, "HIP", 0, 3], [2, 5, "HIP", 1, 3], [3, 4, "HIP", 1, 2]] as Array<[number, number, string, number, number]>).map(([a, b, type, left, right]) => ({ a, b, type: (over[`${a}-${b}`] ?? type) as FacetModel["edges"][number]["type"], lengthFt: len(a, b), left, right }));
-const hipModel = (over: { edges?: Record<string, string>; google?: boolean[]; level?: "high" | "low" } = {}): FacetModel => {
-  const gg = over.google ?? [true, true, true, true];
-  const fs = [facet("A", [0, 1, 5, 4], 60, "S", 180, gg[0]), facet("B", [2, 3, 4, 5], 60, "N", 0, gg[1]), facet("C", [3, 0, 4], 25, "W", 270, gg[2]), facet("D", [1, 2, 5], 25, "E", 90, gg[3])];
-  return { vertices: vx, epsg: 32610, facets: fs, edges: hipEdges(over.edges), totals: { areaSqft: fs.reduce((a, f) => a + f.areaSqft, 0) }, confidence: { level: over.level ?? "high", score: 0.9, reasons: [] } } as unknown as FacetModel;
+// ── The roof's parts, pinned ──────────────────────────────────────────────────────────────────────────────────────
+console.log("── the roof's parts, pinned");
+// Made-up roofs on a height map, plan metres (x east, y south), the ground at 100 m, eaves 6 m up, 6/12 (0.5 a metre).
+const GROUND = 100, EAVE_UP = 6, RISE = 0.5;
+const rect = (x0: number, y0: number, x1: number, y1: number): PinPoint[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+/** A hip roof of any outline at one pitch: its height is the pitch times the way in to the nearest eave. */
+const hipOver = (ring: PinPoint[], noise = 0) => (x: number, y: number) => {
+  const p = { x, y };
+  const wobble = noise ? Math.sin(x * 12.9898 + y * 78.233) * noise : 0;
+  return pointInRing(p, ring) ? GROUND + EAVE_UP + RISE * distanceToRing(p, ring) + wobble : GROUND + wobble;
 };
-const shown = showcaseFace(hipModel())!;
-check("the face shown is the largest clean one: a long side with its eave, its ridge and two hips", !!shown && shown.letter === "A" && shown.lines.length === 4 && near(shown.feet.EAVE ?? 0, 17 * FT, 0.1) && near(shown.feet.RIDGE ?? 0, 7 * FT, 0.1) && shown.lines.filter((l) => l.type === "HIP").length === 2 && shown.facing === "South" && shown.pitchLabel === "6/12", shown && [shown.letter, shown.feet]);
-check("a face Google's own reading does not stand behind is not shown; the next clean one is", showcaseFace(hipModel({ google: [false, false, true, true] }))?.letter === "C" && showcaseFace(hipModel({ google: [false, false, false, false] })) === null);
-const walled = showcaseFace(hipModel({ edges: { "4-5": "WALL" }, google: [true, false, false, false] }))!;
-check("a face that runs up to a wall may be shown, but the wall line is never drawn", !!walled && walled.letter === "A" && walled.lines.every((l) => l.type !== ("WALL" as string)) && walled.lines.length === 3 && walled.feet.RIDGE === undefined);
-check("…too much wall round it, or no eave, and it is not shown", showcaseFace(hipModel({ edges: { "4-5": "WALL", "0-4": "STEP", "1-5": "STEP" }, google: [true, false, false, false] })) === null && showcaseFace(hipModel({ edges: { "0-1": "STEP" }, google: [true, false, false, false] })) === null);
-check("a face whose eave lies on the uphill side (a reading that cannot be) is not shown", showcaseFace({ ...hipModel({ google: [true, false, false, false] }), facets: hipModel().facets.map((f, i) => (i === 0 ? { ...f, azimuthDeg: 0 } : { ...f, google: false })) } as FacetModel) === null);
-check("a small face (under 6% of the roof) is not the one to show", showcaseFace(hipModel(), 0.5) === null);
-// on a photo of the window (0.1 m a pixel, the window's corner 5 m west and 15 m north of the house's)
-const onPic = faceOnPicture(shown, { e0: E0 - 5, n0: N0 + 15 }, 0.1, { left: 20, top: 30, width: 240, height: 150 });
-check("the face lands on the photo's cut: its south-west corner 5 m in and 15 m down, in shares of the cut", near(onPic.ring[0].x, (50 - 20) / 240, 1e-9) && near(onPic.ring[0].y, (150 - 30) / 150, 1e-9) && onPic.lines.length === 4 && onPic.areaSqft === shown.areaSqft, onPic.ring[0]);
+const kindsOf = (pins: Array<{ kind: string }>) => pins.map((p) => p.kind).sort().join(",");
+const hip = rect(0, 0, 17, 10);
+const hipPins = roofPins({ outline: hip, height: hipOver(hip) });
+check("a hip roof: an eave, the ridge and a hip pinned — no valley, no rake", kindsOf(hipPins) === "EAVE,HIP,RIDGE", hipPins);
+const ridgePin = hipPins.find((p) => p.kind === "RIDGE")!;
+check("…the ridge pin on the ridge itself (y 5 m, between the hips' tops at x 5 and 12)", !!ridgePin && near(ridgePin.y, 5, 0.15) && ridgePin.x > 5 && ridgePin.x < 12, ridgePin);
+const hipPin = hipPins.find((p) => p.kind === "HIP")!;
+check("…the hip pin on a hip: as far from the two eaves at its corner (it runs at 45° from the corner)", !!hipPin && (() => { const dx = Math.min(hipPin.x, 17 - hipPin.x), dy = Math.min(hipPin.y, 10 - hipPin.y); return near(dx, dy, 0.15); })(), hipPin);
+const eavePin = hipPins.find((p) => p.kind === "EAVE")!;
+check("…the eave pin on the longest eave, at its middle, just in from the edge", !!eavePin && near(eavePin.x, 8.5, 0.1) && (near(eavePin.y, 0.35, 0.05) || near(eavePin.y, 9.65, 0.05)), eavePin);
+const gableH = (x: number, y: number) => (x >= 0 && x <= 17 && y >= 0 && y <= 10 ? GROUND + EAVE_UP + RISE * Math.min(y, 10 - y) : GROUND);
+const gablePins = roofPins({ outline: hip, height: gableH });
+check("a gable roof: an eave, the ridge and a rake — no hip", kindsOf(gablePins) === "EAVE,RAKE,RIDGE", gablePins);
+const rakePin = gablePins.find((p) => p.kind === "RAKE")!;
+check("…the rake pin on a gable end, a third of the way up from its eave", !!rakePin && (near(rakePin.x, 0.35, 0.05) || near(rakePin.x, 16.65, 0.05)) && (near(rakePin.y, 3, 0.1) || near(rakePin.y, 7, 0.1)), rakePin);
+// An L: the main body 17 × 10, a wing 8 wide running 10 m south off its west end — two hip roofs crossing, as a real
+// L is built (the higher of the two where they overlap). Its inside corner at (8, 10) is a valley, running north-west.
+const L: PinPoint[] = [{ x: 0, y: 0 }, { x: 17, y: 0 }, { x: 17, y: 10 }, { x: 8, y: 10 }, { x: 8, y: 20 }, { x: 0, y: 20 }];
+const boxHip = (x: number, y: number, x0: number, y0: number, x1: number, y1: number) => (x >= x0 && x <= x1 && y >= y0 && y <= y1 ? Math.min(x - x0, x1 - x, y - y0, y1 - y) : -Infinity);
+const lHeight = (x: number, y: number) => {
+  const up = Math.max(boxHip(x, y, 0, 0, 17, 10), boxHip(x, y, 0, 0, 8, 20));
+  return (up > -Infinity ? GROUND + EAVE_UP + RISE * up : GROUND) + Math.sin(x * 12.9898 + y * 78.233) * 0.03;
+};
+const lPins = roofPins({ outline: L, height: lHeight });
+const valley = lPins.find((p) => p.kind === "VALLEY");
+check("an L-shaped hip roof (a hair of noise on the map): the valley pinned on the valley, in from the inside corner", !!valley && near(valley.y - valley.x, 2, 0.25) && valley.x < 8 && valley.y < 10, lPins);
+check("…with a ridge, an eave and a hip besides", ["RIDGE", "EAVE", "HIP"].every((k) => lPins.some((p) => p.kind === k)), kindsOf(lPins));
+check("…no two pins on one spot (2 m apart at least)", lPins.every((a, i) => lPins.every((b, j) => i === j || Math.hypot(a.x - b.x, a.y - b.y) >= 2)));
+// The facet drawing's lines are candidates only: a "ridge" drawn where the roof has none is not pinned.
+const wrong = roofPins({ outline: hip, height: hipOver(hip), lines: [{ type: "RIDGE", a: { x: 2, y: 2 }, b: { x: 15, y: 8.5 } }, { type: "VALLEY", a: { x: 4, y: 3 }, b: { x: 13, y: 3 } }] });
+check("a line the drawing got wrong (a 'valley' across a plain face) never becomes a pin", !wrong.some((p) => p.kind === "VALLEY") && near(wrong.find((p) => p.kind === "RIDGE")!.y, 5, 0.15), wrong);
+// Google's faces: a face pin where the height map sits on that face's own plane (its datum a metre off is allowed for).
+const southFace = { x: 8.5, y: 8, planeHeight: GROUND + EAVE_UP + RISE * 2 - 1, pitchDegrees: 26.57, areaM2: 60 };
+const withFace = roofPins({ outline: hip, height: hipOver(hip), faces: [southFace, { x: 8.5, y: 2, planeHeight: GROUND + EAVE_UP + RISE * 2 - 1, pitchDegrees: 26.57, areaM2: 50 }] });
+const facePin = withFace.find((p) => p.kind === "FACE");
+check("Google's biggest face pinned at its middle with its pitch, once its datum is allowed for", !!facePin && facePin.x === 8.5 && facePin.y === 8 && facePin.pitch === "6/12", facePin);
+check("…a face whose middle is off its own plane, or off the roof, is not pinned", !roofPins({ outline: hip, height: hipOver(hip), faces: [{ ...southFace, planeHeight: GROUND + 2 }, { ...southFace, x: 30 }] }).some((p) => p.kind === "FACE"));
+check("nothing to go on — no outline, or no height map — no pins", roofPins({ outline: [], height: hipOver(hip) }).length === 0 && roofPins({ outline: hip, height: () => null }).length === 0);
+check("a flat roof: no ridge, hip or valley is ever pinned", !roofPins({ outline: hip, height: (x, y) => (pointInRing({ x, y }, hip) ? GROUND + 4 : GROUND) }).some((p) => ["RIDGE", "HIP", "VALLEY"].includes(p.kind)));
+check("the eaves' height above the ground read off the map: about 6 m (stories when EagleView gave none)", near(eaveHeightAboveGround(hip, hipOver(hip), GROUND) ?? 0, EAVE_UP + RISE * 0.5, 0.05) && eaveHeightAboveGround(hip, () => null, GROUND) === null);
+const inL = insidePoint(L)!;
+check("the house's pin on an L sits on the roof, well in from its edges", pointInRing(inL, L) && distanceToRing(inL, L) >= 2.5, inL);
+// The facet drawing's own outline, chained from its outside lines (a hip house in UTM metres).
+const E0 = 500000, N0 = 5280000;
+const vx = [[0, 0], [17, 0], [17, 10], [0, 10], [5, 5], [12, 5]].map(([e, n]) => ({ e: E0 + e, n: N0 + n }));
+const outsideEdges = [[0, 1], [1, 2], [2, 3], [3, 0]].map(([a, b]) => ({ a, b, left: 0, right: -1 }));
+const insideEdges = [[4, 5], [0, 4], [1, 5], [2, 5], [3, 4]].map(([a, b]) => ({ a, b, left: 0, right: 1 }));
+const mo = modelOutline({ vertices: vx, edges: [...insideEdges, ...outsideEdges] }, { e0: E0 - 5, n0: N0 + 15 });
+check("the drawing's outline: its four outside lines chained round, in the picture's metres (x east, y south)", mo.length === 4 && mo.some((p) => p.x === 5 && p.y === 15) && mo.some((p) => p.x === 22 && p.y === 5), mo);
 
 // ── The pictures' cuts ────────────────────────────────────────────────────────────────────────────────────────────
 console.log("── the pictures' cuts");
@@ -220,7 +266,8 @@ const src = { width: 1200, height: 1400, mPerPxX: 0.05, mPerPxY: 0.05 };
 // a roof 20 × 12 m in the middle of a 60 × 70 m picture
 const roof = [{ x: 400, y: 580 }, { x: 800, y: 580 }, { x: 800, y: 820 }, { x: 400, y: 820 }];
 const crop = reportCrop(src, roof, null)!;
-check("the roof sits in the middle of the cut, with a margin of yard, at the cover's shape", near(crop.focus.x, 0.5, 0.01) && near(crop.focus.y, 0.5, 0.01) && near(crop.width / crop.height, REPORT_CROP.aspect, 0.02) && crop.widthM >= 20 + 2 * 4 && crop.heightM >= 12 + 2 * 4, crop);
+check("the roof sits in the middle of the cut, tight (2 m of yard round it), at the cover's shape", near(crop.focus.x, 0.5, 0.01) && near(crop.focus.y, 0.5, 0.01) && near(crop.width / crop.height, REPORT_CROP.aspect, 0.02) && crop.widthM >= 20 + 2 * 2 && near(crop.heightM, 12 + 2 * 2, 0.11), crop);
+check("…the house fills most of the cover (owner: 'the house is too zoomed out')", 20 / crop.widthM >= 0.75 && 12 / crop.heightM >= 0.7, [20 / crop.widthM, 12 / crop.heightM]);
 check("…and the whole cut is inside the picture", crop.left >= 0 && crop.top >= 0 && crop.left + crop.width <= src.width && crop.top + crop.height <= src.height);
 const corner = reportCrop(src, [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 200 }, { x: 0, y: 200 }], null)!;
 check("a roof at the picture's corner: the cut stays inside, the roof no longer centred", corner.left === 0 && corner.top === 0 && corner.focus.x < 0.5);
@@ -262,7 +309,7 @@ const pages = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Page[^s
   const byBox = await cutBboxPicture({ bytes: new Uint8Array(aerial), bbox, outline: roofLL, pin: null });
   const boxLook = byBox ? await midOf(byBox.hero.jpeg) : null;
   check("a picture placed by its corners: the roof lands in the middle of the cover's cut, yard round it", !!boxLook && greyish(boxLook.centre) && greenish(boxLook.corner), boxLook && { centre: boxLook.centre, corner: boxLook.corner });
-  check("…at print size and the cover's shape, the ground it shows said in feet", !!byBox && byBox.hero.width === 1650 && near(byBox.hero.width / byBox.hero.height, REPORT_CROP.aspect, 0.02) && near(byBox.hero.widthFt, (12 + 2 * 4.8) * REPORT_CROP.aspect * 3.28084, 1.5), byBox && [byBox.hero.width, byBox.hero.height, byBox.hero.widthFt]);
+  check("…at print size and the cover's shape, the ground it shows said in feet", !!byBox && byBox.hero.width === 1650 && near(byBox.hero.width / byBox.hero.height, REPORT_CROP.aspect, 0.02) && near(byBox.hero.widthFt, (12 + 2 * 2) * REPORT_CROP.aspect * 3.28084, 1.5), byBox && [byBox.hero.width, byBox.hero.height, byBox.hero.widthFt]);
   const wideLook = byBox?.wide ? await midOf(byBox.wide.jpeg) : null;
   check("…the property view with it: wider ground, the roof still in its middle", !!byBox?.wide && byBox.wide.widthFt > byBox.hero.widthFt * 1.25 && !!wideLook && greyish(wideLook.centre) && greenish(wideLook.corner), byBox?.wide && [byBox.wide.widthFt, byBox.hero.widthFt]);
   const quarter = byBox?.closeUps[0] ? await midOf(byBox.closeUps[0].jpeg) : null;
@@ -279,42 +326,48 @@ const pages = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Type\s*\/Page[^s
   const ll = (x: number, y: number) => fromUtm(raster.originX + x * PX, raster.originY - y * PX, EPSG);
   const byGrid = await cutUtmPicture({ raster, outline: [ll(200, 240), ll(400, 240), ll(400, 360), ll(200, 360), ll(200, 240)], pin: null });
   const gridLook = byGrid ? await midOf(byGrid.hero.jpeg) : null;
-  check("a photograph on a UTM grid: the same — the roof in the middle, yard round it", !!gridLook && greyish(gridLook.centre) && greenish(gridLook.corner) && near(byGrid!.hero.widthFt, (12 + 2 * 4.8) * REPORT_CROP.aspect * 3.28084, 1.5), gridLook && { centre: gridLook.centre, corner: gridLook.corner, ft: byGrid!.hero.widthFt });
-  check("…a 10 cm photo is enlarged four times at most, and gives no close-ups", !!byGrid && byGrid.hero.width === Math.round(((12 + 2 * 4.8) * REPORT_CROP.aspect) / PX) * 4 && byGrid.closeUps.length === 0, byGrid?.hero.width);
+  check("a photograph on a UTM grid: the same — the roof in the middle, yard round it", !!gridLook && greyish(gridLook.centre) && greenish(gridLook.corner) && near(byGrid!.hero.widthFt, (12 + 2 * 2) * REPORT_CROP.aspect * 3.28084, 1.5), gridLook && { centre: gridLook.centre, corner: gridLook.corner, ft: byGrid!.hero.widthFt });
+  check("…a 10 cm photo is enlarged four times at most, and gives no close-ups", !!byGrid && byGrid.hero.width === Math.round(((12 + 2 * 2) * REPORT_CROP.aspect) / PX) * 4 && byGrid.closeUps.length === 0, byGrid?.hero.width);
+  check("the house's pin on the cover and on the property view: in the roof's middle", !!byGrid?.hero.pin && near(byGrid.hero.pin.x, 0.5, 0.03) && near(byGrid.hero.pin.y, 0.5, 0.03) && !!byGrid.wide?.pin && near(byGrid.wide.pin.x, 0.5, 0.03), [byGrid?.hero.pin, byGrid?.wide?.pin]);
   const ask = googleAsk(outline, null);
   check("Google is asked at the roof's middle, 35 m out at least; with only a pin, round the pin; with neither, not at all", !!ask && ask.radiusM === 35 && near(ask.centre.lat, LAT0 + ((23 / R) * 180) / Math.PI, 1e-5) && googleAsk(null, { lat: 1, lng: 2 })?.radiusM === 35 && googleAsk(null, null) === null, ask);
   const bigAsk = googleAsk(ring([[0, 0], [160, 0], [160, 120], [0, 120]]), null);
   check("…a big roof is asked for further out", !!bigAsk && bigAsk.radiusM > 60, bigAsk?.radiusM);
-  // 3. the marked face's picture: the hip house grey on green, on its reading's own window (0.1 m a pixel)
-  const FW = 270, FH = 250, fwin = { e0: E0 - 5, n0: N0 + 15 };
+  // 3. the parts' picture: the hip house grey on green, on its reading's own window (0.1 m a pixel, x east, y south)
+  const FW = 270, FH = 250;
   const fraw = new Uint8Array(FW * FH * 3);
   for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {
-    const e = x * 0.1 - 5, n = 15 - y * 0.1;
-    const c = e >= 0 && e <= 17 && n >= 0 && n <= 10 ? GREY : GREEN;
+    const c = x >= 50 && x < 220 && y >= 50 && y < 150 ? GREY : GREEN;
     fraw.set([c.r, c.g, c.b], (y * FW + x) * 3);
   }
-  const facePic = await cutFacePicture({ rgb: fraw, width: FW, height: FH, mPerPx: 0.1, window: fwin, face: shown });
-  check("the marked face's picture: the face whole inside the cut, its eave under its ridge on the picture", !!facePic && facePic.on.ring.every((p) => p.x > 0.02 && p.x < 0.98 && p.y > 0.02 && p.y < 0.98) && (() => { const eave = facePic!.on.lines.find((l) => l.type === "EAVE")!, ridge = facePic!.on.lines.find((l) => l.type === "RIDGE")!; return eave.a.y > ridge.a.y && near(eave.a.y, eave.b.y, 1e-6); })(), facePic?.on.ring);
-  check("…a face that runs off the photo is not shown at all", (await cutFacePicture({ rgb: fraw.subarray(0, 100 * FH * 3), width: 100, height: FH, mPerPx: 0.1, window: fwin, face: shown })) === null);
+  const winHip = rect(5, 5, 22, 15);
+  const winPins = roofPins({ outline: winHip, height: hipOver(winHip) });
+  const partsPic = await cutPartsPicture({ rgb: fraw, width: FW, height: FH, mPerPx: 0.1, outline: winHip, pins: [...winPins, { kind: "VALLEY", x: 40, y: 40, sure: 1 }] });
+  const rp = partsPic?.pins.find((p) => p.kind === "RIDGE");
+  check("the parts' picture: the roof filling it, every pin where it stands on the roof (the ridge at mid-height)", !!partsPic && near(partsPic.width / partsPic.height, PARTS_CROP.aspect, 0.03) && !!rp && near(rp.at.y, 0.5, 0.04) && partsPic.pins.length === winPins.length, partsPic && partsPic.pins.map((p) => [p.kind, p.at]));
+  check("…a pin off the picture is left out, never drawn at its edge", !!partsPic && !partsPic.pins.some((p) => p.kind === "VALLEY"));
 
   console.log("── the PDF");
   // a real little picture, made here (the PDF reads the file it is given)
   const tinyJpeg = `data:image/jpeg;base64,${(await sharp({ create: { width: 48, height: 30, channels: 3, background: { r: 120, g: 130, b: 110 } } }).jpeg().toBuffer()).toString("base64")}`;
-  const cover: ReportPdfPictures = { hero: tinyJpeg, wide: null, closeUps: [], face: null };
-  const all: ReportPdfPictures = { hero: tinyJpeg, wide: { src: tinyJpeg, widthFt: 240 }, closeUps: ["North-west", "North-east", "South-west", "South-east"].map((label) => ({ label, src: tinyJpeg })), face: { src: tinyJpeg, ...onPic } };
+  const cover: ReportPdfPictures = { hero: tinyJpeg, heroPin: { x: 0.5, y: 0.5 }, wide: null, closeUps: [], parts: null };
+  const pinned = [{ kind: "RIDGE" as const, x: 0.5, y: 0.5 }, { kind: "EAVE" as const, x: 0.1, y: 0.5 }, { kind: "HIP" as const, x: 0.2, y: 0.2 }, { kind: "VALLEY" as const, x: 0.52, y: 0.55 }, { kind: "FACE" as const, x: 0.5, y: 0.8, pitch: "6/12" }];
+  const all: ReportPdfPictures = { hero: tinyJpeg, heroPin: { x: 0.5, y: 0.5 }, wide: { src: tinyJpeg, widthFt: 240, pin: { x: 0.5, y: 0.5 } }, closeUps: ["North-west", "North-east", "South-west", "South-east"].map((label) => ({ label, src: tinyJpeg })), parts: { src: tinyJpeg, widthFt: 70, pins: pinned } };
   const render = (d: ReturnType<typeof roofReportData>, pictures: ReportPdfPictures) => renderToBuffer(createElement(RoofReportPdfDocument, { data: d, pictures }) as Parameters<typeof renderToBuffer>[0]);
   const contractor = await render(data, all);
-  check("the contractor's copy with every picture: seven pages (cover, at a glance, the marked face, close-ups, lines, choices, list)", contractor.subarray(0, 4).toString() === "%PDF" && pages(contractor) === 7, pages(contractor));
+  check("the contractor's copy with every picture: seven pages (cover, at a glance, the parts pinned + property, close-ups, lines, choices, list)", contractor.subarray(0, 4).toString() === "%PDF" && pages(contractor) === 7, pages(contractor));
   const homeowner = await render(roofReportData(input({ copy: "homeowner" })), all);
   check("the homeowner's copy: six pages — no material list", pages(homeowner) === 6 && homeowner.length < contractor.length, pages(homeowner));
   const plain = await render(data, cover);
   check("a roof with only its cover photo (no height map, a soft photo): five pages, the picture pages left out", pages(plain) === 5, pages(plain));
-  const noPhoto = await render(bare, { hero: null, wide: null, closeUps: [], face: null });
+  const noPhoto = await render(bare, { hero: null, wide: null, closeUps: [], parts: null });
   check("a roof with no photo, no outline and no size but its area still prints: three pages", noPhoto.subarray(0, 4).toString() === "%PDF" && pages(noPhoto) === 3, pages(noPhoto));
   // the most cut-up roof the estimator prices, tile, with a long address: nothing spills onto an extra page
   const big = roofReportData(input({ figures: { areaSqft: 6200, squares: 62, pitch: "10/12", facetCount: 30 }, facts: { ...facts, squares: 62, footprintSqft: 4700, facetCount: 30, shape: "complex", pitchFamilies: [{ pitch12: 10, share: 1 }], existingMaterial: "tile", state: "NC" }, state: "NC", measurement: { id: "cm0test0000report2", address: "2200 Longleaf Plantation Parkway Northwest", city: "Winston-Salem", state: "NC", zip: "27106", measuredAt: new Date() } }));
   const bigPdf = await render(big, all);
   check("a large cut-up tile roof with a long address: still seven pages, tile recommended", pages(bigPdf) === 7 && big.materials?.systemId === "concrete_tile" && big.choices.length === 3, [pages(bigPdf), big.choices.map((c) => c.label)]);
+  const stillOut = await render(roofReportData(input({ waiting: ["property_data_id_002", "property_data_id_003", "property_data_id_004", "property_data_id_005", "property_data_id_007", "property_data_id_008"] })), all);
+  check("a report made with EagleView's details still out says so on the cover — and the cover stays one page", pages(stillOut) === 7 && pages(await render(roofReportData(input({ waiting: ["property_data_id_002"] })), cover)) === 5, pages(stillOut));
   if (process.env.ROOF_REPORT_OUT) {
     writeFileSync(path.join(process.env.ROOF_REPORT_OUT, "roof-report-contractor.pdf"), contractor);
     writeFileSync(path.join(process.env.ROOF_REPORT_OUT, "roof-report-homeowner.pdf"), homeowner);

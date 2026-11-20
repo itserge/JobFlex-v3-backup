@@ -8,8 +8,9 @@ import "server-only";
 //      — then Google's is used, and the report says whose photo it shows.
 //   2. THE CUT — the roof in the middle with a margin of yard, at the cover's shape (./pictureFrame, ./pictureCut).
 //   3. THE POLISH — enlarged smoothly to print size, its tones stretched to the full range, a touch more colour,
-//      sharpened, and the corners eased darker so the eye rests on the house (./pictureCut). NOTHING IS DRAWN ON IT:
-//      no outline, no lines, no pin. The picture is the roof as it was photographed.
+//      sharpened, and the corners eased darker so the eye rests on the house (./pictureCut). NOTHING IS DRAWN INTO IT:
+//      no outline, no lines. Where the house stands is handed to the PDF, which sets a pin over the picture (owner,
+//      2026-11-20: "put a kind of a pin on the middle, which roof is it").
 // A made picture is kept in memory for a few minutes (the contractor's and the homeowner's copy ask one after the
 // other). Returns null when no source could be had — the report then prints without a photo and says so.
 
@@ -17,9 +18,10 @@ import type { InstantRoofData } from "@/lib/eagleview";
 import { isEagleViewEnabled } from "@/lib/eagleview";
 import { orthoImage } from "@/lib/roofPictureFetch";
 import { fetchRgbRaster, getDataLayers, isSolarEnabled, quantiseRadiusM, type SolarDate } from "@/lib/solar";
+import { toUtm } from "@/lib/roofFacets/geo";
 import { roofDrawContext } from "@/lib/roofFacets/server";
-import { cutBboxPicture, cutFacePicture, cutUtmPicture, googleAsk, type CutPicture, type CutSet, type LatLng } from "./pictureCut";
-import { showcaseFace, type FaceOnPicture } from "./showFace";
+import { cutBboxPicture, cutPartsPicture, cutUtmPicture, googleAsk, type CutPicture, type CutSet, type LatLng } from "./pictureCut";
+import { eaveHeightAboveGround, modelOutline, roofPins, type RoofPin } from "./roofPins";
 
 /** The report's pictures of one roof (the cover's, the property view, the close-ups), and whose photograph they are. */
 export interface ReportPicture extends CutSet {
@@ -103,32 +105,53 @@ export async function roofReportPicture(input: { measurementId: string; instant:
   return picture;
 }
 
-/** One face of the roof marked on its photo: the picture, and where the face's lines fall on it. */
-export type ReportFace = CutPicture & { on: FaceOnPicture; from: "eagleview" | "google" };
+/** The roof's parts, pinned on its photo (./roofPins): the picture, the pins on it, and the eaves' height the map shows. */
+export type ReportParts = CutPicture & {
+  pins: Array<RoofPin & { at: { x: number; y: number } }>;
+  from: "eagleview" | "google";
+  /** the eaves' height above the ground as the height map reads it, metres; null when no edge reads as an eave */
+  eaveM: number | null;
+};
 
-const keptFace = new Map<string, { at: number; face: ReportFace | null }>();
+/** One of Google's roof faces where it sits: its middle (lat/lng), the plane's height there, its pitch and size. */
+export interface PlacedFace {
+  centerLat: number;
+  centerLng: number;
+  planeHeightAtCenterMeters?: number | null;
+  pitchDegrees: number;
+  areaMeters2: number;
+}
+
+const keptParts = new Map<string, { at: number; parts: ReportParts | null }>();
 
 /**
- * ONE FACE, MARKED (./showFace): the roof's reading off the height map (lib/roofFacets — the photo it was set on comes
- * with it), the one face of it worth showing, and that face's picture. Null — and the report prints without it —
- * when the roof has no height map, no photo, or no face clean enough to show.
+ * THE ROOF'S PARTS, PINNED (owner, 2026-11-20: "don't draw any lines, but … fancy nice pins with the names above it,
+ * what it is"). The roof's reading off its height map (lib/roofFacets — the photo it was lined up with comes with it):
+ * every pin a spot the height map confirms (./roofPins), on the roof's own photo cut tight. `faces`: Google's faces of
+ * this roof, for the face pin. Null — and the report prints without the page — when the roof has no height map, no
+ * photo, or nothing confirmed to pin.
  */
-export async function roofReportFace(measurementId: string): Promise<ReportFace | null> {
-  const hit = keptFace.get(measurementId);
-  if (hit && Date.now() - hit.at < KEEP_MS) return hit.face;
-  let face: ReportFace | null = null;
+export async function roofReportParts(measurementId: string, faces: ReadonlyArray<PlacedFace> | null): Promise<ReportParts | null> {
+  const hit = keptParts.get(measurementId);
+  if (hit && Date.now() - hit.at < KEEP_MS) return hit.parts;
+  let parts: ReportParts | null = null;
   try {
     const ctx = await roofDrawContext(measurementId);
     if (ctx.ok && !ctx.photoOnly && ctx.photo) {
-      const pick = showcaseFace(ctx.model);
-      const cut = pick ? await cutFacePicture({ rgb: ctx.photo.rgb, width: ctx.photo.width, height: ctx.photo.height, mPerPx: ctx.photo.mPerPx, window: ctx.window, face: pick }) : null;
-      if (cut) face = { ...cut, from: ctx.photo.from };
+      const w = ctx.window;
+      const outline = modelOutline(ctx.model, w);
+      const at = (v: { e: number; n: number }) => ({ x: v.e - w.e0, y: w.n0 - v.n });
+      const lines = ctx.model.edges.map((e) => ({ type: e.type as string, a: at(ctx.model.vertices[e.a]), b: at(ctx.model.vertices[e.b]) }));
+      const placed = (faces ?? []).map((f) => ({ ...at(toUtm(f.centerLat, f.centerLng, ctx.model.epsg)), planeHeight: f.planeHeightAtCenterMeters ?? null, pitchDegrees: f.pitchDegrees, areaM2: f.areaMeters2 }));
+      const pins = roofPins({ outline, height: ctx.heights.at, lines, faces: placed });
+      const cut = pins.length >= 2 ? await cutPartsPicture({ rgb: ctx.photo.rgb, width: ctx.photo.width, height: ctx.photo.height, mPerPx: ctx.photo.mPerPx, outline, pins }) : null;
+      if (cut && cut.pins.length >= 2) parts = { ...cut, from: ctx.photo.from, eaveM: eaveHeightAboveGround(outline, ctx.heights.at, ctx.heights.ground) };
     }
   } catch (err) {
-    console.warn("[roof-report] no marked face:", err instanceof Error ? err.message : err);
+    console.warn("[roof-report] the roof's parts were not pinned:", err instanceof Error ? err.message : err);
   }
-  keptFace.delete(measurementId);
-  keptFace.set(measurementId, { at: Date.now(), face });
-  while (keptFace.size > KEEP_MAX) keptFace.delete(keptFace.keys().next().value!);
-  return face;
+  keptParts.delete(measurementId);
+  keptParts.set(measurementId, { at: Date.now(), parts });
+  while (keptParts.size > KEEP_MAX) keptParts.delete(keptParts.keys().next().value!);
+  return parts;
 }

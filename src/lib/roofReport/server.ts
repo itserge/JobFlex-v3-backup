@@ -12,8 +12,10 @@ import "server-only";
 //     measurement has one, else Google's;
 //   · Google's reading of the roof's faces, when one is on file with the roof's height map (SolarCache) — for "which
 //     way the roof faces" and its steepness by area;
-//   · ONE FACE MARKED on the photo (./showFace, owner 2026-11-19: "showing like one facet on the roof … where the
-//     edge, where the valley, where the hip, ridge") — only when the roof has a height map and a face clean enough.
+//   · THE ROOF'S PARTS, PINNED on its photo (./roofPins, owner 2026-11-20: "don't draw any lines, but … pins with the
+//     names above it") — each pin a spot the roof's height map confirms; only when the roof has a height map.
+// The measurement must be whole first: the callers collect EagleView's late details (lib/roofInstantFinish) before
+// they load a report, and a report made while one is still missing says which (`waiting`).
 // Then ./report says what the report says and lib/pdf/RoofReportPdf lays it out.
 //
 // Admins only while it is tested (owner, 2026-11-13: "show it only for admin for testing"): the callers gate on
@@ -29,8 +31,8 @@ import { rowFigures } from "@/lib/roofDiagram/instantTotals";
 import { roofFactsFromMeasurement } from "@/lib/roofPackage/measurementFacts";
 import type { RoofFacts } from "@/lib/roofPackage/takeoff";
 import type { ReportPdfPictures } from "@/lib/pdf/RoofReportPdf";
-import { roofReportFace, roofReportPicture, shotDateWords } from "./picture";
-import { roofReportData, type RoofFaceReading, type RoofReportCopy, type RoofReportData } from "./report";
+import { roofReportParts, roofReportPicture, shotDateWords } from "./picture";
+import { roofReportData, storiesFromEave, type PitchFrom, type RoofFaceReading, type RoofReportCopy, type RoofReportData } from "./report";
 
 export interface LoadedRoofReport {
   data: RoofReportData;
@@ -76,7 +78,14 @@ async function googleFaces(row: { address: string | null; city: string | null; s
     try {
       const segments = (r.insightsJson ? (JSON.parse(r.insightsJson) as { segments?: Array<Partial<RoofFaceReading>> }).segments : null) ?? [];
       const faces = segments.filter((s): s is RoofFaceReading => typeof s.pitchDegrees === "number" && typeof s.azimuthDegrees === "number" && typeof s.areaMeters2 === "number" && s.areaMeters2 > 0);
-      if (faces.length >= 2) return faces.map((s) => ({ pitchDegrees: s.pitchDegrees, azimuthDegrees: s.azimuthDegrees, areaMeters2: s.areaMeters2 }));
+      if (faces.length >= 2) {
+        return faces.map((s) => ({
+          pitchDegrees: s.pitchDegrees,
+          azimuthDegrees: s.azimuthDegrees,
+          areaMeters2: s.areaMeters2,
+          ...(typeof s.centerLat === "number" && typeof s.centerLng === "number" ? { centerLat: s.centerLat, centerLng: s.centerLng, planeHeightAtCenterMeters: typeof s.planeHeightAtCenterMeters === "number" ? s.planeHeightAtCenterMeters : null } : {}),
+        }));
+      }
     } catch {
       /* an unreadable row says nothing */
     }
@@ -91,7 +100,7 @@ const jpegSrc = (jpeg: Buffer) => `data:image/jpeg;base64,${jpeg.toString("base6
  * own (lib/roofReportShop) is measured under the shop's company and prepared by its buyer. No logo, the report's own
  * accent.
  */
-export async function loadRoofReport(measurementId: string, copy: RoofReportCopy, opts: { preparedBy?: { name: string; phone: string | null } } = {}): Promise<{ ok: true; report: LoadedRoofReport } | { ok: false; reason: string }> {
+export async function loadRoofReport(measurementId: string, copy: RoofReportCopy, opts: { preparedBy?: { name: string; phone: string | null }; waitingGone?: boolean } = {}): Promise<{ ok: true; report: LoadedRoofReport } | { ok: false; reason: string }> {
   const row = await db.roofMeasurement.findUnique({ where: { id: measurementId }, include: { organization: { select: { name: true, phone: true, website: true, address: true, logoUrl: true, primaryColor: true } } } });
   if (!row) return { ok: false, reason: "That roof measurement is not on file." };
   const dto = toDTO(row);
@@ -101,19 +110,36 @@ export async function loadRoofReport(measurementId: string, copy: RoofReportCopy
   const org = row.organization;
   // The job's state: the measurement's own, else read off its address, else the company's.
   const state = resolveStateCode(row.state) ?? stateFromAddress([row.address, row.city, row.state, row.zip].filter(Boolean).join(", ")) ?? stateFromAddress(org?.address ?? null);
-  const shown = { areaSqft: figures.areaSqft ?? row.areaSqft, squares: figures.squares ?? row.squares, pitch: figures.predominantPitch ?? row.predominantPitch, facetCount: figures.facetCount ?? row.facetCount };
-  const facts = roofFactsFromMeasurement(dto, { state, storeys: 1, existingSaid: null }) ?? plainFacts(shown, state);
+  // THE PITCH IS EAGLEVIEW'S (owner, 2026-11-20: "make sure it gives EagleView accurate data"). The roof page shows
+  // the pitch measured off the height map when it has one; the report prints the figure EagleView measured, and the
+  // height map's beside it when the two differ by a whole step. Without EagleView's, the height map's, and said so.
+  const evPitch = typeof main?.pitch === "string" && /^\d+(\.\d+)?\/12/.test(main.pitch.trim()) ? main.pitch.trim().split(" ")[0] : null;
+  const rowPitch = figures.predominantPitch ?? row.predominantPitch;
+  const rowFrom: PitchFrom | null = !rowPitch ? null : figures.pitchKind === "measured" || figures.pitchKind === "legacy" ? "measured" : figures.pitchKind === "solar" || row.source === "solar" ? "google" : "eagleview";
+  const riseOf = (p: string | null) => (p ? Number(p.split("/")[0]) : NaN);
+  const pitch = evPitch ?? rowPitch;
+  const pitchFrom: PitchFrom | null = evPitch ? "eagleview" : rowFrom;
+  const pitchOther = evPitch && rowPitch && rowFrom === "measured" && Math.abs(Math.round(riseOf(rowPitch)) - Math.round(riseOf(evPitch))) >= 1 ? { label: rowPitch.split(" ")[0], from: "measured" as const } : null;
+  const shown = { areaSqft: figures.areaSqft ?? row.areaSqft, squares: figures.squares ?? row.squares, pitch, facetCount: figures.facetCount ?? row.facetCount };
+  // EagleView's packs still out when the report is made (the callers waited for them first).
+  const waiting = ((provenance.instantPacks as { pending?: string[] } | undefined)?.pending ?? []).filter((p) => typeof p === "string");
   const outline = main?.outline && main.outline.length >= 4 ? main.outline : null;
   const quiet = <T,>(what: string, p: Promise<T>): Promise<T | null> =>
     p.catch((err) => {
       console.warn(`[roof-report] ${what}:`, err instanceof Error ? err.message : err);
       return null;
     });
-  const [picture, face, faces] = await Promise.all([
+  const faces = await quiet("no faces reading", googleFaces(row));
+  const placed = (faces ?? []).flatMap((f) => (f.centerLat != null && f.centerLng != null ? [{ centerLat: f.centerLat, centerLng: f.centerLng, planeHeightAtCenterMeters: f.planeHeightAtCenterMeters ?? null, pitchDegrees: f.pitchDegrees, areaMeters2: f.areaMeters2 }] : []));
+  const [picture, parts] = await Promise.all([
     quiet("no cover picture", roofReportPicture({ measurementId, instant: dto.instant, outline, pin: row.lat != null && row.lng != null ? { lat: row.lat, lng: row.lng } : null })),
-    quiet("no marked face", roofReportFace(measurementId)),
-    quiet("no faces reading", googleFaces(row)),
+    quiet("no parts pinned", roofReportParts(measurementId, placed)),
   ]);
+  // Stories: EagleView's eave height; else the height map's, when its eaves read clearly.
+  const eaveFromHeightsFt = parts?.eaveM != null ? Math.round(parts.eaveM * 3.28084 * 10) / 10 : null;
+  const evEaves = main?.eaveHeightFt ? Object.values(main.eaveHeightFt).filter((n): n is number => typeof n === "number" && n > 0) : [];
+  const storeys = storiesFromEave(evEaves.length ? Math.max(...evEaves) : null) ?? storiesFromEave(eaveFromHeightsFt);
+  const facts = roofFactsFromMeasurement(dto, { state, storeys: (storeys ?? 1) as 1 | 2 | 3, existingSaid: null }) ?? plainFacts(shown, state);
   const flown = (dto.instant?.imagery ?? []).find((im) => im.shotDate)?.shotDate ?? null;
   // Other buildings the measurement saw on the lot and this report does not cover.
   const ms = provenance.mainStructure as { others?: number; othersSqft?: number } | undefined;
@@ -122,6 +148,11 @@ export async function loadRoofReport(measurementId: string, copy: RoofReportCopy
     copy,
     measurement: { id: row.id, address: row.address, city: row.city, state: row.state, zip: row.zip, measuredAt: row.createdAt },
     figures: shown,
+    pitchFrom,
+    pitchOther,
+    eaveFromHeightsFt,
+    waiting,
+    waitingGone: opts.waitingGone === true,
     source: row.source === "solar" ? "google" : "eagleview",
     main,
     facts,
@@ -130,17 +161,21 @@ export async function loadRoofReport(measurementId: string, copy: RoofReportCopy
     imageryDate: shotDateWords(flown),
     faces,
     others,
-    markedFace: face ? { feet: face.on.feet } : null,
     company: opts.preparedBy
       ? { name: opts.preparedBy.name, phone: opts.preparedBy.phone, website: null, address: null, logoSrc: null, accent: null }
       : { name: org?.name ?? "JobFlex", phone: org?.phone ?? null, website: org?.website ?? null, address: org?.address ?? null, logoSrc: await pdfLogoSrc(org?.logoUrl ?? null), accent: brandAccent(org?.primaryColor)?.accent ?? null },
     now: new Date(),
   });
+  // A pin for a part the report's own figures say the roof has none of would contradict them (EagleView calls a roof
+  // "hip" and the lines have no rake): only the parts the lines count are pinned, and the face.
+  const counted = new Set(data.lines.filter((l) => l.feet > 0).map((l) => l.key.toUpperCase()));
+  const shownPins = (parts?.pins ?? []).filter((p) => p.kind === "FACE" || counted.has(p.kind));
   const pictures: ReportPdfPictures = {
     hero: picture ? jpegSrc(picture.hero.jpeg) : null,
-    wide: picture?.wide ? { src: jpegSrc(picture.wide.jpeg), widthFt: picture.wide.widthFt } : null,
+    heroPin: picture?.hero.pin ?? null,
+    wide: picture?.wide ? { src: jpegSrc(picture.wide.jpeg), widthFt: picture.wide.widthFt, pin: picture.wide.pin ?? null } : null,
     closeUps: (picture?.closeUps ?? []).map((c) => ({ label: c.label, src: jpegSrc(c.jpeg) })),
-    face: face ? { src: jpegSrc(face.jpeg), ...face.on } : null,
+    parts: parts && shownPins.length >= 2 ? { src: jpegSrc(parts.jpeg), widthFt: parts.widthFt, pins: shownPins.map((p) => ({ kind: p.kind, x: p.at.x, y: p.at.y, ...(p.pitch ? { pitch: p.pitch } : {}) })) } : null,
   };
   return { ok: true, report: { data, pictures } };
 }

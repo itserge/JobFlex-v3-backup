@@ -40,9 +40,9 @@ export const REPORT_SAMPLE = {
   width: 1082,
   height: 1400,
   pages: [
-    { n: 1, name: "Cover", note: "The roof's photo, its area, squares and main pitch" },
+    { n: 1, name: "Cover", note: "The house pinned on its photo, and every measurement in one place" },
     { n: 2, name: "At a glance", note: "Shape, steepness, which way it faces, what to expect on it" },
-    { n: 3, name: "One face, marked", note: "Eave, rake, ridge and valley shown on the photo" },
+    { n: 3, name: "The roof's parts, pinned", note: "Ridge, eave, hip, valley and a face pinned on the photo" },
     { n: 4, name: "Close up", note: "The roof in four quarters, to look for wear" },
     { n: 5, name: "The roof's lines", note: "Eaves, rakes, ridges, hips, valleys, waste and squares" },
     { n: 6, name: "Three ways to roof it", note: "30-year shingle, Presidential, metal" },
@@ -330,7 +330,8 @@ export interface ReportOrder {
   measurementId: string | null;
   areaSqft: number | null;
   /** the stored PDFs, when they could be stored */
-  files: { contractor: string | null; homeowner: string | null } | null;
+  /** the kept PDFs, and the report design they were made in (lib/roofReportShop/files REPORT_DESIGN; absent: before 4) */
+  files: { contractor: string | null; homeowner: string | null; v?: number } | null;
   /** why it failed, in words */
   error: string | null;
   mode: "live" | "test";

@@ -17,7 +17,7 @@ import s from "./report-only.module.css";
 
 const WHAT = [
   ["Measured from the air", "the roof's area, squares, pitch and lines"],
-  ["Aerial photos", "the whole roof, close-ups, and one face marked: eave, rake, ridge, valley"],
+  ["Aerial photos", "the house pinned, close-ups, and the roof's ridge, eave, hip and valley pinned where they are"],
   ["Material list with its cost", "30-year, Presidential or metal, priced for the job's state"],
 ] as const;
 

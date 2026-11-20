@@ -17,8 +17,8 @@
 //              that route gives nobody signed in a 401 and another company's roof a 404;
 //   phone      the card on a phone; the console clean.
 // The stand has no working Google key, no EagleView credentials and no height map of the made-up roof, so the report
-// prints WITHOUT its pictures ("No aerial photo of this address could be had today"; no marked face, no close-ups) —
-// the path a refused or missing photo takes in production. The pictures' cuts and the marked face are checked in
+// prints WITHOUT its pictures ("No aerial photo of this address could be had today"; no pins, no close-ups) —
+// the path a refused or missing photo takes in production. The pictures' cuts and the pins are checked in
 // qa/tests/logic/roof-report.check.ts and on real roofs by hand.
 //
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test — QA Co's owner) and a SQLite DATABASE_URL (the walk

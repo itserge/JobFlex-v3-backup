@@ -7,7 +7,10 @@ import "server-only";
 //   1. the address may be tried (./shared mayTry: a report is left, and the address has not failed twice today);
 //   2. one report is SET ASIDE on the page — so two orders sent at once cannot both spend the last one;
 //   3. the roof is measured (lib/roofInstantMeasure, as a PREPAID order under the shop's own company: the plan's
-//      month and the company's daily ceiling are not the buyer's);
+//      month and the company's daily ceiling are not the buyer's) — and then its details are WAITED FOR: EagleView
+//      sends the area first and the pitch, eave heights, facets, outline and photo seconds later. The first bought
+//      report was made from the area alone (owner, 2026-11-20: "it just give us a report without waiting all the
+//      measurements"); now the order waits for the rest (lib/roofInstantFinish), up to a minute and a half;
 //   4. it came out → the report is used and listed, its row is written, the buyer is told by email;
 //      it did not → the report goes BACK on the page at once, and the try is counted against the address only when
 //      the address was the trouble (not found, no roof on it). When measuring itself is down or the answer is still
@@ -16,12 +19,17 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { HOUR, rateLimitShared } from "@/lib/rateLimit";
+import { finishMeasurement } from "@/lib/roofInstantFinish";
 import { instantMeasure } from "@/lib/roofInstantMeasure";
 import { sendReady } from "./checkout";
 import { addressLine, failureWords, mayTry, reportFailed, reportMade, setAside, type ReportAddress, type ReportOrder, type ReportWallet, type WalletReport } from "./shared";
 import { changeWallet, newOrderId, readWallet, writeOrder } from "./store";
 
 export const SHOP_ORG_SLUG = "jobflex-roof-reports";
+/** How long an order waits for EagleView's details after the area (they take 7–35 s; 1 in 20 longer). */
+const DETAILS_WAIT_MS = 90_000;
+/** The order's whole time on the buyer's page (its maxDuration is 300 s): the wait never runs past it. */
+const ORDER_BUDGET_MS = 270_000;
 const SHOP_ACTOR = "roof-report-shop";
 
 /** The company every bought report is measured under: JobFlex's own, made the first time one is needed. */
@@ -58,6 +66,7 @@ export async function orderReport(input: { token: string; address: ReportAddress
   let measured: { id: string; areaSqft: number } | null = null;
   let why: string | null = null;
   let counts = false;
+  const started = Date.now();
   try {
     const res = await instantMeasure({ ...input.address }, await shopOrganizationId(), SHOP_ACTOR, { prepaid: true });
     if (res.ok && (res.measurement.areaSqft ?? 0) > 0 && !res.unsaved) measured = { id: res.measurement.id, areaSqft: Math.round(res.measurement.areaSqft ?? 0) };
@@ -76,6 +85,17 @@ export async function orderReport(input: { token: string; address: ReportAddress
   } catch (err) {
     console.error("[roof-report-shop] measuring threw:", err instanceof Error ? err.message : err);
     why = "Roof measuring is not answering right now. Please try again a little later";
+  }
+
+  // 3b. the details: what EagleView sends after the area is collected before the report counts as made. Whatever is
+  // still out after the wait is said on the report, and the report is made again whole when it is next opened.
+  if (measured) {
+    const wait = Math.max(0, Math.min(DETAILS_WAIT_MS, ORDER_BUDGET_MS - (Date.now() - started)));
+    const done = await finishMeasurement(measured.id, wait).catch((err) => {
+      console.warn("[roof-report-shop] details not collected:", err instanceof Error ? err.message : err);
+      return null;
+    });
+    if (done?.pending.length) console.warn("[roof-report-shop] details still on their way:", line, done.pending.join(","));
   }
 
   // 4. it came out, or the report goes back
