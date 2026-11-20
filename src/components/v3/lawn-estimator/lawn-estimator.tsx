@@ -13,9 +13,16 @@
 // are done; two cards ask what the job is, each with its price on it (lawn-job-panel); every price has a − and a +;
 // a fifth pencil draws ground to clear; and the bar that sends — the total, the client, Send — stays at the foot of
 // the screen. Admin preview.
+//
+// GRAVEL, PRESSURE WASHING, THE ROOF (2026-11-20 — owner: "if something needs to be regraveled or add gravel, like
+// driveways or something else, that you can measure and this is where the gravel will be, and also pressure washing
+// driveways. And pressure washing the roofs. And roof treatment … make it smart"). Three more pencils — Gravel, Wash,
+// Roof — each its own colour and its own service; with one of them in hand the map offers what the photo already
+// sees (the driveway, the house) in one tap, so most of the time nothing has to be drawn; gravel asks how deep and
+// a roof how steep (lawn-work-boxes).
 import * as React from "react";
 import Link from "next/link";
-import { Axe, Check, ChevronDown, Expand, Hand, Lock, Pencil, Save, Send, Shrink, Trash2, Undo2, Zap } from "lucide-react";
+import { Axe, Check, ChevronDown, Expand, Hand, Home, Lock, Mountain, Pencil, Save, Send, ShowerHead, Shrink, Trash2, Undo2, Zap } from "lucide-react";
 import s from "./lawn.module.css";
 import { LawnDrawMap } from "./lawn-draw-map";
 import { PhotoDrawMap } from "./photo-draw-map";
@@ -27,10 +34,10 @@ import { QuickYard, type Manual } from "./lawn-quick";
 import { attachPlacesSuggest } from "@/components/v3/blueprint-shell/places-suggest";
 import { useLawnWords, type Words } from "./words";
 import { decodeLabels, encodeLabels, lotMaskOf, withYard, type LawnSite } from "@/lib/lawn/site";
-import { drawnShape, measureShapes, notMowedInside, outlineAt, SHAPE_KINDS, startBounds, suggestShapes, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
+import { drawnShape, measureShapes, notMowedInside, outlineAt, piecesSqft, readPieces, SHAPE_KINDS, startBounds, suggestShapes, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
 import { fromMerc, type LatLng } from "@/lib/lawn/geo";
-import { cleanOptions, DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, priceYard, type JobType, type LawnSettings, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
-import { defaultPicked, jobLines, jobQuote, jobTotals, ONE_TIME_ONLY, quickMeasures } from "@/lib/lawn/job";
+import { cleanOptions, DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS, gravelYards, priceYard, roofSurface, type JobType, type LawnSettings, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
+import { defaultPicked, jobLines, jobQuote, jobTotals, ONE_TIME_ONLY, QUICK_KEYS, quickMeasures } from "@/lib/lawn/job";
 import { monthsOf } from "@/lib/lawn/season";
 import { rulesAt, type RuleKind } from "@/lib/lawn/rules";
 import { seasonCalendar, type PlanVisit } from "@/lib/lawn/calendar";
@@ -48,14 +55,49 @@ const MONTH_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
  *  the hand: move the map, tap an area to select it. */
 type Tool = ShapeKind | "wand" | "lot" | "reshape";
 const KINDS = SHAPE_KINDS;
-const PENCILS = new Set<Tool>(["lawn", "bed", "cut", "clear", "lot", "reshape"]);
-const KEY_OF: Record<ShapeKind, string> = { lawn: "G", bed: "B", cut: "N", clear: "C" };
+const PENCILS = new Set<Tool>(["lawn", "bed", "cut", "clear", "gravel", "wash", "roof", "lot", "reshape"]);
+const KEY_OF: Record<ShapeKind, string> = { lawn: "G", bed: "B", cut: "N", clear: "C", gravel: "R", wash: "W", roof: "T" };
+const TOOL_OF_KEY: Record<string, Tool | null> = { g: "lawn", b: "bed", n: "cut", c: "clear", r: "gravel", w: "wash", t: "roof", h: null, v: null };
 /** The service a first area of a kind brings onto the job. */
-const BRINGS: Partial<Record<ShapeKind, ServiceId>> = { lawn: "mow", bed: "mulch", clear: "clearing" };
+const BRINGS: Partial<Record<ShapeKind, ServiceId>> = { lawn: "mow", bed: "mulch", clear: "clearing", gravel: "gravel", wash: "pressureWash", roof: "roofWash" };
+/** The pencils with a picture of their own (the rest are a pencil with the area's colour). */
+const PENCIL_ICON: Partial<Record<ShapeKind, React.ComponentType<{ size?: number }>>> = { clear: Axe, gravel: Mountain, wash: ShowerHead, roof: Home };
+/** The kinds the photo's own reading can stand in for: the drive and paving, the house. */
+type OfferKind = "gravel" | "wash" | "roof";
+const isOfferKind = (t: Tool | null): t is OfferKind => t === "gravel" || t === "wash" || t === "roof";
+/** A one-time estimate with nothing of the yard's season on it is named for what it is. */
+const WORK_NAME: Array<[ServiceId[], string]> = [
+  [["clearing"], "Land clearing"],
+  [["gravel"], "Gravel"],
+  [["pressureWash"], "Pressure washing"],
+  [["roofWash", "roofTreat"], "Roof care"],
+  [["pressureWash", "roofWash", "roofTreat"], "Pressure washing and roof care"],
+  [["clearing", "gravel", "pressureWash", "roofWash", "roofTreat"], "Outdoor work"],
+];
+const workName = (lines: PricedService[]): string | null => WORK_NAME.find(([ids]) => lines.every((l) => ids.includes(l.id)))?.[1] ?? null;
 
 type Sent =
   | { kind: "once"; id: string; how: "sent" | "made" | "failed" | "updated"; ref?: string; kept?: number }
   | { kind: "plan"; emailed: boolean; apartId: string | null; /** Started at once ("they already said yes"): its visits, and the mowing day picked for it. */ started: boolean; visits: number; weekday: number | null; why: "near" | "light" | "first" | null; near: number };
+
+/** The estimate this page saved itself. Save puts its id in the address bar, and Next's router then knows the page as
+ *  `?draft=<id>` — so its next refresh (any server action that revalidates: Make, Send, the plan) asks for THAT page.
+ *  Without this the page took its own estimate for another one to open and started over from the saved copy: the
+ *  estimate just made was forgotten (Make again made a second proposal) and what was changed since the last Save was
+ *  lost (found 2026-11-20, walking Save → Make). */
+let ownDraft: string | null = null;
+
+/** The estimator for what the address bar asks: a new estimate, a saved one, a proposal opened again, a client's. A
+ *  different one is a fresh estimator (nothing carried over); the same one, saved a moment ago by this page, is not. */
+export function LawnEstimatorHost({ draft, proposal, client }: { draft: string | null; proposal: string | null; client: string | null }) {
+  const ident = draft ?? proposal ?? client ?? "new";
+  const [cur, setCur] = React.useState({ ident, n: 0, draft, proposal, client });
+  if (ident !== cur.ident) {
+    if (draft && draft === ownDraft) setCur({ ...cur, ident });
+    else setCur({ ident, n: cur.n + 1, draft, proposal, client });
+  }
+  return <LawnEstimator key={cur.n} initialDraftId={cur.draft} initialProposalId={cur.proposal} initialClientId={cur.client} />;
+}
 
 export function LawnEstimator({ initialDraftId, initialClientId, initialProposalId }: { initialDraftId?: string | null; initialClientId?: string | null; initialProposalId?: string | null }) {
   const { w, lang, setLang } = useLawnWords();
@@ -232,7 +274,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
     const typed = address.trim();
     const r = await lawnQuickWhere({ address: typed, locate: !!typed });
     const at = r.ok ? r : { address: typed, state: null, factor: 1, placeName: "", at: null, own: !typed };
-    setManual({ address: at.address, state: at.state, factor: at.factor, placeName: at.placeName, own: at.own, at: at.at, lawn: 0, bed: 0, clear: 0 });
+    setManual({ address: at.address, state: at.state, factor: at.factor, placeName: at.placeName, own: at.own, at: at.at, lawn: 0, bed: 0, clear: 0, gravel: 0, wash: 0, roof: 0 });
     setSite(null);
     setLabels(null);
     setShapes([]);
@@ -295,7 +337,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
 
   // The job: nothing until an area is drawn; a one-time job when there is no grass or bed to come back to; else the
   // card the contractor picked.
-  const drawn = manual ? manual.lawn + manual.bed + manual.clear > 0 : shapes.length > 0;
+  const drawn = manual ? QUICK_KEYS.some((k) => (manual[k] ?? 0) > 0) : shapes.length > 0;
   const canPlan = (measures?.lawnSqft ?? 0) > 0 || (measures?.bedSqft ?? 0) > 0;
   const jobType: JobType | null = !drawn ? null : !canPlan ? "once" : jobTouched ? options.jobType : null;
   const quote = jobType === "once" ? quoteOnce : jobType === "plan" ? quotePlan : null;
@@ -311,6 +353,31 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
     setShapes(next);
   };
   const names = shapes.map((x) => x.name);
+  /** The first area of a kind brings its service onto a job whose ticks were already changed by hand. */
+  const bring = (kind: ShapeKind) => {
+    const brings = BRINGS[kind];
+    if (brings && !shapes.some((x) => x.kind === kind)) setPicks((p) => ({ once: p.once ? new Set([...p.once, brings]) : null, plan: p.plan ? new Set([...p.plan, brings]) : null }));
+  };
+  // WHAT THE PHOTO ALREADY SEES (2026-11-20): with the Gravel, Wash or Roof pencil in hand and none of that kind drawn
+  // yet, the drive and paving (or the house) as the USDA photo reads them — offered on the map, taken in one tap.
+  const offerKind: OfferKind | null = isOfferKind(tool) && !shapes.some((x) => x.kind === tool) ? tool : null;
+  const offered = React.useMemo(() => (site && offerKind ? readPieces(site, offerKind) : []), [site, offerKind]);
+  const takeOffer = () => {
+    if (!offerKind || !offered.length) return;
+    // Named again against the areas there now (the offer was read before they were).
+    const taken = [...names];
+    const pieces = offered.map((x) => {
+      let name = x.name;
+      for (let n = 2; taken.includes(name); n++) name = `${x.name.replace(/ \d+$/, "")} ${n}`;
+      taken.push(name);
+      return { ...x, name };
+    });
+    bring(offerKind);
+    commit([...shapes, ...pieces]);
+    setSelected(null);
+    setTool(null);
+    setNote(w.offerTook(pieces.length, `${piecesSqft(pieces).toLocaleString("en-US")} ${w.sqft}`));
+  };
   /** The pencil locked an area: it joins the list under its name, and the pencil stays in hand for the next one. */
   const lockArea = (ring: LatLng[]) => {
     if (!site || !labels || !tool || tool === "wand" || tool === "reshape") return;
@@ -323,9 +390,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
     // Grass drawn round the house or the drive: those come out of it as "not mowed" areas, read from the USDA photo.
     const out = tool === "lawn" ? notMowedInside(site, ring, [...names, sh.name]) : [];
     const next = [...shapes, sh, ...out];
-    // The first area of a kind brings its service onto a job whose ticks were already changed by hand.
-    const brings = BRINGS[tool];
-    if (brings && !shapes.some((x) => x.kind === tool)) setPicks((p) => ({ once: p.once ? new Set([...p.once, brings]) : null, plan: p.plan ? new Set([...p.plan, brings]) : null }));
+    bring(tool);
     commit(next);
     setSelected(null);
     const net = measureShapes(site, labels, next).areas.each[sh.id]?.net ?? 0;
@@ -356,6 +421,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
       setNote(w.noRead);
       return;
     }
+    bring(sh.kind);
     commit([...shapes, sh]);
     setSelected(sh.id);
     setNote(null);
@@ -379,8 +445,8 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
     setShapes(past[past.length - 1]);
     setPast(past.slice(0, -1));
   };
-  // Keys on the yard: G grass, B bark & beds, N not mowed, C clearing, H (or V) the hand, ⌘Z undo — never while
-  // typing. The pencil takes ⌘Z itself while a drawing is open.
+  // Keys on the yard: G grass, B bark & beds, N not mowed, C clearing, R gravel (rock), W wash, T the roof (top), H (or
+  // V) the hand, ⌘Z undo — never while typing. The pencil takes ⌘Z itself while a drawing is open.
   const keys = React.useRef({ undo, pick });
   React.useEffect(() => {
     keys.current = { undo, pick };
@@ -397,8 +463,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
-      const t: Tool | null | undefined = k === "g" ? "lawn" : k === "b" ? "bed" : k === "n" ? "cut" : k === "c" ? "clear" : k === "h" || k === "v" ? null : undefined;
-      if (t !== undefined) keys.current.pick(t);
+      if (k in TOOL_OF_KEY) keys.current.pick(TOOL_OF_KEY[k]);
     };
     window.addEventListener("keydown", kd);
     return () => window.removeEventListener("keydown", kd);
@@ -452,6 +517,8 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
     if (!r.ok) return setError(r.error);
     setDraftId(r.id);
     setSavedAt(r.updatedAt);
+    // Before the address bar carries it: this page's own estimate, not another one to open (LawnEstimatorHost).
+    ownDraft = r.id;
     if (typeof window !== "undefined") window.history.replaceState(null, "", `/dashboard/lawn-estimator?draft=${r.id}`);
   };
 
@@ -462,12 +529,22 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
     const where = spot.address || "the property";
     const sum = useLines.reduce((t, l) => t + l.unitPrice * l.qty, 0);
     const taxAny = useLines.some((l) => lawnTaxed(spot.state, l.taxClass));
-    const onlyClearing = useLines.every((l) => l.id === "clearing");
+    // Nothing of the yard's season on it: the estimate is named for the work it is.
+    const work = workName(useLines);
     const months = monthsOf(seasonQuote.climate);
-    const measured = [measures.lawnSqft ? `${sqftEn(measures.lawnSqft)} of lawn` : "", measures.bedSqft ? `${sqftEn(measures.bedSqft)} of beds` : "", measures.clearSqft ? `${areaEn(measures.clearSqft)} of ground to clear` : ""].filter(Boolean).join(", ");
+    const measured = [
+      measures.lawnSqft ? `${sqftEn(measures.lawnSqft)} of lawn` : "",
+      measures.bedSqft ? `${sqftEn(measures.bedSqft)} of beds` : "",
+      measures.clearSqft ? `${areaEn(measures.clearSqft)} of ground to clear` : "",
+      measures.gravelSqft ? `${sqftEn(measures.gravelSqft)} for gravel` : "",
+      measures.washSqft ? `${sqftEn(measures.washSqft)} to pressure wash` : "",
+      measures.roofSqft ? `${sqftEn(roofSurface(measures.roofSqft, options.roof.pitch))} of roof` : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
     const scope =
       type === "once"
-        ? [`${onlyClearing ? "Land clearing" : "One-time lawn and landscape work"} at ${where}.`, measured ? `Measured on the aerial photo: ${measured}.` : "", ...useLines.map((l) => `${l.name}: ${l.desc}.`), `The job comes to ${usd(sum)}${taxAny ? " plus sales tax on the lines the state taxes" : ""}, due when the work is done.`]
+        ? [`${work ?? "One-time lawn and landscape work"} at ${where}.`, measured ? `${manual ? "By the numbers given" : "Measured on the aerial photo"}: ${measured}.` : "", ...useLines.map((l) => `${l.name}: ${l.desc}.`), `The job comes to ${usd(sum)}${taxAny ? " plus sales tax on the lines the state taxes" : ""}, due when the work is done.`]
         : [
             `Lawn and landscape care for ${where}, ${MONTH_EN[months[0] - 1]} through ${MONTH_EN[months[months.length - 1] - 1]}.`,
             `Measured on the aerial photo: ${sqftEn(measures.lawnSqft)} of lawn (front ${sqftEn(measures.lawnByZone.front)}, back ${sqftEn(measures.lawnByZone.back)}, sides ${sqftEn(measures.lawnByZone.side)}) and ${sqftEn(measures.bedSqft)} of beds on a ${areaEn(measures.lotSqft)} lot${shapes.length ? ` — ${shapes.filter((x) => x.kind !== "cut").map((x) => `${x.name} ${sqftEn(sqftOf[x.id] ?? 0)}`).join(", ")}` : ""}.`,
@@ -475,7 +552,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
             `The season comes to ${usd(both.totalsPlan.season)}${taxAny ? " plus sales tax on the lines the state taxes" : ""} — ${usd(both.totalsPlan.monthly)} a month over 12 months on a service plan.${both.totalsPlan.oneTime ? ` One-time work beside it: ${usd(both.totalsPlan.oneTime)}.` : ""}`,
           ];
     const input = {
-      title: `${type === "plan" ? "Lawn care" : onlyClearing ? "Land clearing" : "Lawn job"} — ${spot.address || client?.name || spot.place || "quick estimate"}`,
+      title: `${type === "plan" ? "Lawn care" : (work ?? "Lawn job")} — ${spot.address || client?.name || spot.place || "quick estimate"}`,
       clientId: client?.id ?? null,
       address: spot.address || null,
       state: spot.state,
@@ -715,6 +792,9 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
   /* ── The yard ── */
   const sq = (n: number) => `${Math.round(n).toLocaleString("en-US")} ${w.sqft}`;
   const clearSqft = measures.clearSqft ?? 0;
+  const gravelSqft = measures.gravelSqft ?? 0;
+  const washSqft = measures.washSqft ?? 0;
+  const roofPlanSqft = measures.roofSqft ?? 0;
   // The four steps: drawn, the job picked, the price looked at, sent.
   const step = !drawn ? 0 : !jobType ? 1 : sent ? 4 : 2;
   const canSend = !!jobType && lines.length > 0 && !busy && (jobType === "once" || calendar.length > 0);
@@ -748,6 +828,8 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
         options={options}
         setOptions={setOptions}
         clearSqft={clearSqft}
+        gravelSqft={gravelSqft}
+        roofSqft={roofPlanSqft}
         clearingRead={measures.clearing ?? null}
         stateCode={spot?.state ?? null}
         ownRate={ownRate}
@@ -838,7 +920,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
               )}
               {apartLines.length ? (
                 <span style={{ flex: "1 1 100%", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }} data-lawn-apart-note>
-                  {w.clearingApart(usd(totals?.oneTime ?? 0))}
+                  {w.clearingApart(usd(totals?.oneTime ?? 0), apartLines.map((l) => w.svc[l.id].name).join(" + "))}
                   {sent.apartId ? (
                     <a href={`/dashboard/proposals/${sent.apartId}`}>{w.openIt} →</a>
                   ) : (
@@ -857,10 +939,10 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
 
   /* ── The quick estimate: the yard by its numbers, no map ── */
   if (manual) {
-    /** A number set: the first grass, bed or ground to clear brings its service onto a job ticked by hand. */
+    /** A number set: the first grass, bed, ground to clear, gravel, wash or roof brings its service onto a job ticked by hand. */
     const setQuick = (next: Manual) => {
       touch();
-      const brings = (["lawn", "bed", "clear"] as const).filter((k) => manual[k] <= 0 && next[k] > 0).map((k) => BRINGS[k]!);
+      const brings = QUICK_KEYS.filter((k) => (manual[k] ?? 0) <= 0 && (next[k] ?? 0) > 0).map((k) => BRINGS[k]!);
       if (brings.length) setPicks((x) => ({ once: x.once ? new Set([...x.once, ...brings]) : null, plan: x.plan ? new Set([...x.plan, ...brings]) : null }));
       setManual(next);
     };
@@ -1031,36 +1113,50 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
           </div>
           <div className={`${s.mapCard} ${full ? s.mapCardFull : ""}`} ref={mapCardRef} data-lawn-map-card>
             {mapDown ? <PhotoDrawMap key={site.readAt} {...mapProps} grid={g} photoUrl={photoUrl} /> : <LawnDrawMap key={site.readAt} {...mapProps} />}
-            {/* What just happened, said ON the map: nothing above the photo changes size while the pencil is in hand. */}
-            {note ? (
-              <div className={s.mapToast} role="status" data-lawn-note>
-                {note}
-              </div>
-            ) : null}
             <div className={s.toolPlate} role="toolbar" aria-label="Draw" data-lawn-plate>
               <button type="button" className={`${s.plateBtn} ${!tool ? s.plateOn : ""}`} onClick={() => pick(null)} aria-pressed={!tool} title={`${w.move} (H)`} data-lawn-tool="hand">
                 <Hand size={18} aria-hidden="true" />
                 <span>{w.move}</span>
               </button>
-              {KINDS.map((k) => (
-                <button key={k} type="button" className={`${s.plateBtn} ${tool === k ? s.plateOn : ""}`} onClick={() => pick(tool === k ? null : k)} aria-pressed={tool === k} title={`${w.tool[k]} (${KEY_OF[k]})`} data-lawn-tool={k}>
-                  <span className={s.plateIcon}>
-                    {k === "clear" ? <Axe size={16} aria-hidden="true" /> : <Pencil size={16} aria-hidden="true" />}
-                    <i style={{ background: SHAPE_STYLE[k].fill }} />
-                  </span>
-                  <span>{w.tool[k]}</span>
-                </button>
-              ))}
+              {KINDS.map((k) => {
+                const Icon = PENCIL_ICON[k] ?? Pencil;
+                return (
+                  <button key={k} type="button" className={`${s.plateBtn} ${tool === k ? s.plateOn : ""}`} onClick={() => pick(tool === k ? null : k)} aria-pressed={tool === k} title={`${w.tool[k]} (${KEY_OF[k]})`} data-lawn-tool={k}>
+                    <span className={s.plateIcon}>
+                      <Icon size={16} aria-hidden="true" />
+                      <i style={{ background: SHAPE_STYLE[k].fill }} />
+                    </span>
+                    <span>{w.tool[k]}</span>
+                  </button>
+                );
+              })}
               <span className={s.plateRule} />
-              <button type="button" className={s.plateBtn} onClick={undo} disabled={!past.length} title={`${w.undo} (⌘Z)`} data-lawn-undo>
-                <Undo2 size={18} aria-hidden="true" />
-                <span>{w.undo}</span>
-              </button>
-              <button type="button" className={s.plateBtn} onClick={toggleFull} title={full ? w.exitFull : w.fullScreen} data-lawn-full>
-                {full ? <Shrink size={18} aria-hidden="true" /> : <Expand size={18} aria-hidden="true" />}
-                <span>{full ? w.exitFull : w.fullScreen}</span>
-              </button>
+              {/* Undo and Full screen share the last row, so ten tools fit the map's height. */}
+              <div className={s.plateRow}>
+                <button type="button" className={s.plateBtn} onClick={undo} disabled={!past.length} title={`${w.undo} (⌘Z)`} aria-label={w.undo} data-lawn-undo>
+                  <Undo2 size={18} aria-hidden="true" />
+                </button>
+                <button type="button" className={s.plateBtn} onClick={toggleFull} title={full ? w.exitFull : w.fullScreen} aria-label={full ? w.exitFull : w.fullScreen} data-lawn-full>
+                  {full ? <Shrink size={18} aria-hidden="true" /> : <Expand size={18} aria-hidden="true" />}
+                </button>
+              </div>
             </div>
+
+            <div className={s.mapTop}>
+            {/* What just happened, said ON the map: nothing above the photo changes size while the pencil is in hand. */}
+            {note ? (
+              <div className={s.mapToast} role="status" data-lawn-note>
+                {note}
+              </div>
+            ) : offerKind && offered.length ? (
+              <div className={s.mapOffer} role="status" data-lawn-offer={offerKind} data-pencil-skip>
+                <b>{w.offer[offerKind](`${piecesSqft(offered).toLocaleString("en-US")} ${w.sqft}`)}</b>
+                <button type="button" className={s.mapOfferBtn} onClick={takeOffer} data-lawn-offer-use>
+                  {w.offerUse}
+                </button>
+                <span>{w.offerOr}</span>
+              </div>
+            ) : null}
             <div className={s.tally} data-lawn-tally>
               <span>
                 <i style={{ background: SHAPE_STYLE.lawn.fill }} />
@@ -1083,13 +1179,33 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
                   {w.tally.clear} <b data-lawn-tally-clear>{sq(clearSqft)}</b>
                 </span>
               ) : null}
+              {gravelSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.gravel.fill }} />
+                  {w.tally.gravel} <b data-lawn-tally-gravel>{sq(gravelSqft)}</b>
+                  <em> · {w.cuYdAt(gravelYards(gravelSqft, options.gravelDepthIn), options.gravelDepthIn)}</em>
+                </span>
+              ) : null}
+              {washSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.wash.fill }} />
+                  {w.tally.wash} <b data-lawn-tally-wash>{sq(washSqft)}</b>
+                </span>
+              ) : null}
+              {roofPlanSqft ? (
+                <span>
+                  <i style={{ background: SHAPE_STYLE.roof.fill }} />
+                  {w.tally.roof} <b data-lawn-tally-roof>{sq(roofSurface(roofPlanSqft, options.roof.pitch))}</b>
+                </span>
+              ) : null}
+            </div>
             </div>
           </div>
           <section className={s.areas} data-lawn-shapes>
             <div className={s.areasHead}>
               <span className={s.cardTitle}>{w.areas}</span>
               <span className={s.note} data-lawn-shape-totals>
-                {w.areasLine(lawnShapes.length, sq(measures.lawnSqft), sq(measures.bedSqft), clearSqft ? sq(clearSqft) : null)}
+                {w.areasLine(lawnShapes.length, sq(measures.lawnSqft), sq(measures.bedSqft), clearSqft ? sq(clearSqft) : null, { gravel: gravelSqft ? sq(gravelSqft) : null, wash: washSqft ? sq(washSqft) : null, roof: roofPlanSqft ? sq(roofSurface(roofPlanSqft, options.roof.pitch)) : null })}
               </span>
             </div>
             {!shapes.length ? <p className={s.note}>{w.areasEmpty}</p> : null}

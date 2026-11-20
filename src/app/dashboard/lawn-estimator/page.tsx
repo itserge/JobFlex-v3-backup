@@ -5,7 +5,7 @@ import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { isLimitedRole, NoOrgError, requireOrg, UnauthorizedError } from "@/lib/orgContext";
 import { canUseLawnEstimator } from "@/lib/lawn/access";
-import { LawnEstimator } from "@/components/v3/lawn-estimator/lawn-estimator";
+import { LawnEstimatorHost } from "@/components/v3/lawn-estimator/lawn-estimator";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "JobFlex · Lawn & landscape estimator", description: "Measure a yard from its address and price the season." };
@@ -27,5 +27,6 @@ export default async function LawnEstimatorPage({ searchParams }: { searchParams
   const client = Array.isArray(p.client) ? p.client[0] : p.client;
   // A lawn proposal opened again to be changed (2026-11-17): the proposal builder's and My clients' "Edit on the map".
   const proposal = Array.isArray(p.proposal) ? p.proposal[0] : p.proposal;
-  return <LawnEstimator key={draft ?? proposal ?? client ?? "new"} initialProposalId={proposal && /^[a-z0-9_-]{6,64}$/i.test(proposal) ? proposal : null} initialDraftId={draft && /^[a-f0-9-]{8,40}$/i.test(draft) ? draft : null} initialClientId={client && /^[a-z0-9_-]{6,64}$/i.test(client) ? client : null} />;
+  // A different estimate asked for is a fresh estimator; the page's own, saved a moment ago, is not (LawnEstimatorHost).
+  return <LawnEstimatorHost proposal={proposal && /^[a-z0-9_-]{6,64}$/i.test(proposal) ? proposal : null} draft={draft && /^[a-f0-9-]{8,40}$/i.test(draft) ? draft : null} client={client && /^[a-z0-9_-]{6,64}$/i.test(client) ? client : null} />;
 }

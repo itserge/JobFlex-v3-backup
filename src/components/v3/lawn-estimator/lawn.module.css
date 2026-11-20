@@ -128,7 +128,7 @@
 :global(.jf-blueprint .content) .keyOut { background: #3f4a3c; opacity: 0.75; }
 /* The drawing map (2026-10-19): Google's satellite, the contractor's shapes, a chip by the pointer, a bar while drawing. */
 :global(.jf-blueprint .content) .drawWrap { position: relative; width: 100%; border: var(--border); border-radius: var(--radius); overflow: hidden; background: #1f2a1d; }
-:global(.jf-blueprint .content) .drawMap { width: 100%; height: min(68vh, 640px); min-height: 360px; }
+:global(.jf-blueprint .content) .drawMap { width: 100%; height: min(68vh, 640px); min-height: 430px; }
 :global(.jf-blueprint .content) .drawChip { position: absolute; z-index: 3; pointer-events: none; padding: 3px 8px; border-radius: 999px; background: rgba(15, 23, 42, 0.88); color: #fff; font: 700 12px/1.3 var(--font-mono, ui-monospace, monospace); white-space: nowrap; }
 :global(.jf-blueprint .content) .drawBar { position: absolute; z-index: 4; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; background: rgba(255, 255, 255, 0.96); border: var(--border); border-radius: 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); max-width: calc(100% - 80px); flex-wrap: wrap; justify-content: center; }
 :global(.jf-blueprint .content) .mapLabel { position: absolute; left: 0; top: 0; white-space: nowrap; padding: 3px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.94); color: #1a2e05; font: 700 12px/1.25 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); border: 2px solid #84cc16; }
@@ -168,6 +168,10 @@
 :global(.jf-blueprint .content) .drawStage[data-pencil="lawn"],
 :global(.jf-blueprint .content) .drawStage[data-pencil="bed"],
 :global(.jf-blueprint .content) .drawStage[data-pencil="cut"],
+:global(.jf-blueprint .content) .drawStage[data-pencil="clear"],
+:global(.jf-blueprint .content) .drawStage[data-pencil="gravel"],
+:global(.jf-blueprint .content) .drawStage[data-pencil="wash"],
+:global(.jf-blueprint .content) .drawStage[data-pencil="roof"],
 :global(.jf-blueprint .content) .drawStage[data-pencil="lot"],
 :global(.jf-blueprint .content) .drawStage[data-pencil="reshape"] { cursor: crosshair; user-select: none; -webkit-user-select: none; }
 :global(.jf-blueprint .content) .pencilSvg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; z-index: 2; }
@@ -243,6 +247,8 @@
   --lawn: #187a34; --lawn-dark: #105a25; --lawn-soft: #e4f4e1; --lime: #c3f24b;
   --bark: #b4610a; --bark-soft: #fdf0d9; --sun: #ffd23f; --sun-soft: #fff5cf;
   --clearc: #c0362c; --clearc-soft: #fde8e5; --water: #1d6fbf; --water-soft: #e2effb;
+  /* 2026-11-20: gravel is stone grey, a roof violet (a pressure wash is the water blue). */
+  --stone: #475569; --stone-soft: #eef2f6; --roofc: #6d28d9; --roofc-soft: #f1ecfe;
 }
 
 /* Tabs: the estimator's three rooms, and the language. */
@@ -584,3 +590,65 @@
 :global(.jf-blueprint .content) .editBar a { font-weight: 800; color: var(--blueprint); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 :global(.jf-blueprint .content) .editBarLocked { background: var(--clearc-soft); border-left-color: var(--clearc); }
 :global(.jf-blueprint .content) .jobRow { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+
+/* ── GRAVEL, PRESSURE WASH, ROOF (2026-11-20 — owner: "if something needs to be regraveled or add gravel, like
+   driveways … that you can measure and this is where the gravel will be, and also pressure washing driveways. And
+   pressure washing the roofs. And roof treatment"). Three more pencils on the plate, each its own colour; Undo and
+   Full screen share the plate's last row (two icon squares) so ten tools still fit the map's height. ── */
+:global(.jf-blueprint .content) .mapLabelGravel { border-color: #64748b; color: #0f172a; }
+:global(.jf-blueprint .content) .mapLabelWash { border-color: #0ea5e9; color: #082f49; }
+:global(.jf-blueprint .content) .mapLabelRoof { border-color: #8b5cf6; color: #2e1065; }
+:global(.jf-blueprint .content) .plateRow { display: grid; grid-template-columns: 1fr 1fr; }
+:global(.jf-blueprint .content) .plateRow .plateBtn { justify-content: center; padding: 0; }
+:global(.jf-blueprint .content) .plateRow .plateBtn + .plateBtn { border-top: 0; border-left: 1px solid var(--hair-soft); }
+:global(.jf-blueprint .content) .toneStone { background: var(--stone-soft); color: var(--stone); }
+:global(.jf-blueprint .content) .toneRoof { background: var(--roofc-soft); color: var(--roofc); }
+/* What the photo already sees of the work the pencil in hand is for, offered in one tap — in the toast's place. */
+:global(.jf-blueprint .content) .mapOffer { position: absolute; z-index: 6; top: 12px; left: 186px; right: 216px; margin: 0 auto; width: fit-content; max-width: 480px; display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 7px 8px 7px 12px; background: #fff; color: var(--ink); border: var(--border); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--ink); font-size: 12.5px; font-weight: 800; line-height: 1.35; }
+:global(.jf-blueprint .content) .mapOffer span { font-weight: 600; color: var(--muted); }
+:global(.jf-blueprint .content) .mapOfferBtn { height: 36px; padding: 0 14px; border: var(--border); border-radius: var(--radius); background: var(--blueprint); color: #fff; font: 800 12px/1 var(--font); letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; }
+:global(.jf-blueprint .content) .mapOfferBtn:hover { box-shadow: 2px 2px 0 var(--ink); transform: translate(-1px, -1px); }
+:global(.jf-blueprint .content) .mapOfferBtn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 700px) { :global(.jf-blueprint .content) .mapOffer { top: 68px; left: 8px; right: 8px; max-width: none; } :global(.jf-blueprint .content) .mapOfferBtn { height: 44px; } }
+/* The questions gravel and a roof ask: the clearing box's frame in their own colour. */
+:global(.jf-blueprint .content) .workBox { display: grid; gap: 8px; padding: 10px; border: 1.5px solid var(--wc); border-radius: var(--radius); background: var(--wc-soft); }
+:global(.jf-blueprint .content) .workGravel { --wc: var(--stone); --wc-soft: var(--stone-soft); }
+:global(.jf-blueprint .content) .workRoof { --wc: var(--roofc); --wc-soft: var(--roofc-soft); }
+:global(.jf-blueprint .content) .workHead { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: var(--wc); }
+:global(.jf-blueprint .content) .workOptOn,
+:global(.jf-blueprint .content) .workOptOn:hover { background: var(--wc); color: #fff; box-shadow: none; transform: none; }
+:global(.jf-blueprint .content) .workOptOn span { color: #fff; opacity: 0.86; }
+:global(.jf-blueprint .content) .workBox .clearOpts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:global(.jf-blueprint .content) .workBox .workTwo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* A market stamp with four-figure prices is longer than the row: it wraps inside it instead of running out of the frame. */
+:global(.jf-blueprint .content) .svcFoot .tag { white-space: normal; min-width: 0; max-width: 100%; line-height: 1.35; }
+:global(.jf-blueprint .content) .workFact { padding: 8px 10px; background: #fff; border: 1.5px solid var(--ink); border-radius: var(--radius); box-shadow: 3px 3px 0 var(--wc); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+/* The quick estimate's second group of rows. */
+:global(.jf-blueprint .content) .quickMore { grid-column: 1 / -1; padding-top: 2px; color: var(--muted); }
+@media (max-width: 700px) {
+  /* Ten tools across a phone would be 37px each: two rows of five instead, Undo and Full screen closing the second. */
+  :global(.jf-blueprint .content) .toolPlate { grid-auto-flow: row; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  :global(.jf-blueprint .content) .plateRow { display: contents; }
+  :global(.jf-blueprint .content) .plateRule { display: none; }
+  :global(.jf-blueprint .content) .toolPlate > .plateBtn:nth-child(n + 6),
+  :global(.jf-blueprint .content) .plateRow .plateBtn { border-top: 1px solid var(--hair-soft); }
+  :global(.jf-blueprint .content) .plateRow .plateBtn { padding: 0 4px; }
+  :global(.jf-blueprint .content) .mapToast,
+  :global(.jf-blueprint .content) .mapOffer { top: 122px; }
+  :global(.jf-blueprint .content) .drawBar { top: 124px; }
+}
+/* The map's top, right of the plate (2026-11-20): what just happened — or what the photo offers — and the tally share
+   one row, so a long sentence wraps beside the tally instead of running under it (the tally grew with three kinds). */
+:global(.jf-blueprint .content) .mapTop { position: absolute; z-index: 5; top: 12px; left: 186px; right: 12px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 10px; pointer-events: none; }
+:global(.jf-blueprint .content) .mapTop > * { pointer-events: auto; }
+:global(.jf-blueprint .content) .mapTop .tally { position: static; flex: none; max-width: 62%; }
+:global(.jf-blueprint .content) .mapTop .mapToast,
+:global(.jf-blueprint .content) .mapTop .mapOffer { position: static; flex: 0 1 auto; min-width: 0; margin: 0 auto; max-width: 460px; }
+:global(.jf-blueprint .content) .mapTop .mapToast { pointer-events: none; }
+@media (max-width: 700px) {
+  /* A phone keeps each where it was: the note under the plate, the tally at the map's foot. */
+  :global(.jf-blueprint .content) .mapTop { display: contents; }
+  :global(.jf-blueprint .content) .mapTop .tally { position: absolute; max-width: calc(100% - 70px); }
+  :global(.jf-blueprint .content) .mapTop .mapToast,
+  :global(.jf-blueprint .content) .mapTop .mapOffer { position: absolute; max-width: none; margin: 0; }
+}

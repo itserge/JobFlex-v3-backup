@@ -21,7 +21,7 @@ import * as React from "react";
 import s from "./lawn.module.css";
 import { loadMapsLibrary, isMapsBrowserEnabled } from "@/lib/googleMaps";
 import type { LatLng, Pt } from "@/lib/lawn/geo";
-import { labelPoint, ringSqft, type LawnShape } from "@/lib/lawn/shapes";
+import { labelPoint, ringSqft, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
 import { hostZoom, localPoint, usePencil, type PencilMode, type Projection } from "./use-pencil";
 import { PencilOverlay, type OverlayWords } from "./pencil-overlay";
 import { SHAPE_STYLE } from "./shape-style";
@@ -32,8 +32,10 @@ export { SHAPE_STYLE } from "./shape-style";
 type GMaps = any;
 export type Bounds = { south: number; west: number; north: number; east: number };
 
-const Z = { lot: 5, lawn: 10, cut: 12, bed: 14, clear: 15, selected: 20 };
-const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3 } as const;
+const Z = { lot: 5, lawn: 10, cut: 12, bed: 14, clear: 15, gravel: 16, wash: 17, roof: 18, selected: 20 };
+const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3, gravel: 4, wash: 5, roof: 6 } as const;
+/** The label's border in the area's colour (grass is the label's own). */
+export const LABEL_CLASS: Partial<Record<ShapeKind, string>> = { bed: s.mapLabelBed, cut: s.mapLabelCut, clear: s.mapLabelClear, gravel: s.mapLabelGravel, wash: s.mapLabelWash, roof: s.mapLabelRoof };
 
 export type DrawMapProps = {
   center: LatLng;
@@ -332,7 +334,7 @@ export function LawnDrawMap(props: DrawMapProps) {
     host.textContent = "";
     labels.current = shapes.map((sh) => {
       const el = document.createElement("div");
-      el.className = `${s.mapLabel} ${sh.kind === "bed" ? s.mapLabelBed : sh.kind === "cut" ? s.mapLabelCut : sh.kind === "clear" ? s.mapLabelClear : ""} ${sh.id === selected ? s.mapLabelOn : ""}`;
+      el.className = `${s.mapLabel} ${LABEL_CLASS[sh.kind] ?? ""} ${sh.id === selected ? s.mapLabelOn : ""}`;
       el.textContent = `${sh.name} · ${fmt(sqftOf[sh.id] ?? ringSqft(sh.ring))} sq ft`;
       host.appendChild(el);
       // A lawn's label keeps clear of the beds and cut-outs drawn in it.

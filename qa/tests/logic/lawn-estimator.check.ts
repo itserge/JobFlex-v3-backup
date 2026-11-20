@@ -383,7 +383,9 @@ console.log("── the contractor's shapes");
   check("and the bed", sug.some((x) => x.kind === "bed"), sug.map((x) => x.name).join(", "));
   const one = outlineAt(site, L, fromPx(grid, { x: 30, y: 30 }), []);
   check("a tap on the lawn outlines that piece", !!one && one.kind === "lawn" && ringSqft(one.ring) > 1000, one ? `${one.name} ${Math.round(ringSqft(one.ring))}` : "none");
-  check("a tap on the house outlines nothing", outlineAt(site, L, fromPx(grid, { x: 100, y: 80 }), []) === null);
+  // 2026-11-20: a tap on the house outlines its roof (to wash or treat) — it used to outline nothing.
+  const onHouse = outlineAt(site, L, fromPx(grid, { x: 100, y: 80 }), []);
+  check("a tap on the house outlines its roof, not a lawn", !!onHouse && onHouse.kind === "roof" && onHouse.name === "House roof", onHouse ? `${onHouse.kind} ${onHouse.name}` : "none");
   // The label sits inside the lawn, clear of the bed in it.
   const lp = labelPoint(back, [bedIn.ring]);
   const lpx = (() => { const q = fromPx(grid, { x: 0, y: 0 }); return q; })();

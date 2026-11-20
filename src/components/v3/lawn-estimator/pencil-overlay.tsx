@@ -42,10 +42,11 @@ export function PencilOverlay({
   const toPx = (ll: LatLng) => proj?.toPx(ll) ?? null;
   const line = state.draft.map(toPx).filter((q): q is Pt => !!q);
   const ink = mode ? PENCIL_INK[mode] : "#ffffff";
-  const fill = mode === "lawn" || mode === "bed" || mode === "cut" || mode === "clear" ? SHAPE_STYLE[mode].fill : "#ffffff";
+  const kindMode = mode && mode !== "lot" && mode !== "reshape" ? mode : null;
+  const fill = kindMode ? SHAPE_STYLE[kindMode].fill : "#ffffff";
   const first = line[0];
   const last = line[line.length - 1];
-  const areaMode = mode === "lawn" || mode === "bed" || mode === "cut" || mode === "clear" || mode === "lot";
+  const areaMode = !!kindMode || mode === "lot";
   const drawing = line.length > 0;
   return (
     <>
