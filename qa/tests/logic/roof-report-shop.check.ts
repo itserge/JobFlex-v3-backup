@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
-  DEFAULT_PRICE_SETTING, FAILS_A_DAY, MIN_CENTS_A_REPORT, REPORT_PACKS, REPORT_SAMPLE, REPORT_SHOP_PATH, TOKEN_LENGTH, TRIES_A_DAY, allPacksFor, centsFromText, cleanPriceSetting, fromPrice, keptPerReport, packsFor, packsLine, priceProblems, WALLET_REPORTS_KEPT, addPack, addressKey, addressLine, centsEach, cleanAddress, cleanCompany, cleanEmail, dollars, failureWords, isWalletToken, mayTry, packById,
+  DEFAULT_PRICE_SETTING, FAILS_A_DAY, MIN_CENTS_A_REPORT, REPORT_PACKS, REPORT_SAMPLE, REPORT_SHOP_PATH, TOKEN_LENGTH, TRIES_A_DAY, allPacksFor, centsFromText, cleanPriceSetting, fromPrice, keptPerReport, packsFor, packsLine, priceProblems, WALLET_REPORTS_KEPT, addPack, addressKey, addressLine, centsEach, cleanAddress, parseAddressLine, sameAddressLine, cleanCompany, cleanEmail, dollars, failureWords, isWalletToken, mayTry, packById,
   packSaves, reportFailed, reportMade, setAside, shopNumbers, tokenFrom, walletPath, walletView, type ReportOrder, type ReportPurchase, type ReportWallet,
 } from "../../../src/lib/roofReportShop/shared";
 import { isKeyPage, withoutKey } from "../../../src/lib/keyPages";
@@ -58,6 +58,13 @@ const addr = cleanAddress({ address: " 1742  Harlow Pine Ct ", city: "Spokane", 
 check("an address comes in four parts: street with a number, city, two-letter state, ZIP", !!addr && addr.address === "1742 Harlow Pine Ct" && addr.state === "WA" && addressLine(addr) === "1742 Harlow Pine Ct, Spokane, WA 99208");
 check("…a part missing or wrong is no address", cleanAddress({ address: "Harlow Pine Ct", city: "Spokane", state: "WA", zip: "99208" }) === null && cleanAddress({ address: "1742 Harlow Pine Ct", city: "Spokane", state: "Washington", zip: "9920" }) === null && cleanAddress({ address: "1742 Harlow Pine Ct", city: "", state: "WA", zip: "99208" }) === null);
 check("one address is one key, however it was typed", addressKey(addr) === addressKey(cleanAddress({ address: "1742 harlow pine ct.", city: "SPOKANE", state: "WA", zip: "99208-1234" })!) && addressKey(addr) !== addressKey({ ...addr, address: "1744 Harlow Pine Ct" }));
+// ONE FIELD (owner, 2026-11-20: "make it in one row and with auto finder the address"): a line typed out in full is read
+// into its four parts the same as a suggestion picked from the list.
+const line = (t: string) => JSON.stringify(parseAddressLine(t));
+check("a whole line typed: street, city, state and ZIP — with ', USA' after, a ZIP+4, a comma before the ZIP", line("12629 NE 100th Pl, Kirkland, WA 98033-5292, USA") === JSON.stringify({ address: "12629 NE 100th Pl", city: "Kirkland", state: "WA", zip: "98033-5292" }) && line("418 Pecan Hollow Dr, Dallas, TX, 75201") === JSON.stringify({ address: "418 Pecan Hollow Dr", city: "Dallas", state: "TX", zip: "75201" }), [line("12629 NE 100th Pl, Kirkland, WA 98033-5292, USA"), line("418 Pecan Hollow Dr, Dallas, TX, 75201")]);
+check("…the state written out, and a unit kept with the street", parseAddressLine("6232 97th drive, lake stevens, Washington, 98258")?.state === "WA" && parseAddressLine("12 Main St, Apt 4, Springfield, IL 62701")?.address === "12 Main St, Apt 4");
+check("…not an address: no city, no ZIP, a state that is not one, no commas to tell street from city", ["Kirkland, WA 98033", "12629 NE 100th Pl, Kirkland, WA", "12629 NE 100th Pl, Kirkland, ZZ 98033", "12629 NE 100th Pl Kirkland WA 98033", "", null].every((t) => parseAddressLine(t) === null));
+check("the same house however its line was written: a ZIP+4 and a 5-digit ZIP, any case and commas", sameAddressLine("12629 NE 100th Pl, Kirkland, WA 98033-5292", "12629 ne 100th pl, kirkland, wa 98033") && !sameAddressLine("12629 NE 100th Pl, Kirkland, WA 98033", "12631 NE 100th Pl, Kirkland, WA 98033"));
 const token = tokenFrom(new Uint8Array(Array.from({ length: TOKEN_LENGTH }, (_, i) => (i * 37 + 11) % 256)));
 check("a page's link is 28 letters and digits that cannot be misread, and only such a string is one", token.length === TOKEN_LENGTH && isWalletToken(token) && !/[ilo01]/.test(token) && !isWalletToken(token.slice(1)) && !isWalletToken(`${token.slice(0, -1)}!`) && !isWalletToken(null));
 

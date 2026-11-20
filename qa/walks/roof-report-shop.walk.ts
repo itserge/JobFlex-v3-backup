@@ -63,6 +63,8 @@ const dbFile = (() => {
   return u.slice(5);
 })();
 const mockFile = process.env.STRIPE_MOCK_FILE || "";
+/** The stand's Places stand-in (GOOGLE_PLACES_BASE): with it the address finder is walked too. */
+const FINDER = !!process.env.GOOGLE_PLACES_BASE;
 if (!mockFile) throw new Error("This walk needs STRIPE_MOCK_FILE — the stand's Stripe mock. It never talks to Stripe.");
 const outbox = process.env.EMAIL_DEV_OUTBOX || "";
 const sql = (q: string) => execFileSync("sqlite3", ["-cmd", ".timeout 5000", dbFile, q], { encoding: "utf8" }).trim();
@@ -233,10 +235,14 @@ async function main() {
     // ── order ─────────────────────────────────────────────────────────────
     const send = async (a: typeof GOOD) => {
       await ready(page, "[data-report-make]");
-      await page.locator("[data-report-street]").fill(a.address);
-      await page.locator("[data-report-city]").fill(a.city);
-      await page.locator("[data-report-state]").fill(a.state);
-      await page.locator("[data-report-zip]").fill(a.zip);
+      // ONE field (owner, 2026-11-20: "make it in one row and with auto finder the address"): with the Places stand-in
+      // the street is typed and the house picked from the list; without one the line is typed in full
+      if (FINDER) {
+        await page.locator("[data-report-address]").fill(a.address);
+        await page.locator("[data-report-suggestion]").first().waitFor({ timeout: 30_000 });
+        await page.locator("[data-report-suggestion]").first().dispatchEvent("mousedown");
+        await page.locator("[data-report-picked]").waitFor({ timeout: 30_000 });
+      } else await page.locator("[data-report-address]").fill(`${a.address}, ${a.city}, ${a.state} ${a.zip}`);
       await page.locator("[data-report-make]").click();
       await page.locator("[data-report-working]").waitFor({ state: "attached", timeout: 30_000 }).catch(() => null);
       await page.locator("[data-report-working]").waitFor({ state: "detached", timeout: 280_000 });
@@ -244,10 +250,30 @@ async function main() {
       await result.waitFor({ timeout: 30_000 });
       return { ok: (await result.getAttribute("data-report-result")) === "ok", text: ((await result.textContent()) ?? "").replace(/\s+/g, " ") };
     };
-    await page.locator("[data-report-street]").fill("Pecan Hollow");
+    const i = await page.locator("[data-report-address]").boundingBox();
+    const b = await page.locator("[data-report-make]").boundingBox();
+    const row = { fields: await page.locator("[data-report-address-form] input").count(), sameRow: !!i && !!b && Math.abs(i.y - b.y) < 4 && b.x > i.x + i.width - 1 };
+    check("the address is ONE field, in one row with the button (on a desk)", row.fields === 1 && row.sameRow, row);
+    if (FINDER) {
+      const field = page.locator("[data-report-address]");
+      const placesLog = async (): Promise<string[]> => (await (await fetch(`${process.env.GOOGLE_PLACES_BASE}/__log`)).json()) as string[];
+      const askedBefore = (await placesLog()).length;
+      await field.fill("NE 100th Pl");
+      await page.locator("[data-report-suggestion]").first().waitFor({ timeout: 30_000 });
+      const shown = await page.locator("[data-report-suggestion]").allTextContents();
+      check("the auto finder: typing shows the houses that match, under the field", shown.length === 2 && /12629 NE 100th Pl/.test(shown[0]) && /Kirkland, WA/.test(shown[0]), shown);
+      await field.press("ArrowDown");
+      await field.press("Enter");
+      await page.locator("[data-report-picked]").waitFor({ timeout: 30_000 });
+      check("…a house picked with the keys fills the field with its whole address, read into street, city, state and ZIP", (await field.inputValue()) === "12629 NE 100th Pl, Kirkland, WA 98033" && /12629 NE 100th Pl, Kirkland, WA 98033/.test((await page.locator("#report-address-help").textContent()) ?? ""), await field.inputValue());
+      const askedNow = (await placesLog()).slice(askedBefore).filter((l) => !/__log/.test(l));
+      check("…Google is asked by the server with JobFlex's key (the suggestions, then the house picked), never from the buyer's browser", askedNow.length >= 2 && askedNow.every((l) => /key=yes/.test(l)) && askedNow.some((l) => /places:autocomplete/.test(l)) && askedNow.some((l) => /\/v1\/places\/ChIJ/.test(l)), askedNow);
+      await field.fill("");
+    }
+    await page.locator("[data-report-address]").fill("Pecan Hollow");
     await page.locator("[data-report-make]").click();
     await page.locator("[data-report-result='failed']").waitFor({ timeout: 60_000 });
-    check("half an address is not sent: the page asks for the street, city, state and ZIP", /street address, the city, the two-letter state and the 5-digit ZIP/.test((await page.locator("[data-report-result]").textContent()) ?? "") && (await credits()) === 5);
+    check("half an address is not sent: the page asks to pick it from the list or type it in full", /Pick the address from the list, or type it in full/.test((await page.locator("[data-report-result]").textContent()) ?? "") && (await credits()) === 5);
 
     const down = await send(DOWN);
     check("measuring is down: nothing is taken, and the page says to try later", !down.ok && /Nothing was taken/.test(down.text) && /not answering|on its way/.test(down.text) && (await credits()) === 5, down);

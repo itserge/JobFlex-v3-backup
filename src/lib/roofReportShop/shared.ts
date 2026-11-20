@@ -242,6 +242,53 @@ export function cleanAddress(v: { address?: unknown; city?: unknown; state?: unk
   return { address, city, state, zip };
 }
 export const addressLine = (a: ReportAddress): string => `${a.address}, ${a.city}, ${a.state} ${a.zip}`;
+
+const STATE_CODES: Record<string, string> = {
+  ALABAMA: "AL", ALASKA: "AK", ARIZONA: "AZ", ARKANSAS: "AR", CALIFORNIA: "CA", COLORADO: "CO", CONNECTICUT: "CT", DELAWARE: "DE",
+  "DISTRICT OF COLUMBIA": "DC", FLORIDA: "FL", GEORGIA: "GA", HAWAII: "HI", IDAHO: "ID", ILLINOIS: "IL", INDIANA: "IN", IOWA: "IA",
+  KANSAS: "KS", KENTUCKY: "KY", LOUISIANA: "LA", MAINE: "ME", MARYLAND: "MD", MASSACHUSETTS: "MA", MICHIGAN: "MI", MINNESOTA: "MN",
+  MISSISSIPPI: "MS", MISSOURI: "MO", MONTANA: "MT", NEBRASKA: "NE", NEVADA: "NV", "NEW HAMPSHIRE": "NH", "NEW JERSEY": "NJ",
+  "NEW MEXICO": "NM", "NEW YORK": "NY", "NORTH CAROLINA": "NC", "NORTH DAKOTA": "ND", OHIO: "OH", OKLAHOMA: "OK", OREGON: "OR",
+  PENNSYLVANIA: "PA", "RHODE ISLAND": "RI", "SOUTH CAROLINA": "SC", "SOUTH DAKOTA": "SD", TENNESSEE: "TN", TEXAS: "TX", UTAH: "UT",
+  VERMONT: "VT", VIRGINIA: "VA", WASHINGTON: "WA", "WEST VIRGINIA": "WV", WISCONSIN: "WI", WYOMING: "WY",
+};
+
+const STATE_SET = new Set(Object.values(STATE_CODES));
+
+/**
+ * One address however it was written down: "…, WA 98033-5292" and "…, wa 98033" are the same house. An address the
+ * page already holds a report for is shown again, never measured (and paid for) twice — whether it was picked from
+ * the suggestions (5-digit ZIP) or typed with the ZIP+4.
+ */
+export const sameAddressLine = (a: string, b: string): boolean => {
+  const norm = (x: string) => x.toUpperCase().replace(/(\d{5})-\d{4}\b/g, "$1").replace(/[^A-Z0-9]+/g, " ").trim();
+  return norm(a) === norm(b);
+};
+
+/**
+ * ONE LINE, AS TYPED (owner, 2026-11-20: "where the buyer … types in the address, make it in one row and with auto
+ * finder the address"). The buyer's page has one address field; a suggestion picked from the list comes with its
+ * parts, and an address typed out in full is read here: "1742 Harlow Pine Ct, Spokane, WA 99208" — the street, the
+ * city, then the state (two letters or its name) and the ZIP, with or without a comma between them and with or
+ * without ", USA" after. Null when it cannot be read into the four parts (the page then says how to type it).
+ */
+export function parseAddressLine(text: unknown): ReportAddress | null {
+  if (typeof text !== "string") return null;
+  const parts = text.replace(/\s+/g, " ").replace(/,?\s*(USA|U\.S\.A\.|United States( of America)?|US)\s*$/i, "").split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  // the end: "WA 99208" (one part) or "WA, 99208" (two parts)
+  let tail = parts.pop()!;
+  if (/^\d{5}(-\d{4})?$/.test(tail) && parts.length >= 2) tail = `${parts.pop()} ${tail}`;
+  const m = /^(.+?)\s+(\d{5}(?:-\d{4})?)$/.exec(tail);
+  if (!m || parts.length < 1) return null;
+  const st = m[1].toUpperCase().replace(/\./g, "").trim();
+  const state = STATE_SET.has(st) ? st : STATE_CODES[st] ?? null;
+  if (!state) return null;
+  // "street, city" — or a street with its unit ("12 Main St, Apt 4, Springfield"): the last part is the city
+  const city = parts.length >= 2 ? parts.pop()! : null;
+  if (!city) return null;
+  return cleanAddress({ address: parts.join(", "), city, state, zip: m[2] });
+}
 /** One address, however it was typed: the key its tries are counted under. */
 export const addressKey = (a: ReportAddress): string => [a.address, a.city, a.state, a.zip.slice(0, 5)].map((p) => p.toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim()).join("|");
 

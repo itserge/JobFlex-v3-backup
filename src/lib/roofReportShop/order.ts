@@ -22,7 +22,7 @@ import { HOUR, rateLimitShared } from "@/lib/rateLimit";
 import { finishMeasurement } from "@/lib/roofInstantFinish";
 import { instantMeasure } from "@/lib/roofInstantMeasure";
 import { sendReady } from "./checkout";
-import { addressLine, failureWords, mayTry, reportFailed, reportMade, setAside, type ReportAddress, type ReportOrder, type ReportWallet, type WalletReport } from "./shared";
+import { addressLine, failureWords, mayTry, sameAddressLine, reportFailed, reportMade, setAside, type ReportAddress, type ReportOrder, type ReportWallet, type WalletReport } from "./shared";
 import { changeWallet, newOrderId, readWallet, writeOrder } from "./store";
 
 export const SHOP_ORG_SLUG = "jobflex-roof-reports";
@@ -46,7 +46,7 @@ export async function orderReport(input: { token: string; address: ReportAddress
   const before = await readWallet(input.token);
   if (!before) return { ok: false, error: "This page's link is not on file. Open the link from your email again.", wallet: null };
   const line = addressLine(input.address);
-  const have = before.reports.find((r) => r.address.toLowerCase() === line.toLowerCase());
+  const have = before.reports.find((r) => sameAddressLine(r.address, line));
   if (have) return { ok: true, wallet: before, report: have, already: true };
   const limit = await rateLimitShared(`roof-report-order:${before.ref}`, 20, HOUR);
   if (!limit.ok) return { ok: false, error: "That is a lot of addresses in one hour. Please wait a little and try again.", wallet: before };

@@ -3,7 +3,9 @@
 // A BUYER'S OWN PAGE — /roof-report/my/<token> (2026-11-19). Opened by its link alone: no account, no password
 // (lib/roofReportShop/shared says why). What a buyer does here, top to bottom:
 //   · sees how many reports are left;
-//   · types an address and gets its report — the minute the roof takes is said, and so is what happens when the roof
+//   · types an address — ONE field in one row with the button, finding the address as it is typed (owner, 2026-11-20:
+//     "make it in one row and with auto finder the address") — and gets its report; the minute the roof takes is
+//     said, and so is what happens when the roof
 //     cannot be measured (owner: "give a chance to remeasure one more time with no charge. And if it's still a
 //     problem with this address, then don't charge him, and he can go to the next address");
 //   · opens each report made, as the contractor's copy or the homeowner's;
@@ -11,9 +13,9 @@
 // The same design as the page that sold it (roof-report-page.tsx, its stylesheet).
 
 import * as React from "react";
-import { addReportPack, orderRoofReport } from "@/actions/roofReportShop";
+import { addReportPack, findRoofAddress, orderRoofReport, pickRoofAddress } from "@/actions/roofReportShop";
 import { Logo } from "@/components/v3/landing-e/logo";
-import { REPORT_SHOP_PATH, dollars, packById, walletView, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
+import { REPORT_SHOP_PATH, cleanAddress, dollars, packById, parseAddressLine, walletView, type ReportAddress, type ReportPack, type ReportWallet, type WalletView } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import { PackPicker, firstPick } from "./pack-picker";
 import { LinkForm, PLANS_FOR_ROOFERS, ShopFooter } from "./roof-report-page";
@@ -192,14 +194,34 @@ function Notice({ notice }: { notice: WalletNotice }) {
   );
 }
 
+/** What the address field holds: the text, and the address in its four parts once one was picked from the list. */
+type Typed = { text: string; picked: ReportAddress | null };
+type Suggestion = { placeId: string; main: string; more: string };
+
+/** One typing session (Google's session token rides on it): a new one after every pick. */
+const newSession = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`);
+
+/**
+ * The address the field means: the suggestion picked (its parts from Google), else the line as typed, read into its
+ * parts (lib/roofReportShop/shared parseAddressLine). Null: not yet an address the order can take.
+ */
+function addressOf(t: Typed): ReportAddress | null {
+  return (t.picked && cleanAddress(t.picked)) ?? parseAddressLine(t.text);
+}
+
 function AddressForm({ token, credits, onWallet, onMade }: { token: string; credits: number; onWallet: (w: ReportWallet) => void; onMade: (id: string) => void }) {
-  const [address, setAddress] = React.useState("");
-  const [city, setCity] = React.useState("");
-  const [state, setState] = React.useState("");
-  const [zip, setZip] = React.useState("");
+  const [typed, setTyped] = React.useState<Typed>({ text: "", picked: null });
+  const [list, setList] = React.useState<Suggestion[]>([]);
+  const [open, setOpen] = React.useState(false);
+  const [active, setActive] = React.useState(-1);
+  const [finding, setFinding] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [seconds, setSeconds] = React.useState(0);
   const [said, setSaid] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const session = React.useRef<string>("");
+  const asked = React.useRef(0);
+  const timer = React.useRef<number | null>(null);
 
   // The minute a roof takes, counted while it is measured (the count starts over in submit).
   React.useEffect(() => {
@@ -207,23 +229,85 @@ function AddressForm({ token, credits, onWallet, onMade }: { token: string; cred
     const t = window.setInterval(() => setSeconds((n) => n + 1), 1000);
     return () => window.clearInterval(t);
   }, [busy]);
+  React.useEffect(() => () => {
+    if (timer.current) window.clearTimeout(timer.current);
+  }, []);
+
+  // THE AUTO FINDER: what is typed is sent to the server (actions/roofReportShop findRoofAddress), which asks Google;
+  // the newest answer wins. Nothing comes back (no key on a stand, Google down): the field takes the line typed in full.
+  const type = (text: string) => {
+    setTyped({ text, picked: null });
+    setActive(-1);
+    if (timer.current) window.clearTimeout(timer.current);
+    const q = text.trim();
+    if (q.length < 3) {
+      asked.current++;
+      setList([]);
+      setOpen(false);
+      return;
+    }
+    if (!session.current) session.current = newSession();
+    timer.current = window.setTimeout(async () => {
+      const mine = ++asked.current;
+      const r = await findRoofAddress({ token, q, session: session.current }).catch(() => null);
+      if (mine !== asked.current) return;
+      const found = r && r.ok ? r.suggestions : [];
+      setList(found);
+      setOpen(found.length > 0);
+    }, 220);
+  };
+
+  const choose = async (sug: Suggestion) => {
+    asked.current++;
+    setOpen(false);
+    setList([]);
+    setFinding(true);
+    setSaid(null);
+    setTyped({ text: [sug.main, sug.more].filter(Boolean).join(", "), picked: null });
+    const r = await pickRoofAddress({ token, placeId: sug.placeId, session: session.current || newSession() }).catch(() => null);
+    session.current = "";
+    setFinding(false);
+    if (r && r.ok) setTyped({ text: r.line, picked: r.address });
+    else setSaid({ ok: false, text: r && !r.ok ? r.error : "The address could not be looked up just now. Type it in full: street, city, state and ZIP." });
+    inputRef.current?.focus();
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open || !list.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => Math.min(a + 1, list.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => Math.max(a - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      void choose(list[active >= 0 ? active : 0]);
+    } else if (e.key === "Escape") {
+      setOpen(false);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || finding) return;
+    const a = addressOf(typed);
+    if (!a) {
+      setSaid({ ok: false, text: typed.text.trim() ? "Pick the address from the list, or type it in full: street, city, state and ZIP (1742 Harlow Pine Ct, Spokane, WA 99208)." : "Type the roof's address, then pick it from the list." });
+      inputRef.current?.focus();
+      return;
+    }
+    setOpen(false);
     setSeconds(0);
     setBusy(true);
     setSaid(null);
     try {
-      const r = await orderRoofReport({ token, address, city, state, zip });
+      const r = await orderRoofReport({ token, ...a });
       if (r.wallet) onWallet(r.wallet);
       if (r.ok) {
         setSaid({ ok: true, text: r.already ? `You already have the report for ${r.report.address}. It is in your list, and no report was used.` : `The report for ${r.report.address} is ready. It is first in your list.` });
         onMade(r.report.id);
-        setAddress("");
-        setCity("");
-        setState("");
-        setZip("");
+        setTyped({ text: "", picked: null });
       } else setSaid({ ok: false, text: r.error });
     } catch {
       setSaid({ ok: false, text: TROUBLE });
@@ -234,30 +318,90 @@ function AddressForm({ token, credits, onWallet, onMade }: { token: string; cred
   const none = credits < 1;
   return (
     <form className={`${s.form} ${s.addr}`} onSubmit={submit} noValidate data-report-address-form="">
-      <div className={s.fields}>
-        <label className={`${s.field} ${s.wide}`}>
-          <span className={s.label}>Street address</span>
-          <input className={s.input} type="text" name="address-line1" autoComplete="off" required maxLength={120} disabled={busy} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="1742 Harlow Pine Ct" data-report-street="" />
-        </label>
-        <label className={`${s.field} ${s.city}`}>
-          <span className={s.label}>City</span>
-          <input className={s.input} type="text" name="address-level2" autoComplete="off" required maxLength={60} disabled={busy} value={city} onChange={(e) => setCity(e.target.value)} placeholder="Spokane" data-report-city="" />
-        </label>
-        <label className={s.field}>
-          <span className={s.label}>State</span>
-          <input className={s.input} type="text" name="address-level1" autoComplete="off" required maxLength={2} disabled={busy} value={state} onChange={(e) => setState(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))} placeholder="WA" data-report-state="" />
-        </label>
-        <label className={s.field}>
-          <span className={s.label}>ZIP</span>
-          <input className={s.input} type="text" name="postal-code" autoComplete="off" inputMode="numeric" required maxLength={10} disabled={busy} value={zip} onChange={(e) => setZip(e.target.value.replace(/[^\d-]/g, ""))} placeholder="99208" data-report-zip="" />
-        </label>
+      <label className={s.field} htmlFor="report-address">
+        <span className={s.label}>The roof&rsquo;s address</span>
+      </label>
+      <div className={s.addrRow}>
+        <div className={s.addrBox}>
+          <input
+            ref={inputRef}
+            id="report-address"
+            className={s.addrInput}
+            type="text"
+            name="report-address"
+            autoComplete="off"
+            spellCheck={false}
+            required
+            maxLength={200}
+            disabled={busy}
+            value={typed.text}
+            onChange={(e) => type(e.target.value)}
+            onKeyDown={onKeyDown}
+            onFocus={() => setOpen(list.length > 0)}
+            onBlur={() => window.setTimeout(() => setOpen(false), 120)}
+            placeholder="Start typing the address…"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls="report-address-list"
+            aria-autocomplete="list"
+            aria-activedescendant={open && active >= 0 ? `report-address-${active}` : undefined}
+            aria-busy={finding || undefined}
+            aria-describedby="report-address-help"
+            data-report-address=""
+          />
+          {open ? (
+            <ul className={s.sug} id="report-address-list" role="listbox" data-report-suggestions="">
+              {list.map((sug, n) => (
+                <li key={sug.placeId} id={`report-address-${n}`} role="option" aria-selected={n === active}>
+                  <button
+                    type="button"
+                    className={n === active ? s.sugOn : undefined}
+                    tabIndex={-1}
+                    // mousedown, not click: a click lands after the field has lost focus and the list has closed
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      void choose(sug);
+                    }}
+                    data-report-suggestion=""
+                  >
+                    <b>{sug.main}</b>
+                    {sug.more ? <span>{sug.more}</span> : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+        {none ? (
+          <a className={`${s.go} ${s.addrGo}`} href="#add" data-report-need-pack="">
+            No reports left: add a pack
+            <span aria-hidden>↓</span>
+          </a>
+        ) : (
+          <button type="submit" className={`${s.go} ${s.addrGo}`} disabled={busy || finding} data-report-make="">
+            {busy ? "Measuring…" : finding ? "Finding…" : "Make the report"}
+            {busy || finding ? null : <span aria-hidden>→</span>}
+          </button>
+        )}
       </div>
+      <p className={s.small} id="report-address-help" data-report-picked={typed.picked ? "" : undefined}>
+        {typed.picked ? (
+          <>
+            <b>{`${typed.picked.address}, ${typed.picked.city}, ${typed.picked.state} ${typed.picked.zip}`}</b>
+            {none ? "" : ` · uses 1 of your ${many(credits, "report", "reports")} when it comes out.`}
+          </>
+        ) : none ? (
+          "The reports you made stay on this page."
+        ) : (
+          `Pick the house from the list as you type. Uses 1 of your ${many(credits, "report", "reports")} when it comes out.`
+        )}
+      </p>
       {busy ? (
         <div className={s.working} role="status" data-report-working="">
           <i className={s.spin} aria-hidden />
           <span>
             <b>Measuring the roof from the air…</b>
-            This usually takes under a minute ({seconds}s so far). Keep this page open.
+            This usually takes about a minute ({seconds}s so far). Keep this page open.
           </span>
         </div>
       ) : null}
@@ -266,18 +410,6 @@ function AddressForm({ token, credits, onWallet, onMade }: { token: string; cred
           {said.text}
         </p>
       ) : null}
-      {none ? (
-        <a className={s.go} href="#add" data-report-need-pack="">
-          No reports left: add a pack
-          <span aria-hidden>↓</span>
-        </a>
-      ) : (
-        <button type="submit" className={s.go} disabled={busy} data-report-make="">
-          {busy ? "Measuring…" : "Make the report"}
-          {busy ? null : <span aria-hidden>→</span>}
-        </button>
-      )}
-      <p className={s.small}>{none ? "The reports you made stay on this page." : `Uses 1 of your ${many(credits, "report", "reports")} when it comes out.`}</p>
     </form>
   );
 }
