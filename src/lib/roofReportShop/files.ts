@@ -29,7 +29,7 @@ import type { ReportOrder } from "./shared";
 import { readOrder, writeOrder } from "./store";
 
 /** Raise when the PDF's design changes: kept copies (a subscriber's, a bought one's) are then made again. */
-export const REPORT_DESIGN = 4;
+export const REPORT_DESIGN = 5;
 /** How long a download waits for EagleView's late details before the report is made without them (and not kept). */
 const FINISH_WAIT_MS = 45_000;
 const MAX_PDF_BYTES = 24 * 1024 * 1024;

@@ -82,6 +82,8 @@ const s = StyleSheet.create({
   lede: { fontSize: 9.4, color: MUTED, lineHeight: 1.5, marginBottom: 16, maxWidth: 440 },
   label: { fontSize: 6.8, letterSpacing: 1.3, textTransform: "uppercase", color: MUTED },
   card: { backgroundColor: PAPER, paddingVertical: 13, paddingHorizontal: 14, marginBottom: 10 },
+  /** the glance page's cards: a little tighter, so a cut-up roof's every card still fits one page */
+  gcard: { backgroundColor: PAPER, paddingVertical: 10, paddingHorizontal: 13, marginBottom: 8 },
   cardTitle: { fontSize: 6.8, fontFamily: "Helvetica-Bold", letterSpacing: 1.6, textTransform: "uppercase", color: MUTED, marginBottom: 8 },
   big: { fontFamily: "Times-Roman", fontSize: 24, letterSpacing: -0.2 },
   kv: { flexDirection: "row", justifyContent: "space-between", borderTopWidth: 0.5, borderTopColor: RULE, paddingVertical: 4 },
@@ -397,7 +399,7 @@ function Meter({ level, steps, accent }: { level: number | null; steps: string[]
 
 /** Which way the roof faces: eight wedges round a compass, each as long as its share of the roof. */
 function Compass({ facing, accent }: { facing: NonNullable<RoofReportData["glance"]["facing"]>; accent: string }) {
-  const S = 112, c = S / 2, R = 40;
+  const S = 100, c = S / 2, R = 36;
   const max = Math.max(...facing.map((f) => f.share), 0.01);
   const at = (deg: number, r: number) => `${(c + r * Math.sin((deg * Math.PI) / 180)).toFixed(1)},${(c - r * Math.cos((deg * Math.PI) / 180)).toFixed(1)}`;
   return (
@@ -435,7 +437,7 @@ function Glance({ data }: { data: RoofReportData }) {
       <Head data={data} kicker="At a glance" title="The roof at a glance" lede="What the roof is, in the figures a crew plans by. Every one is read off this roof." />
       <View style={{ flexDirection: "row" }}>
         <View style={{ width: colW, marginRight: 16 }}>
-          <View style={s.card}>
+          <View style={s.gcard}>
             <Text style={s.cardTitle}>Size</Text>
             <View style={{ flexDirection: "row", alignItems: "flex-end", marginBottom: 8 }}>
               <Text style={s.big}>{whole(h.areaSqft)}</Text>
@@ -447,7 +449,7 @@ function Glance({ data }: { data: RoofReportData }) {
             {h.facets ? <View style={s.kv}><Text style={s.kvK}>Roof faces</Text><Text style={s.kvV}>{String(h.facets)}</Text></View> : null}
           </View>
 
-          <View style={s.card}>
+          <View style={s.gcard}>
             <Text style={s.cardTitle}>Pitch</Text>
             <View style={{ flexDirection: "row", alignItems: "center" }}>
               {g.pitch.rise != null ? <PitchTriangle rise={g.pitch.rise} accent={accent} /> : null}
@@ -460,7 +462,7 @@ function Glance({ data }: { data: RoofReportData }) {
             </View>
           </View>
 
-          <View style={s.card}>
+          <View style={s.gcard}>
             <Text style={s.cardTitle}>Height</Text>
             <View style={{ flexDirection: "row", alignItems: "flex-end", marginBottom: data.eaves.length ? 8 : 0 }}>
               <Text style={s.big}>{h.stories != null ? String(h.stories) : "—"}</Text>
@@ -479,7 +481,7 @@ function Glance({ data }: { data: RoofReportData }) {
           </View>
 
           {onRoof.length ? (
-            <View style={s.card}>
+            <View style={s.gcard}>
               <Text style={s.cardTitle}>On and over the roof</Text>
               {onRoof.map(([k, v]) => (
                 <View key={k} style={s.kv}><Text style={s.kvK}>{k}</Text><Text style={s.kvV}>{v}</Text></View>
@@ -491,7 +493,7 @@ function Glance({ data }: { data: RoofReportData }) {
 
         <View style={{ width: colW }}>
           {g.complexity ? (
-            <View style={s.card}>
+            <View style={s.gcard}>
               <Text style={s.cardTitle}>How cut-up it is</Text>
               <Text style={[s.big, { fontSize: 20, marginBottom: 7 }]}>{g.complexity.words}</Text>
               <Meter level={g.complexity.level} steps={["Simple", "Moderate", "Cut-up", "Very cut-up"]} accent={accent} />
@@ -500,7 +502,7 @@ function Glance({ data }: { data: RoofReportData }) {
           ) : null}
 
           {g.condition || data.roofAgeYears != null || fact("Roofing now") ? (
-            <View style={s.card}>
+            <View style={s.gcard}>
               <Text style={s.cardTitle}>The roof today</Text>
               {g.condition ? <Text style={[s.big, { fontSize: 20, marginBottom: 7 }]}>{g.condition.words}</Text> : null}
               {g.condition?.level ? <View style={{ marginBottom: 7 }}><Meter level={g.condition.level} steps={["Poor", "Fair", "Good", "Excellent"]} accent={accent} /></View> : null}
@@ -511,7 +513,7 @@ function Glance({ data }: { data: RoofReportData }) {
           ) : null}
 
           {g.facing ? (
-            <View style={s.card}>
+            <View style={s.gcard}>
               <Text style={s.cardTitle}>Which way the roof faces</Text>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
                 <Compass facing={g.facing} accent={accent} />
@@ -526,7 +528,7 @@ function Glance({ data }: { data: RoofReportData }) {
           ) : null}
 
           {g.steepness ? (
-            <View style={s.card}>
+            <View style={s.gcard}>
               <Text style={s.cardTitle}>Steepness by area</Text>
               <View style={{ flexDirection: "row", height: 9, marginBottom: 6 }}>
                 {g.steepness.map((b, i) => (
