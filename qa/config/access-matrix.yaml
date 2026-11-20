@@ -69,6 +69,14 @@ routes:
     worker: login
     admin: open
     homeowner: login
+  # 2026-11-19: the roof report packs bought on /roof-report, and the reports made — platform admins only.
+  /admin/roof-reports:
+    guest: login
+    owner: login
+    manager: login
+    worker: login
+    admin: open
+    homeowner: login
   # 2026-11-11: the roof facet engine's test bench — platform admins only, contractors never see it.
   /admin/roof-lab:
     guest: login
@@ -1574,6 +1582,13 @@ routes:
     admin: open
     homeowner: open
   /pricing:
+    guest: open
+    owner: open
+    manager: open
+    worker: open
+    admin: open
+    homeowner: open
+  /roof-report:
     guest: open
     owner: open
     manager: open

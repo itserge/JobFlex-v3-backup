@@ -12,6 +12,7 @@
 import * as React from "react";
 import type { BillingTerm } from "@/lib/planDeal";
 import { ToolsBuilder } from "@/components/v3/tools-plan/tools-builder";
+import { REPORT_SHOP_PATH } from "@/lib/roofReportShop/shared";
 import type { Catalog, ToolId, ToolPlanId } from "@/lib/toolPlans/shared";
 import css from "./tools-card-page.module.css";
 
@@ -62,6 +63,9 @@ export function ToolsCardPage({
         trialDays={trialDays}
         adTool={adTool}
         busy={busy}
+        // Someone who came for one roof report need not start a plan (owner, 2026-11-19): the way out, in a new tab.
+        // No price here: the sign-up is not handed the prices in force, and the page it opens shows them.
+        roofReportOnly={{ href: REPORT_SHOP_PATH, newTab: true }}
         below={(build) => (
           <div className={css.when}>
             {when(build.cents, build.yearlyCents)}

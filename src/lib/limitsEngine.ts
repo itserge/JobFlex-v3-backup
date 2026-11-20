@@ -70,6 +70,8 @@ import {
 } from "@/lib/planLimits";
 import { CUSTOM_PLAN_LIMITS_SLUG, CUSTOM_PLAN_SLUG } from "@/lib/customPlan";
 import { isToolsSlug, parseToolsRecord, toolPlanBySlug } from "@/lib/toolPlans/shared";
+import { readCompRecord } from "@/lib/compPlan/server";
+import { COMP_LIMITS, compLive } from "@/lib/compPlan/shared";
 
 /** lib/eagleview PD_PACK.ROOF_AREA — spelled here so the engine does not load the EagleView client. */
 const ROOF_AREA_PACK = "property_data_id_001";
@@ -278,6 +280,10 @@ async function resolvePlan(
   // A lapsed org with no "free" catalog row must not fail open to unlimited.
   // A platform admin in their organization: no caps, whatever the plan (lib/fullAccess).
   if (exempt) return { limits: {}, cycleStart, resets, exempt };
+  // THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): a company whose two years are running and that holds
+  // no live paid plan is metered by the plan's own ceilings (ten proposals a month, the owner alone, nothing that
+  // costs per use), not the Free plan's. An unreadable mark reads as none: the Free plan's tighter caps then hold.
+  if (lapsed && compLive(await readCompRecord(organizationId).catch(() => null), now)) return { limits: { ...COMP_LIMITS }, cycleStart, resets, exempt };
   if (lapsed && !plan) return { limits: { ...DEFAULT_FREE_LIMITS }, cycleStart, resets, exempt };
   // A live shop on the new plans: one pool of people, no usage caps, the paid lookups' top ceilings.
   if (!lapsed && isToolsSlug(sub?.plan)) return { limits: await toolsPeopleLimits(organizationId, sub?.plan ?? ""), cycleStart, resets, exempt, pool: true };

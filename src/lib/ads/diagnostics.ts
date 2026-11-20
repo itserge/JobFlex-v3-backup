@@ -9,7 +9,8 @@ import "server-only";
 //     whose link carried no Meta ids (the ads' URL parameters to update), campaign names no read campaign has;
 //   · the server events sent in the last 30 days, by event, against the sign-ups whose Pixel has them on.
 import { db } from "@/lib/db";
-import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
+import { compCountedFrom, signupsBetween } from "@/lib/compPlan/stats";
+import { statsHiddenIds } from "@/lib/statsHidden";
 import { deploymentAccountId } from "@/lib/ads/accounts";
 
 export interface Check { level: "ok" | "warn" | "bad"; text: string; fix?: string }
@@ -91,7 +92,8 @@ export async function diagnostics(): Promise<Diagnostics> {
 
   // The last 30 days' sign-ups.
   const orgs = await db.organization.findMany({
-    where: { createdAt: { gte: since }, isInternal: false, ...countedOrgs(hidden) },
+    // (a complimentary company is no sign-up until it buys a plan — lib/compPlan/stats)
+    where: { isInternal: false, ...signupsBetween(hidden, await compCountedFrom(), since) },
     select: { id: true, utmCampaign: true, acquisition: { select: { source: true, platform: true, campaignExternalId: true, utmCampaign: true, pixelId: true, productKey: true } } },
   });
   const bySource: Record<string, number> = {};

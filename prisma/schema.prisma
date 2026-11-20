@@ -195,6 +195,8 @@ model Organization {
   subcontracts           Subcontract[]
   subInvoices            SubInvoice[]
   subPayments            SubPayment[]
+  subPayoutAccounts      SubPayoutAccount[]
+  subCardPayments        SubCardPayment[]
   signupPromo            PromoCode?              @relation("OrgSignupPromo", fields: [signupPromoCodeId], references: [id], onDelete: SetNull)
 
   @@index([slug])
@@ -2846,6 +2848,7 @@ model Project {
   subcontracts Subcontract[]
   subInvoices  SubInvoice[]
   subPayments  SubPayment[]
+  subCardPayments SubCardPayment[]
   selections   ProjectSelection[]
   phases       ProjectPhase[]
   draws        ProjectDraw[]
@@ -3097,6 +3100,8 @@ model Contractor {
   subcontracts      Subcontract[]
   invoices          SubInvoice[]
   payments          SubPayment[]
+  payoutAccounts    SubPayoutAccount[]
+  cardPayments      SubCardPayment[]
 
   @@index([organizationId, name])
 }
@@ -3458,6 +3463,7 @@ model SubInvoice {
   contract       Subcontract?    @relation(fields: [contractId], references: [id], onDelete: SetNull)
   document       SubDocument?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
   payments       SubPayment[]
+  cardPayments   SubCardPayment[]
 
   @@unique([organizationId, number])
   @@index([projectId, status])
@@ -3515,6 +3521,72 @@ model SubPayment {
   @@index([invoiceId])
   @@index([quoteId])
   @@index([contractorId, paidAt])
+}
+
+// PAYING A SUB BY CARD THROUGH JOBFLEX (2026-11-20 — owner: "keep Ramp and let the user just pay subs with a regular
+// card"; the company pays the card fee). Once, the sub sets up deposits on Stripe's own page: an Express account on
+// JobFlex's platform, one per Stripe mode (test / live). The office then pays an approved invoice by card on Stripe's
+// Checkout as a destination charge — the sub's account gets the invoice's amount, the card fee on top covers Stripe's
+// card and payout fees — and the payment records itself on the invoice (SubPayment, method JFCARD). lib/subPay.
+model SubPayoutAccount {
+  id               String       @id @default(cuid())
+  organizationId   String
+  contractorId     String
+  livemode         Boolean
+  stripeAccountId  String       @unique
+  // ONBOARDING | READY | RESTRICTED
+  status           String       @default("ONBOARDING")
+  detailsSubmitted Boolean      @default(false)
+  payoutsEnabled   Boolean      @default(false)
+  transfersActive  Boolean      @default(false)
+  // What Stripe still asks of the sub, in words, when anything.
+  dueWords         String?
+  readyAt          DateTime?
+  // When the office last sent the sub the link to set up deposits.
+  linkSentAt       DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contractor       Contractor   @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+
+  @@unique([contractorId, livemode])
+  @@index([organizationId])
+}
+
+// One card payment started from an invoice's panel: Stripe's Checkout session, the amount the sub gets, the retainage
+// kept back, the card fee and the total charged; PAID once Stripe says so (the return page or the webhook, whichever
+// is first), with the SubPayment it recorded.
+model SubCardPayment {
+  id              String       @id @default(cuid())
+  organizationId  String
+  projectId       String
+  contractorId    String
+  quoteId         String
+  invoiceId       String
+  stripeAccountId String
+  livemode        Boolean
+  amountCents     Int
+  heldCents       Int          @default(0)
+  feeCents        Int
+  totalCents      Int
+  stripeSessionId String?      @unique
+  paymentIntentId String?
+  // OPEN | PAID | EXPIRED | FAILED | DISPUTED | REFUNDED
+  status          String       @default("OPEN")
+  paymentId       String?
+  createdById     String?
+  paidAt          DateTime?
+  disputedAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  project         Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractor      Contractor   @relation(fields: [contractorId], references: [id], onDelete: Cascade)
+  invoice         SubInvoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@index([organizationId, status])
+  @@index([paymentIntentId])
 }
 
 // SELECTIONS (2026-11-07, the plan "Projects: Remodel and New construction", part 3): what the client has to choose

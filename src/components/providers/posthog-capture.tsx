@@ -6,6 +6,7 @@ import { trafficReady } from "@/lib/traffic-client";
 import { effectiveConsent, onConsent, readConsent } from "@/lib/consent";
 import { TRAFFIC_EXPERIMENTS_ACTIVE } from "@/lib/traffic-experiments";
 import { isQaVisitor } from "@/lib/qaEmail";
+import { isKeyPage, withoutKey } from "@/lib/keyPages";
 
 const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 // INGEST THROUGH OUR OWN DOMAIN (2026-11-02). Every PostHog request goes to
@@ -15,7 +16,8 @@ const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 // the proxy is the one route. ui_host keeps the toolbar's links on PostHog.
 const HOST = "/ingest";
 const UI_HOST = "https://us.posthog.com";
-const internal = (path: string) => path === "/admin" || path.startsWith("/admin/");
+// Sends nothing: the admin console, and a page whose address is its key (lib/keyPages — a roof report buyer's page).
+const internal = (path: string) => path === "/admin" || path.startsWith("/admin/") || isKeyPage(path);
 
 // THE LIBRARY LOADS AFTER THE PAGE, NOT WITH IT (landing-e pass C,
 // 2026-09-11). posthog-js is 259 KB raw and used to sit in the first-screen
@@ -69,7 +71,7 @@ function loadPostHog(): Promise<PostHog | null> {
 // an authenticated one. The gate is the PATH rather than the session: the auth
 // cookie is httpOnly and invisible to this script, and the public surfaces are
 // public whoever is looking at them. Every input is masked in the recording.
-const PRIVATE_PREFIXES = ["/dashboard", "/admin", "/w/", "/mobile-", "/v3", "/studio", "/dev", "/influencer", "/api"];
+const PRIVATE_PREFIXES = ["/dashboard", "/admin", "/w/", "/mobile-", "/v3", "/studio", "/dev", "/influencer", "/api", "/roof-report/my/"];
 const recordable = (path: string) =>
   !PRIVATE_PREFIXES.some((p) => path === p.replace(/\/$/, "") || path.startsWith(p));
 
@@ -115,6 +117,8 @@ function safeUrl(value: string): string {
       if (!/^(utm_(source|medium|campaign|content|term)|industry|trade|tool|jf_c|jf_as|jf_ad)$/.test(key)) url.searchParams.delete(key);
     }
     url.hash = "";
+    // A page whose address is its key (lib/keyPages): a later page's "where the visit began" never carries the key.
+    url.pathname = withoutKey(url.pathname);
     return url.toString();
   } catch { return ""; }
 }

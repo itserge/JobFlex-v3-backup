@@ -1,21 +1,12 @@
 // THE HAND-TRACED ROOF LINES (2026-11-16, owner: "imagine that you're an artist … just draw the lines … the hips,
 // valleys, edges", then "make this auto draw tool … for admin only"): a trace is cleaned before it is saved, its lines
 // get their lengths along the roof at the main pitch, the editor's steps (snap to a point, split a line, join two
-// points, move, retype, delete, tidy) do what they say, the facet engine's lines can be taken as a start, and the roof
-// report draws a saved trace — on the photo, in the lines drawing, in the lines table and the order list — while a
-// roof without one reads exactly as before. Pure, on a made-up hip house.
+// points, move, retype, delete, tidy) do what they say, and the facet engine's lines can be taken as a start. Pure, on
+// a made-up hip house.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/roof-trace.check.ts
-// ROOF_TRACE_OUT=<folder> also writes the contractor PDF with the traced lines there to look at.
-import { writeFileSync } from "node:fs";
-import path from "node:path";
-import { createElement } from "react";
-import { renderToBuffer } from "@react-pdf/renderer";
 import type { FacetModel } from "../../../src/lib/roofFacets/model";
-import type { InstantRoofData } from "../../../src/lib/eagleview";
 import { cleanTrace, pitchRise, slopeFactor, traceFromEngine, traceLengthsFt, traceTotals, toWindow, fromWindow } from "../../../src/lib/roofTrace/trace";
 import { EMPTY_EDIT, addPoint, compact, connect, deleteLine, editFromTrace, looseEnds, mergePoints, movePoint, nearestLine, nearestPoint, setType, splitLine, traceFromEdit } from "../../../src/lib/roofTrace/edit";
-import { roofReportData } from "../../../src/lib/roofReport/report";
-import { RoofReportPdfDocument } from "../../../src/lib/pdf/RoofReportPdf";
 
 let bad = 0;
 const check = (name: string, ok: boolean, extra: unknown = "") => {
@@ -104,47 +95,8 @@ const engineEdges: FacetModel["edges"] = [
 const fromEngine = traceFromEngine({ vertices: V.map(([e, n]) => P(e, n)), edges: engineEdges });
 check("the engine's lines as a start: every edge, its kind kept, marked as the engine's", fromEngine.lines.length === 9 && fromEngine.lines.filter((l) => l.type === "HIP").length === 4 && fromEngine.source === "engine");
 
-// ── The roof report with and without a trace ───────────────────────────────────────────────────────────────────────
-const slope = (rise: number) => Math.sqrt(1 + (rise / 12) ** 2);
-const SQ = 10.7639;
-const facet = (letter: string, outer: number[], planM2: number, facing: string, az: number) => ({ letter, part: "Main roof", outer, holes: [], pitch12: 6, pitchLabel: "6/12", azimuthDeg: az, facing, planSqft: planM2 * SQ, areaSqft: planM2 * slope(6) * SQ, google: true });
-const facets = [facet("A", [0, 1, 5, 4], 60, "S", 180), facet("B", [2, 3, 4, 5], 60, "N", 0), facet("C", [3, 0, 4], 25, "W", 270), facet("D", [1, 2, 5], 25, "E", 90)];
-const kinds = ["EAVE", "RAKE", "RIDGE", "HIP", "VALLEY", "STEP", "WALL", "BREAK"] as const;
-const feet = Object.fromEntries(kinds.map((t) => [t, engineEdges.filter((e) => e.type === t).reduce((a, e) => a + e.lengthFt, 0)])) as FacetModel["totals"]["feet"];
-const count = Object.fromEntries(kinds.map((t) => [t, engineEdges.filter((e) => e.type === t).length])) as FacetModel["totals"]["count"];
-const area = facets.reduce((a, f) => a + f.areaSqft, 0);
-const model: FacetModel = {
-  vertices: V.map(([e, n]) => ({ ...P(e, n), lat: 47.6, lng: -122.3 })), epsg: 32610, facets, edges: engineEdges,
-  totals: { areaSqft: area, squares: area / 100, facets: 4, predominantPitch: "6/12", feet, count },
-  outlineFrom: "eagleview", leftOut: null,
-  compare: { reference: "EagleView", eagleViewSqft: 2050, eagleViewFacets: 4, eagleViewPitch: "6/12", googleSegments: 4, areaDeltaPct: 0 },
-  confidence: { level: "high", score: 0.9, reasons: [] }, shiftFt: { east: 0, north: 0 }, quality: { agree: 0.9, rmsFt: 0.4 }, notes: [],
-};
-const instant = { requestId: "t", address: "1 Test Way", lat: 47.6, lng: -122.3, structures: [{ areaSqft: 2050, squares: 20.5, pitch: "6/12", eaveHeightFt: { N: 10 }, footprintSqft: 1800, outline: null, facetCount: 4, shape: null, material: null, conditionRating: null, roofAgeYears: null, chimney: false, solarPanels: null, rooftopAcCount: null, occlusion: null, treeOverhang: null, confidence: null, materialRings: null }], imagery: [], totals: { areaSqft: 2050, squares: 20.5, predominantPitch: 6, pitchLabel: "6/12", maxEaveFt: 10, facetCount: 4, footprintSqft: 1800 } } as unknown as InstantRoofData;
-const input = (trace: { points: typeof house.points; lines: typeof house.lines } | null) => ({
-  copy: "contractor" as const,
-  measurement: { id: "cm0test0000trace1", address: "1 Test Way", city: "Spokane", state: "WA", zip: "99208", measuredAt: new Date("2026-11-16T18:00:00Z"), areaSqft: 2050, predominantPitch: "6/12" },
-  instant, model, window: { e0: E0 - 5, n0: N0 + 15, widthM: 28, heightM: 22 }, imagery: { date: "2024-06-14", quality: "HIGH" },
-  company: { name: "Test Roofing", phone: null, website: null, address: null, logoSrc: null }, now: new Date("2026-11-16T12:00:00Z"), trace,
-});
-const plain = roofReportData(input(null));
-check("no trace: the report reads as before — engine lines, outline on the photo, not marked traced", !plain.traced && plain.photo.lines === null && plain.plan.edges.length === engineEdges.length && plain.lines.find((l) => l.type === "HIP")?.feet === 100);
-const withTrace = roofReportData(input({ points: house.points, lines: house.lines }));
-check("with a trace: marked traced, its lines on the photo inside the picture's frame", withTrace.traced && withTrace.photo.lines?.length === house.lines.length && withTrace.photo.lines!.every((l) => l.a.x >= 0 && l.a.x <= 28 && l.a.y >= 0 && l.a.y <= 22));
-check("…the lines drawing is the trace's (eleven lines), the faces stay the engine's (four)", withTrace.plan.edges.length === house.lines.length && withTrace.plan.facets.length === 4);
-check("…the lines table is the trace's: four eave runs, one ridge, four hips, feet at 6/12",
-  withTrace.lines.find((l) => l.type === "EAVE")?.count === 4 && withTrace.lines.find((l) => l.type === "HIP")?.feet === Math.round(tt.feet.HIP) && withTrace.lines.find((l) => l.type === "RIDGE")?.feet === Math.round(7 * FT));
-check("…and How it was measured says the lines were traced by hand", withTrace.howMeasured.some((h) => /traced by hand/i.test(h)) && !plain.howMeasured.some((h) => /traced by hand/i.test(h)));
-check("…the headline and the faces do not change", withTrace.headline.areaSqft === plain.headline.areaSqft && withTrace.facetsTable.length === plain.facetsTable.length);
-const steppy = roofReportData(input({ points: [...house.points, P(17, 4)], lines: [...house.lines, { a: 4, b: 8, type: "STEP" as const }] }));
-check("…step flashing pieces counted off the traced step lines", (steppy.order.find((o) => o.item === "Step flashing")?.qty ?? 0) === Math.ceil((6 * FT * slopeFactor("STEP", 6) * 12) / 5 - 1e-9) + 2);
-
-// ── The PDF with the traced lines ──────────────────────────────────────────────────────────────────────────────────
-const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-(async () => {
-  const pdf = await renderToBuffer(createElement(RoofReportPdfDocument, { data: withTrace, pictureSrc: tinyPng }) as Parameters<typeof renderToBuffer>[0]);
-  check("the report renders as a PDF with the traced lines on the photo", pdf.length > 3000 && pdf.subarray(0, 4).toString() === "%PDF", pdf.length);
-  if (process.env.ROOF_TRACE_OUT) writeFileSync(path.join(process.env.ROOF_TRACE_OUT, "roof-report-traced.pdf"), pdf);
-  console.log(bad ? `\n${bad} FAILED` : "\nall ok");
-  process.exit(bad ? 1 : 0);
-})();
+// The roof report drew a saved trace until 2026-11-19 — on the photo, in its lines drawing, its lines table and its
+// order list. The report has no drawing any more (owner: "forget about roof diagram … professional roof report without
+// diagram"; qa/tests/logic/roof-report.check.ts), so nothing of a trace reaches it and nothing is checked here.
+console.log(bad ? `\n${bad} FAILED` : "\nall ok");
+process.exit(bad ? 1 : 0);

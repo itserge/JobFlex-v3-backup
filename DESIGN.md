@@ -765,7 +765,94 @@ monthly" is one 12px line (weight 600) under the price.
   it by email · no yes to texts yet"); a ticked sub with a mobile and no yes
   gets a dashed amber line under their row — a tick and "Mike told me it's
   OK to text them." in bold — that records the yes (the message window's
-  own). With both ways unticked the footer says "Tick Email or Text".
+  own). With both ways unticked the footer says "Tick Email or Text". The
+  message and the ways are kept with the request, so the card's Resend and
+  the reminder the day before the reply-by day send the same words the same
+  ways; Resend's line names the ways ("Sent to Ridge Tile again by email and
+  text.") or, reaching nobody, why in the sheet's own tag words ("Nothing
+  went to Pine Roofing (no email on file · this request goes by email only) —
+  copy the link.").
+
+- A sub's quote row on the Subcontractors card (owner, 2026-11-19 — "it
+  looks like all black and white and doesn't look good … show what comes,
+  what's not"; [project-subs-row.module.css](src/components/v3/project-links/project-subs-row.module.css),
+  [trail.ts](src/lib/projectSubs/trail.ts)). A white row, 1px ink-line frame,
+  its state's colour as a 5px left rule and in a round pill at the right
+  (mono 10.5px 800 caps on the colour's wash, a dot before the word):
+  `--accent` Not opened yet, `--amber` Opened, `--emerald` Price in /
+  Awarded (the awarded row on a faint green), `--space-remodel` Revision
+  asked, `--rose` Overdue, `--ink-faint` closed. Under the name (16px 800)
+  and the mono trade · RFQ line: four steps — Sent · Opened · Price ·
+  Awarded — as a segmented bar (6px, done = the colour, waited on = the
+  colour striped on its wash, to come = ink-line, skipped = dashed), a mono
+  label and a 13px caption (the time in the company's zone, "not yet · 7
+  days left"; a price in is 18px 800 emerald). Then how it reached them as
+  small round chips (✓ Email in green, "! Text held: no yes to texts yet" in
+  amber, a failure in rose), what they sent back as a box on `--accent-soft`
+  with a 3px accent rule (the words in quotes, "TEXTED BACK · Nov 19, 6:46
+  AM" in mono, a Reply button outlined in accent), a one-line nudge in muted
+  ink, and the buttons: light (white, 1px ink at 18%, 12.5px 700, sentence
+  case), the main one filled — Resend blue on a waiting row, Award green,
+  Draft the contract blue — and Decline as plain muted text, red on hover.
+  The stage over its rows is its name in 15px 900 sans with the budget line
+  in mono and the waiting count as an accent pill, on a 2px ink rule. Below
+  520px of row (a phone, the page beside a panel) the steps go two a line and
+  the pill sits under the name. What holds Award (their estimate in, no price
+  yet) is a box above the buttons with a 4px left rule — blue while it is
+  read, green when the AI read a total ("Use $4,850", filled emerald), amber
+  when it could not ("Add their price…" filled accent), the other buttons
+  white — and the Price step then waits ("estimate in, price to confirm").
+  Against the stage's budget a round chip leads the chips row: emerald on
+  its wash "✓ $650 under the $4,500 budget", rose "! $350 over …"; awarding
+  over it opens a rose-ruled box with the sentence in bold rose and Award
+  anyway (emerald) beside a quiet Cancel. Every button in a row's forms uses
+  the row's own button style — `bps-btn` only works inside a sheet; on the
+  card the page reset strips it to bare words.
+
+- A sub's invoice, on the right (owner, 2026-11-20 — "I don't like this
+  pop-out. Right in the middle of the screen … a sidebar on the right … only
+  see the Ramp to pay the invoice … I can do that real quickly";
+  [subs-pay.module.css](src/components/v3/subs-section/subs-pay.module.css)).
+  The project's Subcontractors page sits in `SheetsOnTheSide`, so on a desk
+  every one of its sheets is the right-hand panel of the project page (the
+  page pushed left and still in use; the phone keeps full-screen sheets).
+  Inside, `.pp.pp` scoped: a band with a 5px left rule in the state's colour
+  on its wash (`--accent` approved, `--amber` to review, `--emerald` paid,
+  `--rose` questioned, `--ink-faint` void) — the state in mono 11px 800
+  caps, the money in 26px 900 sans, and four steps (Received · Approved ·
+  Paid · Stage) as the quote row's segmented bars; their file as the
+  estimate card's twin (1.5px ink frame, a 44×54 badge — rose for a PDF,
+  accent for a picture — the name 16px 800 underlined, a black Open), its
+  read in a strip under it (green, amber when the AI found no amount: the
+  read's own sentence in quotes, Read it again white); To check as amber-
+  ruled lines; the PAY box framed 2px ink — the sub's name in 15px 900 caps,
+  what is left in 24px 900, Ramp as an accent-ruled strip on `--accent-soft`
+  with a filled accent button ("Pay $7,246.83 with Ramp", a green
+  "connected" tag), the ways as round chips (white, 1.5px ink at 20%; the
+  picked one filled ink), the labelled fields two or three a line, Mark $X
+  paid filled emerald, Pay to on a warm grey (#f7f5f0) with small Copy
+  buttons, and one muted 12.5px line that the Stripe / Square / Stax
+  connected for clients' payments cannot pay a sub. After the money the
+  stage sits in a 4px-ruled block — accent with Close <stage> (emerald)
+  when it can close, emerald "✓ Finish is closed.", amber when an inspection
+  holds it — its money line under it in 13px ink-soft. The panel's own note
+  says only what the blocks under it do not ("Paid $7,246.83 by Zelle …");
+  the page's note keeps the whole. The Stages card adds "$753 under" (or
+  rose "$350 over") to a closed stage's "budget · spent".
+
+- Paying a sub by card through JobFlex (owner, 2026-11-20 — "keep Ramp and
+  let the user just pay subs with a regular card"; lib/subPay). The PAY box's
+  first strip, in the Ramp strip's grammar (4px accent rule on
+  `--accent-soft`): "Pay by card" with a green mono tag ("ready" / "set up
+  once"), one 13px line — what the card is charged and what the sub gets, or
+  where their card deposits stand — and the buttons: "Pay $7,482.50 by card"
+  filled emerald when the sub is set up; else "Email them the setup link"
+  (filled accent), "Copy the link" (white) and a quiet "Check again". The
+  sub's own page (/q/<token>/deposits, self-scoped `.jf-deposits`) is the
+  paused-link card's frame: a round mark (green ✓ set up, amber … part way,
+  rose ! off), the heading in 22px 900, two lines of 15px muted ink, a filled
+  accent "Finish setting up" when Stripe still needs something, and a 12px
+  footnote ("the account is held by Stripe").
 
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the
@@ -789,6 +876,67 @@ monthly" is one 12px line (weight 600) under the price.
   The footer counts ("Build 7 stages"). On the Stages card each stage's meta
   line begins "budget $20,000 · spent $4,200" in the same mono as its dates.
 
+- The Complimentary plan: its landing page, the locked-page preview and its
+  card on Subscription (owner, 2026-11-19 — "a complimentary plan … only from
+  the advertisement landing page … the rest keep locked with preview"; the
+  same day, of the first build: "use our original landing page JobFlex
+  design … it's different colors", and "a complimentary button sign up that
+  visually shows sign up for a complimentary";
+  [comp-landing.tsx](src/components/v3/comp-landing/comp-landing.tsx),
+  [comp-offer-bar.tsx](src/components/v3/comp-landing/comp-offer-bar.tsx),
+  [comp-preview.tsx](src/components/v3/upgrade-gate/comp-preview.tsx),
+  [comp-plan.tsx](src/components/v3/comp-plan/comp-plan.tsx)). The landing
+  page (/thanksgiving) IS the landing's design, not a key of its own: the
+  `jf-lp` root, the black bar with the lockup (Sign in, and one white button
+  "Get the Complimentary plan" — no Pricing link), the black hero on the
+  ridge photograph in the pricing page's column, a sky eyebrow, the headline
+  in white 700 with "Free for 2 years." in sky (#4a9eff), three fact tiles
+  ($0 · No card · 2 minutes) in hairline frames. THE SIGN-UP SAYS WHICH ONE
+  IT IS: a white plate in a 2px ink frame on a 6px BLUE hard offset, titled
+  "Complimentary sign-up", wearing a green COMPLIMENTARY · $0 stamp (mono,
+  2px green frame, tilted 2.5°, the Subscription page's own stamp) on its top
+  edge, "No card. No plan to pick." in ink, fields 50px at 16px, the
+  landing's blue primary with its ink line reading "Create my Complimentary
+  account", Google under an "or" rule as "Get the Complimentary plan with
+  Google" (never inside Instagram's or Facebook's browser). On a phone the
+  plate follows the facts in the first screen; from 980px it sits right of
+  the headline. Under the hero, white and #f6f5f1 bands in the pricing
+  page's rhythm: a blue eyebrow, a 700 heading, slate copy; six numbered
+  plates (2px ink frame, 5px ink offset) of what the plan holds; three blue
+  numbered steps beside a sample proposal; the paid tools as padlocked rows;
+  a dashed blue "back on your Complimentary plan" promise; questions as
+  ruled fold-open rows. The last screen is the landing's: black, the fact in
+  white, "Today, it's your turn." in sky, one blue button. The first build
+  wore a brown-and-orange key of its own; the green of the stamp is now the
+  page's only colour that is not the landing's. THE BAR ON THE ORDINARY
+  SIGN-UP PAGE (a visitor whose browser the offer's page marked): fixed to
+  the foot of the screen, black with a 2px blue top rule, the same stamp in
+  light green, one sentence, and the blue button with a white line — "Create
+  my Complimentary account" on the plan step, "Complimentary sign-up"
+  before it — and a cross to put it away. A
+  closed page's preview is the offer card, a little wider (580px): the kicker
+  "COMPLIMENTARY PLAN · PREVIEW", the tool's name beside a small padlock, one
+  sentence, three blue-ticked lines set left, its tutorial as a framed row
+  with an orange play plate, the price line in 800, the trial promise in
+  mono, and "See plans". On Subscription the plan's card carries an orange
+  "COMPLIMENTARY PLAN" plate, "Free until <day>", two columns — "What you
+  have" green-ticked, "What a paid plan adds" with blue plus marks — and the
+  dashed promise box; under it "Choose a paid plan" and the plan builder.
+- The Complimentary plan kept apart from the statistics (owner, 2026-11-19 —
+  "do not count complimentary accounts into the statistic … separate
+  totally"; [stats.ts](src/lib/compPlan/stats.ts)). Nothing new is drawn: each
+  page that counts says, in its own quiet line, what it left out. The admin
+  overview — one mono source line under "New orgs · This month": "+ 15
+  Complimentary, kept apart" (the full sentence in its title). The signups
+  list — a fold-open block under the list in the hidden accounts' own style
+  (`.ledgerHidden`): "Complimentary plan · 15 · kept apart", the rule in one
+  paragraph, then the newest forty by name, address and time; no button — a
+  company leaves it by starting a paid plan. The offer's panel (Admin →
+  Trials) — a fifth fact, "Its own ads" ($ · clicks · $ a claimed plan, or
+  "none read yet"), and the rule in the panel's paragraph with "Kept apart:"
+  and the three campaign words in bold. The investors' figures — one more
+  line in "How these are figured", the same on the shared link and the PDF;
+  only the admin's own page ends it with today's numbers.
 - Message a person from JobFlex, and what the subs did (owner, 2026-11-18 —
   "it redirects me to the phone SMS … it should be working all from one
   place", "the finder … no emails", "in control panel show what responded,

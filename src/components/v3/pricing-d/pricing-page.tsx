@@ -29,6 +29,8 @@ import { CustomPlanBlock } from "./custom-plan-block";
 import { DeckAddonPlate } from "./deck-addon-plate";
 import type { PlanDTO } from "@/lib/planCatalog";
 import { VisitorToolsBuilder } from "@/components/v3/tools-plan/tools-builder";
+import { RoofReportPlate } from "@/components/v3/roof-report-shop/report-only";
+import { fromPrice, type ReportPack } from "@/lib/roofReportShop/shared";
 import type { Catalog, ToolId } from "@/lib/toolPlans/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import "./pricing.css";
@@ -40,7 +42,10 @@ export function PricingPage({
   narrow = false,
   spotlightUrl = null,
   tools,
+  reportPacks = null,
 }: {
+  /** The instant roof report's packs on sale, at the prices in force (lib/roofReportShop/prices). */
+  reportPacks?: readonly ReportPack[] | null;
   /** THE NEW PLANS (Plans switch on, lib/toolPlans/cards): the plan builder (owner, 2026-11-12) in place of the cards
    *  — the sizes and tools at the prices in force, the ad's tool (ticked), and the sign-up link its start button
    *  builds on. Deck Studio is a tool there, not the Classic add-on, and the Classic custom plan is not sold beside
@@ -89,7 +94,7 @@ export function PricingPage({
                 <>
                   <Reveal className="pr-plans">
                     {tools ? (
-                      <VisitorToolsBuilder catalog={tools.catalog} adTool={tools.main} registerHref={tools.registerHref} narrow={narrow} />
+                      <VisitorToolsBuilder catalog={tools.catalog} adTool={tools.main} registerHref={tools.registerHref} narrow={narrow} reportFrom={reportPacks?.length ? fromPrice(reportPacks) : null} />
                     ) : (
                       <PricingPlans plans={sellable} registerHref={REGISTER} spotlight={spotlight} narrow={narrow} fromUrl={spotlightUrl} />
                     )}
@@ -100,6 +105,13 @@ export function PricingPage({
                     <div className="mt-10 sm:mt-12">
                       <DeckAddonPlate registerHref={REGISTER} cta="pricing-deck" delay={120} />
                     </div>
+                  ) : null}
+                  {/* The roof report on its own (owner, 2026-11-19: "show it that they can buy only report"): under
+                      the plans, old and new; hidden while another trade's ad visit narrows the page. */}
+                  {reportPacks?.length && showsTool("roof", narrow ? spotlight : null) ? (
+                    <Reveal delay={140} className="mt-10 sm:mt-12">
+                      <RoofReportPlate packs={reportPacks} cta="pricing-roof-report" />
+                    </Reveal>
                   ) : null}
                 </>
               ) : (

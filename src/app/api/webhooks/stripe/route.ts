@@ -19,6 +19,8 @@ import { finishCardCheckout } from "@/lib/cardlessTrial";
 import { CARD_UPDATE_PURPOSE, finishCardUpdate, sendDunningEmail } from "@/lib/cardUpdate";
 import { completeFromCheckoutSession, completeFromPaymentIntent } from "@/lib/leadCenter/purchase";
 import { completeFromPackSession } from "@/lib/aiDesk/packs";
+import { completeFromReportSession } from "@/lib/roofReportShop/checkout";
+import { appBaseUrl } from "@/lib/appUrl";
 import { cancelReplacedSubscription } from "@/lib/checkoutReturn";
 import { invoiceSubscriptionId, refId } from "@/lib/stripeCompat";
 import { capiPurchaseForInvoice, capiTestMoneyAllowed } from "@/lib/ads/capi";
@@ -27,6 +29,7 @@ import { onSubscriptionDeleted, onSubscriptionUpdated } from "@/lib/subscription
 import { markFailuresRecovered, noteInvoiceFailure } from "@/lib/paymentFailures";
 import { textOwnerPaymentFailed } from "@/lib/billingProblemText";
 import { isSignupCardHoldObject } from "@/lib/signupCardHold";
+import { completeFromSubCardSession, subCardDisputed, subCardSessionExpired, subPayoutAccountUpdated } from "@/lib/subPay/server";
 
 export const runtime = "nodejs";
 
@@ -67,6 +70,9 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
   switch (event.type) {
     case "checkout.session.completed": {
       const session = event.data.object as Stripe.Checkout.Session;
+      // A sub paid by card through JobFlex (lib/subPay): the payment on its invoice here, or on the subs page's return
+      // if it got there first. The money is the sub's, not JobFlex's — no charge alert.
+      if (await completeFromSubCardSession(session)) break;
       // A Lead Center lead paid through Checkout (lib/leadCenter/purchase):
       // the contacts open here, or on the return page if it got there first.
       if (await completeFromCheckoutSession(session)) {
@@ -76,6 +82,13 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       // An AI desk minute pack paid through Checkout (lib/aiDesk/packs): on the
       // balance here, or on the return page if it got there first.
       if (await completeFromPackSession(session)) {
+        await sessionChargeAlert(session, event.livemode);
+        break;
+      }
+      // A pack of roof reports paid through Checkout (lib/roofReportShop/checkout): on its buyer's page here, or on
+      // the return page if it got there first. The buyer has no account — the link to their page is emailed by
+      // whichever of the two lands the pack.
+      if (await completeFromReportSession(session, event.livemode, await appBaseUrl())) {
         await sessionChargeAlert(session, event.livemode);
         break;
       }
@@ -160,6 +173,7 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
     case "checkout.session.async_payment_succeeded": {
       const session = event.data.object as Stripe.Checkout.Session;
       if (await completeFromCheckoutSession(session)) await sessionChargeAlert(session, event.livemode);
+      else if (await completeFromReportSession(session, event.livemode, await appBaseUrl())) await sessionChargeAlert(session, event.livemode);
       break;
     }
     // The backstop for a lead charged to the card on file: the synchronous
@@ -224,6 +238,8 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
     // fresh hold if it is won. The event's own time is the date the dispute
     // opened or closed — a retried delivery must not move the hold clock.
     case "charge.dispute.created": {
+      // A sub paid by card through JobFlex (lib/subPay): the card payment marked, the office told.
+      await subCardDisputed(event.data.object as Stripe.Dispute).catch((err) => console.warn("[subPay] dispute:", err));
       await holdForDispute(event.data.object as Stripe.Dispute, new Date(event.created * 1000));
       // The team's "Disputes" text (owner, 2026-10-29): who, how much, why, the evidence date (lib/disputeWords).
       await alertDisputeOpened(event.data.object as Stripe.Dispute, event.livemode, stripe).catch((err) => console.warn("[adminAlerts] dispute text:", err));
@@ -241,7 +257,13 @@ async function dispatch(event: Stripe.Event, stripe: Stripe) {
       break;
     }
     case "account.updated": {
+      // A sub's card-deposit account (lib/subPay), else a partner's payout account.
+      if (await subPayoutAccountUpdated(event.data.object as Stripe.Account)) break;
       await handleConnectAccountUpdate(event.data.object as Stripe.Account);
+      break;
+    }
+    case "checkout.session.expired": {
+      await subCardSessionExpired(event.data.object as Stripe.Checkout.Session);
       break;
     }
     case "transfer.created": {
@@ -266,6 +288,7 @@ async function sessionChargeAlert(session: Stripe.Checkout.Session, livemode: bo
     paymentIntentId: refId(session.payment_intent),
     purpose: session.metadata?.jf_purpose,
     organizationId: session.metadata?.organizationId,
+    who: session.customer_details?.email ?? session.customer_email ?? null,
     cents: session.amount_total ?? 0,
     currency: session.currency,
     livemode,

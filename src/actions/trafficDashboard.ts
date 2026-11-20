@@ -9,7 +9,9 @@ import { readAnalyst, type AnalystResult } from "@/lib/traffic-analyst-read";
 import { parseTrafficFilters } from "@/lib/traffic-query";
 import { TRAFFIC_SINCE_MS } from "@/lib/traffic-visitor";
 import { valueSignups } from "@/lib/trialProjectionRead";
-import { countedOrgs, setStatsHidden, statsHiddenIds } from "@/lib/statsHidden";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
+import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
+import { setStatsHidden, statsHiddenIds } from "@/lib/statsHidden";
 import { qaOrgIds } from "@/lib/qaTestMode";
 import { lapseReasons } from "@/lib/lapseReason";
 import { isToolsSlug, parseToolsRecord } from "@/lib/toolPlans/shared";
@@ -22,8 +24,10 @@ import { adNameKey, adTagsOf, isMapSpan, signupLedgerSummary, signupPlanLabel, s
  *  (lib/traffic-live). */
 async function freshSignups(hours = 24, take = 60): Promise<FreshSignup[]> {
   try {
-    const rows = await db.organization.findMany({
-      where: { createdAt: { gte: new Date(Date.now() - hours * 60 * 60 * 1000) }, ...countedOrgs(await statsHiddenIds()) },
+    // A complimentary company is no sign-up until it buys a plan, and then it is one of that moment (lib/compPlan/stats).
+    const paidFrom = await compCountedFrom();
+    const found = await db.organization.findMany({
+      where: signupsBetween(await statsHiddenIds(), paidFrom, new Date(Date.now() - hours * 60 * 60 * 1000)),
       orderBy: { createdAt: "desc" },
       take,
       select: {
@@ -35,6 +39,7 @@ async function freshSignups(hours = 24, take = 60): Promise<FreshSignup[]> {
         subscription: { select: { plan: true, status: true, trialEndsAt: true } },
       },
     });
+    const rows = found.map((r) => ({ ...r, createdAt: signupAt(paidFrom, r) })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     return rows.map((r) => ({
       orgId: r.id, orgName: r.name, createdAt: r.createdAt.toISOString(),
       ownerEmail: r.memberships[0]?.user.email ?? "", ownerName: r.memberships[0]?.user.name ?? "",
@@ -152,7 +157,7 @@ export async function getSignupAttribution(input: Record<string, unknown> = {}):
   const from = zonedMidnight(f.from, f.timezone);
   const to = zonedMidnight(f.to, f.timezone, 1);
   const rows = await db.organization.findMany({
-    where: { createdAt: { gte: from, lt: to }, ...countedOrgs(await statsHiddenIds()) },
+    where: signupsBetween(await statsHiddenIds(), await compCountedFrom(), from, to),
     select: { landingIndustry: true, signupVariant: true, utmSource: true, utmMedium: true, utmCampaign: true, utmContent: true },
   });
   const keys = ["landingIndustry", "signupVariant", "utmSource", "utmMedium", "utmCampaign", "utmContent"] as const;
@@ -182,8 +187,12 @@ export async function getSignupLedger(input: Record<string, unknown> = {}): Prom
   const days = [1, 7, 30, 90, 365].includes(Number(input.days)) ? Number(input.days) : 30;
   // Counted from TRAFFIC_SINCE (the ad launch) unless the full history is asked for.
   const since = new Date(Math.max(Date.now() - days * 24 * 60 * 60 * 1000, input.fullHistory === true ? 0 : TRAFFIC_SINCE_MS));
-  const rows = await db.organization.findMany({
-    where: { createdAt: { gte: since }, deletedAt: null },
+  // THE COMPLIMENTARY PLAN IS KEPT APART (owner, 2026-11-19; lib/compPlan/stats): a company on it that bought nothing is
+  // not in this list (left out in the query, so the giveaway never crowds the page) — it is named under it, in no
+  // count; one that bought a plan is listed on the day it bought it.
+  const paidFrom = await compCountedFrom();
+  const found = await db.organization.findMany({
+    where: signupsBetween([], paidFrom, since),
     orderBy: { createdAt: "desc" },
     take: LEDGER_LIMIT + 1,
     select: {
@@ -192,6 +201,7 @@ export async function getSignupLedger(input: Record<string, unknown> = {}): Prom
       memberships: { orderBy: { createdAt: "asc" }, take: 1, select: { user: { select: { email: true, name: true } } } },
     },
   });
+  const rows = found.map((r) => ({ ...r, createdAt: signupAt(paidFrom, r) })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const truncated = rows.length > LEDGER_LIMIT;
   const page = truncated ? rows.slice(0, LEDGER_LIMIT) : rows;
 
@@ -240,7 +250,12 @@ export async function getSignupLedger(input: Record<string, unknown> = {}): Prom
           })
           .map((row) => row.key.slice("planGrant:".length)),
       );
-      for (const r of granted) if (trialOrgs.has(r.orgId)) r.state = "admin-trial";
+      for (const r of granted) {
+        if (!trialOrgs.has(r.orgId)) continue;
+        r.state = "admin-trial";
+        // The row reads ACTIVE, so the label said "· paying": it pays nothing.
+        r.planLabel = r.planLabel.replace(/ · paying$/, " · admin trial");
+      }
     }
   } catch {
     /* the state stays as the row reads */
@@ -300,7 +315,19 @@ export async function getSignupLedger(input: Record<string, unknown> = {}): Prom
   } catch {
     projection = null;
   }
-  return { days, records: counted, summary: signupLedgerSummary(counted), truncated, projection, hidden };
+  // The complimentary plan's accounts of the span: how many, and the newest by name. Its own try — a courtesy line.
+  let complimentary: SignupLedger["complimentary"];
+  try {
+    const where = { createdAt: { gte: since }, deletedAt: null, ...COMP_ONLY_ORG };
+    const [total, newest] = await Promise.all([
+      db.organization.count({ where }),
+      db.organization.findMany({ where, orderBy: { createdAt: "desc" }, take: 40, select: { id: true, name: true, createdAt: true, memberships: { orderBy: { createdAt: "asc" }, take: 1, select: { user: { select: { email: true } } } } } }),
+    ]);
+    if (total > 0) complimentary = { total, newest: newest.map((r) => ({ orgId: r.id, orgName: r.name, ownerEmail: r.memberships[0]?.user.email ?? "", createdAt: r.createdAt.toISOString() })) };
+  } catch {
+    complimentary = undefined;
+  }
+  return { days, records: counted, summary: signupLedgerSummary(counted), truncated, projection, hidden, ...(complimentary ? { complimentary } : {}) };
 }
 
 /** Take an account out of every admin statistic, or put it back (lib/statsHidden). */

@@ -1,0 +1,109 @@
+/* THE COMPLIMENTARY PLAN ON THE SUBSCRIPTION PAGE (2026-11-19, comp-plan.tsx). Every rule doubles its root class —
+   (0,3,0) — because the pages it sits in reset their own contents at (0,2,0). Tokens are read with fallbacks: the
+   desk page and the phone's name theirs differently. */
+
+.c.c {
+  margin: 0 0 22px;
+  padding: 20px 22px 22px;
+  border: 2px solid var(--ink, #101010);
+  border-radius: 2px;
+  background: #fff;
+  box-shadow: 5px 5px 0 var(--ink, #101010);
+  color: var(--ink, #101010);
+  container-type: inline-size;
+  container-name: jfcomp;
+}
+.c.c .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; }
+.c.c .kick {
+  padding: 4px 9px;
+  border-radius: 2px;
+  background: #c2410c;
+  color: #fff;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.c.c .until { font-size: 14px; line-height: 1.4; color: var(--muted, #57534b); }
+.c.c .until b { color: var(--ink, #101010); font-weight: 800; }
+.c.c .back {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-left: 4px solid #c2410c;
+  background: #fff7ed;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.c.c .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 22px 32px; }
+.c.c .h {
+  margin: 0 0 10px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted, #57534b);
+}
+.c.c .have, .c.c .adds { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.c.c .have li { position: relative; padding: 0 0 0 26px; font-size: 14px; line-height: 1.4; }
+.c.c .have li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  width: 12px;
+  height: 7px;
+  border-left: 2.5px solid #15803d;
+  border-bottom: 2.5px solid #15803d;
+  transform: rotate(-45deg);
+}
+.c.c .have b { display: block; font-weight: 800; }
+.c.c .have span { display: block; color: var(--muted, #57534b); }
+.c.c .adds li { position: relative; padding: 0 0 0 24px; font-size: 14px; line-height: 1.4; font-weight: 600; }
+.c.c .adds li::before {
+  content: "+";
+  position: absolute;
+  left: 2px;
+  top: -1px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--blueprint, var(--blue, #1854a0));
+}
+.c.c .net {
+  margin: 16px 0 0;
+  padding: 12px 14px;
+  border: 1.5px dashed var(--ink, #101010);
+  border-radius: 2px;
+  background: var(--paper, #f6f3ea);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.c.c .net b { font-weight: 800; }
+
+@container jfcomp (max-width: 640px) {
+  .c.c .cols { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The return from Stripe's page. */
+.notice.notice {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 2px solid var(--ink, #101010);
+  border-radius: 2px;
+  background: #fff;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink, #101010);
+}
+.notice.notice b { font-weight: 800; }
+.notice.noticeOk { border-color: #15803d; background: #f0fdf4; }
+
+/* The builder's own heading. */
+.up.up { margin: 0 0 26px; scroll-margin-top: 90px; color: var(--ink, #101010); }
+.up.up .upHead { margin: 0 0 16px; }
+.up.up .upTitle { margin: 0; font-size: 22px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.15; }
+.up.up .upSub { margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--muted, #57534b); }
+.up.up .err { margin: 10px 0 0; font-size: 13px; line-height: 1.45; font-weight: 700; color: #b42318; }
+.up.up .fine { margin: 10px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted, #57534b); }

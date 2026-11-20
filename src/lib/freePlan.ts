@@ -69,6 +69,9 @@ export function freeSince(sub: Pick<FreePlanRow, "currentPeriodEnd" | "canceledA
 /** "Free (was Professional)" — the admin's word for a company that left. */
 export function freeWasLabel(wasPlanName: string | null | undefined): string {
   const was = (wasPlanName ?? "").trim();
+  // The complimentary plan (lib/compPlan, 2026-11-19): the row its sign-up starts with is FREE and names the plan —
+  // such a company left nothing, it is on that plan.
+  if (was.toLowerCase() === "complimentary") return "Complimentary";
   return was && was.toLowerCase() !== "free" ? `${FREE_PLAN_NAME} (was ${was})` : FREE_PLAN_NAME;
 }
 

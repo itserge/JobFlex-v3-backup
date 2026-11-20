@@ -159,6 +159,41 @@ export function readSummary(read: QuoteRead): string {
 }
 
 /** A page with fewer than 40 letters, or no digit at all, is a scan: the words are a picture. */
+/** The pages of an estimate the reader is given, within `budget` characters (2026-11-19: a 39-page closet proposal
+ *  carried its "Total Net Cost $7,246.83" on its last pages, and the first 20 pages read said "no pricing" — $0):
+ *  the first page (who, for whom, what), then the pages that carry the money — dollar figures, totals, subtotals,
+ *  the amount due — the most first, then the last page, then the rest in order as room allows. Kept in page order,
+ *  each under its number, so the model can say where a figure is. `kept`: the 1-based pages given. */
+export function pagesForRead(pages: readonly string[], budget: number): { text: string; kept: number[] } {
+  const score = (t: string) => (t.match(MONEY_WORDS) ?? []).length;
+  const order: number[] = [];
+  const add = (i: number) => {
+    if (i >= 0 && i < pages.length && !order.includes(i)) order.push(i);
+  };
+  add(0);
+  pages
+    .map((t, i) => ({ i, s: score(t) }))
+    .filter((x) => x.s > 0)
+    .sort((a, b) => b.s - a.s || b.i - a.i)
+    .forEach((x) => add(x.i));
+  add(pages.length - 1);
+  for (let i = 0; i < pages.length; i++) add(i);
+  const block = (i: number) => `--- page ${i + 1} ---\n${pages[i]}`;
+  const kept: number[] = [];
+  let used = 0;
+  for (const i of order) {
+    const size = block(i).length + 1;
+    if (used + size > budget) continue;
+    kept.push(i);
+    used += size;
+  }
+  kept.sort((a, b) => a - b);
+  return { text: kept.map(block).join("\n"), kept: kept.map((i) => i + 1) };
+}
+
+/** A dollar figure, or a word a price sits beside. */
+const MONEY_WORDS = /\$\s?\d|\b(grand total|total|sub ?total|net cost|amount due|balance due|price|deposit|tax)\b/gi;
+
 export function readIsSparse(text: string, pages: number): boolean {
   const letters = (text.match(/[A-Za-z]/g) ?? []).length;
   return letters < 40 * Math.max(1, pages) || !/\d/.test(text);
@@ -309,11 +344,12 @@ export function pendingOf(quotes: ReadonlyArray<MoneyLike>): number {
 }
 
 /** The warning before Award when the price is over the stage's share; null when it is not. */
-export function awardWarning(amount: number | null, line: number | null, what: string): string | null {
+export function awardWarning(amount: number | null, line: number | null, what: string, noun: "share" | "budget" = "share"): string | null {
   if (amount == null || line == null || !(line > 0) || amount <= line) return null;
   const over = Math.round(amount - line);
   const pct = Math.round((over / line) * 1000) / 10;
-  return `Awarding puts ${what} ${dollars(over)} over its ${dollars(line)} share (${pct}%).`;
+  // "budget" when the line is the stage's own budget line (lib/projectSubs/server QuoteRow.lineFrom "stage").
+  return `Awarding puts ${what} ${dollars(over)} over its ${dollars(line)} ${noun} (${pct}%).`;
 }
 
 export type BudgetRow = { stageId: string | null; stageName: string; line: number | null; pending: number; committed: number; paid: number; left: number | null; over: boolean; quotes: number };

@@ -4,6 +4,7 @@ import type { PostHog } from "posthog-js";
 import { TRAFFIC_EVENTS } from "./traffic-contract";
 import { effectiveConsent } from "./consent";
 import { isQaVisitor } from "./qaEmail";
+import { isKeyPage } from "./keyPages";
 import { isBrowserFailure, ourWords } from "./signup-watch-shared";
 
 /* posthog-js is NOT imported here (landing-e pass C, 2026-09-11): it is a
@@ -66,6 +67,7 @@ function deliver(item: Queued) {
   if (!process.env.NEXT_PUBLIC_POSTHOG_KEY || typeof window === "undefined") return;
   if (!available || !client) { if (queued.length < 30) queued.push(item); return; }
   if (window.location.pathname === "/admin" || window.location.pathname.startsWith("/admin/")) return;
+  if (isKeyPage(window.location.pathname)) return; // a page whose address is its key sends nothing (lib/keyPages)
   if (isQaVisitor()) return; // the QA Lab's own browsers (lib/qaEmail)
   try {
     if (item.event === "$exception" && item.error) { client.captureException(item.error, item.properties); return; }
@@ -109,7 +111,7 @@ function distinctId(): string {
 function flushByBeacon() {
   if (!KEY || available || !queued.length || typeof navigator === "undefined" || !navigator.sendBeacon) return;
   const path = window.location.pathname;
-  if (path === "/admin" || path.startsWith("/admin/") || isQaVisitor()) { queued.length = 0; return; }
+  if (path === "/admin" || path.startsWith("/admin/") || isKeyPage(path) || isQaVisitor()) { queued.length = 0; return; }
   const id = distinctId();
   const now = new Date().toISOString();
   const batch = queued.splice(0).map((q) => ({

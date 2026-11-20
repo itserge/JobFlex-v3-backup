@@ -42,6 +42,9 @@ import { OTP_DRAFT_COOKIE, draftRestore } from "@/lib/signupOtp";
 import { pixelLive } from "@/lib/ads/pixelPick";
 import { keptPixel } from "@/lib/ads/visitorPixel";
 import { MetaPixelHint } from "@/components/meta-pixel-hint";
+import { COMP_LANDING_PATH, COMP_OFFER, COMP_OFFER_COOKIE, compDay, compEndsAt } from "@/lib/compPlan/shared";
+import { compOfferOpen } from "@/lib/compPlan/server";
+import { CompOfferBar } from "@/components/v3/comp-landing/comp-offer-bar";
 import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "@/lib/disposableEmail";
 import { customPlanOffered } from "@/lib/customPlanFlag";
 import type { AutoPlanOffer } from "@/lib/signupAutoPlan";
@@ -160,6 +163,17 @@ export default async function RegisterPage({
      Google gave us already in place. An expired or unknown handle simply
      yields null and the normal signup renders. */
   const gsuParam = typeof sp.gsu === "string" ? sp.gsu : null;
+  /* THE VISIT IS THE COMPLIMENTARY OFFER'S (lib/compPlan, 2026-11-19 — the owner signed up from the offer's page and
+     was walked into this page's plan step). The offer's page marks the browser for half an hour. With that mark, a
+     NEW Google address that lands here goes back to the offer's page, which finishes it with no plan step; and every
+     other screen of this page carries a bar with the way back (comp-offer-bar) — on the plan step, one button that
+     turns the proven sign-up into a complimentary account. No mark, or the offer closed: this page is as it was. */
+  const compVisit = jar.get(COMP_OFFER_COOKIE)?.value === COMP_OFFER && (await compOfferOpen().catch(() => false));
+  if (compVisit && gsuParam && typeof sp.signup !== "string") {
+    const q = new URLSearchParams({ gsu: gsuParam });
+    for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "fbclid"]) if (typeof sp[k] === "string") q.set(k, sp[k] as string);
+    redirect(`${COMP_LANDING_PATH}?${q.toString()}`);
+  }
   let google: GooglePrefill | null = null;
   /* A Google address on a throwaway-mail domain comes back as ?gerr=disposable
      (lib/auth, One Tap): step 1 opens with the reason instead of step 2. */
@@ -256,6 +270,9 @@ export default async function RegisterPage({
   const step1Prefill = e1 ? { company: typeof sp.company === "string" ? sp.company.slice(0, 120) : "", email: typeof sp.email === "string" ? sp.email.slice(0, 200) : "" } : null;
   const pendingToken = typeof sp.signup === "string" ? sp.signup : (otpRestore?.signupToken ?? null);
   const pending = pendingToken ? await readPendingSignup(pendingToken) : null;
+  // THE COMPLIMENTARY PLAN (lib/compPlan, 2026-11-19): a sign-up that started on its page has no plan step and takes
+  // no card — a reload, a link opened later or this browser's proven draft goes back to that page, which finishes it.
+  if (pending?.offer === COMP_OFFER && pendingToken) redirect(`${COMP_LANDING_PATH}?signup=${encodeURIComponent(pendingToken)}`);
   const toolsMain = toolsOn ? (urlTool ?? mainToolFor({ tool: pending?.landingTool ?? null })) : null;
   /* THE PICK THE VISITOR BUILT (owner, 2026-11-12 — lib/toolPlans/cards): the link's `?tools=` from the landing's
      builder ("deck,fence"; "none": nothing ticked), or our own return's `?tool=` (the checkout that did not open, a
@@ -283,6 +300,7 @@ export default async function RegisterPage({
   return (
     <>
       <MetaPixelHint pixel={signupPx} />
+      {compVisit && !setup ? <CompOfferBar signupToken={pending && pendingToken ? pendingToken : null} freeUntil={compDay(compEndsAt(new Date()))} /> : null}
       <script dangerouslySetInnerHTML={{ __html: STEP1_PRELUDE }} />
       {appView ? <SignupAppPreview trade={industry ?? pending?.landingIndustry ?? null} name={google?.name ?? setup?.name ?? pending?.name ?? null} /> : null}
       <SignupViewBeacon view={viewChoice.view} source={viewChoice.source} />

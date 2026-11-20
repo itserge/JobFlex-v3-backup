@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import { getStripe, isStripeEnabled, stripeClientForMode } from "@/lib/sdk/stripe";
 import { runWebhookEnvelope } from "@/lib/webhookEnvelope";
 import { dispatchStripeEvent } from "@/lib/payments/stripeEvents";
+import { subPayoutAccountUpdated } from "@/lib/subPay/server";
 
 export const runtime = "nodejs";
 
@@ -44,17 +45,17 @@ export async function POST(req: Request) {
   // Follow-up calls must hit the account's own mode, whatever the admin
   // switch says right now.
   const client = stripeClientForMode(evt.livemode ? "live" : "test") ?? stripe;
-  const result = await runWebhookEnvelope(
-    { provider: "STRIPE", eventId: evt.id, type: evt.type },
-    () =>
-      dispatchStripeEvent(evt, {
-        via: "connect",
-        stripe: client,
-        reqOpts: account ? { stripeAccount: account } : {},
-        account,
-        organizationId: null,
-      }),
-  );
+  const result = await runWebhookEnvelope({ provider: "STRIPE", eventId: evt.id, type: evt.type }, async () => {
+    // A sub's card-deposit account (lib/subPay, an Express account on the platform) reports here too.
+    if (evt.type === "account.updated" && (await subPayoutAccountUpdated(evt.data.object as Stripe.Account))) return;
+    await dispatchStripeEvent(evt, {
+      via: "connect",
+      stripe: client,
+      reqOpts: account ? { stripeAccount: account } : {},
+      account,
+      organizationId: null,
+    });
+  });
   if (result.outcome === "duplicate") return NextResponse.json({ duplicate: true });
   if (result.outcome === "failed") return NextResponse.json({ error: result.error }, { status: 500 });
   return NextResponse.json({ received: true });

@@ -6,6 +6,7 @@ import type { Route } from "next";
 import { useSearchParams } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { confirmOtpLink } from "@/actions/signupOtp";
+import { COMP_LANDING_PATH, COMP_OFFER } from "@/lib/compPlan/shared";
 import styles from "@/components/v3/auth-register-blueprint/auth-register.module.css";
 
 type View = { kind: "working" } | { kind: "error"; text: string };
@@ -26,6 +27,12 @@ export function ContinueWithCode() {
           return;
         }
         if (res.kind === "signup") {
+          // THE COMPLIMENTARY PLAN (lib/compPlan, 2026-11-19): its sign-up has no plan step — back to the offer's
+          // page, which makes the account at once.
+          if (res.offer === COMP_OFFER) {
+            window.location.replace(`${COMP_LANDING_PATH}?signup=${encodeURIComponent(res.signupToken)}`);
+            return;
+          }
           // The plan step of this sign-up, with its trade and campaign; the
           // passwordless mode rides along for this browser.
           const q = new URLSearchParams(res.query ?? "");

@@ -24,16 +24,13 @@ import { requireEstimatorOrManager } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import {
   isEagleViewEnabled,
-  mergeInstantResults,
   instantAddressKey,
-  PD_PACK,
   type EvOrderInput,
   type InstantRoofData,
 } from "@/lib/eagleview";
 import { satellitePhotoPng } from "@/lib/staticMapPhoto";
 import { orthoImage } from "@/lib/roofPictureFetch";
 import {
-  collectPlacedOrders,
   packReport,
   packsFromContent,
 } from "@/lib/eagleviewOrder";
@@ -56,6 +53,7 @@ import { roofMeasurementProvider } from "@/lib/roofMeasurementProvider";
 
 import { includedIndicesOf, mainStructureOf, rowFigures, userPinOf } from "@/lib/roofDiagram/instantTotals";
 import { toDTO, toSummary, type StoredProvenance } from "@/lib/roofDiagram/dto";
+import { finishInstantRow } from "@/lib/roofInstantFinish";
 import type { MeasurementProvenance, RoofMeasurementDTO, RoofMeasurementSummary } from "@/lib/roofDiagram/types";
 
 
@@ -70,13 +68,9 @@ import {
   type LatLng,
   type MeasureResult,
   type RoofOrderInput,
-  areaFirst,
   cleanPin,
-  completeOrdersFor,
-  deniedNow,
   errorMessage,
   instantMeasure,
-  orderDeps,
   pendingOrdersFor,
   witnessInstant,
 } from "@/lib/roofInstantMeasure";
@@ -138,89 +132,10 @@ export async function collectPendingInstant(measurementId: string): Promise<
     if (healed) return { ok: true, pending: 0, updated: true, measurement: toDTO(healed) };
     return { ok: true, pending: 0, updated: false };
   }
-
-  const deps = orderDeps(organizationId, addressKey, input);
-  const c = await collectPlacedOrders(open, input, deps, BACKGROUND_COLLECT_BUDGET_MS);
-  const stillPending = c.pending.flatMap((o) => o.packs);
-  if (!c.landed.length && !c.failed.length) return { ok: true, pending: c.pending.length, updated: false };
-
-  // Merge what landed into the saved answer — the stored answer is the base,
-  // every null field takes the first later part's value (mergeInstantResults).
-  let stored: InstantRoofData | null = null;
-  try {
-    stored = row.instantJson ? (JSON.parse(row.instantJson) as InstantRoofData) : null;
-  } catch {
-    stored = null;
-  }
-  const landed = c.landed.map((l) => l.instant);
-  const merged = landed.length ? mergeInstantResults(stored ? [stored, ...landed] : areaFirst(landed)) : stored;
-  if (!merged) return { ok: true, pending: c.pending.length, updated: false };
-
-  let storedProv: StoredProvenance = { calibration: null, provenance: {} as MeasurementProvenance };
-  try {
-    const parsed = row.provenanceJson ? (JSON.parse(row.provenanceJson) as Partial<StoredProvenance>) : null;
-    if (parsed && typeof parsed === "object") storedProv = { calibration: parsed.calibration ?? null, provenance: (parsed.provenance ?? {}) as MeasurementProvenance };
-  } catch {
-    /* unreadable provenance — rebuilt below with what is known */
-  }
-  const owned = await completeOrdersFor(organizationId, addressKey);
-  const prior = storedProv.provenance.instantPacks;
-  const packs = packReport(owned.have, await deniedNow(), [...(prior?.failed ?? []), ...c.failed.flatMap((o) => o.packs)], prior?.unknown ?? [], stillPending);
-
-  // A late outline, pitch or details pack changes what the witnesses see:
-  // re-run them, keeping what only the first click knew (the reuse note).
-  const landedPacks = new Set(c.landed.flatMap((l) => l.order.packs));
-  const witnessed = [PD_PACK.OUTLINES, PD_PACK.PITCH_EAVE, PD_PACK.PROPERTY_DETAILS, PD_PACK.ORTHO].some((p) => landedPacks.has(p));
-  let provenance = storedProv.provenance;
-  let origin: LatLng | null = row.lat != null && row.lng != null ? { lat: row.lat, lng: row.lng } : null;
-  if (witnessed) {
-    try {
-      // The person's word survives a late pack: their pin, their "Make main" / "Measure this one", their ticks.
-      const chose = storedProv.provenance.mainStructure;
-      const was = storedProv.provenance as Record<string, unknown>;
-      const userPin = userPinOf(was);
-      const w = await witnessInstant({
-        instant: merged,
-        input: userPin ? { ...input, lat: userPin.lat, lng: userPin.lng } : input,
-        packs,
-        refreshSolar: false,
-        reconDeadlineMs: LATE_RECON_DEADLINE_MS,
-        pickPin: chose?.pin ?? null,
-        chosen: chose?.how === "chosen",
-        userPin,
-        forceMain: chose?.how === "chosen" ? chose.index : null,
-        included: includedIndicesOf(was, merged.structures.length, null),
-      });
-      provenance = { ...w.provenance, ...(storedProv.provenance.instantReuse ? { instantReuse: storedProv.provenance.instantReuse } : {}) };
-      origin = w.origin ?? origin;
-    } catch (err) {
-      console.warn("[roofMeasurement] late witnesses failed, keeping the saved ones:", errorMessage(err, String(err)));
-      provenance = { ...storedProv.provenance, instantPacks: packs };
-    }
-  } else {
-    provenance = { ...storedProv.provenance, instantPacks: packs };
-  }
-  storedProv = { calibration: storedProv.calibration, provenance };
-
-  const fig = rowFigures({
-    instant: merged,
-    provenance: provenance as unknown as Record<string, unknown>,
-    columns: { areaSqft: row.areaSqft, squares: row.squares, lat: row.lat, lng: row.lng },
-  });
-  const updated = await db.roofMeasurement.update({
-    where: { id: row.id },
-    data: {
-      areaSqft: fig.areaSqft,
-      squares: fig.squares,
-      predominantPitch: fig.predominantPitch,
-      facetCount: fig.facetCount,
-      lat: row.lat ?? origin?.lat ?? merged.lat ?? null,
-      lng: row.lng ?? origin?.lng ?? merged.lng ?? null,
-      instantJson: JSON.stringify(merged),
-      provenanceJson: JSON.stringify(storedProv),
-    },
-  });
-  return { ok: true, pending: c.pending.length, updated: true, measurement: toDTO(updated) };
+  // What landed is merged into the saved row (lib/roofInstantFinish — shared with the roof report's own wait).
+  const done = await finishInstantRow(healed ?? row, organizationId, open, BACKGROUND_COLLECT_BUDGET_MS);
+  if (!done.updated) return { ok: true, pending: done.pending, updated: false };
+  return { ok: true, pending: done.pending, updated: true, measurement: toDTO(done.updated) };
 }
 
 // ── actions ──────────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ import {
   compareTable,
   compareWordsInput,
   figureChecks,
+  pagesForRead,
   parseStoredCompare,
   parseStoredRead,
   type CompareIn,
@@ -81,11 +82,33 @@ export async function documentParts(document: { url: string; name: string; conte
   const sha256 = createHash("sha256").update(buf).digest("hex");
   const Noun = noun === "estimate" ? "The estimate" : "The invoice";
   if (isPdf) {
-    const words = await pdfTextOf(new Uint8Array(buf)).catch(() => null);
-    if (!words) return { ok: false, error: "The PDF could not be opened." };
+    const words = await pdfTextOf(new Uint8Array(buf)).catch((err: unknown) => {
+      console.warn(`[subQuotes] the PDF's words were not taken out (${document.name}): ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    });
+    // Its words could not be taken out (a PDF pdf.js will not open — locked, unusual, or its reader missing on the
+    // server): the model reads the PDF itself, as it reads a scan — never "could not be opened" with nobody reading
+    // it (2026-11-19: a sub's emailed estimate sat unread and the quote could not be awarded).
+    if (!words) {
+      return {
+        ok: true,
+        from: "pdf",
+        text: null,
+        pages: null,
+        sha256,
+        parts: [
+          { type: "text", text: `${Noun} is this PDF; read its pages.` },
+          { type: "file", file: { filename: document.name.replace(/[^A-Za-z0-9._-]/g, "-"), file_data: `data:application/pdf;base64,${m[2]}` } },
+        ],
+      };
+    }
     if (!words.sparse) {
-      const text = words.text.slice(0, MAX_TEXT_CHARS);
-      return { ok: true, from: "text", text, pages: words.pages, sha256, parts: [{ type: "text", text: `${Noun}'s words, extracted from the PDF (${words.pages} page${words.pages === 1 ? "" : "s"}):\n\n${text}` }] };
+      // Every page, each under its number; a long one within the reader's room, the pages that carry the money
+      // first (shared pagesForRead — a total on page 39 of 39 is never cut off).
+      const picked = pagesForRead(words.pageTexts, MAX_TEXT_CHARS);
+      const text = picked.text;
+      const which = picked.kept.length < words.pageTexts.length ? `; pages ${picked.kept.join(", ")} of ${words.pages} — the first, and those with figures and totals` : "";
+      return { ok: true, from: "text", text, pages: words.pages, sha256, parts: [{ type: "text", text: `${Noun}'s words, extracted from the PDF (${words.pages} page${words.pages === 1 ? "" : "s"}${which}). The total is often near the end — a summary, "Total", "Total Net Cost", "Amount due":\n\n${text}` }] };
     }
     return {
       ok: true,
@@ -197,7 +220,9 @@ export async function acceptRead(organizationId: string, versionId: string, acto
   const v = await versionOf(organizationId, versionId);
   const stored = parseStoredRead(v.extractedJson);
   if (!stored) throw new Error("There is no read to use yet.");
-  const total = stored.read.total.value != null && stored.read.total.value >= 0 ? Math.round(stored.read.total.value * 100) / 100 : null;
+  // A total of $0 is no total (2026-11-19: a read that found "no pricing" said $0, and "Use these" would have put $0
+  // on the quote and opened Award) — the price stays as it was.
+  const total = stored.read.total.value != null && stored.read.total.value > 0 ? Math.round(stored.read.total.value * 100) / 100 : null;
   const amount = total ?? v.amount;
   const now = new Date();
   await db.subQuoteVersion.update({ where: { id: v.id }, data: { amount, reviewStatus: "REVIEWED", reviewedById: actorId, reviewedAt: now } });

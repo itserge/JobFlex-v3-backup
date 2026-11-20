@@ -38,6 +38,7 @@ import {
   CUSTOM_DECK_PAGE,
   PLAN_ENDED_MARK,
   blockedCustomHrefs,
+  compBlockedHrefs,
   classicPageId,
   gatedPage,
   isPaidFeature,
@@ -50,6 +51,9 @@ import { planLapsed } from "@/lib/planStatus";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { hasFullAccess } from "@/lib/fullAccess";
 import { isToolsSlug, parseToolsRecord, toolsPagesOpen } from "@/lib/toolPlans/shared";
+import { readCompRecord } from "@/lib/compPlan/server";
+import { COMP_OPEN_PAGES, compLive } from "@/lib/compPlan/shared";
+import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
 
 /** The error an add-on's server code throws for an org that did not buy it. */
 export class CustomPageLockedError extends Error {
@@ -82,13 +86,21 @@ export function isCustomPageLockedError(err: unknown): err is CustomPageLockedEr
  *  when it is on the new plans (`pages` is then everything it can open).
  *  Throws when the plan cannot be read — callers that must fail closed
  *  (requirePage) let it propagate. */
-type PageAccess = { lapsed: boolean; pages: string[] | null; tools: boolean };
+/** `comp`: the company is on the complimentary plan (lib/compPlan) — `pages` is all it can open, answered the way a
+ *  new-plan shop is (exactly what it holds, no paid-feature shortcut). */
+type PageAccess = { lapsed: boolean; pages: string[] | null; tools: boolean; comp?: boolean };
 
 async function readPageAccess(organizationId: string, as?: string | null): Promise<PageAccess> {
   if (await hasFullAccess(organizationId, as)) return { lapsed: false, pages: null, tools: false };
   const sub = await readAccessSubscription(organizationId);
   const tools = isToolsSlug(sub?.plan);
-  if (planLapsed(sub)) return { lapsed: true, pages: [], tools };
+  if (planLapsed(sub)) {
+    // THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): a company whose two years are running and that holds
+    // no live paid plan (the row a sign-up starts with is FREE; so is a paid plan that ended) opens the plan's pages —
+    // Calendar and Company — and nothing else that is gated. An unreadable mark throws: the callers fail closed.
+    if (compLive(await readCompRecord(organizationId))) return { lapsed: false, pages: [...COMP_OPEN_PAGES], tools: true, comp: true };
+    return { lapsed: true, pages: [], tools };
+  }
   if (tools) return { lapsed: false, pages: [...(await readToolsPages(organizationId, sub?.plan ?? null))], tools };
   return { lapsed: false, pages: await readCustomPages(organizationId, sub?.plan ?? null), tools };
 }
@@ -152,6 +164,8 @@ export async function getBlockedCustomPages(
   if (!access) return null;
   // A lapsed new-plan shop is answered as a lapsed Classic one (the plan-ended card), its own pages closed too.
   if (access.lapsed) return [...lapsedBlockedHrefs(access.tools), PLAN_ENDED_MARK];
+  // The complimentary plan: its own list — the closed rows drawn locked, each opening its preview.
+  if (access.comp) return compBlockedHrefs();
   if (access.tools && access.pages) return toolsBlockedHrefs(access.pages);
   return access.pages === null ? null : blockedCustomHrefs(access.pages);
 }
@@ -283,15 +297,6 @@ export async function linkPaused(organizationId: string, feature: GatedPageId | 
   return isPageLocked(organizationId, feature, { as: null });
 }
 
-/** A JobFlex platform admin holds a seat in this organization (any role) — lib/fullAccessRule's rule, asked of the
- *  company rather than of a visitor. An unreadable answer is "no": the plan then decides, as before. */
-async function companyHasPlatformAdmin(organizationId: string): Promise<boolean> {
-  const seat = await db.membership
-    .findFirst({ where: { organizationId, user: { isPlatformAdmin: true } }, select: { id: true } })
-    .catch(() => null);
-  return !!seat;
-}
-
 /** A server action's guard and the feature's gate in one step: the role guard's context back, after
  *  requirePage — `const { organizationId } = await withFeature(requireManager(), "smartbook")`. */
 export async function withFeature<T extends { organizationId: string }>(
@@ -311,7 +316,11 @@ export async function lapsedOrgIds(): Promise<string[]> {
   const maybe = rows.filter((r) => planLapsed(r)).map((r) => r.organizationId);
   const out: string[] = [];
   for (const org of maybe) {
-    if ((await lockReason(org, "operator", null).catch(() => "ended" as const)) === "ended") out.push(org);
+    // A company a JobFlex admin works in is swept like an open one (lib/platformAdminSeat, 2026-11-19).
+    if (await companyHasPlatformAdmin(org)) continue;
+    // A complimentary company (lib/compPlan) holds none of the paid features these sweeps serve: left alone too.
+    const access = await readPageAccess(org, null).catch(() => null);
+    if (!access || access.lapsed || access.comp) out.push(org);
   }
   return out;
 }

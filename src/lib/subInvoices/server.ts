@@ -32,6 +32,7 @@ import {
   InvoiceRead,
   cashOf,
   contractMoney,
+  displayFlags,
   heldOf,
   invoiceChecks,
   invoiceInLine,
@@ -42,17 +43,25 @@ import {
   paymentCheck,
   paymentSuggestion,
   paymentWords,
+  readAmountOf,
+  readEmptyOf,
   settledOf,
+  stageNextOf,
   usd,
   waiverKindOf,
   type InvoiceFlag,
   type PayMethod,
   type PaymentLike,
+  type StageNext,
+  type StageState,
   type StoredInvoiceRead,
   type SubInvoiceInput,
   type WaiverKind,
 } from "./shared";
+import { afterSubPaid, stageStates, subCostKind, type StageAfterPay } from "./stage";
 import { lapsedOrgIds } from "@/lib/customPageAccess";
+import { categoryLabel } from "@/lib/projectBudget";
+import { stageBudgets } from "@/lib/projectStages/fromBudget";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
@@ -97,8 +106,8 @@ const INVOICE_SELECT = {
   voidReason: true,
   rampBillId: true,
   document: { select: DOC_SELECT },
-  contractor: { select: { name: true, email: true } },
-  quote: { select: { stage: { select: { name: true } } } },
+  contractor: { select: { name: true, email: true, phone: true } },
+  quote: { select: { stageId: true, stage: { select: { name: true } } } },
   contract: { select: { number: true, retainagePct: true } },
   payments: { select: PAYMENT_SELECT, orderBy: { paidAt: "asc" as const } },
 } as const;
@@ -158,6 +167,10 @@ export type InvoiceRow = {
   retainagePct: number | null;
   contractorId: string;
   contractorName: string;
+  /** Where the money goes, for paying them quickly (Zelle, a check): their email and phone on file. */
+  contractorEmail: string | null;
+  contractorPhone: string | null;
+  stageId: string | null;
   stageName: string | null;
   projectId: string;
   paid: number;
@@ -200,6 +213,7 @@ function invoiceRow(i: InvoiceDb): InvoiceRow {
   const ps = i.payments.map(paymentLikeOf);
   const s = settledOf(i.id, ps);
   const left = i.amount != null ? r2(Math.max(0, i.amount - s.settled)) : null;
+  const read = parseStoredInvoiceRead(i.extractedJson);
   return {
     id: i.id,
     number: i.number,
@@ -214,9 +228,9 @@ function invoiceRow(i: InvoiceDb): InvoiceRow {
     note: i.note,
     status: i.status,
     reviewStatus: i.reviewStatus,
-    read: parseStoredInvoiceRead(i.extractedJson),
+    read,
     readError: i.readError,
-    flags: parseFlags(i.flagsJson),
+    flags: displayFlags(parseFlags(i.flagsJson), read?.read),
     approvedAt: iso(i.approvedAt),
     disputedAt: iso(i.disputedAt),
     disputeReason: i.disputeReason,
@@ -230,6 +244,9 @@ function invoiceRow(i: InvoiceDb): InvoiceRow {
     retainagePct: i.contract?.retainagePct ?? null,
     contractorId: i.contractorId,
     contractorName: i.contractor.name,
+    contractorEmail: i.contractor.email,
+    contractorPhone: i.contractor.phone,
+    stageId: i.quote.stageId,
     stageName: i.quote.stage?.name ?? null,
     projectId: i.projectId,
     paid: s.paid,
@@ -243,9 +260,13 @@ function invoiceRow(i: InvoiceDb): InvoiceRow {
 
 export type ContractMoneyRow = { id: string; number: number; contractorName: string; stageName: string | null; retainagePct: number | null; money: ReturnType<typeof contractMoney>; quoteId: string };
 
-export type InvoicesRead = { invoices: InvoiceRow[]; payments: PaymentRow[]; contracts: ContractMoneyRow[]; totals: { billed: number; approved: number; paid: number; held: number; owed: number; toReview: number; waiversMissing: number } };
+/** The stage an invoice's work sits on, after its money (2026-11-20): what comes next (closed, close it, still owed,
+ *  held by an inspection) and its money against its budget — the panel shows it under the payment. */
+export type InvoiceStage = { id: string; name: string; status: string; openTasks: number; next: StageNext };
 
-/** A project's invoices (newest first), its payments, and each executed contract's money. */
+export type InvoicesRead = { invoices: InvoiceRow[]; payments: PaymentRow[]; contracts: ContractMoneyRow[]; stages: Record<string, InvoiceStage>; totals: { billed: number; approved: number; paid: number; held: number; owed: number; toReview: number; waiversMissing: number } };
+
+/** A project's invoices (newest first), its payments, each executed contract's money, and the stages they bill. */
 export async function invoicesOf(organizationId: string, projectId: string): Promise<InvoicesRead> {
   const [rows, payments, contracts] = await Promise.all([
     db.subInvoice.findMany({ where: { organizationId, projectId }, orderBy: { number: "desc" }, select: INVOICE_SELECT }),
@@ -253,6 +274,11 @@ export async function invoicesOf(organizationId: string, projectId: string): Pro
     db.subcontract.findMany({ where: { organizationId, projectId, status: "EXECUTED" }, orderBy: { number: "asc" }, select: { id: true, number: true, amount: true, retainagePct: true, quoteId: true, contractor: { select: { name: true } }, stage: { select: { name: true } }, changeOrders: { select: { status: true, amount: true } } } }),
   ]);
   const invoices = rows.map(invoiceRow);
+  const stageIds = [...new Set(invoices.map((x) => x.stageId).filter((x): x is string => !!x))];
+  const none = new Map<string, StageState>();
+  const states = stageIds.length ? await stageStates(organizationId, projectId, stageIds).catch(() => none) : none;
+  const stages: Record<string, InvoiceStage> = {};
+  for (const st of states.values()) stages[st.id] = { id: st.id, name: st.name, status: st.status, openTasks: st.openTasks, next: stageNextOf(st) };
   const ps = payments.map(paymentLikeOf);
   const contractRows: ContractMoneyRow[] = contracts.map((c) => ({
     id: c.id,
@@ -272,6 +298,7 @@ export async function invoicesOf(organizationId: string, projectId: string): Pro
     invoices,
     payments: payments.map(paymentRow),
     contracts: contractRows,
+    stages,
     totals: {
       billed: r2(counted.reduce((n, x) => n + (x.amount ?? 0), 0)),
       approved: r2(counted.filter((x) => x.status !== "RECEIVED").reduce((n, x) => n + (x.amount ?? 0), 0)),
@@ -296,19 +323,26 @@ export async function invoiceById(organizationId: string, id: string): Promise<I
 
 // ── the checks ───────────────────────────────────────────────────────────────
 
-/** The stage's share of the Subcontractors budget and what its other quotes have committed or been paid. */
-async function stageContext(projectId: string, stageId: string | null, quoteId: string): Promise<{ name: string; line: number | null; usedElsewhere: number } | null> {
+/** The stage's budget — its own line when the budget names the work (as the quotes' rows and Award read it, since
+ *  2026-11-19), else its share of the Subcontractors budget — and what its other quotes have committed or been paid. */
+async function stageContext(projectId: string, stageId: string | null, quoteId: string): Promise<{ name: string; line: number | null; usedElsewhere: number; noun: "budget" | "share" } | null> {
   if (!stageId) return null;
   const [stages, lines, quotes] = await Promise.all([
     db.projectStage.findMany({ where: { projectId }, select: { id: true, name: true, weight: true } }),
-    db.projectBudgetLine.findMany({ where: { projectId, category: "SUBCONTRACTORS", label: null }, select: { amount: true } }),
+    db.projectBudgetLine.findMany({ where: { projectId, label: null }, select: { category: true, amount: true } }),
     db.projectSubQuote.findMany({ where: { projectId, stageId, id: { not: quoteId } }, select: { status: true, amount: true, invoiceAmount: true, stageId: true, contracts: { where: { status: "EXECUTED" }, select: { amount: true, changeOrders: { where: { status: "APPROVED" }, select: { amount: true } } } }, payments: { where: { status: "RECORDED" }, select: { amount: true } } } }),
   ]);
   const stage = stages.find((s) => s.id === stageId);
   if (!stage) return null;
-  const subsBudget = lines.length ? lines.reduce((n, l) => n + Math.max(0, l.amount), 0) : null;
+  const subsLines = lines.filter((l) => l.category === "SUBCONTRACTORS");
+  const subsBudget = subsLines.length ? subsLines.reduce((n, l) => n + Math.max(0, l.amount), 0) : null;
   const totalWeight = stages.reduce((n, s) => n + Math.max(0, s.weight), 0);
-  const line = subsBudget != null ? stageSubsBudget(stage.weight, totalWeight, subsBudget) : null;
+  const byKind = new Map<string, number>();
+  for (const l of lines) byKind.set(categoryLabel(l.category), (byKind.get(categoryLabel(l.category)) ?? 0) + l.amount);
+  const own = stageBudgets(stages.map((s) => ({ id: s.id, name: s.name })), [...byKind].map(([name, amount]) => ({ name, amount }))).get(stage.id);
+  const share = subsBudget != null ? stageSubsBudget(stage.weight, totalWeight, subsBudget) : null;
+  const line = own && own.budget > 0 ? own.budget : share;
+  const noun = own && own.budget > 0 ? ("budget" as const) : ("share" as const);
   const usedElsewhere = r2(
     quotes.reduce((n, q) => {
       const c = q.contracts[0];
@@ -316,7 +350,7 @@ async function stageContext(projectId: string, stageId: string | null, quoteId: 
       return n + committedOf(like) + paidOf(like);
     }, 0),
   );
-  return { name: stage.name, line, usedElsewhere };
+  return { name: stage.name, line, usedElsewhere, noun };
 }
 
 /** The rules run again over one invoice: duplicates, the schedule, the balance, change orders, the stage's share. */
@@ -345,7 +379,8 @@ export async function refreshFlags(invoiceId: string): Promise<InvoiceFlag[]> {
     quoteAmount: inv.quote.amount,
     billedBefore: r2(siblings.reduce((n, x) => n + (x.amount ?? 0), 0)),
     stage,
-    readAmount: read?.read.amountDue.value ?? null,
+    readAmount: readAmountOf(read?.read),
+    readEmpty: readEmptyOf(read?.read),
   });
   const dup = flags.find((f) => (f.kind === "duplicate" || f.kind === "same-file") && f.of);
   await db.subInvoice.update({ where: { id: inv.id }, data: { flagsJson: JSON.stringify(flags), duplicateOfId: dup?.of ?? null } });
@@ -553,7 +588,8 @@ export async function acceptInvoiceRead(organizationId: string, invoiceId: strin
   const read = parseStoredInvoiceRead(inv.extractedJson);
   if (!read) throw new Error("There is no read to use.");
   if (inv.status !== "RECEIVED") throw new Error("Only an invoice not yet approved takes the read's figures.");
-  const amount = read.read.amountDue.value;
+  // A read of $0 is no amount — never put on the invoice.
+  const amount = readAmountOf(read.read);
   await db.subInvoice.update({
     where: { id: inv.id },
     data: {
@@ -716,11 +752,12 @@ async function settle(invoiceId: string | null, quoteId: string): Promise<void> 
   }
 }
 
-/** A payment recorded: checked against what is left (or the retainage held), the waiver kept, the project's
- *  Subcontractors expense written on the stage's phase, the invoice and the quote settled, the sub told. */
-export async function recordPayment(organizationId: string, input: NewPayment, actorId: string | null): Promise<{ payment: PaymentRow; duplicate: boolean; email: "sent" | "none" | "failed" }> {
+/** A payment recorded: checked against what is left (or the retainage held), the waiver kept, the project's expense
+ *  written on the stage's phase (on the stage's own budget line, else Subcontractors), the invoice and the quote
+ *  settled, the sub told — and then the stage: closed when every sub on it is paid and no task is open (`stage`). */
+export async function recordPayment(organizationId: string, input: NewPayment, actorId: string | null): Promise<{ payment: PaymentRow; duplicate: boolean; email: "sent" | "none" | "failed"; stage: StageAfterPay | null }> {
   const again = await db.subPayment.findUnique({ where: { idempotencyKey: input.key }, select: PAYMENT_SELECT });
-  if (again) return { payment: paymentRow(again), duplicate: true, email: "none" };
+  if (again) return { payment: paymentRow(again), duplicate: true, email: "none", stage: null };
   const paidAt = day(input.paidAt) ?? new Date();
   let quoteId: string;
   let contractId: string | null;
@@ -751,12 +788,14 @@ export async function recordPayment(organizationId: string, input: NewPayment, a
     waiverDocumentId = doc.id;
   }
   const phaseId = q.stageId ? ((await db.projectStage.findUnique({ where: { id: q.stageId }, select: { phaseId: true } }))?.phaseId ?? null) : null;
+  // The cost on the stage's own budget line when the budget names the work (2026-11-20, ./stage), else Subcontractors.
+  const costKind = await subCostKind(q.projectId, q.stageId).catch(() => "SUBCONTRACTORS");
   const ref = input.reference?.trim().slice(0, 60) || null;
   const label = input.release ? `Retainage released${q.contracts[0] ? ` · ${contractNo(q.contracts[0].number)}` : ""}` : `${invoice ? invoiceNo(invoice.number) : "Payment"}${invoice?.invoiceNumber ? ` (#${invoice.invoiceNumber})` : ""}`;
   let created: PaymentDb;
   try {
     created = await db.$transaction(async (tx) => {
-      const expense = input.amount > 0 ? await tx.projectExpense.create({ data: { projectId: q.projectId, category: "SUBCONTRACTORS", amount: r2(input.amount), vendor: q.contractor.name, note: `${label} · ${input.method === "RAMP" ? "Ramp Bill Pay" : input.method.toLowerCase()}${ref ? ` ${ref}` : ""}`.slice(0, 300), spentAt: paidAt, paidAt, phaseId, createdById: actorId } }) : null;
+      const expense = input.amount > 0 ? await tx.projectExpense.create({ data: { projectId: q.projectId, category: costKind, amount: r2(input.amount), vendor: q.contractor.name, note: `${label} · ${input.method === "RAMP" ? "Ramp Bill Pay" : input.method.toLowerCase()}${ref ? ` ${ref}` : ""}`.slice(0, 300), spentAt: paidAt, paidAt, phaseId, createdById: actorId } }) : null;
       return tx.subPayment.create({
         data: {
           organizationId,
@@ -785,10 +824,11 @@ export async function recordPayment(organizationId: string, input: NewPayment, a
   } catch (err) {
     // The same key at the same moment (two presses): the other one won.
     const won = await db.subPayment.findUnique({ where: { idempotencyKey: input.key }, select: PAYMENT_SELECT });
-    if (won) return { payment: paymentRow(won), duplicate: true, email: "none" };
+    if (won) return { payment: paymentRow(won), duplicate: true, email: "none", stage: null };
     throw err;
   }
   await settle(invoice?.id ?? null, q.id);
+  const stage = await afterSubPaid(organizationId, q.id, actorId);
   const row = paymentRow(created);
   await logActivity({ organizationId, actorId, kind: TRAIL_KINDS.PROJECT, summary: `${row.words} — ${q.contractor.name}${invoice ? `, ${invoiceNo(invoice.number)}` : ""} on ${q.project.name}`, clientId: q.project.clientId, meta: { projectId: q.projectId, quoteId: q.id, contractId, invoiceId: invoice?.id ?? null, paymentId: created.id, contractorId: q.contractorId, amount: created.amount } });
   const org = await db.organization.findUnique({ where: { id: organizationId }, select: { name: true, phone: true } });
@@ -800,7 +840,7 @@ export async function recordPayment(organizationId: string, input: NewPayment, a
     `${input.release ? "Retainage released" : "Payment sent"} — ${company} — ${q.project.name}`,
     `<p>Hello ${esc(q.contractor.name)},</p><p>${esc(company)} recorded a payment to you on ${esc(q.project.name)}: <b>${esc(row.words)}</b>${invoice ? ` against your invoice ${esc(invoice.invoiceNumber ? `#${invoice.invoiceNumber}` : invoiceNo(invoice.number))}` : ""}.</p>${!waiverDocumentId && created.amount > 0 ? `<p>Please send your lien waiver for this payment${link ? ` from your subcontract's page: <a href="${esc(link)}">${esc(link)}</a>` : " by replying to this email"}.</p>` : ""}${org?.phone ? `<p>Questions: ${esc(org.phone)}</p>` : ""}`,
   );
-  return { payment: row, duplicate: false, email };
+  return { payment: row, duplicate: false, email, stage };
 }
 
 /** A payment taken back (entered by mistake, a check that bounced): its expense removed, the invoice and quote open again. */
@@ -809,6 +849,7 @@ export async function voidPayment(organizationId: string, paymentId: string, rea
   if (!p) throw new Error("Payment not found");
   if (p.status === "VOID") throw new Error("It is void already.");
   if (p.method === "RAMP") throw new Error("Ramp paid this one — a refund goes through Ramp; it is not voided here.");
+  if (p.method === "JFCARD") throw new Error("This was paid by card through JobFlex — a refund goes through JobFlex support; it is not voided here.");
   await db.$transaction(async (tx) => {
     if (p.expenseId) await tx.projectExpense.deleteMany({ where: { id: p.expenseId, projectId: p.projectId } });
     await tx.subPayment.update({ where: { id: p.id }, data: { status: "VOID", voidedAt: new Date(), voidReason: reason?.trim().slice(0, 300) || null, expenseId: null } });

@@ -32,6 +32,13 @@ import { LIMIT_DEFS, type LimitScope } from "@/lib/planLimits";
 import { titleCaseSlug, type PlanDTO } from "@/lib/planCatalog";
 import type { SubscriptionInvoice } from "@/actions/billing";
 import { readPlanGrant } from "@/lib/planGrant";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_PLAN_NAME, isCompSlug } from "@/lib/compPlan/shared";
+import type { CompPlanView } from "@/components/v3/comp-plan/comp-plan";
+import { toolsPlansOn } from "@/lib/toolPlans/server";
+import { readToolCatalog } from "@/lib/toolPlans/prices";
+import { trialDaysFor } from "@/lib/trialEligibility";
+import { storedTrialOffer } from "@/lib/trialOffer";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { planLapsed } from "@/lib/planStatus";
 import { FREE_PLAN_NAME, freeSince, freeSwitchBooked, freeSwitchDate, onFreePlan } from "@/lib/freePlan";
@@ -99,6 +106,9 @@ export interface SubscriptionViewProps {
   /** The plan is a complimentary grant from JobFlex (lib/planGrant): nobody
    *  pays, nothing is billed, and it ends on `endsAt` (null = no end date). */
   complimentary: { endsAt: string | null; after: "free" | "expired"; /** An admin trial (lib/adminTrial): "Free trial", not "Complimentary". */ trial?: boolean } | null;
+  /** THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): the company is on it now. The hero reads as a
+   *  complimentary plan (`complimentary` carries its end), this adds what it holds and the way to a paid plan. */
+  compPlan?: CompPlanView | null;
   /** The limits engine's enforced caps for this org (unlimited keys omitted). */
   usage: UsageRow[];
   /** Every accessible uncapped resource, including a real zero count. */
@@ -467,6 +477,58 @@ export async function loadSubscriptionData(
     return null;
   });
   const toolsPrice = tools ? (yearly ? tools.plan.monthlyCents * YEAR_MONTHS : tools.plan.monthlyCents) : null;
+
+  /* THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan). A company whose two years are running and that holds no
+     live paid plan is on it: the page names it, shows the day it ends and bills nothing — never "Free", never "your
+     plan has ended". Under it, the plans on sale: the new plans' builder, or the Classic cards the page already draws. */
+  const compRec = accessBlocked ? await compPlanOnSafe(organizationId) : null;
+  if (compRec) {
+    const model = (await toolsPlansOn().catch(() => false)) ? ("tools" as const) : ("classic" as const);
+    const compPlan: CompPlanView = {
+      since: compRec.since,
+      endsAt: compRec.endsAt,
+      model,
+      trialDays: await trialDaysFor(organizationId, storedTrialOffer().days).catch(() => 0),
+      catalog: model === "tools" ? await readToolCatalog().catch(() => null) : null,
+      // Back from a paid plan that ended: the plan it had. The row a sign-up starts with names none.
+      wasName: isCompSlug(sub?.plan) ? null : tools ? tools.plan.name : wasName,
+    };
+    return {
+      planName: COMP_PLAN_NAME,
+      priceCents: 0,
+      interval: null,
+      scheduledSwitch: null,
+      currentSlug: "free",
+      plans,
+      status,
+      accessBlocked: false,
+      nextBill: null,
+      trialEndsAt: null,
+      cancelAtPeriodEnd: false,
+      cancellation: null,
+      freeSwitch: null,
+      freePlan: null,
+      complimentary: { endsAt: compRec.endsAt, after: "free" },
+      compPlan,
+      usage,
+      usageUnlimited,
+      usageUnavailable,
+      usageExempt: limitOverview.exempt,
+      canUpdatePaymentCard: false,
+      billingInformation: billingInformation ? { name: billingInformation.name, billingEmail: billingInformation.billingEmail ?? "" } : null,
+      invoices: invoiceResult,
+      nextCharge: null,
+      customPages: [],
+      cancel: null,
+      spotlight: await orgSpotlight(organizationId),
+      trialCard: null,
+      checkoutReady: isStripeEnabled(),
+      customOffered: customPlanOffered(),
+      sandbox: stripeMode === "test",
+      tools: null,
+      referral: { code: code.code, rewardSummary, uses: refUses, converted: refConverted, pending: refPending },
+    };
+  }
 
   return {
     planName: freePlan ? FREE_PLAN_NAME : tools ? tools.plan.label : wasName,

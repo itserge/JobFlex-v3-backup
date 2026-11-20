@@ -41,7 +41,7 @@ import {
   writePlanGrant,
   type PlanGrant,
 } from "@/lib/planGrant";
-import { recordMirrorReference } from "@/lib/subscriptionRecord";
+import { mirrorSubAtKey } from "@/lib/subscriptionRecord";
 import { moveTrialEnd } from "@/lib/trialExtensionServer";
 import { readCardlessRecord } from "@/lib/trialState";
 import { getPlanCatalog, getPlanDisplayName } from "@/lib/planCatalogServer";
@@ -60,6 +60,7 @@ import {
 } from "@/lib/toolPlans/shared";
 import { TOOLS_RECORD_PREFIX } from "@/lib/toolPlans/billing";
 import { CUSTOM_PLAN_SLUG } from "@/lib/customPlan";
+import { isCompOnlyRow } from "@/lib/compPlan/shared";
 import { logServerError } from "@/lib/server-events";
 import {
   ADMIN_TRIAL_MAX_DAYS,
@@ -553,8 +554,12 @@ async function give(input: z.output<typeof giveInput>, admin: AdminTrialActor, n
   };
   await writePlanGrant(organizationId, g);
   await clearSyncingMark(organizationId);
-  // Nothing created before this moment may write the mirror (lib/stripeSync mirrorAccepts).
-  await recordMirrorReference(organizationId, now.getTime());
+  // Nothing created before this moment may write the mirror (lib/stripeSync mirrorAccepts). Written here, not through
+  // recordMirrorReference: that one also stamps a complimentary company's first PAID plan (lib/compPlan
+  // markCompPaidStart, which counts it in the statistics from then on) — an admin trial is not a paid plan.
+  await db.syncState
+    .upsert({ where: { key: mirrorSubAtKey(organizationId) }, update: { cursor: String(now.getTime()) }, create: { key: mirrorSubAtKey(organizationId), cursor: String(now.getTime()) } })
+    .catch(() => {});
   if (toolsRec) await writeToolsCursor(organizationId, JSON.stringify(toolsRec));
   await writeRecord(organizationId, {
     plan: stored,
@@ -778,8 +783,11 @@ export async function adminTrialRibbon(organizationId: string, now = new Date())
   } catch {
     grant = null;
   }
-  const sub = await db.subscription.findUnique({ where: { organizationId }, select: { status: true, provider: true, plan: true, currentPeriodEnd: true } }).catch(() => null);
+  const sub = await db.subscription.findUnique({ where: { organizationId }, select: { status: true, provider: true, plan: true, currentPeriodEnd: true, externalSubId: true, externalCustomerId: true } }).catch(() => null);
   if (!sub) return null;
+  // Back on the Complimentary plan (lib/compPlan): the company is on that plan, not on Free — its own page says so, and
+  // a "you're on Free" ribbon would contradict it.
+  if (rec.endedAt && isCompOnlyRow(sub)) return null;
   const price = await priceWords(rec.plan);
   if (grant?.trial && sub.provider === "MANUAL" && sub.status === "ACTIVE") {
     const endsAt = new Date(grant.endsAt ?? rec.endsAt);

@@ -223,7 +223,7 @@ export function ProductDashboard({ data, productKey, live = null, scope = null }
               <tbody>
                 {b.campaigns.map((c) => (
                   <tr key={c.id}>
-                    <td><b>{c.name || "(no name)"}</b><small className="ads-mono">{c.externalId} · act_{c.accountExternalId}</small></td>
+                    <td><b>{c.name || "(no name)"}</b><small className="ads-mono">{c.externalId} · act_{c.accountExternalId}</small>{c.apart ? <small data-campaign-apart="">The Complimentary giveaway — kept apart: not in this product&apos;s spend, clicks or sign-ups</small> : null}</td>
                     <td>{c.status ? c.status.charAt(0) + c.status.slice(1).toLowerCase().replace(/_/g, " ") : "—"}</td>
                     <td>{usd(c.money.spendCents)}</td><td>{n(c.money.impressions)}</td><td>{n(c.money.clicks)}</td><td>{pct(c.money.clicks, c.money.impressions)}</td>
                     <td>{c.signups}</td><td>{c.paying}</td><td>{per(c.money.spendCents, c.signups)}</td>

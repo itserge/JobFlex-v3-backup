@@ -35,6 +35,10 @@ export async function recordMirrorReference(organizationId: string, ms: number) 
     .catch(() => {
       /* best effort — the reference only ever narrows what may overwrite the mirror */
     });
+  // A COMPLIMENTARY COMPANY'S FIRST PAID PLAN (owner, 2026-11-19: "only count when somebody signs up for any paid
+  // tools"): every way a company is put on a plan records its reference here, so this is where the moment is kept on
+  // its mark — once (lib/compPlan/server markCompPaidStart). Loaded late: that module reads the subscription.
+  await import("@/lib/compPlan/server").then((m) => m.markCompPaidStart(organizationId, new Date(ms))).catch(() => undefined);
 }
 
 export interface PlanChangeRecord {

@@ -18,6 +18,8 @@ import { parseBookingSettings } from "@/lib/booking";
 import { getBlockedCustomPages } from "@/lib/customPageAccess";
 import { canSeeEarlyAccess } from "@/lib/earlyAccess";
 import { FREE_PLAN_NAME, onFreePlan } from "@/lib/freePlan";
+import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { COMP_PLAN_NAME } from "@/lib/compPlan/shared";
 import { leadSetupNeed } from "@/lib/leadSetup";
 import { isOrgNameUnset } from "@/lib/orgName";
 import { getPaymentConnectionStatus } from "@/lib/payments/connections";
@@ -105,7 +107,7 @@ export async function readSetupState(orgId: string): Promise<SetupState> {
 export async function planNameOf(orgId: string): Promise<string | null> {
   try {
     const sub = await db.subscription.findUnique({ where: { organizationId: orgId }, select: { plan: true, status: true } });
-    if (onFreePlan(sub)) return FREE_PLAN_NAME;
+    if (onFreePlan(sub)) return (await compPlanOnSafe(orgId)) ? COMP_PLAN_NAME : FREE_PLAN_NAME;
     return sub?.plan ? await getPlanDisplayName(sub.plan) : null;
   } catch {
     return null;

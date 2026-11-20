@@ -119,6 +119,9 @@ export function AdminOverviewContent({ data, health }: { data: AdminOverviewData
               db.organization.count, so the label names organizations. */}
           <div className="kpi-lbl">New orgs · This month</div>
           <div className="kpi-val">{data.orgsThisMonth}</div>
+          {/* The complimentary plan is kept apart (owner, 2026-11-19): its companies are in none of these counts
+              until they start a paid plan — named here so nobody wonders where they went. */}
+          {data.complimentary > 0 && <div className={s.kpiSrc} data-comp-apart="" title="Companies on the Complimentary plan that have bought nothing: in none of these counts until they start a paid plan">+ {data.complimentary} Complimentary, kept apart</div>}
         </div>
         <div className={`kpi ${s.kpiCell}`}>
           <div className="kpi-lbl">Support · Unread</div>

@@ -96,6 +96,7 @@ import "./mobile-subscription.css";
 import { DeckAddonCard } from "@/components/v3/deck-addon/deck-addon";
 import { WebAddonCard } from "@/components/v3/web-estimator/web-addon-card";
 import { ToolsSubscriptionSection } from "@/components/v3/tools-plan/tools-plan";
+import { CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
 
 /** One enforced-limit row from the limits engine (finite caps only). */
 export interface MobileUsageRow {
@@ -197,6 +198,7 @@ export function MobileSubscription({
   scheduledSwitch,
   cancel = null,
   tools = null,
+  compPlan = null,
 }: MobileSubscriptionProps) {
 
   const scrollRef = useRef<HTMLElement>(null);
@@ -374,6 +376,12 @@ export function MobileSubscription({
                   <Icon id="i-arrow" className="jfms-ic" />
                   Upgrade your plan
                 </button>
+              ) : compPlan ? (
+                /* The complimentary plan (lib/compPlan): the paid plans are on this page, below. */
+                <button type="button" className="jfms-btn jfms-btnPrimary" onClick={goToPlans} data-comp-upgrade-jump="">
+                  <Icon id="i-arrow" className="jfms-ic" />
+                  See paid plans
+                </button>
               ) : (
                 <Link className="jfms-btn jfms-btnPrimary" href={"/dashboard/upgrade" as Route}>
                   <Icon id="i-arrow" className="jfms-ic" />
@@ -471,7 +479,10 @@ export function MobileSubscription({
 
           {/* The new plans (Base + Tools, part 3b): the plan, its tools and Upgrade your plan, in place of the Classic
               add-on cards and the plan cards below. A Classic shop (tools null) gets exactly what it had. */}
-          {tools ? (
+          {compPlan ? (
+            /* The complimentary plan (owner, 2026-11-19 — lib/compPlan): what it holds and what a paid plan adds. */
+            <CompPlanCard view={compPlan} />
+          ) : tools ? (
             <div ref={plansRef}>
               <ToolsSubscriptionSection model={tools} />
             </div>
@@ -572,7 +583,11 @@ export function MobileSubscription({
           </details>
 
           {/* ============ PLANS — the upgrade page's cards, as a carousel (Classic only) ============ */}
-          {tools ? null : (
+          {compPlan?.model === "tools" && compPlan.catalog ? (
+            <div ref={plansRef}>
+              <CompUpgradeBuilder catalog={compPlan.catalog} trialDays={compPlan.trialDays} />
+            </div>
+          ) : tools ? null : (
           <div className="jfms-plansEmbed" ref={plansRef}>
             <MobileUpgradeContent
               embedded

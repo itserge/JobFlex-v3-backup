@@ -4,7 +4,7 @@
 // company, the person, the job and the work; the trade said as a person ("a roofer"); the greeting each sub gets; the
 // whole text cut to fit one text with the link whole; the letter as an email's paragraphs.
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/project-ask-words.check.ts
-import { TEXT_MAX, askDay, askLetter, askTextBody, askTextFor, greetingFor, jobLabel, letterEmailHtml, letterHtml, needOf, placeOf, tradeNoun, whoWeAre, type AskFrom, type AskJob, type AskWork } from "../../../src/lib/projectSubs/askWords";
+import { TEXT_MAX, askDay, askLetter, askTextBody, askTextFor, greetingFor, jobLabel, letterEmailHtml, letterHtml, needOf, parseSavedAsk, placeOf, reminderNote, resendNote, savedAskJson, savedAskPrefix, tradeNoun, whoWeAre, type AskFrom, type AskJob, type AskWork } from "../../../src/lib/projectSubs/askWords";
 
 let bad = 0;
 const check = (name: string, ok: boolean, extra: unknown = "") => {
@@ -63,6 +63,32 @@ const H = letterHtml("Line one\nline two\n\n<b>Not bold</b> & more");
 check("the letter as an email: a paragraph per blank line, a break per line, nothing taken as markup", H === '<p style="margin:0 0 14px">Line one<br>line two</p><p style="margin:0 0 14px">&lt;b&gt;Not bold&lt;/b&gt; &amp; more</p>', H);
 const E = letterEmailHtml("Hi Mike,", L, "RFQ-1001", "<p><b>Roofing and dry-in</b></p><p>[the button]</p>");
 check("the email: the greeting, the letter's four paragraphs, a rule, 'The request · RFQ-1001', then the request", E.startsWith('<p style="margin:0 0 14px">Hi Mike,</p><p style="margin:0 0 14px">This is Dmitriy Apetenok with DA Homes LLC') && (E.match(/<p style="margin:0 0 14px">/g) ?? []).length === 5 && E.includes("Dmitriy Apetenok<br>DA Homes LLC · (206) 555-0100</p><hr") && E.includes("The request · RFQ-1001</p><p><b>Roofing and dry-in</b></p><p>[the button]</p>") && E.endsWith("[the button]</p>"));
+
+// ── Resend and the reminder (2026-11-19 — owner: "yes" to Resend and the reminders going with the same words) ────────
+const RT = askTextFor("DA Homes LLC", "Hi Mike,", T, link, { reminder: true });
+check("the reminder's text says so first, then the same greeting, words and link", RT === `Reminder: ${askTextFor("DA Homes LLC", "Hi Mike,", T, link)}` && RT.startsWith("Reminder: Hi Mike, this is Dmitriy with DA Homes LLC") && RT.endsWith(` ${link}`) && RT.length <= TEXT_MAX, RT);
+check("…words that leave the company out read 'Reminder from DA Homes LLC: Hi Mike, …'", askTextFor("DA Homes LLC", "Hi Mike,", "can you quote the roof by Friday?", link, { reminder: true }) === `Reminder from DA Homes LLC: Hi Mike, can you quote the roof by Friday? ${link}`);
+const RC = askTextFor("DA Homes LLC", "Hello Glass Bros Glazing and Windows Company,", longWords, link, { reminder: true });
+check("…a long one is still cut at a word to fit one text, the link whole", RC.length <= TEXT_MAX && RC.endsWith(` ${link}`) && RC.startsWith("Reminder: Hello Glass Bros") && RC.includes("… "), { len: RC.length });
+check("the reminder's line over the letter names the reply-by day", reminderNote("2026-11-25") === "A reminder — we'd like your price by Wed, Nov 25. Here is our request again." && reminderNote(null) === "A reminder — we'd like your price soon. Here is our request again.");
+const ER = letterEmailHtml("Hi Mike,", L, "RFQ-1001", "<p>[the request]</p>", reminderNote("2026-11-25"));
+check("…in the email: the greeting, the line in bold, then the same letter and the request", ER.startsWith('<p style="margin:0 0 14px">Hi Mike,</p><p style="margin:0 0 14px"><b>A reminder — we\'d like your price by Wed, Nov 25. Here is our request again.</b></p><p style="margin:0 0 14px">This is Dmitriy Apetenok') && ER.endsWith("The request · RFQ-1001</p><p>[the request]</p>") && letterEmailHtml("Hi Mike,", L, "RFQ-1001", "<p>x</p>", "  ") === letterEmailHtml("Hi Mike,", L, "RFQ-1001", "<p>x</p>"));
+check("…the line is taken as words, never markup", letterEmailHtml("Hi,", "x", "RFQ-1", "", "<i>a</i> & b").includes("<b>&lt;i&gt;a&lt;/i&gt; &amp; b</b>"));
+
+const kept = parseSavedAsk(savedAskJson({ letter: L, textBody: T, channels: { email: true, text: false } }));
+check("what the office sent is kept as it was: the letter, the text and the ways", kept?.letter === L && kept.textBody === T && kept.channels.email === true && kept.channels.text === false, kept);
+check("…under the company's own key prefix, which the purge of a deleted company clears", savedAskPrefix("cmorg1") === "subask:cmorg1:" && !savedAskPrefix("cmorg1").startsWith(savedAskPrefix("cmorg")));
+check("…nothing kept, or a broken row, reads as nothing", parseSavedAsk(null) === null && parseSavedAsk("") === null && parseSavedAsk("{not json") === null && parseSavedAsk("42") === null && parseSavedAsk("null") === null);
+check("…a way missing reads as on; both off (never sent so) as both on; parts not words read empty", JSON.stringify(parseSavedAsk('{"letter":"a"}')) === JSON.stringify({ letter: "a", textBody: "", channels: { email: true, text: true } }) && JSON.stringify(parseSavedAsk('{"letter":"a","textBody":7,"channels":{"email":false,"text":false}}')) === JSON.stringify({ letter: "a", textBody: "", channels: { email: true, text: true } }));
+
+const all = { email: true, text: true };
+const both = { email: true, phone: true, noTexts: false };
+check("Resend that reached nobody says why: no phone or email at all (the old line)", resendNote("Ridge Tile", { email: false, phone: false, noTexts: false }, all, { email: "none", text: "none", textWhy: null }) === "Ridge Tile has no phone or email on file — copy the link.");
+check("…a mobile with no yes to texts and no email", resendNote("Ridge Tile", { email: false, phone: true, noTexts: false }, all, { email: "none", text: "none", textWhy: "no-consent" }) === "Nothing went to Ridge Tile (no email on file · no yes to texts yet) — copy the link.");
+check("…a request that goes by text only, to a sub with no yes", resendNote("Ridge Tile", both, { email: false, text: true }, { email: "none", text: "none", textWhy: "no-consent" }) === "Nothing went to Ridge Tile (this request goes by text only · no yes to texts yet) — copy the link.");
+check("…a request that goes by email only, to a sub with no email", resendNote("Ridge Tile", { email: false, phone: true, noTexts: false }, { email: true, text: false }, { email: "none", text: "none", textWhy: null }) === "Nothing went to Ridge Tile (no email on file · this request goes by email only) — copy the link.");
+check("…marked No texts; the same text a few minutes ago; the email that failed", resendNote("Ridge Tile", { email: false, phone: true, noTexts: true }, all, { email: "none", text: "none", textWhy: null }).includes("(no email on file · marked No texts)") && resendNote("Ridge Tile", { email: false, phone: true, noTexts: false }, all, { email: "none", text: "failed", textWhy: "duplicate" }).includes("the same text went to them a few minutes ago") && resendNote("Ridge Tile", both, all, { email: "failed", text: "none", textWhy: "no-consent" }) === "The email to Ridge Tile did not go out — try again in a minute, or copy the link.");
+check("…a reason it does not know reads plainly", resendNote("Ridge Tile", { email: false, phone: true, noTexts: false }, all, { email: "none", text: "failed", textWhy: "limiter-down" }) === "Nothing went to Ridge Tile (no email on file · the text did not go out) — copy the link.");
 
 console.log(`\n${bad ? `${bad} FAILED` : "all passed"}`);
 process.exit(bad ? 1 : 0);

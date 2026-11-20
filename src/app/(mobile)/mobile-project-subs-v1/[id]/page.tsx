@@ -13,6 +13,7 @@ import { loadSubsSection } from "@/components/v3/subs-section/subs-section-load"
 import { SubsSection } from "@/components/v3/subs-section/subs-section";
 import { tabOf } from "@/components/v3/subs-section/subs-tabs";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
+import { cardReturnOf } from "@/lib/subPay/server";
 
 export const dynamic = "force-dynamic";
 
@@ -38,21 +39,26 @@ export default async function MobileProjectSubsPage({ params, searchParams }: { 
   let organizationId: string;
   let role: string;
   let signerName = "";
+  let operator = false;
   try {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
     role = ctx.role;
     signerName = ctx.user.name?.trim() ?? "";
+    // A platform admin (lib/fullAccess): the pay box names the server setting that keeps card payments off.
+    operator = ctx.fullAccess === true;
   } catch (err) {
     if (err instanceof UnauthorizedError) redirect(`/auth/login?next=${encodeURIComponent(`/mobile-project-subs-v1/${id}`)}`);
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");
     throw err;
   }
-  const read = await loadSubsSection(id, organizationId);
+  // Back from Stripe's card page, paid from this page (lib/subPay, 2026-11-20): the payment recorded before the read.
+  const back = await cardReturnOf(organizationId, await searchParams);
+  const read = await loadSubsSection(id, organizationId, { operator });
   if (!read) notFound();
   return (
     <main style={{ padding: "calc(12px + env(safe-area-inset-top, 0px)) 12px calc(24px + env(safe-area-inset-bottom, 0px))", background: "var(--paper, #f6f5f1)", minHeight: "100dvh" }}>
-      <SubsSection read={read} canManage={isOwnerOrManager(role)} initialTab={tabOf(typeof tab === "string" ? tab : undefined)} signerName={signerName} initialContract={typeof contract === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(contract) ? contract : null} hrefs={{ project: `/mobile-project-detail-v2/${id}`, directory: "/mobile-subcontractors-v1", quotes: "/mobile-quotes-v1" }} />
+      <SubsSection read={read} canManage={isOwnerOrManager(role)} initialTab={tabOf(typeof tab === "string" ? tab : undefined)} signerName={signerName} initialContract={typeof contract === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(contract) ? contract : null} initialInvoice={back.invoice} initialNews={back.news} hrefs={{ project: `/mobile-project-detail-v2/${id}`, directory: "/mobile-subcontractors-v1", quotes: "/mobile-quotes-v1" }} />
     </main>
   );
 }

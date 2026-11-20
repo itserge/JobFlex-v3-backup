@@ -126,6 +126,20 @@ export function SignupLedgerPanel({ initial, timezone, fullHistory = false, titl
           </ol>
         </details>
       )}
+      {ledger.complimentary && (
+        <details className={s.ledgerHidden} data-comp-apart="">
+          <summary>Complimentary plan · {ledger.complimentary.total} · kept apart</summary>
+          <p>These companies took the free Complimentary plan and have bought nothing. They are in no count and no figure here or on the investors&apos; pages. One joins the list above on the day it starts a paid plan. Their own numbers are in Trials → Complimentary plan.</p>
+          <ol>
+            {ledger.complimentary.newest.map((r) => (
+              <li key={r.orgId}>
+                <span><b>{r.orgName}</b> · {r.ownerEmail || "no owner"} · {when(r.createdAt)}</span>
+              </li>
+            ))}
+          </ol>
+          {ledger.complimentary.total > ledger.complimentary.newest.length && <p>The newest {ledger.complimentary.newest.length} of {ledger.complimentary.total}.</p>}
+        </details>
+      )}
       {ledger.truncated && <p className={s.footnote}>Showing the newest 400 of this span. Choose a shorter one to see them all.</p>}
     </section>
   );

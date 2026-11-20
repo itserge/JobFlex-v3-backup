@@ -24,6 +24,8 @@ import { disputeClosedText, disputeOpenedKey, disputeOpenedText, type DisputeInf
 
 const LEAD_PURPOSE = "lead-purchase";
 const PACK_PURPOSE = "desk-pack";
+// A pack of roof reports bought with no account (lib/roofReportShop/shared REPORT_PURPOSE).
+const REPORT_PURPOSE = "roof-report-pack";
 
 function money(cents: number, currency = "usd"): string {
   try {
@@ -140,24 +142,28 @@ export async function alertInvoiceFailed(invoice: Stripe.Invoice, livemode: bool
   );
 }
 
-/** A one-time charge — a Lead Center lead or an AI desk minute pack — that went through.
+/** A one-time charge — a Lead Center lead, an AI desk minute pack or a pack of roof reports — that went through.
  *  Fed by both checkout.session.completed and payment_intent.succeeded; the payment
- *  intent's id makes it one text. */
+ *  intent's id makes it one text. A roof report pack has no company behind it: `who` (the buyer's email, when the
+ *  event carries it) stands in its place, and the text points at Admin → Roof reports. */
 export async function alertOneTimeCharge(info: {
   paymentIntentId: string | null;
   purpose: string | null | undefined;
   organizationId: string | null | undefined;
+  who?: string | null;
   cents: number;
   currency: string | null | undefined;
   livemode: boolean;
 }): Promise<void> {
   if (!info.paymentIntentId || info.cents <= 0) return;
-  const what = info.purpose === LEAD_PURPOSE ? "Lead Center lead" : info.purpose === PACK_PURPOSE ? "AI desk minutes" : null;
+  const report = info.purpose === REPORT_PURPOSE;
+  const what = info.purpose === LEAD_PURPOSE ? "Lead Center lead" : info.purpose === PACK_PURPOSE ? "AI desk minutes" : report ? "instant roof reports" : null;
   if (!what) return; // not one of JobFlex's own one-time purchases
   const org = info.organizationId ? await db.organization.findUnique({ where: { id: info.organizationId }, select: { name: true } }).catch(() => null) : null;
+  const from = org?.name ?? (report ? (info.who ?? "a roof report buyer") : "A company");
   await fireAdminAlert(
     "paid",
-    `JobFlex: payment received — ${money(info.cents, info.currency ?? "usd")} from ${short(org?.name ?? "A company")} (${what}).${testMark(info.livemode)} ${await admin("/admin/revenue")}`,
+    `JobFlex: payment received — ${money(info.cents, info.currency ?? "usd")} from ${short(from)} (${what}).${testMark(info.livemode)} ${await admin(report ? "/admin/roof-reports" : "/admin/revenue")}`,
     `paid:pi:${info.paymentIntentId}`,
   );
 }

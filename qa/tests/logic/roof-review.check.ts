@@ -303,7 +303,8 @@ const short = (packs: readonly string[]) => packs.map((p) => p.slice(-3)).join("
     // isFlatRoof treats ≤ ~2/12 as flat; compare instead against a shallow steep pitch of 3/12 scaled back
     const g3 = estimateEdges(house({ pitchFamilies: [{ pitch12: 3, share: 1 }] }))!;
     check("a gable's rakes grow with the pitch", g6.rakeFt > g3.rakeFt && near(g6.rakeFt / g3.rakeFt, Math.sqrt(1 + 0.25) / Math.sqrt(1 + 0.0625), 0.01), `${g6.rakeFt} vs ${g3.rakeFt}`);
-    check("its eave and ridge do not", g6.eaveFt === g3.eaveFt && g6.ridgeFt === g3.ridgeFt);
+    // The ridge carries the wings' own since 2026-11-19 — from the valleys' PLAN length, so the pitch still does not move it (a rounding step at most).
+    check("its eave and ridge do not", g6.eaveFt === g3.eaveFt && near(g6.ridgeFt, g3.ridgeFt, 0.15), `${g6.ridgeFt} vs ${g3.ridgeFt}`);
     void g0;
     const h6 = estimateEdges(house({ shape: "Hip" }))!;
     const h3 = estimateEdges(house({ shape: "Hip", pitchFamilies: [{ pitch12: 3, share: 1 }] }))!;

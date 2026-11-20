@@ -112,7 +112,7 @@ export const admin = async (path: string) => `${await appBaseUrl()}${path}`;
 /* ── the four event texts ─────────────────────────────────────────────────── */
 
 export async function alertSignup(info: { orgName: string; flow?: string | null }): Promise<void> {
-  const how = info.flow === "cardless" ? "trial, no card" : info.flow === "checkout" ? "trial, card on file" : null;
+  const how = info.flow === "cardless" ? "trial, no card" : info.flow === "checkout" ? "trial, card on file" : info.flow === "complimentary" ? "Complimentary plan, no card" : null;
   await fireAdminAlert("signup", `JobFlex: new sign-up — ${short(info.orgName)}${how ? ` (${how})` : ""}. ${await admin("/admin/traffic/signups")}`);
 }
 

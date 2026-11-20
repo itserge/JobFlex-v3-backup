@@ -20,6 +20,8 @@ import { dropTextConsent, isTeamPhone, recordSubTextConsent, textConsentOf } fro
 import { houseLineFor } from "@/lib/sms/houseLine";
 import { toolsTextingClosed } from "@/lib/toolPlans/allowances";
 import { firstLine, MESSAGE_MAX, type MessageChannel, type PersonChannels, type TextState } from "./shared";
+import { inboundReplyTo } from "@/lib/subInbound/config";
+import { subjectTag } from "@/lib/subInbound/shared";
 
 const SUB = { id: true, name: true, email: true, phone: true, textsOptOut: true } as const;
 
@@ -75,8 +77,22 @@ export async function messageContractor(
     const org = await db.organization.findUnique({ where: { id: organizationId }, select: { id: true, name: true, gmailSettingsJson: true, gmailTokensJson: true, billingEmail: true } });
     if (!org) return { ok: false, error: "Company not found." };
     subject = (input.subject ?? "").trim().slice(0, MESSAGE_MAX.subject) || (project ? `${project.name} — a message from ${org.name ?? "your contractor"}` : `A message from ${org.name ?? "your contractor"}`);
+    // A sub still pricing a request on this project (2026-11-19 — owner: a sub "returned their quote and price and it
+    // didn't appear here"; their answer to a message went to the company's own inbox): the letter carries that
+    // request's own reply address and its [RFQ-n] tag, like the request's email, so what they answer — a price, their
+    // estimate — lands on their quote (lib/subInbound). Replies by email off, or nothing open: the company's reply-to.
+    const open = project
+      ? await db.projectSubQuote
+          .findFirst({ where: { organizationId, projectId: project.id, contractorId: c.id, status: { in: ["ASKED", "VIEWED", "QUOTED", "REVISION"] } }, orderBy: [{ sentAt: "desc" }, { askedAt: "desc" }], select: { publicToken: true, request: { select: { number: true } } } })
+          .catch(() => null)
+      : null;
+    const replyTo = open ? inboundReplyTo(open.publicToken) : null;
+    if (replyTo && open?.request) {
+      const tag = subjectTag(open.request.number);
+      if (!subject.includes(tag)) subject = `${subject} ${tag}`;
+    }
     try {
-      await sendOrgEmail(org, { mailClass: "transactional", to: c.email.trim(), subject, html: textToHtml(body.slice(0, MESSAGE_MAX.email)), organizationId });
+      await sendOrgEmail(org, { mailClass: "transactional", to: c.email.trim(), subject, html: textToHtml(body.slice(0, MESSAGE_MAX.email)), organizationId, ...(replyTo ? { replyTo } : {}) });
     } catch (err) {
       console.warn("[project-message] email failed:", err instanceof Error ? err.message : err);
       return { ok: false, error: "The email did not go out — check the address and try again." };

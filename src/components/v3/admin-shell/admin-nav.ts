@@ -33,6 +33,8 @@ export const ADMIN_NAV_SECTIONS: NavSection[] = [
       { label: "Tutorials", icon: "i-eye", href: "/admin/tutorials" },
       { label: "Subscribers", icon: "i-card", href: "/admin/subscribers" },
       { label: "Revenue", icon: "i-chart", href: "/admin/revenue" },
+      // Added 2026-11-19: the roof report packs bought on /roof-report with no account, and the reports made from them.
+      { label: "Instant roof reports", icon: "i-doc", href: "/admin/roof-reports" },
       // Added 2026-10-21: why plan charges fail and how many come back — its own page under Revenue
       // (lib/paymentFailures), read from the database, not from Stripe.
       { label: "Failed payments", icon: "i-card", href: "/admin/revenue/failed-payments" },

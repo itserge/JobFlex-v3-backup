@@ -33,6 +33,7 @@ import { resolveLandingVariant, VARIANT_TRADE } from "@/components/v3/landing-e/
 import { browserErrorWords, durationWords, problemOf, reasonWords, screenName, type SignupSide } from "./signup-watch-shared";
 import { detectInAppBrowser } from "./inAppBrowser";
 import { toolPlanBySlug } from "@/lib/toolPlans/shared";
+import { COMP_LANDING_PATH } from "@/lib/compPlan/shared";
 import type { SignupTool } from "@/lib/toolPlans/numbers";
 
 export const LIVE_WINDOW_MINUTES = 30;
@@ -814,7 +815,8 @@ export function signupPlanLabel(sub: { plan: string; subStatus: string; trialEnd
     case "UNPAID": return `${pretty || "Paid plan"} · unpaid, closed`;
     case "CANCELED": return `${pretty || "Paid plan"} · canceled`;
     case "EXPIRED": return `${pretty || "Paid plan"} · expired`;
-    case "FREE": return "Free plan";
+    // The complimentary plan (lib/compPlan, 2026-11-19): the row its sign-up starts with is FREE — named for the plan.
+    case "FREE": return plan.toUpperCase() === "COMPLIMENTARY" ? "Complimentary plan · no card" : "Free plan";
     default: return pretty ? `${pretty} · ${status.toLowerCase().replace(/_/g, " ")}` : status ? status.toLowerCase().replace(/_/g, " ") : "no subscription row yet";
   }
 }
@@ -883,6 +885,9 @@ export interface SignupLedger {
   projection?: TrialProjection | null;
   /** Accounts of the span an admin took out of the statistics (lib/statsHidden) — listed apart, counted nowhere. */
   hidden?: SignupRecord[];
+  /** The span's companies on the complimentary plan that have bought nothing (lib/compPlan/stats; owner, 2026-11-19:
+   *  "separate totally") — how many, and the newest by name. In no count; one joins `records` the day it buys a plan. */
+  complimentary?: { total: number; newest: Array<{ orgId: string; orgName: string; ownerEmail: string; createdAt: string }> };
 }
 
 /** The counts under the ledger — what the span actually produced. */
@@ -1473,7 +1478,10 @@ export function buildLiveTotalsQuery(timezone: string, fullHistory = false): str
  *  out, scanned from the live map's start. "From an ad" is the page's rule
  *  (lib/traffic-visitor carriesAdTag): utm_source or fbclid on the link. The
  *  first-ad day comes back as '1970-01-01' when there is none; the reader
- *  treats that as unknown. */
+ *  treats that as unknown.
+ *  The complimentary plan's landing page is not counted (owner, 2026-11-19: "do not count complimentary accounts …
+ *  into the investors link. It should be separate totally" — lib/compPlan/stats): a visit to the giveaway's page is
+ *  not a visitor here, as its sign-ups are not sign-ups. */
 export function buildInvestorVisitorsQuery(timezone: string, sinceDate: string): string {
   const tz = tzLiteral(timezone);
   const prop = (name: string) => `ifNull(toString(properties.${name}), '')`;
@@ -1491,7 +1499,7 @@ export function buildInvestorVisitorsQuery(timezone: string, sinceDate: string):
     FROM events
     WHERE event = '$pageview' AND timestamp <= now() AND ${sinceSql(false)}
   )
-  WHERE pathname != '/admin' AND NOT startsWith(pathname, '/admin/')`;
+  WHERE pathname != '/admin' AND NOT startsWith(pathname, '/admin/') AND NOT startsWith(pathname, '${COMP_LANDING_PATH}')`;
 }
 
 /** The totals row → both readings. A missing or unreadable cell counts zero,

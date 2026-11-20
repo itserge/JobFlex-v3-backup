@@ -15,10 +15,15 @@ export function Nav({
   registerHref = REGISTER,
   pricingHref = PRICING,
   cta,
+  roofReport = false,
 }: {
   registerHref?: string;
   pricingHref?: string;
   cta?: string;
+  /** The main landing (owner, 2026-11-20): "Instant roof report" as a link in the bar on a desk, where the bar stays
+   *  pinned — the report sold on its own (/roof-report) is one click away wherever the reader has scrolled to. A
+   *  phone's bar has no room for a third word; the line above the bar says it there. */
+  roofReport?: boolean;
 }) {
   return (
     // Sticky on desktop only (owner, 2026-08-25): on a phone a pinned bar
@@ -35,6 +40,11 @@ export function Nav({
         </Link>
 
         <div className="hidden items-center gap-6 lg:flex">
+          {roofReport ? (
+            <a href="/roof-report" className="text-[15px] font-medium text-black/70 transition-colors hover:text-black" data-cta="roof-report" data-cta-button="roof-report-nav" data-roof-report-nav="">
+              Instant roof report
+            </a>
+          ) : null}
           <a href={pricingHref} className="text-[15px] font-medium text-black/70 transition-colors hover:text-black">
             Pricing
           </a>

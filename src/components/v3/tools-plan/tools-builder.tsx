@@ -21,6 +21,7 @@ import { useTrialOffer } from "@/components/providers/trial-offer";
 import { withBillingTerm } from "@/lib/planDeal";
 import { TOOLS_DEFAULT_PLAN, toolsBuild, withPlanQuery, type ToolsBuild, type ToolsBuildTool } from "@/lib/toolPlans/cards";
 import { money, YEAR_MONTHS, type Catalog, type ToolId, type ToolPlanId } from "@/lib/toolPlans/shared";
+import { REPORT_SHOP_PATH } from "@/lib/roofReportShop/shared";
 import s from "./tools-builder.module.css";
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(" ");
@@ -61,10 +62,16 @@ export interface ToolsBuilderProps {
   action: (build: ToolsBuild) => React.ReactNode;
   /** Lines under the total (the sign-up's "free until" and a promo code's price). */
   below?: (build: ToolsBuild) => React.ReactNode;
+  /**
+   * "Only need an instant roof report?" under the trade tools (owner, 2026-11-19: "in the build my plan as well, show it that
+   * they can buy only report"): where the report is sold on its own, and its price. Shown while the Roof estimator's
+   * tile is in view. `newTab` in the sign-up, so the half-built plan is not lost.
+   */
+  roofReportOnly?: { href: string; /** "$9.99" — the single report's price in force; left out where the page does not have it */ price?: string; newTab?: boolean };
   busy?: boolean;
 }
 
-export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTerm, trialDays, adTool = null, narrow = false, tone = "paper", action, below, busy = false }: ToolsBuilderProps) {
+export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTerm, trialDays, adTool = null, narrow = false, tone = "paper", action, below, roofReportOnly, busy = false }: ToolsBuilderProps) {
   const build = toolsBuild(plan, picks, catalog);
   const [allTrades, setAllTrades] = React.useState(false);
   const year = term === "YEAR";
@@ -190,6 +197,14 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
                 {`Show the other ${hidden} tools`}
               </button>
             ) : null}
+            {roofReportOnly && shownTrades.some((t) => t.id === "roof") ? (
+              <a className={s.reportOnly} href={roofReportOnly.href} target={roofReportOnly.newTab ? "_blank" : undefined} rel={roofReportOnly.newTab ? "noopener" : undefined} data-tools-report-only="">
+                <span>
+                  <b>Only need an instant roof report?</b> Buy one without a plan{roofReportOnly.price ? `, from ${roofReportOnly.price}` : ""}.
+                </span>
+                <i>See the sample →</i>
+              </a>
+            ) : null}
             <p className={s.groupH}>Office tools</p>
             <div className={s.tiles}>{office.map(tile)}</div>
           </div>
@@ -267,8 +282,11 @@ export function VisitorToolsBuilder({
   registerHref,
   narrow = false,
   tone = "paper",
+  reportFrom = null,
 }: {
   catalog: Catalog;
+  /** "$9.99": the instant roof report's single price in force (the server's, Admin → Instant roof reports). */
+  reportFrom?: string | null;
   adTool?: ToolId | null;
   /** The register link with the visit's trade, campaign and ad key already on it. */
   registerHref: string;
@@ -300,6 +318,7 @@ export function VisitorToolsBuilder({
         adTool={adTool}
         narrow={narrow}
         tone={tone}
+        roofReportOnly={{ href: REPORT_SHOP_PATH, price: reportFrom ?? undefined }}
         action={(build) => (
           <a
             href={withBillingTerm(withPlanQuery(registerHref, build.slug, build.picks), term)}

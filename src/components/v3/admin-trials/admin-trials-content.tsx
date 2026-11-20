@@ -18,6 +18,9 @@ import { SignupStepsPanel } from "./signup-steps-panel";
 import { SignupPlanPanel } from "./signup-plan-panel";
 import { SignupViewPanel } from "./signup-view-panel";
 import { PricingModelPanel } from "./pricing-model-panel";
+import { CompOfferPanel } from "./comp-offer-panel";
+import type { CompOfferState } from "@/lib/compPlan/server";
+import type { CompNumbers } from "@/lib/compPlan/numbers";
 import type { PricingModelSetting } from "@/lib/toolPlans/server";
 import type { TrialLevel } from "@/lib/trialWatch";
 import { formatSpend, PAID_SERVICE_LABEL } from "@/lib/paidApiCosts";
@@ -79,6 +82,7 @@ export function AdminTrialsContent({
   pricing,
   pricingReady,
   pricingParts,
+  comp,
   payments,
   cardHolds,
 }: {
@@ -92,6 +96,7 @@ export function AdminTrialsContent({
   payments: Promise<TrialPayments>;
   /** The sign-up's $1 card checks (lib/signupCardHold), newest first. */
   cardHolds: CardHoldRow[];
+  comp?: { offer: CompOfferState; numbers: CompNumbers; origin: string };
 }) {
   const holdByOrg = useMemo(() => new Map(cardHolds.filter((h) => h.orgId).map((h) => [h.orgId as string, h])), [cardHolds]);
   const [level, setLevel] = useState<"" | TrialLevel>("");
@@ -142,6 +147,8 @@ export function AdminTrialsContent({
       <SignupPlanPanel initial={plan} requiresCard={policy.mode === "card"} />
       <SignupViewPanel initial={view} />
       <PricingModelPanel initial={pricing} ready={pricingReady} parts={pricingParts} />
+      {/* The complimentary plan's offer (lib/compPlan, 2026-11-19): its switch, its page and its own numbers. */}
+      {comp ? <CompOfferPanel initial={comp.offer} numbers={comp.numbers} origin={comp.origin} /> : null}
 
       <CardHoldsPanel rows={cardHolds} now={data.now} />
 

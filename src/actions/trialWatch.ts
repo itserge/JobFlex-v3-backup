@@ -9,7 +9,8 @@
 // table is not in this database yet, the page still lists the companies and
 // the signals that need no page views, and says so.
 
-import { countedOrgs, statsHiddenIds } from "@/lib/statsHidden";
+import { statsHiddenIds } from "@/lib/statsHidden";
+import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
 import { db } from "@/lib/db";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { scoreTrial, sortAssessments, TRIAL_WINDOW_DAYS, WATCH_DAYS, type TrialAssessment, type ViewIn } from "@/lib/trialWatch";
@@ -112,8 +113,11 @@ const countBy = (rows: Array<{ organizationId: string; _count: { _all: number } 
 export async function getTrialWatch(): Promise<TrialWatchData> {
   await requirePlatformAdmin();
   const since = new Date(Date.now() - TRIAL_WINDOW_DAYS * 86_400_000);
-  const orgs = await db.organization.findMany({
-    where: { createdAt: { gte: since }, ...countedOrgs(await statsHiddenIds()) },
+  // A company that only ever held the complimentary plan took no trial: not watched as one. One that bought a plan is
+  // watched from the day it bought it — its trial began then (lib/compPlan/stats).
+  const paidFrom = await compCountedFrom();
+  const found = await db.organization.findMany({
+    where: signupsBetween(await statsHiddenIds(), paidFrom, since),
     orderBy: { createdAt: "desc" },
     take: 300,
     select: {
@@ -124,6 +128,7 @@ export async function getTrialWatch(): Promise<TrialWatchData> {
       memberships: { select: { role: true, user: { select: { email: true } } } },
     },
   });
+  const orgs = found.map((o) => ({ ...o, createdAt: signupAt(paidFrom, o) })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const ids = orgs.map((o) => o.id);
   if (!ids.length) return { now: new Date().toISOString(), windowDays: TRIAL_WINDOW_DAYS, watchDays: WATCH_DAYS, viewsAvailable: true, rows: [] };
   const inOrgs = { organizationId: { in: ids } };
