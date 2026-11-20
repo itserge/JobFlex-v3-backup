@@ -5,13 +5,14 @@
 // with its price already on it; under them, what's included, every price with a − and a + and a box to type over;
 // the ground to clear asks what stands on it; the sum is in the job's colour.
 import * as React from "react";
-import { Axe, Check, ChevronDown, Droplets, Fence, Flower2, Home, Layers, Leaf, Repeat, Scissors, Shovel, Shrub, Snowflake, SprayCan, Sprout, TreePine, Waves, Wind, Zap } from "lucide-react";
+import { Axe, Check, ChevronDown, Droplets, Fence, Flower2, Home, Layers, Leaf, Mountain, Repeat, Scissors, ShieldCheck, ShowerHead, Shovel, Shrub, Snowflake, Sparkles, SprayCan, Sprout, TreePine, Waves, Wind, Zap } from "lucide-react";
 import s from "./lawn.module.css";
 import { MOWERS, type JobType, type LawnQuote, type LawnSettings, type Mower, type PricedService, type ServiceId, type ServiceOptions } from "@/lib/lawn/pricing";
 import { stepPrice, typedPrice, type JobTotals } from "@/lib/lawn/job";
 import { saveLawnSettings } from "@/actions/lawnEstimator";
 import type { Words } from "./words";
 import { ClearingBox } from "./lawn-clearing";
+import { GravelBox, RoofBox } from "./lawn-work-boxes";
 import type { ClearingRead } from "@/lib/lawn/clearing";
 
 export const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n >= 1000 || Number.isInteger(n) ? 0 : 2 });
@@ -43,7 +44,7 @@ export function Money({ n }: { n: number }) {
   return <>{usd(v === n ? n : Math.round(v))}</>;
 }
 
-const ICON: Record<ServiceId, { icon: React.ComponentType<{ size?: number }>; tone?: "bark" | "water" | "clear" | "sun" }> = {
+const ICON: Record<ServiceId, { icon: React.ComponentType<{ size?: number }>; tone?: "bark" | "water" | "clear" | "sun" | "stone" | "roof" }> = {
   mow: { icon: Scissors },
   fert: { icon: SprayCan, tone: "sun" },
   aerate: { icon: Wind },
@@ -60,7 +61,15 @@ const ICON: Record<ServiceId, { icon: React.ComponentType<{ size?: number }>; to
   gutters: { icon: Home, tone: "water" },
   snow: { icon: Snowflake, tone: "water" },
   clearing: { icon: Axe, tone: "clear" },
+  gravel: { icon: Mountain, tone: "stone" },
+  pressureWash: { icon: ShowerHead, tone: "water" },
+  roofWash: { icon: Sparkles, tone: "roof" },
+  roofTreat: { icon: ShieldCheck, tone: "roof" },
 };
+/** The work that was drawn for its own sake leads the list (it is why the estimate is being made), in this order;
+ *  the yard's season follows as it was. */
+const LEADS: ServiceId[] = ["clearing", "gravel", "pressureWash", "roofWash", "roofTreat"];
+const lead = (id: ServiceId) => (LEADS.includes(id) ? LEADS.indexOf(id) : LEADS.length);
 
 /** A price to change: − and + step it, the box takes a typed one; emptied, it goes back to the estimator's. */
 function PriceEdit({ value, own, label, w, onChange }: { value: number; own: boolean; label: string; w: Words; onChange: (p: number | null) => void }) {
@@ -125,13 +134,16 @@ export function JobPanel(props: {
   options: ServiceOptions;
   setOptions: (o: ServiceOptions) => void;
   clearSqft: number;
+  /** Where gravel goes, and the roofs drawn (seen from above) — each asks its own questions when there is any. */
+  gravelSqft: number;
+  roofSqft: number;
   /** What the tree-height map reads on the ground to clear (null with no map there, or a quick estimate). */
   clearingRead: ClearingRead | null;
   stateCode: string | null;
   ownRate: boolean;
 }) {
   const { w, jobType, quote, chosen, lines, totals, options, setOptions } = props;
-  const services = quote ? [...quote.services].sort((a, b) => (a.id === "clearing" ? -1 : 0) - (b.id === "clearing" ? -1 : 0)) : [];
+  const services = quote ? [...quote.services].sort((a, b) => lead(a.id) - lead(b.id)) : [];
   const card = (t: JobType, disabled: boolean) => {
     const on = jobType === t;
     const tt = t === "once" ? props.totalsOnce : props.totalsPlan;
@@ -200,6 +212,8 @@ export function JobPanel(props: {
               </div>
             ) : null}
             {props.clearSqft > 0 ? <ClearingBox w={w} sqft={props.clearSqft} read={props.clearingRead} stateCode={props.stateCode} options={options} setOptions={setOptions} /> : null}
+            {props.gravelSqft > 0 ? <GravelBox w={w} sqft={props.gravelSqft} options={options} setOptions={setOptions} /> : null}
+            {props.roofSqft > 0 ? <RoofBox w={w} planSqft={props.roofSqft} options={options} setOptions={setOptions} /> : null}
             <div className={s.areasHead}>
               <span className={s.lbl}>{w.included}</span>
               <span className={s.mono}>{w.tapPrice}</span>
@@ -210,7 +224,7 @@ export function JobPanel(props: {
                 const qty = lines.find((l) => l.id === x.id)?.qty ?? x.qty;
                 const I = ICON[x.id];
                 const Icon = I.icon;
-                const tone = I.tone === "bark" ? s.toneBark : I.tone === "water" ? s.toneWater : I.tone === "clear" ? s.toneClear : I.tone === "sun" ? s.toneSun : "";
+                const tone = I.tone === "bark" ? s.toneBark : I.tone === "water" ? s.toneWater : I.tone === "clear" ? s.toneClear : I.tone === "sun" ? s.toneSun : I.tone === "stone" ? s.toneStone : I.tone === "roof" ? s.toneRoof : "";
                 const m = x.market;
                 const where = m ? (x.unitPrice < m.low * 0.85 ? "under" : x.unitPrice > m.high * 1.15 ? "over" : "in") : null;
                 const names = w.svc[x.id];
@@ -358,6 +372,10 @@ export function RatesCard({ settings, own, w, onSaved }: { settings: LawnSetting
         {n("materialMarkupPct", w.r.markup)}
         {n("haulFee", w.r.haul)}
         {n("equipmentFee", w.r.equip)}
+        {n("gravelCostPerYd", w.r.gravelCost)}
+        {n("washPerSqft", w.r.washSqft)}
+        {n("roofWashPerSqft", w.r.roofWashSqft)}
+        {n("roofTreatPerSqft", w.r.roofTreatSqft)}
       </div>
       <div style={{ display: "grid", gap: 6, marginTop: 10 }}>
         <span className={s.lbl}>{w.r.mowers}</span>

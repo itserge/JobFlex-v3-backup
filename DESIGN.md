@@ -631,6 +631,40 @@ monthly" is one 12px line (weight 600) under the price.
   needs to be done" as a numbered list in a white framed block, with the
   permit and power-line reminder muted under it. With no height map there the
   card is one muted sentence and the three plain levels stay.
+- Gravel, pressure washing and the roof in the lawn estimator (owner,
+  2026-11-20 — "if something needs to be regraveled or add gravel, like
+  driveways or something else, that you can measure and this is where the
+  gravel will be, and also pressure washing driveways. And pressure washing
+  the roofs. And roof treatment … make it smart";
+  [lawn-work-boxes.tsx](src/components/v3/lawn-estimator/lawn-work-boxes.tsx)).
+  Three more pencils on the map's plate after Clearing — **Gravel** (a
+  mountain), **Wash** (a shower head), **Roof** (a house), each with its
+  colour square: stone grey `#94a3b8`, water blue `#38bdf8`, violet `#a78bfa`
+  (tokens `--stone`, `--water`, `--roofc` with their soft fills for the
+  panel). The plate stays 148px wide with 44px rows; Undo and Full screen
+  now share its last row as two icon squares (each named by `aria-label`
+  and `title`), so ten tools fit a 430px map. At ≤700px the plate is two
+  rows of five. The map's top, right of the plate, is one flex row — the
+  note of what just happened (or the offer below) and the tally — so a long
+  sentence wraps beside the tally and never runs under it; the tally gains a
+  line for each new kind (gravel adds its cubic yards, muted, like bark).
+  **What the photo already sees** is offered, never assumed: with Gravel,
+  Wash or Roof in hand and none of that kind drawn, a white ink-framed plate
+  in the note's place says "The photo sees the driveway and paving — 1,240
+  sq ft." with one blue 36px button, Use it, and "or draw it yourself"
+  muted; taking it puts the outlines on the map, puts the pencil down and
+  says how many it took. On the panel each kind that was drawn gets a box
+  in its own colour (the clearing box's frame): **gravel** asks how deep in
+  three choices (Top-up 2 in · Fresh layer 3 in · New drive 4 in, the picked
+  one filled stone) over a white fact line on a hard stone shadow — the
+  cubic yards and the tons; **the roof** shows its real size ("1,584 sq ft
+  of roof (1,414 sq ft seen from above, plus the slope)"), then How steep
+  (Low · Medium · Steep), How much moss (A little · A lot) and Stories (1 ·
+  2 · 3). A pressure wash asks nothing. The four services lead the list in
+  the order clearing, gravel, pressure washing, roof washing, roof moss
+  treatment (the treatment offered, not ticked). A market stamp wraps
+  inside its row when its figures are long. The quick estimate gains three
+  rows under a muted "Other work" label, in the same chips.
 - A lawn proposal opened again in the estimator (owner, 2026-11-17 — "when the
   proposal is already converted … give me the option to edit, to come back
   with the map"). Under the tabs, one soft-yellow bar with an 8px yellow left

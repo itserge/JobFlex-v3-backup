@@ -109,6 +109,10 @@ export const LAWN_SERVICE_WORDS: Record<ServiceId, string> = {
   gutters: "gutter cleaning",
   snow: "snow clearing",
   clearing: "land clearing",
+  gravel: "gravel",
+  pressureWash: "pressure washing",
+  roofWash: "roof washing",
+  roofTreat: "roof moss treatment",
 };
 
 /** A yard sized from what was said ("the lawn is about 8,000 square feet"), not seen: the lawn in the usual

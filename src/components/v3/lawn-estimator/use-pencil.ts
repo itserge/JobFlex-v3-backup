@@ -20,7 +20,7 @@ import { ringSqft } from "@/lib/lawn/shapes";
 
 export type Projection = { toPx: (ll: LatLng) => Pt | null; toLL: (p: Pt) => LatLng | null };
 /** What the pencil draws: an area of a kind, the lot line, or a reshape of the selected area. */
-export type PencilMode = "lawn" | "bed" | "cut" | "clear" | "lot" | "reshape";
+export type PencilMode = "lawn" | "bed" | "cut" | "clear" | "gravel" | "wash" | "roof" | "lot" | "reshape";
 
 /** The CSS zoom over an element (nested zooms multiply), to turn window pixels into its own. */
 export function hostZoom(el: HTMLElement | null): number {

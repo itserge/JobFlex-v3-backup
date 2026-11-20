@@ -145,6 +145,10 @@ export function seasonCalendar(input: { start: Date; quote: LawnQuote; picked: I
   add(svc("fallCleanup") ? next(start, until, cool ? last : 12, cool ? 25 : 5) : null, svc("fallCleanup"), "Fall leaf cleanup", ["Leaves blown and mulched or hauled from the lawn and beds"]);
   if (cool) add(svc("irrigationBlowout") ? next(start, until, last, 15) : null, svc("irrigationBlowout"), "Sprinkler blowout", ["Blow every zone out before the freeze", "Drain the backflow"]);
   add(svc("gutters") ? next(start, until, cool ? Math.min(12, last + 1) : 12, cool ? 10 : 12) : null, svc("gutters"), "Gutter cleaning", ["After the leaves are down", "Flush the downspouts"]);
+  // Once a year on a regular service (2026-11-20): the drive and walks washed when spring's mess is down, the roof
+  // treated in the dry end of summer, before the rain that carries the treatment through the moss.
+  add(svc("pressureWash") ? next(start, until, Math.min(12, first + 2), 12) : null, svc("pressureWash"), "Pressure washing", ["Surface cleaner on the drive and walks, the edges by wand", "Rinse down; keep the spray off plants and doors"]);
+  add(svc("roofTreat") ? next(start, until, cool ? 9 : 10, 6) : null, svc("roofTreat"), "Roof moss treatment", ["A dry roof and no rain for a day", "Treat the whole roof; rinse the plants below"]);
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.service.localeCompare(b.service));
 }
 
