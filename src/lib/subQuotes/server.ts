@@ -81,8 +81,26 @@ export async function documentParts(document: { url: string; name: string; conte
   const sha256 = createHash("sha256").update(buf).digest("hex");
   const Noun = noun === "estimate" ? "The estimate" : "The invoice";
   if (isPdf) {
-    const words = await pdfTextOf(new Uint8Array(buf)).catch(() => null);
-    if (!words) return { ok: false, error: "The PDF could not be opened." };
+    const words = await pdfTextOf(new Uint8Array(buf)).catch((err: unknown) => {
+      console.warn(`[subQuotes] the PDF's words were not taken out (${document.name}): ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    });
+    // Its words could not be taken out (a PDF pdf.js will not open — locked, unusual, or its reader missing on the
+    // server): the model reads the PDF itself, as it reads a scan — never "could not be opened" with nobody reading
+    // it (2026-11-19: a sub's emailed estimate sat unread and the quote could not be awarded).
+    if (!words) {
+      return {
+        ok: true,
+        from: "pdf",
+        text: null,
+        pages: null,
+        sha256,
+        parts: [
+          { type: "text", text: `${Noun} is this PDF; read its pages.` },
+          { type: "file", file: { filename: document.name.replace(/[^A-Za-z0-9._-]/g, "-"), file_data: `data:application/pdf;base64,${m[2]}` } },
+        ],
+      };
+    }
     if (!words.sparse) {
       const text = words.text.slice(0, MAX_TEXT_CHARS);
       return { ok: true, from: "text", text, pages: words.pages, sha256, parts: [{ type: "text", text: `${Noun}'s words, extracted from the PDF (${words.pages} page${words.pages === 1 ? "" : "s"}):\n\n${text}` }] };

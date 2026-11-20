@@ -309,11 +309,12 @@ export function pendingOf(quotes: ReadonlyArray<MoneyLike>): number {
 }
 
 /** The warning before Award when the price is over the stage's share; null when it is not. */
-export function awardWarning(amount: number | null, line: number | null, what: string): string | null {
+export function awardWarning(amount: number | null, line: number | null, what: string, noun: "share" | "budget" = "share"): string | null {
   if (amount == null || line == null || !(line > 0) || amount <= line) return null;
   const over = Math.round(amount - line);
   const pct = Math.round((over / line) * 1000) / 10;
-  return `Awarding puts ${what} ${dollars(over)} over its ${dollars(line)} share (${pct}%).`;
+  // "budget" when the line is the stage's own budget line (lib/projectSubs/server QuoteRow.lineFrom "stage").
+  return `Awarding puts ${what} ${dollars(over)} over its ${dollars(line)} ${noun} (${pct}%).`;
 }
 
 export type BudgetRow = { stageId: string | null; stageName: string; line: number | null; pending: number; committed: number; paid: number; left: number | null; over: boolean; quotes: number };

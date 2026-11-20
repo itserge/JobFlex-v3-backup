@@ -25,6 +25,9 @@ export type { DocRow } from "@/lib/subDocs/server";
 import { inboundConfig, inboundReplyTo } from "@/lib/subInbound/config";
 // What came and what didn't, per sub (2026-11-19): the reach, the replies, the trail's words.
 import { attributeReplies, emailReach, replyWords, textReach, whenWords, type QuoteReach, type QuoteReply, type TrailWhen } from "./trail";
+// The budget a price is measured by (2026-11-19): the stage's own line, read as the Stages card reads it.
+import { stageBudgets } from "@/lib/projectStages/fromBudget";
+import { categoryLabel } from "@/lib/projectBudget";
 import { REPLY_HINT, subjectTag } from "@/lib/subInbound/shared";
 import { committedOf, paidOf, parseStoredCompare, parseStoredRead, pendingOf, type StoredCompare, type StoredRead } from "@/lib/subQuotes/shared";
 import {
@@ -1189,8 +1192,14 @@ export type QuoteRow = QuoteLike & {
   currentVersionId: string | null;
   approvedVersionId: string | null;
   versions: VersionRow[];
-  /** The stage's share of the Subcontractors budget, the line it is compared against. */
+  /** The budget the price is measured against (2026-11-19 — owner: "check if they check the budget if it exists. For
+   *  over budgeting"): the stage's OWN budget line when the project's budget names its work ("Site prep $12,000" —
+   *  lib/projectStages/fromBudget stageBudgets, the Stages card's reading), else the stage's share of the
+   *  Subcontractors budget by weight; null when the project has neither. `lineFrom` says which; `lineNames` the
+   *  budget's lines it was read from. */
   line: number | null;
+  lineFrom: "stage" | "subs" | null;
+  lineNames: string[];
   best: boolean;
   over: boolean;
   overBy: number | null;
@@ -1357,15 +1366,22 @@ export async function subsOf(organizationId: string, projectId: string): Promise
     contractorsOf(organizationId),
     db.projectSubQuote.findMany({ where: { projectId, organizationId }, orderBy: [{ stageId: "asc" }, { number: "asc" }], select: QUOTE_SELECT }),
     db.subRequest.findMany({ where: { projectId, organizationId }, orderBy: { number: "desc" }, select: { id: true, number: true, title: true, trade: true, stageId: true, scope: true, description: true, materials: true, labor: true, startsAt: true, endsAt: true, dueBy: true, instructions: true, status: true, sentAt: true, createdAt: true, fileIdsJson: true, compareJson: true, stage: { select: { name: true } }, documents: { where: { kind: "PLAN" }, select: DOC_SELECT }, recipients: { select: { id: true } } } }),
-    db.projectStage.findMany({ where: { projectId }, select: { id: true, weight: true } }),
-    db.projectBudgetLine.findMany({ where: { projectId, category: "SUBCONTRACTORS", label: null }, select: { amount: true } }),
+    db.projectStage.findMany({ where: { projectId }, select: { id: true, name: true, weight: true } }),
+    db.projectBudgetLine.findMany({ where: { projectId }, select: { category: true, label: true, amount: true } }),
     db.projectFile.findMany({ where: { projectId }, orderBy: { createdAt: "desc" }, select: { id: true, name: true, kind: true, url: true, isLink: true } }),
     documentsOf(organizationId, projectId),
     appBaseUrl(),
   ]);
   const today = localDayKey(new Date(), tz);
   const trail = await trailFacts(organizationId, rows, tz).catch(() => ({ reach: new Map<string, QuoteReach>(), replies: new Map<string, QuoteReply[]>() }));
-  const subsBudget = subsLines.length ? subsLines.reduce((n, l) => n + Math.max(0, l.amount), 0) : null;
+  // The Subcontractors line (the category's own line, no label) — split among the stages by weight.
+  const subsOnly = subsLines.filter((l) => l.category === "SUBCONTRACTORS" && l.label == null);
+  const subsBudget = subsOnly.length ? subsOnly.reduce((n, l) => n + Math.max(0, l.amount), 0) : null;
+  // The stages' own lines (2026-11-19): a budget written by the work ("Site prep", "Footings", the imported kind) holds
+  // each stage's figure by name — read as the Stages card reads it. A change order's labelled cost line is not one.
+  const byKind = new Map<string, number>();
+  for (const l of subsLines) if (l.label == null) byKind.set(categoryLabel(l.category), (byKind.get(categoryLabel(l.category)) ?? 0) + l.amount);
+  const ownLine = stageBudgets(stages.map((s) => ({ id: s.id, name: s.name })), [...byKind].map(([name, amount]) => ({ name, amount })));
   const totalWeight = stages.reduce((n, s) => n + Math.max(0, s.weight), 0);
   const weightOf = new Map(stages.map((s) => [s.id, s.weight]));
   const likes: Array<QuoteLike & { row: (typeof rows)[number] }> = rows.map((r) => ({ id: r.id, status: r.status, amount: r.amount, dueBy: isoDay(r.dueBy), stageId: r.stageId, contractorName: r.contractor.name, row: r }));
@@ -1374,10 +1390,14 @@ export async function subsOf(organizationId: string, projectId: string): Promise
     const k = l.stageId ?? "";
     byStage.set(k, [...(byStage.get(k) ?? []), l]);
   }
-  const compared = new Map<string, { best: boolean; over: boolean; overBy: number | null; line: number | null }>();
+  const compared = new Map<string, { best: boolean; over: boolean; overBy: number | null; line: number | null; lineFrom: "stage" | "subs" | null; lineNames: string[] }>();
   for (const [stageId, group] of byStage) {
-    const line = stageId && subsBudget != null ? stageSubsBudget(weightOf.get(stageId) ?? 0, totalWeight, subsBudget) : null;
-    for (const c of compareQuotes(group, line)) compared.set(c.quote.id, { best: c.best, over: c.over, overBy: c.overBy, line });
+    const own = stageId ? ownLine.get(stageId) : undefined;
+    const share = stageId && subsBudget != null ? stageSubsBudget(weightOf.get(stageId) ?? 0, totalWeight, subsBudget) : null;
+    const line = own && own.budget > 0 ? own.budget : share;
+    const lineFrom = own && own.budget > 0 ? ("stage" as const) : share != null ? ("subs" as const) : null;
+    const lineNames = lineFrom === "stage" && own ? own.lines : [];
+    for (const c of compareQuotes(group, line)) compared.set(c.quote.id, { best: c.best, over: c.over, overBy: c.overBy, line, lineFrom, lineNames });
   }
   const quotes: QuoteRow[] = likes.map((l) => {
     const r = l.row;
@@ -1419,6 +1439,8 @@ export async function subsOf(organizationId: string, projectId: string): Promise
       approvedVersionId: r.approvedVersionId,
       versions: r.versions.map(versionRow),
       line: c.line,
+      lineFrom: c.lineFrom,
+      lineNames: c.lineNames,
       best: c.best,
       over: c.over,
       overBy: c.overBy,

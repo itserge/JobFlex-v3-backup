@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
-import { addQuoteVersion, awardProjectQuote, declineProjectQuote, draftSubcontract, markProjectQuotePaid, requestQuoteRevision, resendProjectQuote } from "@/actions/projectSubs";
+import { acceptQuoteRead, addQuoteVersion, awardProjectQuote, declineProjectQuote, draftSubcontract, markProjectQuotePaid, readQuoteVersionNow, requestQuoteRevision, resendProjectQuote } from "@/actions/projectSubs";
 import { CONTRACT_LABEL, contractNo, contractStatusOf } from "@/lib/subContracts/shared";
 import { DocViewer, type ViewerDoc } from "@/components/v3/docs/doc-viewer";
 import { QuoteReadPanel } from "@/components/v3/docs/quote-read-panel";
@@ -35,7 +35,7 @@ import { flowWords, freshQuote, groupWords, ownText, smsHref, subsFlow } from "@
 import { PersonMessageSheet, type MessageOpen } from "./person-message-sheet";
 import f from "./project-subs-flow.module.css";
 // What came and what didn't, per sub (2026-11-19): the row's colour, its four steps, how the ask reached them.
-import { pillOf, reachParts, trailOf } from "@/lib/projectSubs/trail";
+import { budgetChip, pillOf, priceHold, reachParts, trailOf } from "@/lib/projectSubs/trail";
 import r from "./project-subs-row.module.css";
 import { FILE_KIND_LABEL } from "@/lib/projectClient/shared";
 import { PLAN_SEND_EVENT, type PlanSendDetail } from "@/lib/projectPlans/shared";
@@ -182,6 +182,22 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
   const overdue = subs.quotes.filter((q) => q.overdue);
   const steps = subsFlow(subs.quotes, contractors.length, now);
   const stepWords = flowWords(steps);
+  // An estimate being read right now (2026-11-19): the card looks again every 20 seconds, five minutes at most, so
+  // the price — and the open Award — shows up without a reload.
+  const reading = canManage && subs.quotes.some((q) => priceHold(q)?.kind === "reading");
+  const looked = useRef(0);
+  useEffect(() => {
+    if (!reading) {
+      looked.current = 0;
+      return;
+    }
+    const t = setInterval(() => {
+      looked.current += 1;
+      if (looked.current > 15) clearInterval(t);
+      else startTransition(() => router.refresh());
+    }, 20_000);
+    return () => clearInterval(t);
+  }, [reading, router]);
   const openAsk = () => {
     setNote(null);
     setAsk(newRequestDraft(stages, stages[0]?.id ?? "", planFilesOf(sheetFiles).map((p) => p.id)));
@@ -300,11 +316,23 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
         ) : null}
         {groups.map((g) => {
           const line = g.quotes[0]?.line ?? null;
+          // The budget the stage's prices are measured by (2026-11-19): its own line in the project's budget, else its
+          // share of the Subcontractors budget — or none, and the head says how to get one.
+          const lineFrom = g.quotes[0]?.lineFrom ?? null;
+          const lineNames = g.quotes[0]?.lineNames ?? [];
           return (
             <div key={g.key} className={`${s.group} ${r.sh}`} data-subs-stage>
               <div className={r.stageHead}>
                 <b className={r.stageName}>{g.stageName}</b>
-                {line != null ? <span className={r.stageLine}>budget share {dollars(line)}</span> : subs.subsBudget == null ? <span className={r.stageLine}>no subs budget to compare against</span> : null}
+                {line != null ? (
+                  <span className={r.stageLine} data-subs-stage-budget={lineFrom ?? ""}>
+                    {lineFrom === "stage" ? `budget ${dollars(line)}${lineNames.length ? ` · the budget's ${lineNames.map((n) => `“${n}”`).join(" + ")}` : ""}` : `subs budget share ${dollars(line)}`}
+                  </span>
+                ) : (
+                  <span className={r.stageLine} data-subs-stage-budget="">
+                    no budget for this stage yet — add it on the Budget card and every price is checked against it
+                  </span>
+                )}
                 {flow ? <span className={r.stageSum} data-subs-group-words>{groupWords(g.quotes)}</span> : null}
               </div>
               {g.quotes.map((q) => {
@@ -316,6 +344,12 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                 const waiting = ["ASKED", "VIEWED", "REVISION"].includes(q.status);
                 const noPrice = q.amount == null && q.versions.length === 0;
                 const hint = !canManage || !waiting || !noPrice ? null : q.replies.length ? "They answered. If they gave you a price, put it on with Add their price…" : !subs.emailReplies && q.contractorEmail && (q.viewedAt || q.overdue) ? "A sub who answers your email reaches your own inbox. If they sent their price there, put it on with Add their price…" : null;
+                // What holds the award (2026-11-19 — owner: "I cannot award it … make smart understandable"): their
+                // estimate is in with no price yet — being read, read (Use it), or not readable (type it).
+                const hold = canManage ? priceHold(q) : null;
+                const holdVersion = hold ? (q.versions.find((v) => v.id === hold.versionId) ?? null) : null;
+                const chip = budgetChip({ amount: q.amount, line: q.line, lineFrom: q.lineFrom });
+                const noun = q.lineFrom === "stage" ? ("budget" as const) : ("share" as const);
                 return (
                 <div key={q.id} className={r.sr} data-tone={pill.tone} data-subs-quote data-subs-status={q.status} data-subs-versions={q.versions.length}>
                     <div className={r.head}>
@@ -335,8 +369,13 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         </li>
                       ))}
                     </ol>
-                    {reach.length || q.when.reminded ? (
+                    {reach.length || q.when.reminded || chip ? (
                       <div className={r.reach} data-subs-reach>
+                        {chip ? (
+                          <span className={r.budget} data-ok={chip.ok ? "1" : "0"} data-subs-budget>
+                            {chip.ok ? "✓" : "!"} {chip.words}
+                          </span>
+                        ) : null}
                         {reach.map((w) => (
                           <span key={w.way} className={r.way} data-ok={w.ok ? "1" : "0"} data-state={(w.way === "email" ? q.reach.email?.state : q.reach.text?.state) ?? ""} data-subs-reach-way={w.way}>
                             {w.ok ? "✓" : "!"} {w.words}
@@ -382,10 +421,74 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                                 </button>
                               </>
                             ) : null}
-                            {v.document && v.reviewStatus !== "NONE" ? ` · ${REVIEW_LABEL[reviewStatusOf(v.reviewStatus)]}` : ""}
+                            {v.document && v.reviewStatus !== "NONE" ? ` · ${v.reviewStatus === "PENDING" && v.readError ? "could not read it yet" : REVIEW_LABEL[reviewStatusOf(v.reviewStatus)]}` : ""}
                             {v.read?.read.total.value != null && v.amount == null ? ` · read ${dollars(v.read.read.total.value)}` : ""}
                           </div>
                         ))}
+                      </div>
+                    ) : null}
+                    {hold ? (
+                      <div className={r.hold} data-kind={hold.kind} data-subs-hold={hold.kind}>
+                        <span className={r.holdWords}>
+                          {hold.kind === "reading" ? (
+                            <>
+                              Award opens once their price is in — it is being read from <b>{hold.doc}</b> now, usually within a minute.
+                            </>
+                          ) : hold.kind === "read" ? (
+                            <>
+                              The AI read <b>{dollars(hold.total)}</b> from <b>{hold.doc}</b>. Use it as their price, then Award.
+                            </>
+                          ) : (
+                            <>
+                              The price could not be read from <b>{hold.doc}</b>
+                              {hold.why === "no total in it" ? " — it shows no total" : ""}. Open it and type their total with <b>Add their price…</b> — Award opens once the price is in.
+                            </>
+                          )}
+                        </span>
+                        <span className={r.holdActs}>
+                          {hold.kind === "read" ? (
+                            <button
+                              type="button"
+                              className={r.holdMain}
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void run(`use:${q.id}`, async () => {
+                                  const res = await acceptQuoteRead(hold.versionId);
+                                  return res.amount != null ? `${q.contractorName}'s price is ${dollars(res.amount)} — Award is open.` : "The document states no total — type it with Add their price….";
+                                }, q.id)
+                              }
+                              data-subs-hold-use
+                            >
+                              Use {dollars(hold.total)}
+                            </button>
+                          ) : null}
+                          {hold.kind === "unread" ? (
+                            <button type="button" className={r.holdMain} disabled={busy !== null} onClick={() => setUploadFor({ id: q.id, amount: "", pct: null })} data-subs-hold-type>
+                              Add their price…
+                            </button>
+                          ) : null}
+                          {holdVersion ? (
+                            <button type="button" className={r.holdBtn} onClick={() => { const d = viewerDocOf(holdVersion, q.contractorName); if (d) setViewing({ doc: d, versionId: holdVersion.id }); }} data-subs-hold-open>
+                              Open the estimate
+                            </button>
+                          ) : null}
+                          {hold.kind === "unread" ? (
+                            <button
+                              type="button"
+                              className={r.holdBtn}
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void run(`read:${q.id}`, async () => {
+                                  const res = await readQuoteVersionNow(hold.versionId);
+                                  return res.ok ? "Read — the price it found is on the row now." : `Still could not read it — type their total with Add their price….`;
+                                }, q.id)
+                              }
+                              data-subs-hold-read
+                            >
+                              {busy === `read:${q.id}` ? "Reading…" : "Read it again"}
+                            </button>
+                          ) : null}
+                        </span>
                       </div>
                     ) : null}
                     {q.invoiceUrl && /^https?:\/\//i.test(q.invoiceUrl) ? (
@@ -403,27 +506,17 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                             type="button"
                             className={r.win}
                             disabled={busy !== null || q.amount == null}
-                            title={q.amount == null ? "Confirm the price first — open the estimate and use the AI's read, or type it with Add their price…" : undefined}
+                            title={q.amount == null ? "Award opens once their price is in — use the AI's read, or type it with Add their price…" : undefined}
                             onClick={() => {
-                              // Part 2: over the stage's share, the warning comes first and the award waits for a second press.
-                              if (awardWarning(q.amount, q.line, g.stageName)) setAwarding(q.id);
+                              // Part 2: over the stage's budget (its own line, or its share of the subs budget), the
+                              // warning comes first and the award waits for a second press.
+                              if (awardWarning(q.amount, q.line, g.stageName, noun)) setAwarding(q.id);
                               else void run(`award:${q.id}`, async () => { await awardProjectQuote(q.id); return `${g.stageName} awarded to ${q.contractorName}; the others were told.`; });
                             }}
                             data-subs-award
                           >
                             Award
                           </button>
-                        ) : null}
-                        {awarding === q.id ? (
-                          <span className={s.note} style={{ marginTop: 0, display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }} data-subs-award-warning>
-                            {awardWarning(q.amount, q.line, g.stageName)}
-                            <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null} onClick={() => { setAwarding(null); void run(`award:${q.id}`, async () => { await awardProjectQuote(q.id); return `${g.stageName} awarded to ${q.contractorName} over the share; the others were told.`; }); }} data-subs-award-anyway>
-                              Award anyway
-                            </button>
-                            <button type="button" className="bps-btn bps-btn--ghost" onClick={() => setAwarding(null)}>
-                              Cancel
-                            </button>
-                          </span>
                         ) : null}
                         {waiting ? (
                           <button type="button" className={r.main} disabled={busy !== null} onClick={() => void run(`resend:${q.id}`, async () => { const res = await resendProjectQuote(q.id); const how = [res.email === "sent" ? "email" : null, res.text === "sent" ? "text" : null].filter(Boolean).join(" and "); return how ? `Sent to ${q.contractorName} again by ${how}.` : (res.note ?? `${q.contractorName} has no phone or email on file — copy the link.`); }, q.id)} data-subs-resend>
@@ -535,6 +628,19 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         ) : null}
                       </div>
                     ) : null}
+                    {awarding === q.id ? (
+                      <div className={r.warn} data-subs-award-warning>
+                        <span className={r.warnWords}>{awardWarning(q.amount, q.line, g.stageName, noun)}</span>
+                        <div className={r.acts}>
+                          <button type="button" className={r.win} disabled={busy !== null} onClick={() => { setAwarding(null); void run(`award:${q.id}`, async () => { await awardProjectQuote(q.id); return `${g.stageName} awarded to ${q.contractorName} over the ${noun === "budget" ? "budget" : "share"}; the others were told.`; }); }} data-subs-award-anyway>
+                            Award anyway
+                          </button>
+                          <button type="button" className={r.quiet} onClick={() => setAwarding(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                     {/* The sub's link, spelled out — on the section's list. The project card keeps Copy link alone: a
                         row of buttons with a long address in the middle was the hardest thing on the card to read. */}
                     {canManage && !flow && !["DECLINED", "PAID", "EXPIRED", "CANCELLED"].includes(q.status) ? <span className={`${s.link} ${r.linkLine}`} data-subs-link>{q.link}</span> : null}
@@ -546,11 +652,11 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                     {revising?.id === q.id ? (
                       <div className={s.form} style={{ marginTop: 8 }} data-subs-revise-form>
                         <textarea className={s.input} rows={2} maxLength={1000} value={revising.note} onChange={(e) => setRevising({ id: q.id, note: e.target.value })} placeholder="What should change — the scope, the price, the exclusions." data-subs-revise-note />
-                        <div className={s.stageActs} style={{ justifyContent: "flex-start" }}>
-                          <button type="button" className="bps-btn bps-btn--primary" disabled={busy !== null} onClick={() => void run(`revise:${q.id}`, async () => { const r = await requestQuoteRevision({ quoteId: q.id, note: revising.note.trim() || null }); setRevising(null); return r.email === "sent" || r.text === "sent" ? `${q.contractorName} was asked for a revised quote.` : `Marked for revision — ${q.contractorName} has no phone or email on file, copy the link.`; }, q.id)} data-subs-revise-send>
+                        <div className={r.acts}>
+                          <button type="button" className={r.main} disabled={busy !== null} onClick={() => void run(`revise:${q.id}`, async () => { const res = await requestQuoteRevision({ quoteId: q.id, note: revising.note.trim() || null }); setRevising(null); return res.email === "sent" || res.text === "sent" ? `${q.contractorName} was asked for a revised quote.` : `Marked for revision — ${q.contractorName} has no phone or email on file, copy the link.`; }, q.id)} data-subs-revise-send>
                             Send
                           </button>
-                          <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => setRevising(null)}>
+                          <button type="button" className={r.quiet} disabled={busy !== null} onClick={() => setRevising(null)}>
                             Cancel
                           </button>
                         </div>
@@ -561,10 +667,10 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                         <span className={r.formWords}>The price {q.contractorName} gave you by email, text or phone — and their estimate if you have it. It goes on as their next version.</span>
                         <input className={s.input} inputMode="decimal" style={{ width: 140 }} placeholder="Their price ($)" value={uploadFor.amount} onChange={(e) => setUploadFor({ ...uploadFor, amount: e.target.value })} data-subs-upload-amount />
                         <input ref={fileRef} type="file" accept={DOC_ACCEPT} style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && void uploadEstimate(q, e.target.files[0])} data-subs-upload-file />
-                        <div className={s.stageActs} style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+                        <div className={r.acts}>
                           <button
                             type="button"
-                            className="bps-btn bps-btn--primary"
+                            className={r.main}
                             disabled={busy !== null || !(Number(uploadFor.amount.replace(/[^\d.]/g, "")) > 0)}
                             onClick={() =>
                               void run(`price:${q.id}`, async () => {
@@ -578,10 +684,10 @@ export function ProjectSubsCard({ projectId, subs, stages, canManage, sectionHre
                           >
                             Save the price
                           </button>
-                          <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => fileRef.current?.click()} data-subs-upload-pick>
+                          <button type="button" disabled={busy !== null} onClick={() => fileRef.current?.click()} data-subs-upload-pick>
                             {busy === `upload:${q.id}` ? `Uploading… ${uploadFor.pct ?? 0}%` : "Attach their PDF or picture"}
                           </button>
-                          <button type="button" className="bps-btn bps-btn--ghost" disabled={busy !== null} onClick={() => setUploadFor(null)}>
+                          <button type="button" className={r.quiet} disabled={busy !== null} onClick={() => setUploadFor(null)}>
                             Cancel
                           </button>
                         </div>
