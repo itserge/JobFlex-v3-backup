@@ -209,8 +209,9 @@ const deleteAccountSchema = z.object({ confirmEmail: z.string().trim().max(200) 
 export async function deleteMyAccount(raw: unknown): Promise<ActionResult> {
   const user = await requireUser();
   const { confirmEmail } = deleteAccountSchema.parse(raw);
-  if (confirmEmail.toLowerCase() !== (user.email ?? "").toLowerCase()) {
-    return refused("That doesn't match your email address.");
+  // Case and spaces at the ends do not count — the page's sameEmail compares the same way.
+  if (confirmEmail.toLowerCase() !== (user.email ?? "").trim().toLowerCase()) {
+    return refused("That doesn't match your account email.");
   }
   const uid = user.id;
 

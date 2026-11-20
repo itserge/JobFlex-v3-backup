@@ -537,6 +537,20 @@
 .bp :global(.set-layer .modal-f) { display: flex; gap: 9px; padding: 11px 17px; border-top: 1.5px solid var(--ink);
   background: var(--paper-deep); }
 .bp :global(.set-layer .modal-f .btn) { flex: 1; justify-content: center; }
+/* Delete account's confirm step (2026-11-20, ticket EDEGDD). The footer line
+   says what the grey button waits for; it takes the whole first row, so the
+   two buttons keep their row under it. */
+.bp :global(.set-layer .modal-f:has(.modal-f-hint)) { flex-wrap: wrap; }
+/* A disabled button in the form LOOKS disabled — the red "Delete my account"
+   drew exactly like a live one while it waited for the email (EDEGDD). */
+.bp :global(.set-layer .modal-f .btn:disabled),
+.bp :global(.set-layer .modal-f .btn:disabled:hover) { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
+.bp :global(.set-layer .modal-f-hint) { flex: 1 0 100%; font-size: 12px; font-weight: 600; line-height: 1.4;
+  color: var(--muted); text-align: right; }
+.bp :global(.set-layer .del-what) { font-size: 13px; font-weight: 700; line-height: 1.45; color: var(--ink); }
+.bp :global(.set-layer .del-email) { margin-top: -7px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.bp :global(.set-layer .del-email b) { color: var(--ink); font-weight: 700; }
+.bp :global(.set-layer .fin[aria-invalid="true"]) { border-color: var(--bad, #a83232); }
 
 /* ============================================================
    NARROW LAYOUT — the donor's `@media (max-width: 1080px)` block

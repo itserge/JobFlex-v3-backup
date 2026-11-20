@@ -60,7 +60,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { logOutEverywhere } from "@/components/v3/blueprint-shell/sign-out";
-import { updateBusiness, updateNotificationPrefs, updateProfile } from "@/actions/accountSettings";
+import { signOut } from "next-auth/react";
+import { deleteMyAccount, updateBusiness, updateNotificationPrefs, updateProfile } from "@/actions/accountSettings";
 import {
   updatePaymentSettings,
 } from "@/actions/settings";
@@ -95,6 +96,13 @@ import {
   CONNECT_ACTION,
   CURRENCY_SELECT,
   DEFAULT_RAIL,
+  DELETE_ACCOUNT_CARD,
+  DELETE_ACCOUNT_MODAL,
+  DELETE_ACCOUNT_ROW,
+  deleteAccountConsequence,
+  deleteAccountDesc,
+  emailOnTheWay,
+  sameEmail,
   railKeyFor,
   isVisibleSubTab,
   integrationSubTabs,
@@ -495,7 +503,122 @@ function AccountPane({ data }: { data: SettingsData }) {
           ))}
         </div>
       </section>
+
+      <DeleteAccountCard data={data} />
     </>
+  );
+}
+
+/**
+ * Delete account on a phone (2026-11-20, ticket EDEGDD). The desktop card was
+ * never carried over, so a phone had no way to do it at all. Same action, same
+ * words, same rule as the desktop modal — but the confirm step opens INSIDE the
+ * card (no centred dialog on a phone, and no sheet over the keyboard): one line
+ * of what happens, the field with the address written under it, and the red
+ * button that says what it waits for while it is grey.
+ */
+function DeleteAccountCard({ data }: { data: SettingsData }) {
+  const a = data.account;
+  const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [err, setErr] = useState("");
+  const matches = sameEmail(confirm, a.email);
+  const wrong = confirm.trim() !== "" && !matches && !emailOnTheWay(confirm, a.email);
+
+  async function run() {
+    if (!matches || deleting) return;
+    setDeleting(true);
+    setErr("");
+    try {
+      const r = await deleteMyAccount({ confirmEmail: confirm.trim() });
+      if (isRefusal(r)) {
+        setErr(r.error);
+        setDeleting(false);
+        return;
+      }
+      await signOut({ callbackUrl: "/" });
+    } catch (e) {
+      setErr(actionError(e));
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <section className="mst-card" data-del="card">
+      <CardHeader card={DELETE_ACCOUNT_CARD} />
+      <div className="mst-cardB">
+        {!open ? (
+          <>
+            <span className="mst-rowD">{deleteAccountDesc(a.email, a.business.name)}</span>
+            <button
+              className="mst-btn mst-btn--ghost mst-btn--wide is-off"
+              type="button"
+              onClick={() => {
+                setConfirm("");
+                setErr("");
+                setOpen(true);
+              }}
+            >
+              {DELETE_ACCOUNT_ROW.action.label}
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="mst-del-what" data-del="what">
+              {deleteAccountConsequence(a)}
+            </div>
+            <label className="mst-fld">
+              <span className="mst-fldL">{DELETE_ACCOUNT_MODAL.inputLabel}</span>
+              <input
+                className="mst-in"
+                type="email"
+                name="confirm-account-email"
+                data-no-rescue
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                inputMode="email"
+                value={confirm}
+                placeholder={a.email}
+                disabled={deleting}
+                aria-invalid={wrong || undefined}
+                onChange={(e) => setConfirm(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void run();
+                }}
+              />
+            </label>
+            <span className="mst-rowD mst-del-email" data-del="email">
+              {DELETE_ACCOUNT_MODAL.emailIs} <b>{a.email}</b>
+            </span>
+            {wrong ? (
+              <span className="mst-saveMsg is-bad" data-del="mismatch">
+                {DELETE_ACCOUNT_MODAL.mismatch}
+              </span>
+            ) : null}
+            {err ? <span className="mst-saveMsg is-bad">{err}</span> : null}
+            <button
+              className="mst-btn mst-btn--danger mst-btn--wide"
+              type="button"
+              disabled={!matches || deleting}
+              data-del="confirm"
+              onClick={() => void run()}
+            >
+              {deleting ? "Deleting…" : DELETE_ACCOUNT_MODAL.confirmLabel}
+            </button>
+            {!matches ? (
+              <span className="mst-del-hint" data-del="waiting">
+                {DELETE_ACCOUNT_MODAL.waiting}
+              </span>
+            ) : null}
+            <button className="mst-btn mst-btn--ghost mst-btn--wide" type="button" disabled={deleting} onClick={() => setOpen(false)}>
+              {DELETE_ACCOUNT_MODAL.cancelLabel}
+            </button>
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

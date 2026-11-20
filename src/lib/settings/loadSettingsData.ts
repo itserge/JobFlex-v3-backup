@@ -20,6 +20,7 @@
 // `@/lib/settings`, and this module is only ever reached by its full path.
 
 import { db } from "@/lib/db";
+import { accountDeletionPlan } from "@/lib/accountDeletion";
 import { appBaseUrl } from "@/lib/appUrl";
 import { longDate } from "@/lib/format";
 import { isOwnerOrManager, isOwnerRole, type requireOrg } from "@/lib/orgContext";
@@ -209,6 +210,9 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
         sessionsDesc: "Logs out every device, including this one.",
       },
       forgotHref: "/auth/forgot",
+      // The Delete account step says what goes, for this account (2026-11-20).
+      deleteTakesCompany:
+        (await accountDeletionPlan(user.id).catch(() => [])).find((f) => f.orgId === organizationId)?.deletesOrg ?? true,
     },
     payments: {
       connections,

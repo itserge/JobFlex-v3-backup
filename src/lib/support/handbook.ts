@@ -78,7 +78,7 @@ Other pages bounce a limited role home; role changes apply within a minute.
 
 ### Log out, delete, export
 - "Log out" (Settings → Account; sidebar icon for limited roles) and "Log out everywhere" both sign out every device.
-- Settings → Account → "Delete account" (badge "Testing", desktop): type the email → "Delete my account". Instant, no undo; also deletes any company they alone belong to (subscription cancelled). Prefer support for closures.
+- Settings → Account → "Delete account" (badge "Testing", desktop and phone since 2026-11-20): type the account email (written under the field; case does not matter) → "Delete my account". Instant, no undo; also deletes any company they alone belong to (subscription cancelled). Prefer support for closures.
 - No button deletes a company or exports all data; support handles it.
 
 ### Help & support

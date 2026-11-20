@@ -37,7 +37,10 @@ import {
   SECURITY_CARD,
   SECURITY_ITEMS,
   SIGN_OUT_LABEL,
+  deleteAccountConsequence,
   deleteAccountDesc,
+  emailOnTheWay,
+  sameEmail,
 } from "../settings-data";
 import { Field, Modal, SaveBar, actionError } from "../ui";
 import { PasswordControl } from "@/components/account-password/password-control";
@@ -80,7 +83,9 @@ export function AccountPane({ data }: PaneProps) {
   const [confirm, setConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteErr, setDeleteErr] = useState("");
-  const emailMatches = confirm.trim().toLowerCase() === a.email.toLowerCase();
+  const emailMatches = sameEmail(confirm, a.email);
+  // "Doesn't match" only once the typing has left the address, not while it is on its way there.
+  const emailWrong = confirm.trim() !== "" && !emailMatches && !emailOnTheWay(confirm, a.email);
 
   async function runDelete() {
     if (!emailMatches || deleting) return;
@@ -228,6 +233,12 @@ export function AccountPane({ data }: PaneProps) {
         onClose={() => (deleting ? undefined : setDeleteOpen(false))}
         footer={
           <>
+            {/* The grey button says what it waits for (ticket EDEGDD: six visits, no clue why). */}
+            {!emailMatches ? (
+              <span className="modal-f-hint" data-del="waiting">
+                {DELETE_ACCOUNT_MODAL.waiting}
+              </span>
+            ) : null}
             <button className="btn btn-ghost" type="button" disabled={deleting} onClick={() => setDeleteOpen(false)}>
               {DELETE_ACCOUNT_MODAL.cancelLabel}
             </button>
@@ -235,6 +246,7 @@ export function AccountPane({ data }: PaneProps) {
               className="btn btn-danger"
               type="button"
               disabled={!emailMatches || deleting}
+              data-del="confirm"
               onClick={() => void runDelete()}
             >
               {deleting ? "Deleting…" : DELETE_ACCOUNT_MODAL.confirmLabel}
@@ -242,20 +254,39 @@ export function AccountPane({ data }: PaneProps) {
           </>
         }
       >
-        <div className="prow-d" style={{ marginBottom: 12 }}>
-          {deleteAccountDesc(a.email, a.business.name)}
+        {/* What pressing the button does — one line, for this account. */}
+        <div className="del-what" data-del="what">
+          {deleteAccountConsequence(a)}
         </div>
-        <Field label={DELETE_ACCOUNT_MODAL.inputLabel} value={confirm} onChange={setConfirm} placeholder={a.email} />
-        {confirm && !emailMatches ? (
-          <div className="prow-d prow-warn" style={{ marginTop: 8 }}>
+        <label className="fld">
+          <span>{DELETE_ACCOUNT_MODAL.inputLabel}</span>
+          <input
+            className="fin"
+            type="email"
+            name="confirm-account-email"
+            data-no-rescue
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={confirm}
+            placeholder={a.email}
+            disabled={deleting}
+            aria-invalid={emailWrong || undefined}
+            onChange={(e) => setConfirm(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void runDelete();
+            }}
+          />
+        </label>
+        <div className="del-email" data-del="email">
+          {DELETE_ACCOUNT_MODAL.emailIs} <b>{a.email}</b>
+        </div>
+        {emailWrong ? (
+          <div className="prow-d prow-warn" data-del="mismatch">
             {DELETE_ACCOUNT_MODAL.mismatch}
           </div>
         ) : null}
-        {deleteErr ? (
-          <div className="prow-d prow-warn" style={{ marginTop: 8 }}>
-            {deleteErr}
-          </div>
-        ) : null}
+        {deleteErr ? <div className="prow-d prow-warn">{deleteErr}</div> : null}
       </Modal>
     </>
   );

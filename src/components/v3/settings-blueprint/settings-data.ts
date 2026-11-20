@@ -250,14 +250,38 @@ export const DELETE_ACCOUNT_ROW = {
   name: 'Delete my account',
   action: { label: 'Delete', icon: 'i-trash' } as ActionSpec,
 } as const;
+/** The confirm step (2026-11-20, ticket EDEGDD: a person opened it six times and
+ *  never saw why the red button stayed grey). The disabled button now says what
+ *  it waits for, the field says which address, and one line says what happens. */
 export const DELETE_ACCOUNT_MODAL = {
   title: 'Delete account',
-  sub: 'Type your email address exactly to confirm.',
-  inputLabel: 'Email address',
+  sub: "Immediate, no undo.",
+  inputLabel: 'Account email',
+  emailIs: 'Your account email is',
+  waiting: 'Type your account email above to confirm',
   confirmLabel: 'Delete my account',
   cancelLabel: 'Keep it',
-  mismatch: "That doesn't match your email address.",
+  mismatch: "That doesn't match your account email.",
 } as const;
+
+/** The typed address matches the account's: case and spaces at the ends do not
+ *  count (the server's deleteMyAccount compares the same way). */
+export function sameEmail(typed: string, account: string): boolean {
+  const want = account.trim().toLowerCase();
+  return want !== '' && typed.trim().toLowerCase() === want;
+}
+
+/** Still on the way to the address (a prefix of it) — no "doesn't match" yet. */
+export function emailOnTheWay(typed: string, account: string): boolean {
+  return account.trim().toLowerCase().startsWith(typed.trim().toLowerCase());
+}
+
+/** The one line above the field: what pressing the button does, for THIS account. */
+export function deleteAccountConsequence(a: Pick<AccountData, 'deleteTakesCompany' | 'business'>): string {
+  return a.deleteTakesCompany
+    ? `Your account and all of ${a.business.name}'s data are deleted, the subscription is cancelled right away, and there will be no more charges.`
+    : `Your account is deleted and you leave ${a.business.name}; the company, its data and its subscription stay with its other owner.`;
+}
 export function deleteAccountDesc(email: string, orgName: string): string {
   return `Deletes ${email} for good. If nobody else owns ${orgName}, the company goes too — its subscription is cancelled at once, and its proposals, leads, jobs and payment history are deleted (right away when you are its only member, after 30 days when it has a team). You can register the same address again afterwards.`;
 }
@@ -1389,6 +1413,8 @@ export interface AccountData {
   hasPassword: boolean;
   /** Where the Security card's password "Change" button goes. */
   forgotHref: string;
+  /** Delete my account takes this company with it (lib/accountDeletion: nobody else would own it). */
+  deleteTakesCompany: boolean;
 }
 
 export interface PaymentsData {
