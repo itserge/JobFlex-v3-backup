@@ -101,6 +101,25 @@ The handheld drawer folds each estimator's inventory the same way (2026-10-17).
 Owner refinement (2026-10-18): Automation precedes Money. Estimator links use
 32px icon squares and 13px names, shifted slightly left; section labels retain
 their existing position and size. Drawer targets remain at least 44px.
+A third (owner, 2026-11-20: "lots of button pages … hard to find button
+because all in one color black and white, make smart"): the platform
+console's sidebar (/admin) colours every row by the KIND of page it opens,
+the same colour wherever the row sits — black the big picture (the overviews,
+the office screen, customer development, investors), blue visitors and ads,
+orange new customers (sign-ups, trials, influencers, referrals), purple the
+users, green money, teal messages, red what was lost (failed payments,
+cancellations, do not email), and a white square in an ink frame for the
+platform's own tools and setup. The icon is white on a flat 26px square of
+the colour; the open row's square stands on a 2px ink offset inside the
+shell's plate. A key under the last row says what each colour means; the
+folded rail keeps the squares and drops the key. A new row takes the kind it
+is ([admin-nav](src/components/v3/admin-shell/admin-nav.ts) `ADMIN_KINDS`),
+never a colour of its own, and inside a section no two rows share both icon
+and colour. The six hues are `--kind-*` in
+[admin-shell.module.css](src/components/v3/admin-shell/admin-shell.module.css),
+measured apart from each other and against the white icon
+([check](qa/tests/logic/admin-nav.check.ts)); they are the console
+sidebar's alone — the contractor's dashboard does not wear them.
 The AI desk (owner, 2026-10-16): its two tabs, Calls | AI desk setup, are one
 framed switch, the open tab filled with ink. The setup is a checklist card —
 a full-width row per step (numbered square, name, status stamp, an
