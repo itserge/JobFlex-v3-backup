@@ -8,6 +8,10 @@
 //   touch screen the finger draws while it's down. A line run along another area's edge or the lot line goes onto it.
 //   Reshape: click on the area's edge, run the line out (or in), and when it comes back to the edge that stretch is
 //   redrawn. Escape drops the drawing, Backspace takes the last bit of line back, Space held moves the map.
+//   STRAIGHT SIDES (2026-11-20 — owner: "make drawing tool work better"): for a driveway or a roof, whose sides are
+//   straight — with "Straight sides" picked on the map's bar (or Shift held), the line no longer follows every move of
+//   the hand: it stretches straight from the last corner to the pointer, each click sets a corner, and a double-click
+//   — or a click back on the start — closes and locks it. Free hand stays the pencil's own way.
 // The dashboard shell scales the whole page with CSS `zoom` (window width / 1728): a pointer's window position is in
 // the scaled space, the map's pixels in its own — so every position is divided by the host's zoom (FenceDrawMap does
 // the same). Works over any map that can say where a point is on the screen (`proj`): Google's satellite or the USDA
@@ -20,7 +24,7 @@ import { ringSqft } from "@/lib/lawn/shapes";
 
 export type Projection = { toPx: (ll: LatLng) => Pt | null; toLL: (p: Pt) => LatLng | null };
 /** What the pencil draws: an area of a kind, the lot line, or a reshape of the selected area. */
-export type PencilMode = "lawn" | "bed" | "cut" | "clear" | "lot" | "reshape";
+export type PencilMode = "lawn" | "bed" | "cut" | "clear" | "gravel" | "wash" | "roof" | "lot" | "reshape";
 
 /** The CSS zoom over an element (nested zooms multiply), to turn window pixels into its own. */
 export function hostZoom(el: HTMLElement | null): number {
@@ -54,6 +58,8 @@ type Opts = {
   onNote: (words: string) => void;
   /** Escape with nothing drawn: put the pencil down. */
   onPutDown: () => void;
+  /** Straight sides: each click a corner, a straight line between them (Shift held does the same for a stretch). */
+  straight?: boolean;
 };
 
 export type PencilState = {
@@ -65,9 +71,13 @@ export type PencilState = {
   sqft: number;
   /** Space held: the map moves instead. */
   panning: boolean;
+  /** Straight sides: where the pointer is — the line stretches to it from the last corner. */
+  hover: LatLng | null;
 };
 
-const EMPTY: PencilState = { draft: [], nearStart: false, sqft: 0, panning: false };
+const EMPTY: PencilState = { draft: [], nearStart: false, sqft: 0, panning: false, hover: null };
+/** What is built — drawn free hand, more of the hand's wander is taken out of its sides. */
+const BUILT = new Set<PencilMode>(["gravel", "wash", "roof"]);
 /** A line's point this close to another area's edge goes onto it (gentler than a click's snap: the line follows the hand). */
 const FOLLOW_SNAP_EDGE = 6;
 const FOLLOW_SNAP_CORNER = 8;
@@ -105,9 +115,10 @@ export function usePencil(o: Opts) {
     cache.current = null;
   }, [o.snapRings, o.view]);
 
-  const publish = (nearStart = false) => {
+  const publish = (nearStart = false, hover: LatLng | null = null) => {
     const d = draft.current;
-    setSt({ draft: d.slice(), nearStart, sqft: d.length >= 3 ? ringSqft(d) : 0, panning: space.current });
+    const round = hover ? [...d, hover] : d;
+    setSt({ draft: d.slice(), nearStart, sqft: round.length >= 3 ? ringSqft(round) : 0, panning: space.current, hover });
   };
   const clear = () => {
     draft.current = [];
@@ -126,7 +137,8 @@ export function usePencil(o: Opts) {
       if (pts.length) live.current.onNote("Run the line round the area, then double-click to lock it.");
       return clear();
     }
-    const ring = tidyRing(pts);
+    // Corners clicked are kept as clicked; a free line loses the hand's wobble — more of it round something built.
+    const ring = tidyRing(pts, live.current.straight ? 0.6 : BUILT.has(m) ? PENCIL.tolBuiltPx : PENCIL.tolPx);
     if (ring.length < 3 || areaPx(ring) < 60) {
       live.current.onNote("That's too small to count — run the line round the whole area.");
       return clear();
@@ -220,8 +232,17 @@ export function usePencil(o: Opts) {
         publish();
         return;
       }
+      // Straight sides: a click back on the start closes it; any other click is a corner (onto a nearby edge).
+      const straight = (live.current.straight || e.shiftKey) && !reshaping();
+      if (straight) {
+        const pts = draftPx();
+        if (pts.length >= 3 && Math.hypot(pts[0].x - p.x, pts[0].y - p.y) <= PENCIL.closePx) {
+          lock();
+          return;
+        }
+      }
       // A click while drawing: a point here (the line was following anyway).
-      add(p, false);
+      add(p, straight);
       publish();
     };
 
@@ -235,6 +256,13 @@ export function usePencil(o: Opts) {
       // A finger on a touch screen draws only while it's down (it has no hover).
       if (e.pointerType === "touch" && !pressed) return;
       const p = at(e);
+      if ((live.current.straight || e.shiftKey) && !reshaping()) {
+        // Straight sides: nothing is added by moving — the line only stretches to the pointer (onto a nearby edge).
+        const q = snapPoint(p, ringsPx(), FOLLOW_SNAP_EDGE, FOLLOW_SNAP_CORNER).p;
+        const first = draftPx()[0];
+        publish(!!first && draft.current.length >= 3 && Math.hypot(first.x - p.x, first.y - p.y) <= PENCIL.closePx, ll(q));
+        return;
+      }
       if (!add(p, true)) return;
       const pts = draftPx();
       if (reshaping()) {

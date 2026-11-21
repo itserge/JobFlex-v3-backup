@@ -75,7 +75,14 @@ export interface HouseRead extends WallRead {
    *  it covers. Left out of the house that is built, and out of every pass that reads the wall off the picture's own
    *  pixels (lib/deck/houseInFront). Absent on an older read, or when nothing stands there. */
   lookPast?: HouseLookPast[];
+  /** The storeys of a building taller than two (2026-11-20: any building is read, not only a house): 3 to 12, as the
+   *  model counted them. `storeys` stays 2 — the 3D house is one or two storeys of wall drawn up to the eave's own
+   *  height off the picture — and this count sizes the wall when no door does. Absent on a one- or two-storey wall. */
+  floors?: number;
 }
+
+/** The storeys of wall the read saw: the count of a taller building, else its one or two; null when not seen. */
+export const storeysSeen = (read: Pick<HouseRead, "storeys" | "floors">): number | null => read.floors ?? read.storeys;
 
 const MAX_WINDOWS = 30;
 const MAX_DOORS = 6;
@@ -151,7 +158,11 @@ export function parseHouseRead(raw: unknown): HouseRead | null {
         })
       : null;
   // The wall's own read — with room for more windows than the smart fit kept (a house has more than twelve).
-  const wall = parseWallRead({ ...r, windows: [], ...(fromSections ? { jogs: fromSections } : {}) });
+  // A building of three storeys or more (a saved read keeps the count as `floors`): the wall is read as two storeys
+  // up to its eave, the count kept beside it.
+  const counted = typeof r.floors === "number" ? r.floors : r.storeys;
+  const floors = typeof counted === "number" && Number.isFinite(counted) && Math.round(counted) >= 3 ? Math.min(12, Math.round(counted)) : null;
+  const wall = parseWallRead({ ...r, ...(floors ? { storeys: 2 } : {}), windows: [], ...(fromSections ? { jogs: fromSections } : {}) });
   if (!wall) return null;
   const windows = (Array.isArray(r.windows) ? r.windows : [])
     .map((w) => {
@@ -163,9 +174,11 @@ export function parseHouseRead(raw: unknown): HouseRead | null {
     .slice(0, MAX_WINDOWS);
   const doors = (Array.isArray(r.doors) ? r.doors : [])
     .map((d) => {
-      const b = box(d, 0.012, 0.04, "bottom", "top");
-      if (!b) return null;
       const k = obj(d).kind;
+      // A garage or roll-up door may show only as a strip over the roof of the car parked at it: kept, to be carried
+      // down behind the car (lib/deck/houseInFront settleBehindThings). Any other door needs a door's height to count.
+      const b = box(d, 0.012, k === "garage" ? 0.015 : 0.04, "bottom", "top");
+      if (!b) return null;
       const kind: ReadDoorKind = typeof k === "string" && DOOR_KINDS.has(k) ? (k as ReadDoorKind) : "hinged";
       return { ...b, kind };
     })
@@ -210,6 +223,7 @@ export function parseHouseRead(raw: unknown): HouseRead | null {
     ...(outline.length >= 3 ? { outline } : {}),
     ...(heights.length ? { heights } : {}),
     ...(lookPast.length ? { lookPast } : {}),
+    ...(floors ? { floors } : {}),
   };
 }
 
@@ -274,6 +288,7 @@ export function mapHouseRead(read: HouseRead, wallMap: (r: WallRead) => WallRead
     colours: read.colours,
     ...(heights?.length ? { heights } : {}),
     ...(lookPast?.length ? { lookPast } : {}),
+    ...(read.floors ? { floors: read.floors } : {}),
     ...(read.outline
       ? {
           outline: read.outline.map((p) => {
@@ -643,6 +658,7 @@ export function mergeLooks(wide: HouseRead, close: HouseRead | null): HouseRead 
     jogs: wide.jogs,
     ...(wide.heights ? { heights: wide.heights } : {}),
     storeys: wide.storeys ?? close.storeys,
+    ...((wide.floors ?? close.floors) ? { floors: wide.floors ?? close.floors } : {}),
     roof: wide.roof.kind ? wide.roof : close.roof,
     material: wide.material ?? close.material,
     colours: { siding: wide.colours.siding ?? close.colours.siding, roof: wide.colours.roof ?? close.colours.roof, trim: wide.colours.trim ?? close.colours.trim },
@@ -690,19 +706,40 @@ function lookPastOfLooks(wide: HouseRead, close: HouseRead): { lookPast?: HouseL
 // 2026-10-25: "first we gotta make sure it's the house"), and the house's own silhouette (`outline` — "and we can copy
 // only the house": the pixel passes and the depth map read inside it and nothing else). `fromStructured` turns the
 // answer into the fractions the rest of the pipeline reads (parseHouseRead checks it like any other read).
+//
+// ANY BUILDING (2026-11-20). A client's photo of a two-storey row of shops, cars parked along it, was refused: "That
+// looks like a building, but not a house's wall a deck could meet." Owner: "make sure it accepts all kinds … even if
+// it's a commercial or any other buildings … removes everything, like cars, to open the wall and get the deck
+// attached … bushes, trees, stones, railings, fences … and if something is hidden, logically continue it". So the
+// subject "other-building" is READ like a house (only a room or no building at all is refused — housePhotoServer);
+// the prompt says what a shop has that a house has not (a storefront's door and glass, a roll-up door, a parapet, a
+// row of joined units, three storeys and more); whatever stands in front of the wall is listed, each in its box, and
+// the wall, its foot, its doors and its windows are carried on behind it (lib/deck/houseInFront settles what the
+// model still cut off at a car's roof).
 
 const PX = z.object({ x: z.number(), y: z.number() });
 const SPAN = z.object({ x0: z.number(), x1: z.number() });
 
 export const SUBJECT_KINDS = ["house-exterior", "house-interior", "other-building", "not-a-building", "unclear"] as const;
 export type SubjectKind = (typeof SUBJECT_KINDS)[number];
-export const LOOK_PAST_KINDS = ["porch-roof", "awning", "old-deck", "stairs", "slab", "fence", "hedge", "tree", "vehicle", "neighbour", "other"] as const;
+export const LOOK_PAST_KINDS = ["porch-roof", "awning", "old-deck", "stairs", "slab", "fence", "railing", "hedge", "tree", "rock", "vehicle", "neighbour", "other"] as const;
 
 /** What the model says the picture is, before anything is read off it. */
 export interface HouseSubject {
   kind: SubjectKind;
   confidence: number;
   reason: string;
+}
+/** The subjects with no outside wall to read, and what the user is told (2026-11-20). A house, any other building and
+ *  a picture the model could not name are all read. */
+export const NO_BUILDING: Partial<Record<SubjectKind, string>> = {
+  "house-interior": "That's the inside of a building. Stand outside and take the wall the deck will meet, the whole wall in the picture.",
+  "not-a-building": "There's no building in that picture. Stand outside and take the wall where the deck goes, the whole wall in the frame.",
+};
+/** Is a picture of this subject refused before anything is read off it? Only a room or no building at all, said with
+ *  at least even confidence — back come the words for the user, else null. */
+export function refusedSubject(subject: { kind: SubjectKind; confidence: number }): string | null {
+  return subject.confidence >= 0.5 ? (NO_BUILDING[subject.kind] ?? null) : null;
 }
 /** A thing standing in front of the wall the model was told to look past, and where it is (fractions of the picture). */
 export interface HouseLookPast {
@@ -739,25 +776,27 @@ export const houseReadSchema = z.object({
 export type HouseReadStructured = z.infer<typeof houseReadSchema>;
 
 /** The prompt the structured read runs on: the same wall, the same rules the owner's photos taught, in pixels. */
-export const HOUSE_READ_PROMPT_PX = `You read one photo for a deck builder who will rebuild the house's wall as a simple 3D model. FIRST say what the photo shows (subject). THEN, if it is the outside of a house, read ONLY the house itself — its wall, its windows, its doors, its roof — and answer in the schema. If it is not, fill the rest with nulls and empty lists.
+export const HOUSE_READ_PROMPT_PX = `You read one photo for a deck builder who will rebuild a building's wall as a simple 3D model and attach a deck to it. FIRST say what the photo shows (subject). THEN, if it shows the outside of ANY building — a house, or a shop, an office, a restaurant, a warehouse, a barn, a garage, a block of flats — read ONLY that building itself — its wall, its windows, its doors, its roof — and answer in the schema. Every rule below says "the house": it means that building, whatever kind it is; a shop or an office is read as fully and as carefully as a house. Only when the photo shows no outside wall of a building at all, fill the rest with nulls and empty lists.
 COORDINATES: every coordinate is in PIXELS of the picture exactly as you were given it — x from 0 at the left edge to the picture's width at the right, y from 0 at the top edge to its height at the bottom; the size is stated in the message, repeat it in "image". Measure each position on the picture; do not guess from proportions. In a box x0 is the left edge and x1 the right (x0 < x1); a window's head is its top and its sill its bottom; a door's top and its bottom (threshold) likewise.
-SUBJECT: "house-exterior" when the picture shows the outside wall(s) of a house (a townhouse, a duplex, a garage attached to a house count) seen from the yard, the side or the street — a wall a deck could meet. "house-interior" for a room. "other-building" for a shop, a barn, a shed, a block of flats seen from afar. "not-a-building" for anything else — a person, a car, a plan drawing, a screenshot, a yard with no wall in it. "unclear" when you cannot tell. Confidence 0–1 and one short reason.
+SUBJECT: "house-exterior" when the picture shows the outside wall(s) of a house (a townhouse, a duplex, a garage attached to a house count) seen from the yard, the side or the street. "other-building" when it shows the outside wall(s) of any OTHER building — a shop, a storefront in a row, an office, a restaurant, a warehouse, a barn, a shed, a church, a block of flats: it is READ exactly like a house, never refused. Cars, vans, trucks, bushes, trees, fences or people standing in front of the wall do not change the subject: a wall half hidden behind them is still that building's wall. "house-interior" for a room seen from inside. "not-a-building" only when there is no building's outside wall in the picture at all — a person, a car by itself, a plan drawing, a screenshot, an empty yard. "unclear" when you cannot tell — and still read whatever wall you can make out. Confidence 0–1 and one short reason.
+A BUILDING THAT IS NOT A HOUSE is read by the same rules, with these for what a house does not have. A glass storefront or office door is a door: "hinged" for one leaf, "french" for a pair, "slider" when it slides. A roll-up, overhead, sectional or loading-dock door is kind "garage". A storefront's glazing is windows: each framed unit of glass between solid wall or a heavy post is ONE window, sill to head. A flat roof behind a parapet is roof "flat", and the "eave" line is the TOP of the wall — the parapet's top edge. "storeys" is counted as it is: 3 or more is answered as counted. A wall of concrete, concrete block, metal panel or glass takes the closest material: "stucco" for smooth concrete, block or flat panel, "board-batten" for ribbed metal, "brick" or "stone" only when it is that. A ROW — townhouses, a strip of shops, units joined wall to wall: read the whole run of joined wall the picture shows, end to end, as ONE wall; a unit whose face stands forward or back of the next one, or is lower, is a section of it. The "eave" line of a row is the top of the wall of the unit the picture is centred on, carried across the whole run parallel to its rows of windows — a taller or lower unit beside it does not bend that line. A joined unit is never a "neighbour" — only a separate building, with a gap between, is. The one door "ontoYard" is then the entry of the unit the picture is centred on.
 OUTLINE: the house's own silhouette, a polygon of 6 to 20 points going round clockwise — along the roof's ridge and its edges, down the walls' corners to the ground and back: the HOUSE, not the trees in front of it, not a fence, not a neighbour's house, not an old deck, a porch roof or a car standing in front of the wall (the outline runs behind them, along the house). Where the house runs off the picture's edge, follow the edge. Null when there is no house.
 THE WALL: "base" is the house wall's bottom edge where the WALL meets the ground (or would meet it behind a patio, steps or a deck), at the house's left corner and at its right corner — the whole face of the house across every step in it. "eave" is the top of that wall above each corner: the underside of the MAIN roof's eave (on a two-storey house, the eave over the upper floor) — where the WALL stops and the roof begins, a little above the heads of the top row of windows, NEVER the top of the roof (its ridge or peak); null when hidden. "storeys": 1 or 2 storeys of wall between the base and that eave (count the rows of windows), null when unsure.
 SECTIONS: FIRST work out the wall's sections, left to right from its left corner to its right corner: a section is a stretch of the house's wall whose face is one flat plane. "outFt" is how far that section's face stands IN FRONT of the main wall (the main wall — the widest stretch — is 0; a bump-out or a bay is +2 to +4; a part set back is negative). "why" is the evidence you see for that section's plane: its own corner boards at both its ends, its own eave or roof edge in front of the main eave, a shadow down the wall at its side, its siding meeting the next section at a corner. "storeys" is how many storeys of WALL that section's OWN face has (1 or 2), and "roof" is what covers it: "main" when its wall runs up to the house's main roof; "lean-to" (one slope leaning against the taller wall behind it), "hip", "gable" or "flat" when it stands under a LOWER roof of its own. "wing" is true when that section is ALL the house there is at that spot — a one-storey wing beside the two-storey block, nothing but sky above its roof — and false when the house's taller wall stands behind or above it (the upper-storey windows show over the low roof). WHERE A LOWER ROOF SHOWS over only the GROUND storey of part of a two-storey wall, tell three things apart. (1) A ROOM under it: a wall face under the low roof — its own siding, windows or a door — standing FORWARD of the wall above it, with its own corner at its end and no open space beneath the roof. That IS a section: storeys 1, outFt as far as the room's face stands forward of the wall above (usually 4 to 12), roof "lean-to" (or hip, gable, flat as seen), wing false. (2) An OPEN porch or patio cover: posts or brackets hold it, the house wall shows behind it under the roof, a person could walk under it. That is NOT a section — the wall behind it is — and the cover goes in "lookPast". (3) A shallow roof band or skirt on the wall itself, the wall above and below it in one plane: NOT a section either. A porch roof, a patio roof or an awning in front of the wall never makes a section by itself. A stretch of wall with upper-storey windows in it is storeys 2 and roof "main", whatever stands in front of its ground floor. A two-storey stretch that stands forward (its own corner boards up both storeys, its own hip or gable in the main roof) is a section of storeys 2, roof "main" unless it carries a roof of its own. One section when the wall is one flat face of one height.
-DOORS: EVERY door in the wall, left to right, with its kind (slider, hinged, french, garage); "ontoYard" true for the one door a deck would meet — the back door, the slider onto the yard — and false for every other (at most one true). A garage door IS a door here, kind "garage", never ontoYard: box the whole panel, its bottom where it meets the driveway. Box every door whole, threshold to head, even where a railing, a step or a plant hides part of it. For an elevated entry, follow the door DOWN BEHIND the railing to the landing floor. The TOP RAIL across the door is NOT its threshold. A single hinged entry is usually about 80 inches tall and 32–36 inches wide: a nearly square box around its visible upper half is incomplete. Infer the hidden lower frame cautiously from the landing and the frame sides; state that occlusion in note. Do not use the decorative glass inset as the door box. Keep the separate window ABOVE that door as its own window.
+DOORS: EVERY door in the wall, left to right, with its kind (slider, hinged, french, garage); "ontoYard" true for the one door a deck would meet — the back door, the slider onto the yard — and false for every other (at most one true). A garage door IS a door here, kind "garage", never ontoYard: box the whole panel, its bottom where it meets the driveway. Box every door whole, threshold to head, even where a railing, a step, a plant, a parked car or anything else hides part of it. For an elevated entry, follow the door DOWN BEHIND the railing to the landing floor. The TOP RAIL across the door is NOT its threshold. A single hinged entry is usually about 80 inches tall and 32–36 inches wide: a nearly square box around its visible upper half is incomplete. Infer the hidden lower frame cautiously from the landing and the frame sides; state that occlusion in note. Do not use the decorative glass inset as the door box. Keep the separate window ABOVE that door as its own window.
 WINDOWS: EVERY window in the wall, both storeys: the outside edges of its frame left and right, its sill and its head. A window unit of several sashes or panes in ONE frame — a picture window with sliders beside it, a triple, a bay's front — is ONE window: box the whole frame, outside edge to outside edge. Windows with siding between them are separate entries — count them. Not the doors, not a garage door's panels.
 PATIO: a concrete patio or slab at the wall's base, its ends along the wall (only to know where a deck would go); null when none.
 ROOF: the MAIN roof of the house — hip (slopes on every side), gable-side (the ridge runs along this wall, triangles at the sides), gable-end (a triangle of wall faces the camera), shed, flat; pitch in inches of rise per foot when you can judge it (a usual house is 4 to 8), else null. A lower roof over one part of the wall is said in that part's section, not here.
 MATERIAL: what most of the wall is clad in (lap = horizontal siding, vinyl or fiber cement). COLOURS: your best guess at the real colours as "#rrggbb" in plain daylight (not the sunset, not the shadow), null when you cannot say.
-LOOK PAST, NEVER READ AS THE WALL: a porch roof or a covered patio's roof standing out in front of the wall, its posts and beams, an awning, a pergola, an old deck and its railing, stairs, a slab, a fence, a hedge, trees, a neighbour's house, a car. None of them is a step in the wall, an edge of the wall or its eave: a porch roof's low edge is not the eave; its post is not a corner; an old deck's floor or its top rail is not the wall's base. Read the house wall BEHIND them — and list each such thing in "lookPast" with the box it covers, so the builder can leave it out of the model.
+LOOK PAST, NEVER READ AS THE WALL: a porch roof or a covered patio's roof standing out in front of the wall, its posts and beams, an awning, a pergola, an old deck and its railing, stairs, a slab, a fence or a gate, a railing along a ramp or a path, a hedge or bushes, trees, rocks, a neighbour's house, a car, a van, a truck or a trailer, bins, furniture, a grill, an air-conditioning unit, a person. None of them is a step in the wall, an edge of the wall or its eave: a porch roof's low edge is not the eave; its post is not a corner; an old deck's floor or its top rail is not the wall's base; a car's roof or a hedge's top is not the wall's base either. Read the house wall BEHIND them — and list EACH such thing that covers any part of the wall in "lookPast" with the box it covers (every vehicle a box of its own), so the builder can leave it out of the model. Kinds: "vehicle" (a car, a van, a truck, a trailer, a boat), "hedge" (bushes, shrubs, tall plants, planters), "tree", "fence" (a fence, a gate, a low garden wall), "railing" (a handrail or a guard that is no part of a deck or a porch — along a ramp, a path, a parking edge; bollards), "rock" (boulders, landscape stones, a rockery), "neighbour" (a separate building beside or behind), "other" (bins, furniture, a grill, an air-conditioning unit, a person, anything else).
+WHAT IS HIDDEN IS CONTINUED, NEVER CUT OFF: whatever stands between the camera and the wall hides part of the wall — it never ends the wall and never shapes it. Read the wall as it runs on BEHIND the thing. The wall's foot ("base") is carried straight across behind it, from where the foot shows on either side of it or under it (between a car's wheels). A door or a window that is partly hidden is boxed WHOLE: carry the sides of its frame that show straight on behind the thing to where the frame must end — a garage or roll-up door, and any door at ground level, down to the wall's foot; a raised door to the floor or the landing it opens onto; a window to the sill of the matching windows in its row, or to its usual proportions. Never end a box at the edge of the thing in front of it. An opening hidden ENTIRELY is not invented.
 AN OLD DECK (a raised porch floor or a landing with its railing counts) will be torn out and a new deck built in its place, so it must not shape anything you read: box the WHOLE of it — its floor, its railing, its posts and its skirt down to the ground — kind "old-deck"; its stairs in a box of their own, kind "stairs". "floorY" is the y of the old deck's WALKING SURFACE where it meets the house wall — the line a door onto it stands on, seen under or through the railing (when the far edge of the floor is hidden, the top of the deck's front edge); null for every other kind, and when you cannot see it. The wall's BASE runs behind the deck at the GROUND, never along the deck's floor or its rail: carry the ground line across from where the foot of the wall shows beside the deck or under it. A door that opens onto the old deck is boxed down to that floor line, behind the railing; windows seen through the railing are boxed whole.
 A PORCH ROOF, a patio cover or an awning: box the ROOF itself — from where it meets the house wall to its front edge — not its posts.
 BARS: black bands or a phone's status bar at the top and the bottom of the picture, in pixels of height; 0 when none. CONFIDENCE: how sure you are of the corners, the steps and the windows. NOTE: one short sentence a deck builder should know (a meter or a dryer vent on the wall, the ground sloping), else null.
 Rules: a standard exterior door is about 80 inches tall and a usual window about 3 to 4 ft wide — use them to judge sizes; never invent a door, a window or a step you cannot see.`;
 
 /** Said with the second look, on the wall cut out of the picture and enlarged. */
-export const HOUSE_ZOOM_NOTE_PX = "This picture is the house's wall cut out of a wider photo and enlarged: the wall fills most of it and the roof may be cut off at the top. It IS the outside of a house (subject house-exterior) unless it plainly is not. Read it the same way — the pixels are of THIS picture; the outline may follow the picture's edges where the house runs off them.";
+export const HOUSE_ZOOM_NOTE_PX = "This picture is the building's wall cut out of a wider photo and enlarged: the wall fills most of it and the roof may be cut off at the top. It IS the outside of a building (subject house-exterior for a house, other-building for any other) unless it plainly is not. Read it the same way — the pixels are of THIS picture; the outline may follow the picture's edges where the house runs off them.";
 
 /**
  * The structured answer as the read every other module knows — fractions of the picture — ready for parseHouseRead.

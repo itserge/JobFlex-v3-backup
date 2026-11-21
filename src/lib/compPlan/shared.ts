@@ -311,6 +311,16 @@ export const COMP_PREVIEWS: Readonly<Record<string, CompPreview>> = {
     comes: "tool",
     tool: "deck",
   },
+  // Yard and Lawn Works (a tool of the new plans since 2026-11-20). Its menu row is drawn only for a shop that holds
+  // it, so this is what a complimentary company sees at its address.
+  "/dashboard/lawn-estimator": {
+    label: "Yard and Lawn Works",
+    line: "Type an address and price the yard from the air — mowing, beds, clearing, gravel, pressure washing and the roof.",
+    points: ["The yard measured from an aerial photo", "A one-time job or a regular service plan", "Your lawn clients and the week's schedule"],
+    tutorial: null,
+    comes: "tool",
+    tool: "lawn",
+  },
   "/dashboard/booking": {
     label: "Online booking",
     line: "Your own booking page: a client picks a free time and it lands on your calendar.",

@@ -186,7 +186,7 @@ export const ESTIMATOR_AREA: Readonly<Record<string, string>> = {
   hvac: "HVAC estimator",
   fence: "Fence estimator",
   deck: "Deck Studio",
-  lawn: "Lawn estimator",
+  lawn: "Yard and Lawn Works",
   smart: "Smart Proposal",
   kitchen: "Design Studio",
   video: "Video estimator",

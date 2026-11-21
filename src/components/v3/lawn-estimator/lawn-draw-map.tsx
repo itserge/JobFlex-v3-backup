@@ -21,9 +21,10 @@ import * as React from "react";
 import s from "./lawn.module.css";
 import { loadMapsLibrary, isMapsBrowserEnabled } from "@/lib/googleMaps";
 import type { LatLng, Pt } from "@/lib/lawn/geo";
-import { labelPoint, ringSqft, type LawnShape } from "@/lib/lawn/shapes";
+import { labelPoint, ringSqft, type LawnShape, type ShapeKind } from "@/lib/lawn/shapes";
 import { hostZoom, localPoint, usePencil, type PencilMode, type Projection } from "./use-pencil";
 import { PencilOverlay, type OverlayWords } from "./pencil-overlay";
+import { AreaTools, type AreaToolWords, type TreeMark } from "./area-tools";
 import { SHAPE_STYLE } from "./shape-style";
 
 export { SHAPE_STYLE } from "./shape-style";
@@ -32,8 +33,10 @@ export { SHAPE_STYLE } from "./shape-style";
 type GMaps = any;
 export type Bounds = { south: number; west: number; north: number; east: number };
 
-const Z = { lot: 5, lawn: 10, cut: 12, bed: 14, clear: 15, selected: 20 };
-const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3 } as const;
+const Z = { lot: 5, lawn: 10, cut: 12, bed: 14, clear: 15, gravel: 16, wash: 17, roof: 18, selected: 20 };
+const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3, gravel: 4, wash: 5, roof: 6 } as const;
+/** The label's border in the area's colour (grass is the label's own). */
+export const LABEL_CLASS: Partial<Record<ShapeKind, string>> = { bed: s.mapLabelBed, cut: s.mapLabelCut, clear: s.mapLabelClear, gravel: s.mapLabelGravel, wash: s.mapLabelWash, roof: s.mapLabelRoof };
 
 export type DrawMapProps = {
   center: LatLng;
@@ -63,6 +66,19 @@ export type DrawMapProps = {
   onUnavailable: () => void;
   /** The drawing bar's words, when the host isn't in English. */
   words?: OverlayWords;
+  /** Straight sides instead of free hand (each click a corner), and the switch on the pencil's bar. */
+  straight?: boolean;
+  onStraight?: (straight: boolean) => void;
+  /** The eraser is in hand: a tap on an area deletes it. */
+  erase?: boolean;
+  onErase?: (id: string) => void;
+  /** The picked area, on the map: dragged to a new place, deleted, its edge fixed (area-tools). */
+  onMoveArea?: (id: string, ring: LatLng[]) => void;
+  onDeleteArea?: (id: string) => void;
+  onFixArea?: (id: string) => void;
+  /** The trees the photo found on ground drawn to clear, marked where they stand. */
+  trees?: TreeMark[];
+  areaWords?: Partial<AreaToolWords>;
 };
 
 /** Inside a polygon (screen pixels). */
@@ -185,6 +201,7 @@ export function LawnDrawMap(props: DrawMapProps) {
     onReshape: (r) => live.current.onReshape(r),
     onNote: (w) => live.current.onNote(w),
     onPutDown: () => live.current.onPutDown(),
+    straight: props.straight,
   });
 
   // The map, once.
@@ -309,6 +326,11 @@ export function LawnDrawMap(props: DrawMapProps) {
       if ((e.target as Element | null)?.closest?.("[data-pencil-skip]")) return;
       if (!api.current) return;
       const p = localPoint(el, e, hostZoom(el));
+      if (L.erase) {
+        const id = areaAt(p, L.shapes, null, where.toPx);
+        if (id) L.onErase?.(id);
+        return;
+      }
       if (L.wand) {
         const at = where.toLL(p);
         if (at) L.onWand(at);
@@ -332,7 +354,7 @@ export function LawnDrawMap(props: DrawMapProps) {
     host.textContent = "";
     labels.current = shapes.map((sh) => {
       const el = document.createElement("div");
-      el.className = `${s.mapLabel} ${sh.kind === "bed" ? s.mapLabelBed : sh.kind === "cut" ? s.mapLabelCut : sh.kind === "clear" ? s.mapLabelClear : ""} ${sh.id === selected ? s.mapLabelOn : ""}`;
+      el.className = `${s.mapLabel} ${LABEL_CLASS[sh.kind] ?? ""} ${sh.id === selected ? s.mapLabelOn : ""}`;
       el.textContent = `${sh.name} · ${fmt(sqftOf[sh.id] ?? ringSqft(sh.ring))} sq ft`;
       host.appendChild(el);
       // A lawn's label keeps clear of the beds and cut-outs drawn in it.
@@ -383,8 +405,8 @@ export function LawnDrawMap(props: DrawMapProps) {
   React.useEffect(() => {
     const a = api.current;
     if (!ready || !a) return;
-    a.map.setOptions({ draggableCursor: pencil && !pen.state.panning ? "crosshair" : wand ? "pointer" : null });
-  }, [ready, pencil, wand, pen.state.panning]);
+    a.map.setOptions({ draggableCursor: pencil && !pen.state.panning ? "crosshair" : wand || props.erase ? "pointer" : null });
+  }, [ready, pencil, wand, props.erase, pen.state.panning]);
 
   // The USDA photo over the satellite, on request.
   React.useEffect(() => {
@@ -398,7 +420,20 @@ export function LawnDrawMap(props: DrawMapProps) {
     <div className={s.drawWrap} data-lawn-draw-map data-lawn-map-kind="google">
       <div ref={stageRef} className={s.drawStage} style={{ touchAction: pencil ? "none" : undefined }} data-pencil={pencil ?? "none"}>
         <div ref={mountRef} className={s.drawMap} />
-        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} words={props.words} />
+        <AreaTools
+          surface={stageRef}
+          proj={proj}
+          view={view}
+          active={!pencil && !wand && !props.erase}
+          shape={shapes.find((x) => x.id === selected) ?? null}
+          sqft={selected ? (sqftOf[selected] ?? 0) : 0}
+          trees={props.trees ?? []}
+          onMove={props.onMoveArea}
+          onDelete={props.onDeleteArea}
+          onFix={props.onFixArea}
+          words={props.areaWords}
+        />
+        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} words={props.words} straight={props.straight} onStraight={props.onStraight} />
       </div>
       {!ready ? <div className={s.mapAttr} style={{ left: 6, right: "auto", top: 6, bottom: "auto" }}>Loading the satellite photo…</div> : null}
       {imagery === "usda" ? <div className={s.mapAttr}>USDA NAIP aerial over Google</div> : null}

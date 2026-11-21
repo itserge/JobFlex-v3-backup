@@ -660,7 +660,7 @@ function Pages({ data }: { data: PitchPdfData }) {
               </View>
               <View style={{ flexDirection: "row", gap: 14, marginTop: 9, borderTopWidth: 1, borderTopColor: "#0a0a0a", paddingTop: 7 }}>
                 <Text style={{ flex: 1, fontSize: 8.3, lineHeight: 1.36, color: "#2a2a2a" }}><Text style={{ fontFamily: BOLD, fontSize: 9.6, color: "#0a0a0a" }}>Video estimator  </Text>Walk the job on video, get the estimate.</Text>
-                <Text style={{ flex: 1, fontSize: 8.3, lineHeight: 1.36, color: "#2a2a2a" }}><Text style={{ fontFamily: BOLD, fontSize: 9.6, color: "#0a0a0a" }}>Lawn estimator · in preview  </Text>The yard drawn on the map; one-time jobs and regular visits priced, with the clients and the weekly schedule.</Text>
+                <Text style={{ flex: 1, fontSize: 8.3, lineHeight: 1.36, color: "#2a2a2a" }}><Text style={{ fontFamily: BOLD, fontSize: 9.6, color: "#0a0a0a" }}>Yard and Lawn Works  </Text>The yard measured from the air and drawn on the map; one-time jobs and regular visits priced, with the clients and the weekly schedule.</Text>
               </View>
             </View>
           ),

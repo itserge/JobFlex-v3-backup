@@ -108,7 +108,7 @@ export async function writeLawnProposal(ctx: { organizationId: string; userId: s
   // The yard rides along: the lot, the photo it was read from, the classes as left — to open it again.
   try {
     const meta = yardMeta(data, { title: data.title, scope: text.scopeOfWork ?? "", lines: lines.map((l) => l.name.trim()) });
-    if (meta.length < 900_000) await db.activityEvent.create({ data: { organizationId: organizationId, actorId: userId, proposalId: proposal.id, kind: LAWN_SITE_EVENT, summary: `Measured in the lawn estimator — ${address ?? data.title}`, meta } });
+    if (meta.length < 900_000) await db.activityEvent.create({ data: { organizationId: organizationId, actorId: userId, proposalId: proposal.id, kind: LAWN_SITE_EVENT, summary: `Measured in Yard and Lawn Works — ${address ?? data.title}`, meta } });
   } catch {
     /* the yard never blocks the proposal */
   }
@@ -198,7 +198,7 @@ export async function rewriteLawnProposal(ctx: { organizationId: string; userId:
   await applyMemberDiscount(row.id).catch(() => {});
   try {
     const meta = yardMeta(data, { title: data.title, scope: data.scope, lines: fresh.map((l) => l.name.trim()) });
-    if (meta.length < 900_000) await db.activityEvent.create({ data: { organizationId, actorId: userId, proposalId: row.id, kind: LAWN_SITE_EVENT, summary: `Changed in the lawn estimator — ${address ?? text.title}`, meta } });
+    if (meta.length < 900_000) await db.activityEvent.create({ data: { organizationId, actorId: userId, proposalId: row.id, kind: LAWN_SITE_EVENT, summary: `Changed in Yard and Lawn Works — ${address ?? text.title}`, meta } });
   } catch {
     /* the yard never blocks the proposal */
   }

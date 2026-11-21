@@ -33,6 +33,11 @@ export type YardMeasures = {
   clearSqft?: number;
   /** What stands on that ground, read from the tree-height map (lib/lawn/clearing); absent with no map there. */
   clearing?: ClearingRead;
+  /** Where gravel goes, the paving to pressure wash, and the roofs to wash or treat — each as drawn, seen from above
+   *  (a roof before its slope) (2026-11-20); absent on yards measured before. */
+  gravelSqft?: number;
+  washSqft?: number;
+  roofSqft?: number;
   /** Tree crowns over the lawn: the grass under them is mowed too, but can't be seen from the air. */
   canopyOverLawnSqft: number;
   hardSqft: number;

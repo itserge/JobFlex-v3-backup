@@ -27,12 +27,15 @@
 // has: a guess does not raise a deck.
 // A PART READ ONE STOREY WITH UPPER WINDOWS IN ITS WALL is two storeys (the same day: a porch roof in front of the
 // wall was read as a low roof over a room, and the house came out in two halves): lib/deck/house upperWindowsOver.
+// A DOOR AT GROUND LEVEL (2026-11-20, a shop's door at the car park's level, the preset deck two feet up across it):
+// the deck is brought down as low as a deck goes, so its boards do not cross the door — only ever down, like the
+// windows' rule.
 // The same read and the same picture always build the same house, so the QA script can prove it.
 
 import { baseYAt, DOOR_HEIGHT_FT, JOG_DEFAULT_FT, scaleFromRead, type PhotoScale } from "./photoFit";
 import { COVER_LIMITS, COVER_OUT_DEFAULT_FT, HOUSE_LIMITS, OPENING_LIMITS, isHouseHex, isUpperWindow, mainFaceFt, settleOpenings, toInchFt, upperWindowsOver, wallParts, type HouseCover, type HouseDesign, type HouseHex, type HouseJog, type HouseMaterial, type HouseOpening, type HousePart, type HousePhoto, type HouseRoof } from "./house";
-import type { HouseRead } from "./houseRead";
-import { inFrontAt, leftOutWords, oldDeckOf, porchRoofOf } from "./houseInFront";
+import { storeysSeen, type HouseRead } from "./houseRead";
+import { clearedWords, inFrontAt, leftOutWords, oldDeckOf, porchRoofOf } from "./houseInFront";
 import { DECK_LIMITS } from "./design";
 
 /** A low deck: the studio's own "Near the ground". */
@@ -84,17 +87,20 @@ export interface PhotoHouse {
   /** What the deck was centred on. */
   centredOn: "door" | "patio" | "middle";
   /** The deck's floor, inches: an inch below the back door's threshold, else where the old deck's floor is, else —
-   *  no door seen and the deck as it stands would run across the windows — low, under their sills. Null when the
-   *  picture says nothing about it. */
+   *  the door stands at ground level and the deck as it stands would run across it — as low as a deck goes, else —
+   *  no door seen and the deck would run across the windows — low, under their sills. Null when the picture says
+   *  nothing about it. */
   heightIn: number | null;
   /** What that height was read from. */
-  heightBy: "door" | "old-deck" | "windows" | null;
+  heightBy: "door" | "old-deck" | "ground-door" | "windows" | null;
   /** The lowest ground-floor window sill the deck stands in front of, inches off the ground — null when none. */
   sillIn: number | null;
   /** The old deck's floor above the ground at the wall, inches — null when the picture shows none (or not its floor). */
   oldDeckIn: number | null;
   /** What stood in front of the wall and was left out of the house, in words: "the old deck and its stairs". */
   leftOut: string | null;
+  /** What stood in the way of the wall and was cleared from it, in words: "2 vehicles, the bushes and a railing" (2026-11-20). */
+  cleared: string | null;
   /** A porch roof seen in front of the wall: its width, ft — the review offers to keep it as an existing cover. */
   porch: { widthFt: number } | null;
   facts: PhotoFact[];
@@ -106,6 +112,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const half = (n: number) => Math.round(n * 2) / 2;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+/** "one storey", "two storeys", "three storeys", "7 storeys". */
+const storeyWords = (n: number) => `${["", "one", "two", "three", "four", "five", "six"][n] ?? n} storey${n === 1 ? "" : "s"}`;
 /** "40 ft", "6 ft 8 in.", "3 ft 6 in." */
 export function ftIn(ft: number): string {
   const inches = Math.round(ft * 12);
@@ -126,12 +134,14 @@ export function houseScale(read: HouseRead, photoW: number, photoH: number, wall
   // doubles every dimension. Cross-check against the wall before using it.
   const wallPx = read.eave ? ((read.base.left.y - read.eave.left.y + read.base.right.y - read.eave.right.y) / 2) * photoH : null;
   const doorPx = candidate ? (candidate.bottom - candidate.top) * photoH : 0;
-  const storeyFt = wallPx && doorPx > 0 ? (wallPx / doorPx) * DOOR_HEIGHT_FT / (read.storeys ?? 1) : null;
+  const storeyFt = wallPx && doorPx > 0 ? (wallPx / doorPx) * DOOR_HEIGHT_FT / (storeysSeen(read) ?? 1) : null;
   const sourceDoor = candidate ? read.doors.find((d) => Math.abs(d.x0 - candidate.x0) < 0.01 && Math.abs(d.x1 - candidate.x1) < 0.01) : null;
   const aspect = candidate && doorPx > 0 ? ((candidate.x1 - candidate.x0) * photoW) / doorPx : 0;
   const usableDoor = (storeyFt === null || (storeyFt >= 6 && storeyFt <= 12.5)) && !(sourceDoor?.kind === "hinged" && aspect > 0.65);
   const s: PhotoScale = scaleFromRead({ ...read, door: usableDoor ? candidate : null }, photoW, photoH);
-  return { pxPerFt: s.pxPerFt, by: s.by === "line" ? "line" : s.by === "door" ? "door" : s.by === "eave" ? "eave" : "none" };
+  // A building of three storeys or more, sized by its storeys: the wall is that many storeys tall, not the two it is drawn as.
+  const pxPerFt = s.by === "eave" && read.floors ? (s.pxPerFt * (read.storeys ?? 1)) / read.floors : s.pxPerFt;
+  return { pxPerFt, by: s.by === "line" ? "line" : s.by === "door" ? "door" : s.by === "eave" ? "eave" : "none" };
 }
 
 const ROOF_OF: Record<NonNullable<HouseRead["roof"]["kind"]>, HouseRoof> = { hip: "hip", "gable-side": "gable", "gable-end": "gable-end", shed: "shed", flat: "flat" };
@@ -285,8 +295,12 @@ export function houseFromPhoto(input: PhotoHouseInput): PhotoHouse | null {
     const to = Math.max(DECK_LIMITS.heightIn.min, Math.min(now, floor, sillIn - SILL_CLEAR_IN));
     if (to < now - 0.5) windowsIn = Math.round(to);
   }
-  const heightIn = doorHeightIn ?? oldDeckIn ?? windowsIn;
-  const heightBy: PhotoHouse["heightBy"] = doorHeightIn !== null ? "door" : oldDeckIn !== null ? "old-deck" : windowsIn !== null ? "windows" : null;
+  // THE DOOR AT GROUND LEVEL: its threshold reads under 7 in. and the deck stands higher — down to an inch under the
+  // threshold, never lower than a deck goes; only ever down.
+  const lowest = Math.max(DECK_LIMITS.heightIn.min, (thresholdIn ?? 0) - 1);
+  const groundDoorIn = thresholdIn !== null && thresholdIn < 7 && now !== null && lowest < now - 0.5 ? lowest : null;
+  const heightIn = doorHeightIn ?? oldDeckIn ?? groundDoorIn ?? windowsIn;
+  const heightBy: PhotoHouse["heightBy"] = doorHeightIn !== null ? "door" : oldDeckIn !== null ? "old-deck" : groundDoorIn !== null ? "ground-door" : windowsIn !== null ? "windows" : null;
   // A porch roof on posts: left out like the old deck unless it stays — then an existing cover where it was seen, its
   // front edge at the height the picture shows it.
   const porchRoof = porchRoofOf(read);
@@ -306,6 +320,11 @@ export function houseFromPhoto(input: PhotoHouseInput): PhotoHouse | null {
         .sort((a, b) => a.x0Ft - b.x0Ft)
     : [];
   const leftOut = leftOutWords({ lookPast: (read.lookPast ?? []).filter((b) => !(covers.length && b.kind === "porch-roof")) });
+  // WHAT STOOD IN THE WAY (2026-11-20): the vehicles, bushes, trees, fences, railings and rocks that covered part of
+  // the wall — not built, the wall read behind them.
+  const cleared = clearedWords(read);
+  /** The storeys the picture shows: a taller building's own count, drawn as two storeys of wall up to its eave. */
+  const seenStoreys = read.floors ?? storeys;
 
   const house: HouseDesign = {
     ...input.house,
@@ -331,10 +350,10 @@ export function houseFromPhoto(input: PhotoHouseInput): PhotoHouse | null {
   else delete house.pitch;
 
   // IN WORDS — what was seen and what was guessed.
-  const scaleWords = scale.by === "width" ? "the wall's width you typed" : scale.by === "line" ? (read.scaleLine?.kind === "storey" ? `one storey of the wall, window head to window head (${ftIn(read.scaleLine.lengthIn)})` : "your measure on the picture") : scale.by === "door" ? `the back door (${ftIn(DOOR_HEIGHT_FT)} tall)` : scale.by === "eave" ? `${storeys === 2 ? "two storeys" : "one storey"} of wall to the eave` : "nothing";
+  const scaleWords = scale.by === "width" ? "the wall's width you typed" : scale.by === "line" ? (read.scaleLine?.kind === "storey" ? `one storey of the wall, window head to window head (${ftIn(read.scaleLine.lengthIn)})` : "your measure on the picture") : scale.by === "door" ? `the back door (${ftIn(DOOR_HEIGHT_FT)} tall)` : scale.by === "eave" ? `${storeyWords(seenStoreys)} of wall to the eave` : "nothing";
   const rough = scale.by === "eave";
   facts.push({ id: "wall", label: "Wall", value: `≈ ${ftIn(Math.round(wallFt * 2) / 2)} wide · sized by ${scaleWords}`, guess: rough });
-  facts.push({ id: "storeys", label: "House", value: `${storeys === 2 ? "Two storeys" : "One storey"} · ${read.roof.kind ? ROOF_WORDS[read.roof.kind] : `${roof} roof (not seen — kept)`}${read.roof.pitch ? ` · about ${read.roof.pitch}/12` : ""}${ownWords.length ? ` · ${ownWords.join(", ")}` : ""}`, guess: !read.storeys || !read.roof.kind });
+  facts.push({ id: "storeys", label: "House", value: `${storeyWords(seenStoreys).charAt(0).toUpperCase()}${storeyWords(seenStoreys).slice(1)}${read.floors && eaveFt !== null ? ` (the wall drawn to its eave, ${ftIn(half(eaveFt))} up)` : ""} · ${read.roof.kind ? ROOF_WORDS[read.roof.kind] : `${roof} roof (not seen — kept)`}${read.roof.pitch ? ` · about ${read.roof.pitch}/12` : ""}${ownWords.length ? ` · ${ownWords.join(", ")}` : ""}`, guess: !read.storeys || !read.roof.kind });
   facts.push({ id: "steps", label: "Steps", value: jogs.length ? `${plural(jogs.length, "step")} in the wall — ${jogs.map((j) => `${j.dir === "toward" ? "out" : "back"} ${ftIn(j.depthFt)}`).join(", ")}${tallBump ? " · the bump-out is as tall as the house" : ""}` : openCorners.length ? `A straight wall so far — ${plural(openCorners.length, "corner")} seen in it, not yet a step` : "A straight wall", guess: unsizedSteps > 0 || (!jogs.length && openCorners.length > 0) });
   const winCount = openings.filter((o) => o.kind === "window").length;
   const stoodDoors = openings.filter((o) => o.kind !== "window");
@@ -345,9 +364,10 @@ export function houseFromPhoto(input: PhotoHouseInput): PhotoHouse | null {
     const kept = covers.length ? `the porch roof kept as an existing cover (${ftIn(covers[0].x1Ft - covers[0].x0Ft)} wide, ${ftIn(covers[0].outFt)} out)` : "";
     facts.push({ id: "left-out", label: "Left out", value: leftOut ? `${cap(leftOut)} — not built${oldDeck ? ": the new deck goes in its place" : ""}${kept ? ` · ${kept}` : ""}` : cap(kept), guess: false });
   }
+  if (cleared) facts.push({ id: "cleared", label: "In the way", value: `${cleared.charAt(0).toUpperCase()}${cleared.slice(1)} — cleared from in front of the wall, not built`, guess: false });
   facts.push({ id: "look", label: "Siding", value: `${MATERIAL_WORDS[read.material ?? "lap"]}${sidingColour ? "" : " · colour kept"}`, guess: !read.material, ...(sidingColour ? { swatch: sidingColour } : {}) });
   if (roofColour) facts.push({ id: "roof-colour", label: "Roof colour", value: "from the picture", guess: false, swatch: roofColour });
-  facts.push({ id: "deck", label: "The deck", value: `${centredOn === "middle" ? "In the middle of the wall" : `Centred on the ${centredOn}`}${windowsIn !== null && sillIn !== null ? ` · set low, ${ftIn(windowsIn / 12)} off the ground — under the window sills (the lowest is ${ftIn(sillIn / 12)} up)` : ""}`, guess: windowsIn !== null });
+  facts.push({ id: "deck", label: "The deck", value: `${centredOn === "middle" ? "In the middle of the wall" : `Centred on the ${centredOn}`}${heightBy === "ground-door" && groundDoorIn !== null ? ` · set low, ${ftIn(groundDoorIn / 12)} off the ground — the door stands at ground level` : heightBy === "windows" && windowsIn !== null && sillIn !== null ? ` · set low, ${ftIn(windowsIn / 12)} off the ground — under the window sills (the lowest is ${ftIn(sillIn / 12)} up)` : ""}`, guess: heightBy === "windows" || heightBy === "ground-door" });
 
   if (rough) checks.push("Sized by the storeys, the roughest way — type the wall's width (corner to corner) for a true size.");
   if (rough && read.doors.some((d) => d.kind !== "garage")) checks.push("The door's marked height does not agree with the wall. Include its full frame behind any railing, or enter the measured wall width.");
@@ -363,7 +383,7 @@ export function houseFromPhoto(input: PhotoHouseInput): PhotoHouse | null {
   if (read.confidence < 0.5) checks.push("The picture was hard to read — look over the lines before building.");
   if (read.note) checks.push(read.note);
 
-  return { house, wallFt, scale, deckAtFt, centredOn, heightIn, heightBy, sillIn, oldDeckIn, leftOut, porch, facts, checks };
+  return { house, wallFt, scale, deckAtFt, centredOn, heightIn, heightBy, sillIn, oldDeckIn, leftOut, cleared, porch, facts, checks };
 }
 
 /**

@@ -21,6 +21,15 @@
 // roof — lib/deck/houseInFront) is kept out of every pass that reads the wall off the pixels, shown on the picture as
 // left out, and not built; a door behind the old railing is carried down to the old floor; that floor's height is
 // offered as the new deck's; a porch roof on posts can be kept as an existing cover.
+//
+// ANY BUILDING, AND WHATEVER STANDS IN FRONT OF IT (2026-11-20 — owner, of a client's photo of a row of shops with a
+// van, a car and a hedge along the wall, refused as "not a house's wall": "make sure it accepts all kinds … even if
+// it's a commercial or any other buildings … removes everything, like cars, to open the wall … bushes, trees, stones,
+// railings, fences … and if something is hidden, logically continue it"). A shop, an office, a barn is read like a
+// house; the vehicles, bushes, trees, fences, railings and rocks in front of the wall are marked on the picture as
+// left out, like the old deck; a door or a window cut off at a car's roof is carried on behind it (lib/deck/
+// houseInFront settleBehindThings). Only a room or a picture with no building is refused — and the card then offers
+// to mark the wall by hand, so no picture is a dead end. A picture the browser cannot open says which kind it is.
 
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -60,7 +69,8 @@ import { deckClientPhotoData, deckClientPhotos, deckPhotoHref, readHouseCorner, 
 import { applyCornerVerdict, cornerCrop, unresolvedSteps } from "@/lib/deck/houseCorner";
 import { decidedWords, keepUnseenJogs, settleEave, settleOpenCorners, type CornerDecided, type CornerLean } from "@/lib/deck/houseSettle";
 import { roofClearOfWindows, type RoofFit } from "@/lib/deck/houseFit";
-import { LEFT_OUT_TAG, leftOut, oldDeckOf, removeInFront, settleBehindDeck } from "@/lib/deck/houseInFront";
+import { oldDeckOf, outMarks, removeInFront, settleBehindDeck, settleBehindThings } from "@/lib/deck/houseInFront";
+import { HEIC_REFUSAL, isHeicFile } from "@/lib/receiptImage";
 import { cropPhoto, shrinkPhoto, straightenPhoto, trimLetterbox } from "@/components/v3/deck-estimator-blueprint/deck-photo";
 import { NumberInput, Toggle, cx, feetText, parseFeet } from "./deck-v1-parts";
 
@@ -83,7 +93,7 @@ export interface HouseReview {
   /** The picture could not be read: the lines are a start to drag onto the wall. */
   byHand: string | null;
   /** How it was read: the looks taken, the model, the lines the picture's own edges moved. */
-  how?: { /** The wall's top line stood at the roof's top and was brought down to the eave; the corners decided at the first read (lib/deck/houseSettle, 2026-11-14). */ eaveDown?: boolean; decided?: CornerDecided[]; looks: number; model: string; snapped: number; split: number; /** The wall's steps measured off the photo's own pixels (lib/deck/wallSteps) — 0 when the photo didn't show them and the model's read stands. */ stepsFromPhoto?: number; /** Windows read off the picture itself (lib/deck/photoSnap findWindows), 0 when the model's boxes were lined up instead (2026-10-25). */ windowsFromPhoto?: number; /** Why the photo's pixels said nothing about the steps, and how many corners they found anyway (2026-10-24). */ stepsWhy?: WallStepsWhy; cornersFromPhoto?: number; /** The steps were read on the clean picture, before it was straightened (the warp, made from the model's leaning lines, loses the corners). */ stepsBeforeWarp?: boolean; /** The model's lines leaned this much, percent — enough to straighten — but the photo's own rows of windows ran parallel: kept square (2026-10-24). */ squareOn?: number; /** What the depth map did (2026-10-26): how many parts of the wall it set out or back, how many of those it turned round, how many raised or sunk parts it saw. */ corners?: { asked: number; set: number; gone: number }; depth?: { sections: number; flipped: number; relief: number } } | null;
+  how?: { /** The wall's top line stood at the roof's top and was brought down to the eave; the corners decided at the first read (lib/deck/houseSettle, 2026-11-14). */ eaveDown?: boolean; decided?: CornerDecided[]; looks: number; model: string; snapped: number; split: number; /** The wall's steps measured off the photo's own pixels (lib/deck/wallSteps) — 0 when the photo didn't show them and the model's read stands. */ stepsFromPhoto?: number; /** Windows read off the picture itself (lib/deck/photoSnap findWindows), 0 when the model's boxes were lined up instead (2026-10-25). */ windowsFromPhoto?: number; /** Why the photo's pixels said nothing about the steps, and how many corners they found anyway (2026-10-24). */ stepsWhy?: WallStepsWhy; cornersFromPhoto?: number; /** The steps were read on the clean picture, before it was straightened (the warp, made from the model's leaning lines, loses the corners). */ stepsBeforeWarp?: boolean; /** The model's lines leaned this much, percent — enough to straighten — but the photo's own rows of windows ran parallel: kept square (2026-10-24). */ squareOn?: number; /** What the depth map did (2026-10-26): how many parts of the wall it set out or back, how many of those it turned round, how many raised or sunk parts it saw. */ corners?: { asked: number; set: number; gone: number }; depth?: { sections: number; flipped: number; relief: number }; /** Doors and windows cut off at a car's roof or a hedge's top, carried on behind it (lib/deck/houseInFront settleBehindThings, 2026-11-20). */ behind?: { doors: number; windows: number } } | null;
   /** The wall's relief the depth map found — a bay, a chimney, a recessed entry — as boxes in the picture's fractions, for the 3D's raised and sunk parts. */
   relief?: DepthRelief[];
 }
@@ -131,6 +141,9 @@ export interface HousePhotoState {
   build: () => void;
   lookAgain: () => Promise<void>;
   removePhoto: () => void;
+  /** The picture was refused (a room, no building seen): the card offers to mark the wall on it by hand all the same (2026-11-20). */
+  canMarkByHand: boolean;
+  markByHand: () => Promise<void>;
 }
 
 function loadImg(file: Blob): Promise<{ img: HTMLImageElement; release: () => void }> {
@@ -263,6 +276,16 @@ function stepsWhyWords(why: WallStepsWhy | undefined, corners: number, decided =
   }
 }
 
+/** What the review says was carried on behind a car or a hedge. */
+function behindWords(b: { doors: number; windows: number }): string {
+  const parts = [b.doors ? (b.doors === 1 ? "a door" : `${b.doors} doors`) : "", b.windows ? (b.windows === 1 ? "a window" : `${b.windows} windows`) : ""].filter(Boolean);
+  return parts.length ? `, ${parts.join(" and ")} carried on behind what stood in front` : "";
+}
+
+/** The picture kinds a browser opens (each is re-saved as a JPEG before it is sent); an iPhone's HEIC opens in Safari. */
+const PICTURE_ACCEPT = "image/jpeg,image/png,image/webp,image/avif,image/gif,image/bmp,image/heic,image/heif";
+const PICTURE_NAME = /\.(jpe?g|png|webp|avif|gif|bmp|hei[cf])$/i;
+
 /** What the corner look did, for the review's line. */
 const cornerWords = (c: { asked: number; set: number; gone: number }) =>
   `, ${c.asked === 1 ? "its corner" : `${c.asked} corners`} looked at closer${c.set ? ` — ${c.set === 1 ? "a step" : `${c.set} steps`} set from ${c.set === 1 ? "it" : "them"}` : c.gone ? " — no step there" : " — still not plain which side comes out: tap the part that does"}`;
@@ -302,6 +325,8 @@ export function useHousePhoto({
   const [thumb, setThumb] = React.useState<string | null>(null);
   const [fileInput, setFileInput] = React.useState<HTMLInputElement | null>(null);
   const [camInput, setCamInput] = React.useState<HTMLInputElement | null>(null);
+  // A picture the reader refused, kept so its wall can still be marked by hand.
+  const [refused, setRefused] = React.useState<{ file: File; w: number; h: number } | null>(null);
   const photo = design.house.photo ?? null;
 
   // The saved picture's link (the stored URL never goes to the browser as is).
@@ -347,19 +372,54 @@ export function useHousePhoto({
     }
   }, [review, built, design]);
 
+  /** The picture kept on the server and the review opened on it. */
+  const keepAndReview = async (image: { file: File; w: number; h: number }, rest: Omit<HouseReview, "url" | "href" | "w" | "h" | "wallWidthFt" | "useHeight" | "veneer">) => {
+    setBusy("Saving the picture…");
+    const up = new FormData();
+    up.set("file", image.file);
+    up.set("w", String(image.w));
+    up.set("h", String(image.h));
+    const saved = await api.upload(up);
+    if (!saved.ok) {
+      setError(saved.error);
+      return;
+    }
+    setRefused(null);
+    setReview({
+      url: saved.url,
+      // No file store on the server (the client's page): the picture is shown from the browser's own copy, and the
+      // house is built without keeping it.
+      href: saved.href || URL.createObjectURL(image.file),
+      w: saved.w,
+      h: saved.h,
+      wallWidthFt: null,
+      useHeight: true,
+      veneer: true,
+      ...rest,
+    });
+  };
+
   const fromFile = async (file: File) => {
     setBusy("Reading the picture…");
     setError(null);
+    setRefused(null);
     setClientPhotos(null);
     try {
-      const small = await shrinkPhoto(file);
+      // ANY PICTURE A BROWSER OPENS (2026-11-20): it is re-saved as a JPEG on the way; one it cannot open says which
+      // kind it is — an iPhone's HEIC outside Safari, or no picture at all.
+      if (!file.type.startsWith("image/") && !PICTURE_NAME.test(file.name)) throw new Error("That file is not a picture — upload a photo of the wall (JPEG, PNG, WebP or HEIC).");
+      const small = await shrinkPhoto(file).catch((err) => {
+        throw isHeicFile(file) ? new Error(HEIC_REFUSAL) : err;
+      });
       const clean = await trimLetterbox(small.file, small.w, small.h);
-      setBusy("Finding the house's wall…");
+      setBusy("Finding the building's wall…");
       const res = await api.read(await lookForm(clean, "wide"));
-      // NOT A HOUSE (2026-10-26 — owner: "first we gotta make sure it's the house"): a room, a car, a plan drawing gets
-      // the model's word on the card, and nothing to drag lines onto.
-      if (!res.ok && res.reason === "not-a-house") {
+      // NO BUILDING IN IT (2026-10-26 — owner: "first we gotta make sure it's the house"; 2026-11-20: any building is
+      // read, a shop like a house): a room, a car by itself, a plan drawing gets the model's word on the card — and the
+      // offer to mark the wall by hand all the same, should the reader have been wrong about it.
+      if (!res.ok && res.reason === "not-a-building") {
         setError(res.error);
+        setRefused(clean);
         return;
       }
       let image: { file: File; w: number; h: number } = clean;
@@ -393,6 +453,12 @@ export function useHousePhoto({
         // THE DOORS BEHIND THE OLD DECK (2026-11-13): a door boxed only down to the old railing's top rail stands on
         // the old deck's floor — carried down to it, a whole door again (lib/deck/houseInFront).
         read = settleBehindDeck(read).read;
+        // …AND BEHIND A CAR, A HEDGE, A FENCE (2026-11-20 — owner: "if something is hidden, logically continue it"): a
+        // garage door cut off at a car's roof goes down to the wall's foot, a door boxed too squat to be a whole door is
+        // made whole, a window in a row takes its neighbours' height.
+        const behindSet = settleBehindThings(read, image.w, image.h);
+        read = behindSet.read;
+        const behind = behindSet.doors || behindSet.windows ? { doors: behindSet.doors, windows: behindSet.windows } : null;
         // A SQUARE-ON SHOT STAYS SQUARE (2026-10-24 — owner, the same photo: "still wrong"). The model's eave and base
         // lines lean a few per cent off the wall's; 3 % made a square-on photo look angled, it was "straightened", its
         // corners leaned and the wall's steps went unread. The photo says which it is (lib/deck/wallSteps
@@ -533,39 +599,14 @@ export function useHousePhoto({
         const settled = settleOpenCorners(read, { model: modelSections, leans });
         read = settled.read;
         if (eaveDown || settled.decided.length) how = { ...(how ?? { looks, model: res.model, snapped: 0, split: 0 }), ...(eaveDown ? { eaveDown: true } : {}), ...(settled.decided.length ? { decided: settled.decided } : {}) };
+        if (behind) how = { ...(how ?? { looks, model: res.model, snapped: 0, split: 0 }), behind };
       } else
         byHand = res.configured
           ? `${res.error} Drag the lines onto the wall, then add the windows and the door.`
           : "The picture can't be read here — drag the lines onto the wall, then add the windows and the door.";
       setBusy("Matching the colours…");
       const measured = res.ok ? await measureColours(image.file, read) : { siding: null, roof: null };
-      setBusy("Saving the picture…");
-      const up = new FormData();
-      up.set("file", image.file);
-      up.set("w", String(image.w));
-      up.set("h", String(image.h));
-      const saved = await api.upload(up);
-      if (!saved.ok) {
-        setError(saved.error);
-        return;
-      }
-      setReview({
-        url: saved.url,
-        // No file store on the server (the client's page): the picture is shown from the browser's own copy, and the
-        // house is built without keeping it.
-        href: saved.href || URL.createObjectURL(image.file),
-        w: saved.w,
-        h: saved.h,
-        read,
-        measured,
-        wallWidthFt: null,
-        useHeight: true,
-        veneer: true,
-        straightened,
-        byHand,
-        how,
-        relief,
-      });
+      await keepAndReview(image, { read, measured, straightened, byHand, how, relief });
     } catch (err) {
       setError(err instanceof Error ? err.message : "The picture could not be read.");
     } finally {
@@ -576,6 +617,18 @@ export function useHousePhoto({
   };
   const onFile = (file: File | null) => {
     if (file && !busy) void fromFile(file);
+  };
+  /** A refused picture's wall marked by hand: the review opens on it with the lines to drag (2026-11-20). */
+  const markByHand = async () => {
+    if (!refused || busy) return;
+    setError(null);
+    try {
+      await keepAndReview(refused, { read: blankHouseRead(), measured: { siding: null, roof: null }, straightened: null, byHand: "Drag the lines onto the wall, then add the windows and the door.", how: null });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The picture could not be saved.");
+    } finally {
+      setBusy(null);
+    }
   };
 
   const openClientPhotos = async () => {
@@ -682,6 +735,8 @@ export function useHousePhoto({
     build,
     lookAgain,
     removePhoto,
+    canMarkByHand: !!refused,
+    markByHand,
   };
 }
 
@@ -695,7 +750,7 @@ function PhotoInputs({ fileInput, camInput, onFile }: { fileInput: (el: HTMLInpu
         ref={fileInput}
         className="v1-file-hidden"
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+        accept={PICTURE_ACCEPT}
         tabIndex={-1}
         aria-hidden="true"
         onChange={(e) => onFile(e.target.files?.[0] ?? null)}
@@ -749,8 +804,8 @@ export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: De
             <b>{hp.audience === "client" ? "Build your house from a photo" : "Build the house from a photo"}</b>
             <span>
               {hp.audience === "client"
-                ? "Stand in the yard and take the back (or side) wall where the deck goes, the whole wall in the picture. Its shape, steps, windows and doors, storeys, roof and colour come off it — then adjust anything."
-                : "The back (or side) wall where the deck goes — the client’s picture or yours. The wall, its steps, the windows and doors, the storeys, the roof and the colour come off it; then adjust anything."}
+                ? "Stand outside and take the back (or side) wall where the deck goes, the whole wall in the picture — a house, a shop, any building. Its shape, steps, windows and doors, storeys, roof and colour come off it, and cars, bushes or a fence in front of it are left out — then adjust anything."
+                : "The back (or side) wall where the deck goes — the client’s picture or yours, of a house, a shop or any building. The wall, its steps, the windows and doors, the storeys, the roof and the colour come off it; cars, bushes or a fence in front of it are left out; then adjust anything."}
             </span>
           </div>
           <div className="v1-row-acts">
@@ -779,7 +834,16 @@ export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: De
           <span>{hp.busy}</span>
         </div>
       ) : null}
-      {hp.error ? <p className="v1-call v1-call-bad">{hp.error}</p> : null}
+      {hp.error ? (
+        <p className="v1-call v1-call-bad" data-deck-house-photo-error>
+          {hp.error}
+          {hp.canMarkByHand ? (
+            <button type="button" className="v1-btn v1-btn-sm v1-hp-by-hand" onClick={() => void hp.markByHand()} disabled={!!hp.busy} data-deck-house-photo-by-hand>
+              It is the wall — mark it by hand
+            </button>
+          ) : null}
+        </p>
+      ) : null}
       {hp.clientPhotos ? (
         <div className="v1-hp-clients" data-deck-house-photo-client-list>
           <div className="v1-pop-head">
@@ -951,7 +1015,13 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
   const selectedName = sel ? (selectedKind === "win" ? "Window" : "Door") + " " + (sel.i + 1) : "";
   const veneer = b?.house.material === "brick" || b?.house.material === "stone";
   // What stood in front of the wall (2026-11-13): shown where it is, said to be left out, each one taken back with its ×.
-  const outThings = leftOut(read);
+  const outThings = outMarks(read);
+  // On a phone each mark is a small numbered disc: one that would land on an earlier one is moved a disc's width aside.
+  const outNudge = outThings.map((t, n) => {
+    const x = (t.box.x0 + t.box.x1) / 2;
+    const near = outThings.slice(0, n).filter((u) => Math.abs((u.box.x0 + u.box.x1) / 2 - x) < 0.08 && Math.abs(u.box.y0 - t.box.y0) < 0.09).length;
+    return (x > 0.8 ? -1 : 1) * near * 26;
+  });
   const oldDeck = oldDeckOf(read);
   const keptCover = !!b?.house.covers?.length;
   // On the page itself, above the app's sidebar (the studio's own layer sits under it), in the studio's style scope.
@@ -964,7 +1034,7 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
             <div>
               <h3 className="v1-h3">Here&rsquo;s what I see</h3>
               <span className="v1-meta">
-                {r.byHand ? "Marked by hand" : `Read off the photo${r.how ? ` in ${r.how.looks === 2 ? "two looks" : "one look"}${r.how.windowsFromPhoto ? `, its ${r.how.windowsFromPhoto} windows read off the picture` : r.how.snapped ? ", lined up with its edges" : ""}${r.how.stepsFromPhoto ? `, the wall's steps measured off the photo${r.how.stepsBeforeWarp ? " before it was straightened" : ""}` : r.how.stepsFromPhoto === 0 ? `, ${stepsWhyWords(r.how.stepsWhy, r.how.cornersFromPhoto ?? 0, !!r.how.decided?.length)}` : ""}${r.how.eaveDown ? ", the wall's top line brought down from the roof's top to the eave" : ""}${r.how.decided ? decidedWords(r.how.decided) : ""}${r.how.squareOn ? ", shot square-on — not straightened" : ""}${r.how.depth ? depthWords(r.how.depth) : ""}${r.how.corners ? cornerWords(r.how.corners) : ""} (${r.how.model})` : ""}${b?.leftOut ? ` · ${b.leftOut} left out` : ""}${r.straightened ? ` · straightened (the shot was ${r.straightened}% off square)` : ""}`} — drag any line that&rsquo;s off; tap a part
+                {r.byHand ? "Marked by hand" : `Read off the photo${r.how ? ` in ${r.how.looks === 2 ? "two looks" : "one look"}${r.how.windowsFromPhoto ? `, its ${r.how.windowsFromPhoto} windows read off the picture` : r.how.snapped ? ", lined up with its edges" : ""}${r.how.stepsFromPhoto ? `, the wall's steps measured off the photo${r.how.stepsBeforeWarp ? " before it was straightened" : ""}` : r.how.stepsFromPhoto === 0 ? `, ${stepsWhyWords(r.how.stepsWhy, r.how.cornersFromPhoto ?? 0, !!r.how.decided?.length)}` : ""}${r.how.eaveDown ? ", the wall's top line brought down from the roof's top to the eave" : ""}${r.how.decided ? decidedWords(r.how.decided) : ""}${r.how.squareOn ? ", shot square-on — not straightened" : ""}${r.how.depth ? depthWords(r.how.depth) : ""}${r.how.corners ? cornerWords(r.how.corners) : ""}${r.how.behind ? behindWords(r.how.behind) : ""} (${r.how.model})` : ""}${b?.leftOut ? ` · ${b.leftOut} left out` : ""}${b?.cleared ? ` · ${b.cleared} cleared from the wall` : ""}${r.straightened ? ` · straightened (the shot was ${r.straightened}% off square)` : ""}`} — drag any line that&rsquo;s off; tap a part
                 of the wall to set it out or back. Select a window or door to move it, resize its corners, or change its bounds below.
               </span>
             </div>
@@ -1062,10 +1132,12 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                     </span>
                   ) : null,
                 )}
-                {outThings.map(({ i, box }) => (
-                  <span key={`lpt${i}`} className={cx("v1-hp-out-tag", box.kind === "porch-roof" && keptCover && "is-kept")} style={{ left: pct((box.x0 + box.x1) / 2), top: pct(box.y0) }} data-deck-house-left-out={box.kind}>
-                    {LEFT_OUT_TAG[box.kind]} — {box.kind === "porch-roof" && keptCover ? "kept" : "left out"}
-                    <button type="button" onClick={() => setRead(removeInFront(read, i))} aria-label={`${LEFT_OUT_TAG[box.kind]}: not there — take this mark off`} title="Not there — take this mark off">
+                {outThings.map(({ i, box, tag }, n) => (
+                  <span key={`lpt${i}`} className={cx("v1-hp-out-tag", box.kind === "porch-roof" && keptCover && "is-kept")} style={{ left: pct((box.x0 + box.x1) / 2), top: pct(box.y0), "--nudge": `${outNudge[n]}px` } as React.CSSProperties} data-deck-house-left-out={box.kind}>
+                    {/* on a phone only this number shows on the picture; the names are listed under it */}
+                    <b className="v1-hp-out-n" aria-hidden="true">{n + 1}</b>
+                    <span className="v1-hp-out-name">{tag} — {box.kind === "porch-roof" && keptCover ? "kept" : "left out"}</span>
+                    <button type="button" onClick={() => setRead(removeInFront(read, i))} aria-label={`${tag}: not there — take this mark off`} title="Not there — take this mark off">
                       {/* a plain ×: an icon here would be an svg, and every svg in the picture is laid over the whole of it */}
                       <span aria-hidden="true">×</span>
                     </button>
@@ -1096,6 +1168,23 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                   </button>
                 ))}
               </div>
+              {outThings.length ? (
+                // A phone's picture is too narrow for a name on every mark (six stood on top of each other, 2026-11-20):
+                // there each mark carries a number, and the names stand here with their ×.
+                <div className="v1-hp-out-list" data-deck-house-left-out-list>
+                  <span className="v1-lbl">Left out — tap × on one that is wrong</span>
+                  {outThings.map(({ i, box, tag }, n) => (
+                    <span key={`lpc${i}`} className={cx("v1-hp-out-chip", box.kind === "porch-roof" && keptCover && "is-kept")} data-out-kind={box.kind}>
+                      <b>{n + 1}</b>
+                      {tag}
+                      {box.kind === "porch-roof" && keptCover ? " — kept" : ""}
+                      <button type="button" onClick={() => setRead(removeInFront(read, i))} aria-label={`${tag}: not there — take this mark off`} title="Not there — take this mark off">
+                        <span aria-hidden="true">×</span>
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               <WallTopView sections={sections} selected={secSel} onPick={(i) => setSel(secSel === i ? null : { kind: "sec", i })} />
               {sel && selectedKind && selectedBox ? <div className="v1-hp-opening" data-house-opening-editor>
                 <b>{selectedName}</b>
@@ -1242,6 +1331,14 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                   </span>
                 </p>
               ) : null}
+              {b?.cleared ? (
+                <p className="v1-call v1-call-pass" data-deck-house-cleared-note>
+                  <b>Cleared from in front of the wall</b>
+                  <span>
+                    The house is built without {b.cleared}. The wall, its doors and its windows are read behind what stood there, and a door or a window partly hidden is drawn whole. Marked in yellow on the picture — tap × on a mark that is wrong.
+                  </span>
+                </p>
+              ) : null}
               {b ? (
                 <ul className="v1-hp-facts" data-deck-house-review-facts>
                   {b.facts.map((f) => (
@@ -1274,6 +1371,8 @@ export function HousePhotoReview({ hp, design }: { hp: HousePhotoState; design: 
                 <Toggle checked={r.useHeight} onChange={(on) => hp.setReview((v) => (v ? { ...v, useHeight: on } : v))}>
                   {b.heightBy === "old-deck" ? (
                     <>Set the new deck&rsquo;s floor where the old deck&rsquo;s is — {b.heightIn} in. off the ground (now {design.heightIn} in.)</>
+                  ) : b.heightBy === "ground-door" ? (
+                    <>The door stands at ground level — set the deck as low as it goes, {b.heightIn} in. off the ground, so its boards don&rsquo;t cross the door (now {design.heightIn} in.)</>
                   ) : b.heightBy === "windows" ? (
                     <>
                       No door seen — set the deck low, {b.heightIn} in. off the ground, so its boards stay under the window sills{b.sillIn !== null ? ` (the lowest is ${b.sillIn} in. up)` : ""} — now {design.heightIn} in.

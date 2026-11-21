@@ -57,11 +57,11 @@ export const SPOTLIGHT: Record<SpotlightTool, SpotlightDef> = {
    surface parses `?tool=` with parseSpotlightTool below, which never returns them, so a Classic card, banner, sign-up
    or Subscription page treats `?tool=video` exactly as it treats no tool at all. Only the new plans' surfaces read
    them, through parseAdTool (lib/toolPlans/shared toolForAdKey turns a key into the main tool). */
-export type ToolsAdKey = "video" | "texting" | "crm" | "home-builder" | "remodeler";
+export type ToolsAdKey = "video" | "texting" | "crm" | "home-builder" | "remodeler" | "lawn";
 /** Any ad's `?tool=` key: today's (Classic) or one of the new plans'. */
 export type AdTool = SpotlightTool | ToolsAdKey;
 
-export const TOOLS_AD_KEYS: readonly ToolsAdKey[] = ["video", "texting", "crm", "home-builder", "remodeler"];
+export const TOOLS_AD_KEYS: readonly ToolsAdKey[] = ["video", "texting", "crm", "home-builder", "remodeler", "lawn"];
 
 /** Labels and spellings. The spellings carry each tool's own id (smartcrm, builder), so `?tool=<id>` finds it too. */
 export const TOOLS_AD: Record<ToolsAdKey, { label: string; aliases: readonly string[] }> = {
@@ -70,6 +70,8 @@ export const TOOLS_AD: Record<ToolsAdKey, { label: string; aliases: readonly str
   crm: { label: "Smart CRM", aliases: ["smartcrm", "smart-crm"] },
   "home-builder": { label: "Home Builder", aliases: ["builder", "homebuilder", "new-construction"] },
   remodeler: { label: "Remodeler", aliases: ["remodel", "remodeling"] },
+  // Yard and Lawn Works (a tool of the new plans since 2026-11-20).
+  lawn: { label: "Yard and Lawn Works", aliases: ["yard", "lawn-care", "lawncare", "landscaping", "lawn-estimator", "yard-and-lawn-works"] },
 };
 
 /** `?tool=` for the new plans: a Classic key or spelling first (exactly as parseSpotlightTool reads it), then the new

@@ -39,7 +39,7 @@ import type { Metadata } from "next";
 import { NoOrgError, UnauthorizedError, isLimitedRole, isSalesRole, isWorkerRole, requireOrg } from "@/lib/orgContext";
 import { isPageLocked } from "@/lib/customPageAccess";
 import { canUseDeckEstimator } from "@/lib/deck/access";
-import { canUseLawnEstimator } from "@/lib/lawn/access";
+import { lawnOpenFor } from "@/lib/lawn/access";
 import { clientLinksByProposal } from "@/lib/deck/clientLinksServer";
 import { clientStanding, standingLine } from "@/lib/deck/clientDesign";
 import { agoLabel } from "@/components/v3/proposals-blueprint/proposals-query";
@@ -117,7 +117,7 @@ export default async function ManualBlueprintPage({
 
   // A lawn estimate opens again in the lawn estimator, on its map (owner, 2026-11-17) — for whoever may use it.
   if (data.proposal?.trade === "lawn" && !isLimitedRole(ctx.role)) {
-    data.proposal.lawnEditable = await canUseLawnEstimator(ctx.user).catch(() => false);
+    data.proposal.lawnEditable = await lawnOpenFor(ctx.user, ctx.organizationId).catch(() => false);
   }
 
   return <ManualBlueprintContent data={data} />;

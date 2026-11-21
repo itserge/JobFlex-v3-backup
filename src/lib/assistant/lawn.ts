@@ -6,7 +6,7 @@ import "server-only";
 // (lib/lawn/pricing priceYard, the visits counted on the season's calendar as the lawn page counts them), filed as
 // a DRAFT (lib/lawn/proposalWrite) and offered for sending. Where the photo can't be read — or they just say the
 // lawn's size — a yard sized from what was said stands in (lib/assistant/estimatorWords yardFromSaid) and the scope
-// says the first visit measures it. The lawn estimator is in preview: the same accounts the page lets in.
+// says the first visit measures it. Yard and Lawn Works answers only an account that holds it: the same ones the page lets in (lib/lawn/access).
 import { z } from "zod";
 import { db } from "@/lib/db";
 import type { ReadTool, WriteTool } from "@/lib/assistant/tools";
@@ -17,7 +17,7 @@ import { LAWN_SERVICES, LAWN_SERVICE_WORDS, LAWN_USUAL, sqftWords, yardFromSaid 
 import { enforceRateLimit, HOUR, RateLimitError } from "@/lib/rateLimit";
 import { stateFromAddress } from "@/lib/pricing/salesTax";
 import { locationIndex } from "@/lib/estimate/location-index";
-import { canUseLawnEstimator } from "@/lib/lawn/access";
+import { lawnOpenFor } from "@/lib/lawn/access";
 import { readProperty, ReadError } from "@/lib/lawn/read";
 import { measureSite } from "@/lib/lawn/site";
 import type { YardMeasures } from "@/lib/lawn/measure";
@@ -50,7 +50,7 @@ type LawnRead = {
 
 async function lawnGate(actor: AssistantActor): Promise<string | null> {
   const user = await db.user.findUnique({ where: { id: actor.userId }, select: { id: true, email: true } });
-  if (!user || !(await canUseLawnEstimator(user))) return "The lawn estimator is in preview for admins, so I can't price lawns on your account yet. I can price it with Smart Proposal instead — say 'price it'.";
+  if (!user || !(await lawnOpenFor(user, actor.organizationId))) return "Yard and Lawn Works isn't on your plan, so I can't price lawns on your account yet — the owner can add it on the Subscription page. I can price it with Smart Proposal instead — say 'price it'.";
   return null;
 }
 

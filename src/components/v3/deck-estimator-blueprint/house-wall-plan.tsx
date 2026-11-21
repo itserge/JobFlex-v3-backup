@@ -41,9 +41,20 @@
 // nothing — the pad says the wall is locked, with Unlock beside it. The deck
 // still slides and grows; pulled past the wall's end it runs on past the
 // house's corner (lib/deck/house lockedEnd), the house stays where it is.
+//
+// STILL UNDER THE HAND (2026-11-20 — owner: "when I move the toggles and the map it's kind of vibrating everything …
+// make it very smooth, not shaking"). The drawing already held its own view while something was dragged; the PAGE
+// round it did not hold still. Each half foot of a drag changes words elsewhere — the viewer's line of facts wrapped
+// onto a second line and back ("30 ft" / "30'-6\""), the deck's shape card above the small drawing grew a row as the
+// deck crossed a step of the wall — and the drawing's box moved or resized under the pointer, which was still read
+// against the box as it stood when the drag began. Now, after every change and before every move, the box is
+// measured again (`settle`): moved down or up, the page is scrolled by as much, so the drawing is back where it was;
+// what a scroll cannot take (the viewer is pinned; the box changed its size) is taken by the view itself, shifted
+// and sized so that every point of the drawing stays on the same pixel of the screen.
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { DECK_LIMITS, shapeOutline, type DeckShape } from "@/lib/deck/design";
+import { planBoxMoved, planFeetAt, planViewHeld } from "@/lib/deck/planView";
 import { BOW_SIDE_WORDS, BOW_STEP_FT, bowApex, bowOf, bowPatch, bowRadiusWords, bowedSides } from "@/lib/deck/curve";
 import {
   FRONT_HAND,
@@ -118,11 +129,56 @@ function samePick(a: WallPick | null, b: WallPick | null): boolean {
 
 type DragKind = "jog" | "left" | "right" | "part" | "deck-right" | "deck-left" | "deck-front" | "bow" | "deck-slide" | "pan" | "front-part" | "front-pull" | "front-step" | "side-left" | "side-right" | "corner";
 const sameShape = (a: DeckShape, b: DeckShape) => a === b || JSON.stringify(a) === JSON.stringify(b);
+/**
+ * The drawing brought back to where it stood on the screen (`top`, px) by scrolling what holds it: each thing that
+ * scrolls, from the nearest outward, by what is still left. A scroll that does not move the drawing — it is pinned
+ * inside that scroller, as the viewer is — is taken back. Back comes the drawing's box as it then stands.
+ */
+function scrolledBackTo(svg: Element, top: number): DOMRect {
+  let r = svg.getBoundingClientRect();
+  for (let p = svg.parentElement; p && Math.abs(r.top - top) >= 0.5; p = p.parentElement) {
+    const flow = getComputedStyle(p).overflowY;
+    if (flow !== "auto" && flow !== "scroll") continue;
+    const was = p.scrollTop;
+    p.scrollTop = was + (r.top - top);
+    if (p.scrollTop === was) continue;
+    let now = svg.getBoundingClientRect();
+    if (Math.abs(now.top - r.top) < 0.25) {
+      p.scrollTop = was;
+      continue;
+    }
+    // The shell scales its pages (zoom): a scroll of one is not one pixel of the screen. What the first scroll left
+    // over is scrolled again by the rate it showed.
+    const rate = (r.top - now.top) / (p.scrollTop - was);
+    if (Math.abs(now.top - top) >= 0.5 && Number.isFinite(rate) && rate > 0) {
+      p.scrollTop += (now.top - top) / rate;
+      now = svg.getBoundingClientRect();
+    }
+    r = now;
+  }
+  return r;
+}
+
+/**
+ * ONE DRAG HOLDS EVERY DRAWING OF THE WALL STILL (2026-11-20). The small drawing in the House step and the large one in
+ * the viewer show the same wall, side by side on a desk. Each held its own view while it was the one dragged — the
+ * other went on re-fitting itself at every half foot, growing and shrinking beside the hand (and, the small one,
+ * pushing the form under it up and down). The drawing that is dragged says so here; every other one keeps the view it
+ * had until the hand lets go.
+ */
+type DragNote = { from: string; kind: DragKind | null };
+const dragBus: EventTarget | null = typeof EventTarget === "undefined" ? null : new EventTarget();
+const tellDrag = (note: DragNote) => {
+  dragBus?.dispatchEvent(new CustomEvent<DragNote>("wall-drag", { detail: note }));
+};
+
 interface Drag {
   kind: DragKind;
   id?: string;
   part?: number;
   parts: number;
+  /** The drawing's box on the screen and the view in it, as the pointer is read against them: the drag's start, kept
+   *  true by `settle` when the page round the drawing moves. */
   rect: DOMRect;
   vb: { x: number; y: number; w: number; h: number };
   /** The pointer at the start, screen px and drawing feet. */
@@ -445,6 +501,23 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
   const stepPick = (i: number): WallPick => ({ kind: "fstep", index: i, n: fparts.length });
 
   const [pick, setPick] = React.useState<WallPick | null>(null);
+  // Another drawing of this wall is being dragged: this one keeps the view it has, and re-fits when that drag ends.
+  const me = React.useId();
+  const holdState = React.useRef({ view, widthFt: W, leftFt: house.leftFt, pick });
+  React.useEffect(() => {
+    holdState.current = { view, widthFt: W, leftFt: house.leftFt, pick };
+  });
+  React.useEffect(() => {
+    if (!dragBus) return;
+    const on = (e: Event) => {
+      const note = (e as CustomEvent<DragNote>).detail;
+      if (note.from === me) return;
+      const st = holdState.current;
+      setHeld(note.kind ? { view: st.view, kind: note.kind, widthFt: st.widthFt, leftFt: st.leftFt, pick: st.pick } : null);
+    };
+    dragBus.addEventListener("wall-drag", on);
+    return () => dragBus.removeEventListener("wall-drag", on);
+  }, [me]);
   /** A word on a drag that could not do what it was asked (no steps left, no room). */
   const [notice, setNotice] = React.useState<string | null>(null);
   const [hover, setHover] = React.useState<WallPick | null>(null);
@@ -538,13 +611,8 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
 
   /* ── dragging ── */
   const drag = React.useRef<Drag | null>(null);
-  const feetAt = (rect: DOMRect, vb: Drag["vb"], clientX: number, clientY: number) => {
-    // The drawing keeps its proportions inside the box (meet): the scale is the smaller of the two, centred.
-    const k = Math.min(rect.width / vb.w, rect.height / vb.h) || 1;
-    const ox = rect.left + (rect.width - vb.w * k) / 2;
-    const oy = rect.top + (rect.height - vb.h * k) / 2;
-    return { x: vb.x + (clientX - ox) / k, y: vb.y + (clientY - oy) / k, k };
-  };
+  // The drawing keeps its proportions inside the box (meet): the scale is the smaller of the two, centred (lib/deck/planView).
+  const feetAt = (rect: DOMRect, vb: Drag["vb"], clientX: number, clientY: number) => planFeetAt(rect, vb, clientX, clientY);
   const start = (e: React.PointerEvent<SVGElement>, kind: DragKind, pickHere: WallPick | null, extra: { id?: string; part?: number; index?: number; side?: "left" | "right"; at0?: number; clip0?: number; sideBack?: number } = {}) => {
     const svg = svgRef.current;
     if (!svg || e.button !== 0) return;
@@ -566,15 +634,40 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
     };
     if (pickHere) setPick(pickHere);
     setNotice(null);
-    if (kind !== "pan") setHeld({ view: vb, kind, widthFt: W, leftFt: house.leftFt, pick });
+    if (kind !== "pan") {
+      setHeld({ view: vb, kind, widthFt: W, leftFt: house.leftFt, pick });
+      tellDrag({ from: me, kind });
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
     // Focus follows the pointer, so the arrow keys move what was just picked.
     if (kind !== "pan") (e.currentTarget as SVGElement).focus({ preventScroll: true });
   };
+  /**
+   * STILL UNDER THE HAND: the drawing's box, measured again while something is dragged. Where the page moved it up or
+   * down (words above it grew or shrank), the nearest thing that scrolls is scrolled by as much — the drawing is back
+   * where it was. What is left — the box changed its size, or nothing scrolls (the viewer is pinned) — goes into the
+   * view: shifted and sized so every point of the drawing stays on the same pixel, the pointer read against the new box.
+   */
+  const settle = () => {
+    const d = drag.current;
+    const svg = svgRef.current;
+    if (!d || !svg || d.kind === "pan") return;
+    if (!planBoxMoved(d.rect, svg.getBoundingClientRect())) return;
+    const r = scrolledBackTo(svg, d.rect.top);
+    if (!planBoxMoved(d.rect, r)) return;
+    const vb = planViewHeld(d.rect, d.vb, r);
+    d.rect = r;
+    d.vb = vb;
+    setHeld((h) => (h ? { ...h, view: vb } : h));
+  };
+  // After every change the drag made, before the browser paints it.
+  React.useLayoutEffect(settle);
   const move = (e: React.PointerEvent<SVGSVGElement>) => {
     const d = drag.current;
     if (!d) return;
+    // …and before each move is read: the page may have moved since (a picture loaded, a price settled).
+    settle();
     const dxPx = e.clientX - d.x0;
     const dyPx = e.clientY - d.y0;
     if (!d.moved) {
@@ -631,6 +724,7 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
       if (parts.length !== d.parts) {
         drag.current = null;
         setHeld(null);
+        tellDrag({ from: me, kind: null });
         return;
       }
       if (d.axis === "x") {
@@ -742,6 +836,7 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
     const d = drag.current;
     drag.current = null;
     setHeld(null);
+    if (d && d.kind !== "pan") tellDrag({ from: me, kind: null });
     if (d && d.kind === "pan" && !d.moved) setPick(null);
   };
   const key = (e: React.KeyboardEvent<SVGElement>, a: WallPick) => {

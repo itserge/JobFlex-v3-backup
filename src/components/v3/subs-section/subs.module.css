@@ -246,21 +246,24 @@
 .waitRow.waitRow.waitRow {
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto;
 }
-.contractRow .linkBtn,
+/* The class three times, like the rules they answer (2026-11-20): written once, `.contractRow .mono` lost to
+   `.mono.mono.mono`'s nowrap and `.contractRow` (in the phone rule) to its own four columns — on a phone an invoice's
+   mono line ran off the screen and the name sat in a sliver. */
+.contractRow.contractRow.contractRow .linkBtn,
 .waitRow.waitRow.waitRow .linkBtn {
   text-align: left;
 }
-.contractRow .mono,
+.contractRow.contractRow.contractRow .mono,
 .waitRow.waitRow.waitRow .mono {
   white-space: normal;
   overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
-  .contractRow,
+  .contractRow.contractRow.contractRow,
   .waitRow.waitRow.waitRow {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .contractRow > :nth-child(n + 3),
+  .contractRow.contractRow.contractRow > :nth-child(n + 3),
   .waitRow.waitRow.waitRow > :nth-child(n + 3) {
     grid-column: 1 / -1;
     justify-content: flex-start;

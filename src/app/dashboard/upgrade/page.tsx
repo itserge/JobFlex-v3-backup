@@ -43,6 +43,7 @@ import { DevPlanSimulator } from "./dev-plan-simulator";
 import { applyCheckoutReturn } from "@/lib/checkoutReturn";
 import { planTermState } from "@/lib/planChange";
 import { isToolsSlug } from "@/lib/toolPlans/shared";
+import { COME_BACK_HREF, comeBackState } from "@/lib/comeBack";
 import { compPlanOnSafe } from "@/lib/compPlan/server";
 import { COMP_PLAN_NAME } from "@/lib/compPlan/shared";
 import { toolsPlansOn } from "@/lib/toolPlans/server";
@@ -79,6 +80,11 @@ export default async function UpgradePage({
   if ((await compPlanOnSafe(ctx.organizationId)) && (await toolsPlansOn().catch(() => false))) redirect("/dashboard/subscription#plans");
 
   const params = await searchParams;
+  /* A PLAN THAT ENDED (owner, 2026-11-20 — lib/comeBack: "if they cancel their subscription and later want to get back
+     again should use new subscription plan like we have now"): with the new plans on sale, a company on the Free plan
+     comes back through the builder on the Subscription page, never these Classic cards. A return from Stripe
+     (`session_id`) is finished here first, as before. */
+  if (!params.session_id && (await comeBackState(ctx.organizationId)).back) redirect(COME_BACK_HREF);
   // TEMP (2026-09-19): ?simulated=&dir= is the dev simulator's return leg —
   // read ONLY behind the server gate, so on Vercel both parameters are inert.
   const devSim = isDevSimulationEnabled();

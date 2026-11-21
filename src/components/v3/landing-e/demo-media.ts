@@ -77,7 +77,7 @@ export const DEMO_FILMS: Record<DemoFilmKey, DemoFilm> = {
     ...cuts("landscape"),
     path: "www.jobflex.app/dashboard/lawn-estimator",
     body: "#f2f0eb",
-    label: "JobFlex lawn and landscape estimator: an address becomes the yard on the aerial photo, the lawn, a bed and ground to clear traced, a priced job and a proposal",
+    label: "JobFlex Yard and Lawn Works: an address becomes the yard on the aerial photo, the lawn, a bed and ground to clear traced, a priced job and a proposal",
   },
   /* The Remodeler's walk (advertisement/remodel, 2026-11-17): Projects → Remodeler, a new remodel, the kitchen
      template, the cabinets' allowance and the client's pick, the proposal, the client's signature, the change order

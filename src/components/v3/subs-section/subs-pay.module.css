@@ -109,3 +109,9 @@
 
 .pp.pp .section { display: grid; gap: 8px; }
 .pp.pp .sectionHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+
+/* THEIR OWN PAY PAGE (2026-11-20, lib/subPay/payLink): the strip that opens the sub's own "Pay now" page. A link the
+   office pasted to a site JobFlex does not know wears amber. A link styled as a button keeps the button's box. */
+.pp.pp a.btn { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
+.pp.pp .way[data-kind="caution"] { border-color: rgba(184, 132, 32, 0.4); border-left-color: var(--amber); background: rgba(184, 132, 32, 0.08); }
+.pp.pp .wayName small[data-tone="caution"] { background: rgba(184, 132, 32, 0.18); color: #8a6116; }

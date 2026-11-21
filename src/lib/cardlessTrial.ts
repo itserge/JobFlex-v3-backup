@@ -34,6 +34,7 @@ import { getPlanBySlug } from "@/lib/planCatalogServer";
 import { currentTrialPlan } from "@/lib/trialPlan";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
 import { emptyToolsRecord, isToolsSlug, toolPlanBySlug, YEAR_MONTHS, type ToolId } from "@/lib/toolPlans/shared";
+import { toolsPlansOn } from "@/lib/toolPlans/server";
 import { recordBill } from "@/lib/toolPlans/cards";
 import { readToolCatalog } from "@/lib/toolPlans/prices";
 import { readToolsRecord } from "@/lib/toolPlans/billing";
@@ -228,6 +229,9 @@ export async function openCardCheckout(orgId: string, origin: string): Promise<{
   // The plan on the subscription when it ended (and a custom plan's pages
   // now), not the signup pick (lib/trialPlan).
   const plan = await currentTrialPlan(orgId, rec);
+  // A trial that ended on a CLASSIC plan is not restarted on it once the new plans are on sale (owner, 2026-11-20 —
+  // lib/comeBack): the company comes back through the builder on its Subscription page. Nothing to add a card to here.
+  if (!isToolsSlug(plan.planSlug) && (await toolsPlansOn().catch(() => false))) return null;
   // The new plans restart on the size and the main tool the shop had (its record, lib/toolPlans/billing).
   const mainTool = isToolsSlug(plan.planSlug) ? ((await readToolsRecord(orgId).catch(() => null))?.main ?? null) : undefined;
   const priced = await resolveSignupPrice({ stripe, mode, planSlug: plan.planSlug, interval: plan.interval, customPages: plan.customPages, mainTool });

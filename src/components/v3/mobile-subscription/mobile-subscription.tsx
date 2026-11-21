@@ -97,7 +97,7 @@ import "./mobile-subscription.css";
 import { DeckAddonCard } from "@/components/v3/deck-addon/deck-addon";
 import { WebAddonCard } from "@/components/v3/web-estimator/web-addon-card";
 import { ToolsSubscriptionSection } from "@/components/v3/tools-plan/tools-plan";
-import { CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
+import { comeBackWords, CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
 
 /** One enforced-limit row from the limits engine (finite caps only). */
 export interface MobileUsageRow {
@@ -200,6 +200,7 @@ export function MobileSubscription({
   cancel = null,
   tools = null,
   compPlan = null,
+  comeBack = null,
 }: MobileSubscriptionProps) {
 
   const scrollRef = useRef<HTMLElement>(null);
@@ -383,6 +384,12 @@ export function MobileSubscription({
                   <Icon id="i-arrow" className="jfms-ic" />
                   See paid plans
                 </button>
+              ) : comeBack?.catalog ? (
+                /* A plan that ended (lib/comeBack): the plans to come back on are on this page, below. */
+                <button type="button" className="jfms-btn jfms-btnPrimary" onClick={goToPlans} data-come-back-jump="">
+                  <Icon id="i-arrow" className="jfms-ic" />
+                  Pick a plan
+                </button>
               ) : (
                 <Link className="jfms-btn jfms-btnPrimary" href={"/dashboard/upgrade" as Route}>
                   <Icon id="i-arrow" className="jfms-ic" />
@@ -485,7 +492,7 @@ export function MobileSubscription({
             <CompPlanCard view={compPlan} />
           ) : tools ? (
             <div ref={plansRef}>
-              <ToolsSubscriptionSection model={tools} />
+              <ToolsSubscriptionSection model={tools} comeBack={Boolean(comeBack?.catalog)} />
             </div>
           ) : (
             <>
@@ -587,6 +594,11 @@ export function MobileSubscription({
           {compPlan?.model === "tools" && compPlan.catalog ? (
             <div ref={plansRef}>
               <CompUpgradeBuilder catalog={compPlan.catalog} trialDays={compPlan.trialDays} />
+            </div>
+          ) : comeBack?.catalog ? (
+            /* A plan that ended (owner, 2026-11-20 — lib/comeBack): the new plans' builder is the way back. */
+            <div ref={plansRef}>
+              <CompUpgradeBuilder catalog={comeBack.catalog} trialDays={comeBack.trialDays} words={comeBackWords(comeBack)} />
             </div>
           ) : tools ? null : (
           <div className="jfms-plansEmbed" ref={plansRef}>

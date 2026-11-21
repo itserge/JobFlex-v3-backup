@@ -8,7 +8,7 @@ export const HELP_PAGES: ReadonlyArray<{ path: string; name: string }> = [
   { path: "/dashboard/fence-estimator", name: "Fence estimator" },
   { path: "/dashboard/hvac-estimator", name: "HVAC estimator" },
   { path: "/dashboard/deck-estimator", name: "Deck Studio" },
-  { path: "/dashboard/lawn-estimator", name: "Landscape estimator" },
+  { path: "/dashboard/lawn-estimator", name: "Yard and Lawn Works" },
   { path: "/dashboard/video-estimator", name: "Video estimator" },
   { path: "/dashboard/blueprint-estimator", name: "Blueprint estimator" },
   { path: "/dashboard/manual-blueprint", name: "Manual proposal" },

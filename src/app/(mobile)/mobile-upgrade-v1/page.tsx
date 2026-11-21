@@ -33,6 +33,7 @@ import type { UpgradePlan } from "@/components/v3/upgrade-blueprint/upgrade-cont
 import { applyCheckoutReturn } from "@/lib/checkoutReturn";
 import { planTermState } from "@/lib/planChange";
 import { isToolsSlug } from "@/lib/toolPlans/shared";
+import { COME_BACK_HREF, comeBackState } from "@/lib/comeBack";
 import { compPlanOnSafe } from "@/lib/compPlan/server";
 import { COMP_PLAN_NAME } from "@/lib/compPlan/shared";
 import { toolsPlansOn } from "@/lib/toolPlans/server";
@@ -83,6 +84,8 @@ export default async function MobileUpgradeV1Page({
   if ((await compPlanOnSafe(ctx.organizationId)) && (await toolsPlansOn().catch(() => false))) redirect("/dashboard/subscription#plans");
 
   const params = await searchParams;
+  // A plan that ended comes back on the new plans (lib/comeBack, owner 2026-11-20) — the builder, not these cards.
+  if (!params.session_id && (await comeBackState(ctx.organizationId)).back) redirect(COME_BACK_HREF);
   const upgradedTo = params.session_id
     ? await verifyReturn(ctx.organizationId, params.session_id)
     : null;

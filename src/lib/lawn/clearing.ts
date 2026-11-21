@@ -4,9 +4,11 @@
 // done. Make it super smart."). The property read already has, for every address, a tree-HEIGHT map (metres, about a
 // metre a cell) and the aerial photo's near-infrared band. From them, inside the area the contractor drew:
 //   how wooded it is — the share of the ground under crowns 10 ft and taller;
-//   the trees — each crown's top found as a height that nothing taller stands near (the taller the tree, the wider
-//     the look), counted by size: small (10–25 ft), medium (25–60 ft), large (over 60 ft); under one closed canopy,
-//     where tops run together, half the crowns that would fit under it;
+//   the trees — since 2026-11-20 every tree SEEN on the photo (lib/lawn/treetops) whose top stands inside the line;
+//     on a property read before that, each crown's top found as a height that nothing taller stands near (the taller the tree, the wider
+//     the look), counted by size: small (10–25 ft), medium (25–60 ft), large (over 60 ft); a flat stretch of equal
+//     heights (the map is whole metres) is one top, or half the crowns that would fit on it when it is wider than
+//     a crown; under one closed canopy, where tops run together, half the crowns that would fit under it;
 //   needles or leaves — needles are darker in near-infrared than leaves in a summer photo;
 //   brush — the ground 3–10 ft high — and the open ground under that;
 //   trees within falling reach of a building (the house, the neighbour's shed);
@@ -99,7 +101,15 @@ const sizeOf = (heightM: number): keyof TreeCounts => (heightM >= LARGE_M ? "lar
 
 /** The clearing areas read on the height map. `labels` is the photo's classes (for the buildings). Null when the
  *  areas don't touch the map. */
-export function readClearing(input: { grid: Grid; canopy: { k: number; w: number; h: number; cells: Uint8Array }; labels: Uint8Array; rings: LatLng[][] }): ClearingRead | null {
+export function readClearing(input: {
+  grid: Grid;
+  canopy: { k: number; w: number; h: number; cells: Uint8Array };
+  labels: Uint8Array;
+  rings: LatLng[][];
+  /** Every tree found on the photo (lib/lawn/treetops; photo pixels, metres) — when the property has them, the trees
+   *  counted are the ones SEEN standing inside the line, not a share of the height map's mounds. */
+  tops?: Array<{ x: number; y: number; m: number }> | null;
+}): ClearingRead | null {
   const { grid: g, canopy: c } = input;
   const cellM = g.gsdM * c.k;
   const cellSqft = (cellM * M_TO_FT) ** 2;
@@ -130,29 +140,7 @@ export function readClearing(input: { grid: Grid; canopy: { k: number; w: number
         if (c.cells[i] & NEEDLE_BIT) needle++;
         if (m > tallest) tallest = m;
         heightSum += m;
-        // A top: nothing taller within a crown's reach (an equal height earlier in the grid takes it). The reach is
-        // round, corners in — at one cell it is all eight neighbours, or a cell up and left of a top, level with the
-        // cells between, would pass for a second top.
-        const r = Math.max(1, Math.min(6, Math.round(crownM(m) / cellM)));
-        let top = true;
-        for (let dy = -r; dy <= r && top; dy++)
-          for (let dx = -r; dx <= r; dx++) {
-            if ((!dx && !dy) || dx * dx + dy * dy > r * r + r) continue;
-            const xx = x + dx;
-            const yy = y + dy;
-            if (xx < 0 || yy < 0 || xx >= c.w || yy >= c.h) continue;
-            const j = yy * c.w + xx;
-            const o = H(j);
-            if (o > m || (o === m && j < i)) {
-              top = false;
-              break;
-            }
-          }
-        if (top) {
-          tops[sizeOf(m)]++;
-          topAt.push({ x, y, m });
-          if (m > topMax) topMax = m;
-        }
+        // Its top is looked for after this pass (below): a flat stretch of equal heights is counted as a whole.
       } else if (m >= BRUSH_M) {
         // Brush stands by itself: a low cell touching a crown is the crown's own edge (the height map slopes down
         // to the ground there), not brush.
@@ -171,14 +159,131 @@ export function readClearing(input: { grid: Grid; canopy: { k: number; w: number
       }
     }
   if (!cells) return null;
+  // THE TOPS. A top is a height that nothing TALLER stands near — the reach is a crown's radius, round, corners in (at
+  // one cell it is all eight neighbours). The height map is whole metres, so a crown's top, and a stand of trees of
+  // one height, is a FLAT stretch of equal cells, not one cell. Until 2026-11-20 the first cell of a stretch (by its
+  // place in the grid) took the top and the rest were passed over: a stretch whose first cell lay outside the line
+  // counted nothing — a wooded acre read "no trees", and a bigger area round a counted one counted fewer (found on a
+  // state park in Kirkland: 2 trees in 620 sq ft, none in the 4,900 sq ft round them). Now the stretch is taken
+  // whole: the equal cells that reach one another are one stretch; it stands for one tree, or — when it is wider
+  // than a crown — for half the crowns that would fit on it (trees under one canopy stand about that close); and
+  // the area drawn is given its share of them, by how much of the stretch lies inside the line (one tree goes to the
+  // side most of its top is on). A crown that only hangs over the line still has its top — something taller —
+  // outside, and is not counted.
+  // Since 2026-11-20 a property read carries every tree found on the PHOTO (sharper than the height map: it shows the
+  // crowns themselves) — then those are the trees: each one whose top stands inside the line, at its own height.
+  if (input.tops) {
+    for (const t of input.tops) {
+      const cx = Math.floor(t.x / c.k);
+      const cy = Math.floor(t.y / c.k);
+      if (cx < 0 || cy < 0 || cx >= c.w || cy >= c.h || !mask[cy * c.w + cx] || t.m < TREE_M) continue;
+      tops[sizeOf(t.m)]++;
+      topAt.push({ x: cx, y: cy, m: t.m });
+      if (t.m > topMax) topMax = t.m;
+    }
+  } else {
+    let x0 = c.w;
+    let y0 = c.h;
+    let x1 = -1;
+    let y1 = -1;
+    for (let y = 0; y < c.h; y++)
+      for (let x = 0; x < c.w; x++)
+        if (mask[y * c.w + x]) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+    // A margin past the line, to know how far a stretch runs outside it.
+    const PAD = 14;
+    x0 = Math.max(0, x0 - PAD);
+    y0 = Math.max(0, y0 - PAD);
+    x1 = Math.min(c.w - 1, x1 + PAD);
+    y1 = Math.min(c.h - 1, y1 + PAD);
+    const reach = (m: number) => Math.max(1, Math.min(6, Math.round(crownM(m) / cellM)));
+    const within = (dx: number, dy: number, r: number) => dx * dx + dy * dy <= r * r + r;
+    // 1 = nothing taller within its reach.
+    const cand = new Uint8Array(c.w * c.h);
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i = y * c.w + x;
+        const m = H(i);
+        if (m < TREE_M) continue;
+        const r = reach(m);
+        let top = true;
+        for (let dy = -r; dy <= r && top; dy++)
+          for (let dx = -r; dx <= r; dx++) {
+            if ((!dx && !dy) || !within(dx, dy, r)) continue;
+            const xx = x + dx;
+            const yy = y + dy;
+            if (xx < 0 || yy < 0 || xx >= c.w || yy >= c.h) continue;
+            if (H(yy * c.w + xx) > m) {
+              top = false;
+              break;
+            }
+          }
+        if (top) cand[i] = 1;
+      }
+    // The stretches: equal tops within reach of one another.
+    const seen = new Uint8Array(c.w * c.h);
+    const queue: number[] = [];
+    for (let y = y0; y <= y1; y++)
+      for (let x = x0; x <= x1; x++) {
+        const i0 = y * c.w + x;
+        if (!cand[i0] || seen[i0]) continue;
+        const m = H(i0);
+        const r = reach(m);
+        let all = 0;
+        let inside = 0;
+        let sx = 0;
+        let sy = 0;
+        queue.length = 0;
+        queue.push(i0);
+        seen[i0] = 1;
+        while (queue.length) {
+          const i = queue.pop()!;
+          const cx = i % c.w;
+          const cy = (i - cx) / c.w;
+          all++;
+          if (mask[i]) {
+            inside++;
+            sx += cx;
+            sy += cy;
+          }
+          for (let dy = -r; dy <= r; dy++)
+            for (let dx = -r; dx <= r; dx++) {
+              if ((!dx && !dy) || !within(dx, dy, r)) continue;
+              const xx = cx + dx;
+              const yy = cy + dy;
+              if (xx < x0 || yy < y0 || xx > x1 || yy > y1) continue;
+              const j = yy * c.w + xx;
+              if (cand[j] && !seen[j] && H(j) === m) {
+                seen[j] = 1;
+                queue.push(j);
+              }
+            }
+        }
+        if (!inside) continue;
+        const crownCells = (Math.PI * crownM(m) ** 2) / (cellM * cellM);
+        const whole = Math.max(1, Math.round((all * 0.5) / crownCells));
+        const here = whole === 1 ? (inside * 2 >= all ? 1 : 0) : Math.round((whole * inside) / all);
+        if (!here) continue;
+        tops[sizeOf(m)] += here;
+        const at = { x: Math.round(sx / inside), y: Math.round(sy / inside), m };
+        for (let n = 0; n < here; n++) topAt.push(at);
+        if (m > topMax) topMax = m;
+      }
+  }
   // Under one CLOSED canopy (six tenths of the ground and more) the tops run together and too few are found: when
   // the tops are under a third of the crowns that would fit under the canopy at its mean height, half of those
   // crowns are counted instead, in the sizes the tops came in (or all at the canopy's mean height when no top stood
   // out at all). On open ground it is left alone: crowns with no top inside the line belong to trees standing
   // outside it — they hang over, they are not felled.
+  // With the trees SEEN on the photo (since 2026-11-20) the count is theirs and no more: each is marked on the map
+  // where it stands, and a count that said nine beside four marks would be believed by nobody.
   const trees: TreeCounts = { ...tops };
   const found = tops.small + tops.medium + tops.large;
-  if (canopy / cells >= 0.6) {
+  if (!input.tops && canopy / cells >= 0.6) {
     const mean = heightSum / canopy;
     const fit = (canopy * cellM * cellM) / (Math.PI * crownM(mean) ** 2);
     if (found < 0.35 * fit) {

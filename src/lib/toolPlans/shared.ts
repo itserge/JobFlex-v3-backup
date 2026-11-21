@@ -7,7 +7,9 @@
 // with "tools-", so a stored Subscription.plan says by itself which rules it lives by (isToolsSlug) — no stamp, no
 // migration, nothing changes for a Classic shop.
 //
-// THE SHAPE. Three sizes and a top bundle, and eleven tools sold one by one on top of any size:
+// THE SHAPE. Three sizes and a top bundle, and twelve tools sold one by one on top of any size (Yard and Lawn Works
+// joined them on 2026-11-20 — owner: "should be live to users that already using new way of sign up, add it to the
+// pricing on landing page and in the subscriptions to select tools and price it $55"):
 //   Basic         $39.99  the owner alone — no workers, no managers; leads by hand, pasted text or a CSV file
 //   Professional  $75     up to 5 people, workers included, then $9.99 each; automatic Meta leads; the team pages
 //   Advanced      $249    up to 10 people, then $7.99 each; the three office tools and any 2 trade tools included
@@ -34,6 +36,7 @@ export type ToolId =
   | "fence"
   | "hvac"
   | "deck"
+  | "lawn"
   | "blueprint"
   | "video"
   | "aidesk"
@@ -68,6 +71,9 @@ export const TOOLS: readonly ToolDef[] = [
   { id: "fence", label: "Fence estimator", note: "Draw the fence on a map, get the bill of materials.", kind: "trade", cents: 4900, adKey: "fence", opens: ["fence-estimator"], pairs: ["texting", "smartcrm", "video"] },
   { id: "hvac", label: "HVAC estimator", note: "Load, unit and price for a replacement, plus HVAC services and memberships.", kind: "trade", cents: 4900, adKey: "hvac", opens: ["hvac-estimator"], pairs: ["aidesk", "texting", "smartcrm"] },
   { id: "deck", label: "Deck Studio", note: "3D deck design, permit set, materials and price.", kind: "trade", cents: 7900, adKey: "deck", opens: ["deck-estimator"], pairs: ["texting", "smartcrm", "fence"] },
+  // Yard and Lawn Works (the lawn estimator; owner, 2026-11-20: a tool of the new plans at $55). A Classic shop gets
+  // it as an add-on line at the same price (lib/lawn/access says who holds it).
+  { id: "lawn", label: "Yard and Lawn Works", note: "Any yard measured from the air and priced: mowing, beds, clearing, gravel, washing.", kind: "trade", cents: 5500, adKey: "lawn", opens: ["lawn-estimator"], pairs: ["texting", "smartcrm", "fence"] },
   { id: "blueprint", label: "Blueprint estimator", note: "Upload the plans, ask for any job off them, measured and priced.", kind: "trade", cents: 5900, adKey: "blueprint", opens: ["blueprint-estimator"], pairs: ["builder", "remodeler", "smartcrm"] },
   { id: "video", label: "Video estimator", note: "Walk the job on video, get the estimate.", kind: "trade", cents: 3900, adKey: "video", opens: ["video-estimator"], pairs: ["smartcrm", "texting", "remodeler"] },
   { id: "aidesk", label: "AI desk", note: "Answers calls, books visits, takes messages.", kind: "office", cents: 9900, adKey: "aidesk", opens: ["phone"], pairs: ["texting", "smartcrm", "video"] },
@@ -214,7 +220,7 @@ export const TOOL_PLANS: readonly ToolPlanDef[] = [
     includedTrade: "all",
     officeIncluded: true,
     features: [...TEAM, ...ADV_ONLY],
-    lines: ["Everything in Advanced", "Every tool, all eleven", "Up to 10 people"],
+    lines: ["Everything in Advanced", "Every tool, all twelve", "Up to 10 people"],
   },
 ];
 
@@ -583,6 +589,7 @@ export const TOOLS_BASE_PAGES = ["smart-proposal", "calendar", "leads", "company
  *  classicEquivalent, so nothing changes for it. TOOLS[].opens and SizeFeature use the same ids. */
 export const TOOLS_ONLY_PAGE_IDS = [
   "deck-estimator",
+  "lawn-estimator",
   "blueprint-estimator",
   "texting",
   "team-messages",
@@ -608,8 +615,9 @@ export function isToolsOnlyPageId(id: unknown): id is ToolsOnlyPageId {
  *   "blueprint-estimator" → "smart-proposal" (it was Smart Proposal's page, and a Custom plan sells it as that);
  *   "meta-leads"          → "leads" (the Meta import files into Leads, which a Custom plan sells);
  *   everything else       → null: not decided by the page gate for a Classic shop — open, as it is today (Deck
- *                           Studio stays with lib/editions; texting, team messages, Hire, commission, the project
- *                           workspaces and the rest were never gated by a Classic plan, the Free plan included).
+ *                           Studio stays with lib/editions; Yard and Lawn Works with lib/lawn/access — a Classic
+ *                           shop holds it as an add-on or not at all; texting, team messages, Hire, commission, the
+ *                           project workspaces and the rest were never gated by a Classic plan, the Free plan included).
  */
 export function classicEquivalent(id: ToolsOnlyPageId): "smart-proposal" | "leads" | null {
   if (id === "blueprint-estimator") return "smart-proposal";

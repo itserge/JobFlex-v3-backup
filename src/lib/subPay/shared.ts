@@ -127,6 +127,8 @@ export function cardOffOperatorWords(c: { stripe: boolean; liveWritesAllowed: bo
 export const subPayPrefix = (organizationId: string) => `subpay:${organizationId}:`;
 export const linkSentKey = (organizationId: string, contractorId: string) => `${subPayPrefix(organizationId)}link:${contractorId}`;
 export const payoutToKey = (organizationId: string, stripeAccountId: string) => `${subPayPrefix(organizationId)}to:${stripeAccountId}`;
+/** The sub's own "Pay now" link kept on an invoice (./payLink). */
+export const payLinkKey = (organizationId: string, invoiceId: string) => `${subPayPrefix(organizationId)}paylink:${invoiceId}`;
 
 export type CardPayRead = {
   /** Null when cards can be offered; else why not. */

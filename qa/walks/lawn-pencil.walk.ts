@@ -199,7 +199,29 @@ async function main() {
   const drawn = { x0: Math.min(...pa.map((p) => p.x)), x1: Math.max(...pa.map((p) => p.x)), y0: Math.min(...pa.map((p) => p.y)), y1: Math.max(...pa.map((p) => p.y)) };
   await page.mouse.move(box.x + 4, box.y + box.height - 4);
   await page.waitForTimeout(600);
-  const o = await outlineAt();
+  // On the USDA photo the area's own outline is on the page (an SVG polygon in the stage's pixels): read from there —
+  // a "not mowed" piece that crosses the area's edge hides the edge's colour under it (2026-11-20: the driveway finder
+  // took a piece of paving out at the loop's side, and the colour's box came out 17 px narrow). On Google's map there
+  // is no such element, and the colour in the picture is what there is to go by.
+  const fromPage = await page.evaluate(
+    ([id, z]) => {
+      const el = document.querySelector(`[data-lawn-area-shape="${id}"]`);
+      const st = document.querySelector("[data-lawn-draw-map] [data-pencil]");
+      if (!el || !st) return null;
+      const r = st.getBoundingClientRect();
+      const pts = (el.getAttribute("points") ?? "")
+        .trim()
+        .split(/\s+/)
+        .map((q) => q.split(",").map(Number))
+        .filter((q) => q.length === 2 && q.every(Number.isFinite));
+      if (pts.length < 3) return null;
+      const xs = pts.map((q) => r.left + q[0] * (z as number));
+      const ys = pts.map((q) => r.top + q[1] * (z as number));
+      return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2, w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), n: pts.length };
+    },
+    [lawn1, zoom] as const,
+  );
+  const o = fromPage ?? (await outlineAt());
   const want = { x: (drawn.x0 + drawn.x1) / 2, y: (drawn.y0 + drawn.y1) / 2, w: drawn.x1 - drawn.x0, h: drawn.y1 - drawn.y0 };
   const miss = o ? Math.round(Math.hypot(o.x - want.x, o.y - want.y) * 10) / 10 : null;
   check(

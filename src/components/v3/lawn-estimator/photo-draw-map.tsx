@@ -10,11 +10,12 @@ import { fromPx, toPx, type Grid, type LatLng, type Pt } from "@/lib/lawn/geo";
 import { labelPoint, ringSqft } from "@/lib/lawn/shapes";
 import { hostZoom, localPoint, usePencil, type Projection } from "./use-pencil";
 import { PencilOverlay } from "./pencil-overlay";
+import { AreaTools } from "./area-tools";
 import { SHAPE_STYLE } from "./shape-style";
-import { areaAt, type DrawMapProps } from "./lawn-draw-map";
+import { areaAt, LABEL_CLASS, type DrawMapProps } from "./lawn-draw-map";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
-const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3 } as const;
+const ORDER = { lawn: 0, cut: 1, bed: 2, clear: 3, gravel: 4, wash: 5, roof: 6 } as const;
 
 type View = { k: number; x: number; y: number };
 
@@ -81,6 +82,7 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
     onReshape: (r) => live.current.onReshape(r),
     onNote: (w) => live.current.onNote(w),
     onPutDown: () => live.current.onPutDown(),
+    straight: props.straight,
   });
   const panning = !pencil || pen.state.panning;
 
@@ -139,6 +141,11 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
     if (!d || d.moved || !proj || pencil) return;
     const p = localPoint(e.currentTarget as HTMLElement, e, d.z);
     const at = proj.toLL(p);
+    if (props.erase) {
+      const id = areaAt(p, shapes, null, proj.toPx);
+      if (id) live.current.onErase?.(id);
+      return;
+    }
     if (wand && at) return live.current.onWand(at);
     live.current.onSelect(areaAt(p, shapes, selected, proj.toPx));
   };
@@ -168,7 +175,7 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
       <div
         ref={stageRef}
         className={`${s.drawStage} ${s.drawMap} ${s.photoStage}`}
-        style={{ touchAction: "none", cursor: pencil && !pen.state.panning ? "crosshair" : wand ? "pointer" : "grab" }}
+        style={{ touchAction: "none", cursor: pencil && !pen.state.panning ? "crosshair" : wand || props.erase ? "pointer" : "grab" }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
@@ -207,13 +214,26 @@ export function PhotoDrawMap(props: DrawMapProps & { grid: Grid; photoUrl: strin
         {labels.map((l) => (
           <div
             key={l.sh.id}
-            className={`${s.mapLabel} ${l.sh.kind === "bed" ? s.mapLabelBed : l.sh.kind === "cut" ? s.mapLabelCut : l.sh.kind === "clear" ? s.mapLabelClear : ""} ${l.sh.id === selected ? s.mapLabelOn : ""}`}
+            className={`${s.mapLabel} ${LABEL_CLASS[l.sh.kind] ?? ""} ${l.sh.id === selected ? s.mapLabelOn : ""}`}
             style={{ transform: `translate(${l.at.x}px, ${l.at.y}px) translate(-50%, -50%)`, pointerEvents: "none" }}
           >
             {l.text}
           </div>
         ))}
-        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} words={props.words} />
+        <AreaTools
+          surface={stageRef}
+          proj={proj}
+          view={view}
+          active={!pencil && !wand && !props.erase}
+          shape={shapes.find((x) => x.id === selected) ?? null}
+          sqft={selected ? (sqftOf[selected] ?? 0) : 0}
+          trees={props.trees ?? []}
+          onMove={props.onMoveArea}
+          onDelete={props.onDeleteArea}
+          onFix={props.onFixArea}
+          words={props.areaWords}
+        />
+        <PencilOverlay state={pen.state} proj={proj} mode={pencil} view={view} targetName={target?.name} onCancel={pen.cancel} onDoneReshape={() => props.onPutDown()} words={props.words} straight={props.straight} onStraight={props.onStraight} />
         <div className={s.zoomBtns} data-pencil-skip>
           <button type="button" aria-label="Zoom in" onClick={() => zoomAt(1.4)} data-lawn-zoom-in>
             +

@@ -19,6 +19,8 @@ import { customLineItems, customMetadata } from "@/lib/customBilling";
 import { CUSTOM_PLAN_OFF_SALE, customPlanOffered } from "@/lib/customPlanFlag";
 import { deckAddonCheckoutItems, heldDeckAddonPrice } from "@/lib/deckAddonBilling";
 import { heldWebAddonPrices } from "@/lib/webAddonBilling";
+import { heldLawnAddonPrice } from "@/lib/lawnAddonBilling";
+import { COME_BACK_HREF, comeBackState, PLANS_CHANGED_WORDS } from "@/lib/comeBack";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
 
 // Real SaaS subscription checkout. A captured influencer promo (the org's
@@ -43,6 +45,13 @@ export async function POST(req: Request) {
   }
   if (interval !== "MONTH" && interval !== "YEAR") {
     return NextResponse.json({ error: "interval must be MONTH or YEAR." }, { status: 400 });
+  }
+
+  /* A PLAN THAT ENDED COMES BACK ON THE NEW PLANS (owner, 2026-11-20 — lib/comeBack). This route sells the Classic
+     plans; a company on the Free plan, with the new plans on sale, is not sold one — an old page left open, an old
+     link — and is told where its plans are. A shop that holds a Classic plan changes it here as before. */
+  if ((await comeBackState(organizationId)).back) {
+    return NextResponse.json({ error: PLANS_CHANGED_WORDS, code: "plans-changed", href: COME_BACK_HREF }, { status: 409 });
   }
 
   /* THE CUSTOM PLAN can be bought here by a shop on a catalog plan (or none)
@@ -280,11 +289,14 @@ export async function POST(req: Request) {
   // The website estimators' lines (lib/webAddonBilling, 2026-10-27) ride a replacement the same way: a shop keeps its
   // estimators, at the prices it bought them at, through a plan bought again on this term.
   const keepWebPrices = replacesSubId ? await heldWebAddonPrices(stripe, replacesSubId, interval) : [];
+  // A Classic shop's Yard and Lawn Works add-on (lib/lawnAddonBilling, 2026-11-20) rides a replacement the same way:
+  // the plan bought again on this term keeps the tool, at the price its line was bought at.
+  const keepLawnPrice = replacesSubId ? await heldLawnAddonPrice(stripe, replacesSubId, interval) : null;
   const baseParams = {
     mode: "subscription" as const,
     // Cards only — the card form, not Link (lib/stripeCheckoutCard).
     ...CARD_ONLY_CHECKOUT,
-    line_items: [...lineItems, ...deck.lineItems, ...keepWebPrices.map((price) => ({ price, quantity: 1 }))],
+    line_items: [...lineItems, ...deck.lineItems, ...keepWebPrices.map((price) => ({ price, quantity: 1 })), ...(keepLawnPrice ? [{ price: keepLawnPrice, quantity: 1 }] : [])],
     ...(deck.optionalItems.length ? { optional_items: deck.optionalItems } : {}),
     ...(sub?.externalCustomerId && mode === "live"
       ? { customer: sub.externalCustomerId }

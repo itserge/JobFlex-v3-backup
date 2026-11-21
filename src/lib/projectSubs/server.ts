@@ -1194,6 +1194,9 @@ export type QuoteRow = QuoteLike & {
   paidAt: string | null;
   expenseId: string | null;
   link: string;
+  /** The address a letter about this work is filed by (rfq-<token>@…), when replies by email are on — the sub's own
+   *  reply address, and where the office forwards a sub's invoice email so it lands as their invoice (2026-11-20). */
+  mailTo: string | null;
   currentVersionId: string | null;
   approvedVersionId: string | null;
   versions: VersionRow[];
@@ -1440,6 +1443,7 @@ export async function subsOf(organizationId: string, projectId: string): Promise
       paidAt: iso(r.paidAt),
       expenseId: r.expenseId,
       link: `${base}/q/${r.publicToken}`,
+      mailTo: inboundReplyTo(r.publicToken),
       currentVersionId: r.currentVersionId,
       approvedVersionId: r.approvedVersionId,
       versions: r.versions.map(versionRow),

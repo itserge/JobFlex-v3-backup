@@ -137,6 +137,8 @@ export const TOOLS_PAGES: ToolsPage[] = [
   { id: "deck-estimator", label: "Deck Studio", note: "3D deck design, permit set, materials and price", href: "/dashboard/deck-estimator",
     // The Deck Lab's five designs run the same studio (dashboard/deck-v1 … deck-v5).
     aliases: ["/dashboard/deck-lab", "/dashboard/deck-v1", "/dashboard/deck-v2", "/dashboard/deck-v3", "/dashboard/deck-v4", "/dashboard/deck-v5"] },
+  { id: "lawn-estimator", label: "Yard and Lawn Works", note: "Any yard measured from the air and priced: mowing, beds, clearing, gravel, washing", href: "/dashboard/lawn-estimator",
+    aliases: ["/mobile-lawn-estimator-v1"] },
   { id: "blueprint-estimator", label: "Blueprint estimator", note: "Upload the plans, ask for any job off them", href: "/dashboard/blueprint-estimator",
     aliases: ["/mobile-blueprint-estimator-v1"] },
   { id: "texting", label: "Text messaging", note: "Texts to clients and leads", href: "/dashboard/texting", aliases: ["/mobile-texting-v1"] },

@@ -101,6 +101,25 @@ The handheld drawer folds each estimator's inventory the same way (2026-10-17).
 Owner refinement (2026-10-18): Automation precedes Money. Estimator links use
 32px icon squares and 13px names, shifted slightly left; section labels retain
 their existing position and size. Drawer targets remain at least 44px.
+A third (owner, 2026-11-20: "lots of button pages … hard to find button
+because all in one color black and white, make smart"): the platform
+console's sidebar (/admin) colours every row by the KIND of page it opens,
+the same colour wherever the row sits — black the big picture (the overviews,
+the office screen, customer development, investors), blue visitors and ads,
+orange new customers (sign-ups, trials, influencers, referrals), purple the
+users, green money, teal messages, red what was lost (failed payments,
+cancellations, do not email), and a white square in an ink frame for the
+platform's own tools and setup. The icon is white on a flat 26px square of
+the colour; the open row's square stands on a 2px ink offset inside the
+shell's plate. A key under the last row says what each colour means; the
+folded rail keeps the squares and drops the key. A new row takes the kind it
+is ([admin-nav](src/components/v3/admin-shell/admin-nav.ts) `ADMIN_KINDS`),
+never a colour of its own, and inside a section no two rows share both icon
+and colour. The six hues are `--kind-*` in
+[admin-shell.module.css](src/components/v3/admin-shell/admin-shell.module.css),
+measured apart from each other and against the white icon
+([check](qa/tests/logic/admin-nav.check.ts)); they are the console
+sidebar's alone — the contractor's dashboard does not wear them.
 The AI desk (owner, 2026-10-16): its two tabs, Calls | AI desk setup, are one
 framed switch, the open tab filled with ink. The setup is a checklist card —
 a full-width row per step (numbered square, name, status stamp, an
@@ -631,6 +650,133 @@ monthly" is one 12px line (weight 600) under the price.
   needs to be done" as a numbered list in a white framed block, with the
   permit and power-line reminder muted under it. With no height map there the
   card is one muted sentence and the three plain levels stay.
+- The lawn estimator's NAME is "Yard and Lawn Works" (owner, 2026-11-20 —
+  "let's rename lawn estimator for Yard and Lawn Works"): in the sidebar, the
+  green brand block of its tabs ("Jardín y pasto" in Spanish), the browser
+  titles, SmartHelp's page list and the sentences that name it. Its address
+  (`/dashboard/lawn-estimator`) and the code's own names are unchanged, and
+  this document still says "the lawn estimator" for the same screens. What a
+  client reads ("Lawn care", "Lawn job") names the work, not the tool, and
+  stays.
+- Yard and Lawn Works is ON SALE (owner, 2026-11-20 — "should be live to users
+  that already using new way of sign up, add it to the pricing on landing page
+  and in the subscriptions to select tools and price it $55"): a tool of the
+  new plans (`lib/toolPlans/shared` TOOLS, id `lawn`, $55/mo), so it is a tile
+  in the plan builder on the landing, /pricing and the sign-up, and a card on
+  the Subscription page's "Add tools" like every other tool — nothing drawn
+  for it alone. Its tabs no longer carry the amber "Admin preview" note. Its
+  menu row is drawn only for an account that holds it (the menu shows what the
+  shop has); a new-plan shop without it gets the tool's own card at its
+  address ("Add it to your plan · $55/mo on your bill").
+  **A Classic shop** (any plan from before the new sign-up pricing) adds it
+  to the plan it has — "just add it to their subscription as a tool to add
+  $55" — through the Deck Studio add-on's own card
+  ([lawn-addon.tsx](src/components/v3/lawn-addon/lawn-addon.tsx), the styles
+  of `deck-addon.module.css`): on the Subscription page a row "Yard and Lawn
+  Works add-on" under Deck Studio's — its price or "On your plan · $55/month"
+  in green on the right, one sentence, then "Add Yard and Lawn Works ·
+  $55/mo" (blue) or Open / Remove. The first press only asks, in place, with
+  what today's charge is in words ("the rest of this billing period,
+  prorated"); the second adds it. At the tool's own address the same card
+  stands in the page's middle (620px): the blue kicker "Add it to your
+  plan", the name, four ticked lines, the price in a framed box, the button.
+  A Classic menu shows the row whether the add-on is held or not.
+- A plan that ended comes back on the new plans (owner, 2026-11-20 — "if
+  they cancel their subscription and later want to get back again should use
+  new subscription plan like we have now"; `lib/comeBack`). With the new
+  plans on sale, a company on the Free plan — cancelled, an ended trial —
+  has no Classic cards anywhere: the upgrade pages send it to its
+  Subscription page, where the plan builder
+  ([tools-builder.tsx](src/components/v3/tools-plan/tools-builder.tsx), the
+  one the complimentary plan upgrades with) stands where the Classic cards
+  were, under the heading "Pick your plan to come back" and one sentence —
+  "Your Professional plan has ended — everything you made is still here. Our
+  plans have changed since then: pick a size and tick the tools you use.
+  Billed from today." The page head's blue button reads "Pick a plan" and
+  jumps to it; the Classic add-on rows are not drawn. With no free days the
+  builder never says "free": step 2 is "Add the tools you want" ("Each tool
+  you tick goes on your bill with the plan, from today"), the summary's box
+  reads "Billed from today. $179 now, then each month." and the button "Start
+  Professional". A shop of the new plans whose plan ended gets the same
+  builder under its own section, whose note now points to it ("Pick a plan
+  below to start again") instead of "write to us".
+- Gravel, pressure washing and the roof in the lawn estimator (owner,
+  2026-11-20 — "if something needs to be regraveled or add gravel, like
+  driveways or something else, that you can measure and this is where the
+  gravel will be, and also pressure washing driveways. And pressure washing
+  the roofs. And roof treatment … make it smart";
+  [lawn-work-boxes.tsx](src/components/v3/lawn-estimator/lawn-work-boxes.tsx)).
+  Three more pencils on the map's plate after Clearing — **Gravel** (a
+  mountain), **Wash** (a shower head), **Roof** (a house), each with its
+  colour square: stone grey `#94a3b8`, water blue `#38bdf8`, violet `#a78bfa`
+  (tokens `--stone`, `--water`, `--roofc` with their soft fills for the
+  panel). The plate stays 148px wide with 44px rows; Undo and Full screen
+  now share its last row as two icon squares (each named by `aria-label`
+  and `title`), so ten tools fit a 430px map. At ≤700px the plate is two
+  rows of five. The map's top, right of the plate, is one flex row — the
+  note of what just happened (or the offer below) and the tally — so a long
+  sentence wraps beside the tally and never runs under it; the tally gains a
+  line for each new kind (gravel adds its cubic yards, muted, like bark).
+  **What the photo already sees** is offered, never assumed: with Gravel,
+  Wash or Roof in hand and none of that kind drawn, a white ink-framed plate
+  in the note's place says "The photo sees the driveway and paving — 1,240
+  sq ft." with one blue 36px button, Use it, and "or draw it yourself"
+  muted; taking it puts the outlines on the map, puts the pencil down and
+  says how many it took. On the panel each kind that was drawn gets a box
+  in its own colour (the clearing box's frame): **gravel** asks how deep in
+  three choices (Top-up 2 in · Fresh layer 3 in · New drive 4 in, the picked
+  one filled stone) over a white fact line on a hard stone shadow — the
+  cubic yards and the tons; **the roof** shows its real size ("1,584 sq ft
+  of roof (1,414 sq ft seen from above, plus the slope)"), then How steep
+  (Low · Medium · Steep), How much moss (A little · A lot) and Stories (1 ·
+  2 · 3). A pressure wash asks nothing. The four services lead the list in
+  the order clearing, gravel, pressure washing, roof washing, roof moss
+  treatment (the treatment offered, not ticked). A market stamp wraps
+  inside its row when its figures are long. The quick estimate gains three
+  rows under a muted "Other work" label, in the same chips.
+- Drawing that works better, deleting made easy, a fresher sheet — Yard and
+  Lawn Works (owner, 2026-11-20 — "make better design more modern but still
+  about the same, make drawing tool work better and make better to delete
+  drawings";
+  [area-tools.tsx](src/components/v3/lawn-estimator/area-tools.tsx),
+  [lawn.module.css](src/components/v3/lawn-estimator/lawn.module.css)).
+  Still the Blueprint sheet: ink frames, 2px corners, hard shadows, no
+  gradients. **The plate** is 164px wide; each pencil's icon sits on a 26px
+  ink-framed tile washed with the area's own colour (the tile says the kind —
+  the 9px corner square is gone), the tool in hand filled ink with its tile
+  at full colour. After Roof comes **Erase** (an eraser, red `--clearc`;
+  filled red in hand; key E; waiting, dimmed, until there is an area): a tap
+  on an area deletes it and the eraser stays in hand. The map's floor is
+  500px so the plate's ten rows fit; at ≤700px the plate is two rows of six.
+  **A label on the map** is a white plate in a 1.5px ink frame with the
+  area's colour as a 6px left edge and a 2px hard shadow — not a pill; the
+  picked area's label is filled ink. **The picked area's bar** stands at its
+  top on the map (`.selBar`: white, 2px ink frame, 3px ink shadow): a colour
+  square, its name in 900 and its square feet muted, then two 40px buttons
+  split by ink rules — Fix the edge (a pencil), Delete (a bin, red, filled
+  red on hover); 44px on a phone, the square feet dropped. The picked area
+  is **dragged** to move it: carried, it shows in its colour under a white
+  dashed line, and lands on release. Delete — there, on the Delete /
+  Backspace key, with the eraser, or on a row — acts at once and never asks:
+  **the note says what went and carries Undo** (`.mapToastAct`: the note
+  turned white with a 34px ink button, an undo arrow and "UNDO"). **The
+  pencil's bar** shows whenever an area pencil is in hand and carries how it
+  draws as a two-part ink plate (`.drawHow`): Free hand (a wavy line) ·
+  Straight sides (a four-cornered outline), the picked one filled ink; with
+  Straight sides the line stretches from the last corner to the pointer,
+  each corner set is a 7px white square, and the bar says "Click each corner
+  · double-click to finish". **The Areas list**: each row has the area's
+  colour as a 6px left edge (no square), its name in 800 over its kind, its
+  square feet in 900, then two 46px icon buttons split by hairlines — a
+  pencil (fix its edge) and a bin (delete, red, filled red on hover) — always
+  in reach, never behind a tap; hovering frames the row in ink, the picked
+  row stands on a 3px hard shadow of its own colour. **The offer** where the
+  driveway is told from the rest of the paving: "The photo sees the driveway
+  — 956 sq ft — and 350 sq ft of patio and walks." with Use both (blue) and
+  Driveway only (white, ink frame). **On ground drawn to clear** every tree
+  the photo found is a pale red ring with a dot where it stands (9px for
+  over 60 ft, 7px from 25 ft, 5px under), the same trees the price card
+  counts.
 - A lawn proposal opened again in the estimator (owner, 2026-11-17 — "when the
   proposal is already converted … give me the option to edit, to come back
   with the map"). Under the tabs, one soft-yellow bar with an 8px yellow left
@@ -853,6 +999,27 @@ monthly" is one 12px line (weight 600) under the price.
   rose ! off), the heading in 22px 900, two lines of 15px muted ink, a filled
   accent "Finish setting up" when Stripe still needs something, and a 12px
   footnote ("the account is held by Stripe").
+
+- Paying on the sub's own invoice page (owner, 2026-11-20 — "an invoice …
+  from QuickBooks, with the button Pay Now. Can I just put my card info and
+  pay it?"; lib/subPay/payLink). The PAY box's first strip when the invoice
+  carries the sub's own pay link, in the same strip grammar: "Pay on their
+  invoice page" with the site as its green mono tag ("QuickBooks"), one 13px
+  line (where it opens, that the card is typed there, and to check the page
+  names the sub before paying), then the buttons — "Open their QuickBooks pay page ↗" filled
+  emerald (a link, new tab), "Paid there — mark $X paid" filled accent, and
+  quiet "I paid by bank there" and "Remove the link". A link the office
+  pasted to a site JobFlex does not know turns the strip amber (4px amber
+  rule, amber wash, the tag "check the address") and names the host. With no
+  link, a quiet "+ Their invoice has a Pay Now button? Paste its link" opens
+  one labelled field, its how-to line and Save. The list's mono line says
+  "has a Pay button (QuickBooks)"; on a phone that line wraps (the row's
+  phone rules carry the class three times, like the rules they answer).
+  A link JobFlex found whose own words did not say "pay" (QuickBooks' "View
+  invoice", an address printed on a PDF) promises nothing: the same strip,
+  its line "Their invoice is online at … If it has a Pay button, you type
+  your card there…", its button "Open their QuickBooks invoice page ↗", and
+  the list's mono line "online at QuickBooks".
 
 - Stages from the budget (owner, 2026-11-18 — "in the budgets I couldn't
   find the upload … if I have a budget list, it pretty much matches the

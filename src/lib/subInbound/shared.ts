@@ -130,6 +130,70 @@ export function excerptOf(text: string | null | undefined, html: string | null |
   return words.length > max ? `${words.slice(0, max - 1).trimEnd()}…` : words;
 }
 
+// ── a forwarded letter, an invoicing service's letter (2026-11-20) ────────────────
+// A reply quotes the letter it answers, and the quote is cut (excerptOf). A FORWARD is the other way round: the letter
+// under the mail app's "Forwarded message" header IS the letter — the office forwarding a sub's QuickBooks invoice
+// email — and cutting it leaves a line of dashes. The same for an invoicing service's own email: nothing in it is a
+// quote. For those the whole words are read (wholeWordsOf), the forward's header block taken off.
+
+const FORWARD_LINE = /^\s*(?:-{2,}\s*forwarded message\s*-{2,}|begin forwarded message:)\s*$/i;
+const FORWARD_RULE = /^[ \t>]*(?:-{2,}\s*(?:forwarded|original) message\s*-{2,}|begin forwarded message:|_{5,})\s*$/i;
+const FORWARD_HEADER = /^[ \t>]*(?:from|date|sent|to|cc|subject|reply-to)\s*:\s?\S/i;
+
+/** An HTML letter's words with nothing cut as a quote. */
+function plainOfHtml(html: string): string {
+  return html
+    .replace(/<(style|script|head)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|td|th|h[1-6]|table|blockquote)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#36;/g, "$")
+    .replace(/&amp;/gi, "&");
+}
+
+/** A forwarded letter: "Fwd:" / "FW:" leads the subject, or the mail app's "Forwarded message" line stands in the
+ *  sender's own part of the words — not quoted, and not deep in a thread they are answering (a reply to a thread that
+ *  once held a forward is still a reply). */
+export function isForwarded(subject: string | null | undefined, text: string | null | undefined, html?: string | null): boolean {
+  if (/^\s*(?:fwd?|fw)\s*:/i.test(subject ?? "")) return true;
+  const own = trimQuoted(text?.trim() ? text : html ? plainOfHtml(html) : "");
+  return own.split("\n").some((l) => FORWARD_LINE.test(l));
+}
+
+/** The whole letter's words — nothing cut as a quote, the mail app's forward header (its rule, From / Date / Subject /
+ *  To) and the ">" marks taken off — trimmed to `max`. For a letter that IS the letter it carries. */
+export function wholeWordsOf(text: string | null | undefined, html: string | null | undefined, max = 4000): string {
+  const lines = (text?.trim() ? text : html ? plainOfHtml(html) : "").replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const rule = FORWARD_RULE.test(lines[i]);
+    const outlook = !rule && /^[ \t>]*from:\s/i.test(lines[i]) && lines.slice(i + 1, i + 5).some((l) => /^[ \t>]*(?:sent|date|to|subject):\s/i.test(l));
+    if (rule || outlook) {
+      // The header block: under a rule, after one empty line at most; up to eight lines of it.
+      let j = rule ? i + 1 : i;
+      if (rule && j < lines.length && lines[j].replace(/^[ \t>]+/, "").trim() === "") j++;
+      const stop = j + 8;
+      while (j < lines.length && j < stop && FORWARD_HEADER.test(lines[j])) j++;
+      i = j - 1;
+      continue;
+    }
+    out.push(lines[i].replace(/^[ \t]*(?:>[ \t]?)+/, "").replace(/[ \t]+$/, ""));
+  }
+  const words = out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return words.length > max ? `${words.slice(0, max - 1).trimEnd()}…` : words;
+}
+
+/** The host of an address ("Name <a@b.co>" → "b.co"); null when it is no address. */
+export function hostOfAddress(raw: string | null | undefined): string | null {
+  const a = emailAddressOf(raw ?? null);
+  return a ? a.slice(a.lastIndexOf("@") + 1).toLowerCase() : null;
+}
+
 export const INBOUND_STATES = ["MATCHED", "REVIEW", "IGNORED"] as const;
 export type InboundState = (typeof INBOUND_STATES)[number];
 export const INBOUND_STATE_LABEL: Record<InboundState, string> = { MATCHED: "Matched", REVIEW: "To match", IGNORED: "Ignored" };
