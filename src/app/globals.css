@@ -109,8 +109,9 @@
 .content:has(> .jf-deck-v1) {
   --deck-shell-inset: 16px;
   /* The desk's two columns are the shell's .content (deck-variant-1.css, THE DESK), so their widths live here. */
-  --deck-form-width: 500px;
-  --deck-form-width-compact: 440px;
+  /* (2026-11-20: 500 → 580, 440 → 500 — the room the page's side gutters gave back, deck-variant-1.css.) */
+  --deck-form-width: 580px;
+  --deck-form-width-compact: 500px;
   --deck-column-gap: 12px;
 }
 .jf-deck-v1 {

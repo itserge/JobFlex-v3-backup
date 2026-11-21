@@ -115,6 +115,7 @@ import { siteFromAddress, SLOPE_LIMITS, TERMITE_LABEL } from "@/lib/deck/site";
 import { applyDeckPatch, checkSummary, deckChecks, type DeckCheck, type DeckPatch } from "@/lib/deck/checks";
 import { addOpeningAt, editOpening, openingsReal, removeOpening } from "@/lib/deck/wallOpenings";
 import { deckScene, sceneBuildLayers, SCENE_LAYER_LABEL, type DeckScene, type SceneLegend } from "@/lib/deck/scene";
+import { steadyFacts } from "@/lib/deck/steadyFacts";
 import { BOM_STEP_LABEL, FIXTURE_RATE, type BomStep } from "@/lib/deck/takeoff";
 import { STORE_SURVEY, storePrice } from "@/lib/deck/storePrices";
 import { DECK_RATES, DECK_RATE_GROUP_LABEL, deckRate, sanitizeDeckRateBook, type DeckRateBook, type DeckRateGroup } from "@/lib/deck/rates";
@@ -602,6 +603,37 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
 
   /* ── the 3D's build-up, night, connections, picking ── */
   const [view, setView] = React.useState<V1View>("3d");
+  // THE VIEWER'S LINE OF FACTS HOLDS ITS HEIGHT WHILE SOMETHING IS DRAGGED (2026-11-20 — owner: "when I move the
+  // toggles and the map it's kind of vibrating everything"). Its room no longer follows its numbers (lib/deck/
+  // steadyFacts), but its words still change in a drag — "following the house wall" comes and goes as the deck's end
+  // crosses a step of the wall — and a line more or less moved the whole picture under the hand. From a pointer going
+  // down anywhere on the page to its coming up, the line keeps the height it had; it settles when the hand lets go.
+  const factsRef = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    const hold = () => {
+      const el = factsRef.current;
+      if (!el || el.style.height) return;
+      const h = parseFloat(getComputedStyle(el).height);
+      if (!(h > 0)) return;
+      el.style.height = `${h}px`;
+      el.style.overflow = "hidden";
+    };
+    const free = () => {
+      const el = factsRef.current;
+      if (!el) return;
+      el.style.height = "";
+      el.style.overflow = "";
+    };
+    window.addEventListener("pointerdown", hold, true);
+    window.addEventListener("pointerup", free, true);
+    window.addEventListener("pointercancel", free, true);
+    return () => {
+      window.removeEventListener("pointerdown", hold, true);
+      window.removeEventListener("pointerup", free, true);
+      window.removeEventListener("pointercancel", free, true);
+      free();
+    };
+  }, []);
   /* ── the photo of the house (dormant: PHOTO_ENABLED is false, as in the old studio) ── */
   const ph = useDeckPhoto({ design, patch, scene, view, setView });
   /* ── the house built from its photo (2026-10-23): the wall, its windows and doors ── */
@@ -4157,7 +4189,12 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                   <span className="v1-hide-s" aria-hidden="true">{fullView ? "Exit full view" : "Full view"}</span>
                 </button>
               </div>
-              <span className="v1-meta v1-view-facts" title={scene.facts}>{scene.facts}</span>
+              {/* The line keeps its height while a drag runs its numbers (lib/deck/steadyFacts, 2026-11-20): its room is
+                  the same words with every measure at its widest, laid unseen under the words themselves. */}
+              <span ref={factsRef} className="v1-meta v1-view-facts" title={scene.facts} data-deck-view-facts>
+                <span className="v1-view-facts-room" aria-hidden="true">{steadyFacts(scene.facts)}</span>
+                <span className="v1-view-facts-words">{scene.facts}</span>
+              </span>
               <Seg label="View" value={view} onChange={setView} options={viewTabs} />
             </div>
             <div className={cx("v1-view-box", view === "wall" && "is-wall")}>

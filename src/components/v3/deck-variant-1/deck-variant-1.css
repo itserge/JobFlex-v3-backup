@@ -436,6 +436,13 @@
 .jf-deck-v1 .v1-view-head .v1-seg { grid-column: 1 / -1; grid-row: 3; }
 .jf-deck-v1 .v1-view-head .v1-seg-btn { min-height: var(--deck-view-control); padding: 0 var(--deck-space-sm); font-size: var(--deck-meta); flex: none; }
 .jf-deck-v1 .v1-view-facts { min-width: 0; font-family: var(--font-sans); font-size: var(--deck-meta); letter-spacing: 0.02em; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; }
+/* THE LINE OF FACTS KEEPS ITS HEIGHT WHILE ITS NUMBERS RUN (2026-11-20 — owner: "when I move the toggles it's kind of
+   vibrating everything"): "30 ft" / "30'-6\"" wrapped the line onto a second row and back at every half foot of a drag,
+   and the picture under it jumped by a row each time. Its room is the same words with every measure at its widest
+   (lib/deck/steadyFacts), unseen; the words themselves lie over it. */
+.jf-deck-v1 .v1-view-facts { display: grid; }
+.jf-deck-v1 .v1-view-facts > span { grid-area: 1 / 1; min-width: 0; }
+.jf-deck-v1 .v1-view-facts-room { visibility: hidden; pointer-events: none; user-select: none; }
 /* The docked head, desk and phone (2026-11-10): the title, then the buttons — on one line while both fit, else the
    buttons as a line of their own under it, right-aligned, wrapping among themselves. The grid it replaces gave the
    unbreakable title whatever the buttons left, and on a phone "THE COVERED DECK" ran under Send. Full view keeps its
@@ -623,7 +630,12 @@
    form: the same picture as an account without a notice (a notice pinned over the viewer would cost the picture its
    height on every screen). */
 @media (min-width: 769px) {
-  .jf-blueprint .content:has(> .jf-deck-v1) { padding-top: var(--deck-shell-inset); padding-bottom: 0; }
+  /* THE LEFT SIDE AS NARROW AS THE GAP BETWEEN THE TWO COLUMNS (2026-11-20 — owner: "there is a left side space
+     between the left sidebar and the deck map, make it less and make it the same as on the right side … that way we
+     would have more space"): the shell's 96px stood empty between the sidebar and the form. The form column takes
+     what it gave up (globals.css --deck-form-width). The RIGHT side keeps the shell's own width: the support button
+     floats in that lane, and a viewer run out under it had its Talk button and its tools covered. */
+  .jf-blueprint .content:has(> .jf-deck-v1) { padding-top: var(--deck-shell-inset); padding-bottom: 0; padding-left: var(--deck-column-gap); }
   .jf-blueprint:has(.jf-deck-v1) .main { overflow-anchor: none; scrollbar-gutter: stable; scroll-padding-top: calc(var(--topbar-h, 62px) + var(--deck-shell-inset, 16px)); scroll-padding-bottom: 96px; }
   /* (.main is above .content, where --deck-shell-inset is set: hence the fallbacks — without them the calc is invalid there.) */
   .jf-deck-v1 { gap: var(--deck-space-sm); padding-bottom: 0; }
