@@ -207,7 +207,19 @@ export function deckChecks(s: DeckStructure): DeckCheck[] {
     }
   }
   // CORNERS CUT AT AN ANGLE (2026-11-14): what carries them, said where the builder looks. (Ids clear of AUTO_FIX.)
-  if (frame && frame.cornerBeams.length) {
+  if (frame && frame.cornerBeams.some((c) => c.flush)) {
+    // A LOW DECK (2026-11-21): the beams are level with the joists — each cut carried by a flush beam along it.
+    const n = frame.cornerBeams.length;
+    const longest = frame.cornerBeams.reduce((m, c) => (c.lengthIn > m.lengthIn ? c : m));
+    const past = frame.cornerBeams.filter((c) => !(c.maxSpanIn > 0) || c.lengthIn > c.maxSpanIn + 0.5);
+    add({
+      id: "deck-corner-beams",
+      level: past.length ? "warn" : "pass",
+      part: "Beams",
+      text: `${n === 1 ? "The corner cut at an angle has" : `The ${n} corners cut at an angle each have`} a flush ${longest.spec.size} beam along the cut, level with the joists — the deck is too low for a beam under them — its outer face on the deck's edge, from the post at the front beam's end to a post of its own by the deck's side. The joists over the cut are cut at 45° and hang on it in skewed hangers (${frame.hardware.skewHangers}).${past.length ? ` ${past.length === 1 ? "One is" : `${past.length} are`} longer than its size spans between two posts: add a post under it, or a deeper beam.` : ""}`,
+      rule: "IRC R507.5 · R507.9",
+    });
+  } else if (frame && frame.cornerBeams.length) {
     const n = frame.cornerBeams.length;
     const longest = frame.cornerBeams.reduce((m, c) => (c.lengthIn > m.lengthIn ? c : m));
     const past = frame.cornerBeams.filter((c) => !(c.maxSpanIn > 0) || c.lengthIn > c.maxSpanIn + 0.5);

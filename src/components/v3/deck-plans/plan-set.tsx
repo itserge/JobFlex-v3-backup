@@ -443,6 +443,7 @@ function FramingSheet({ m }: { m: PlanModel }) {
   const connectors: Array<[string, string, string, number]> = [
     ["Joist hanger", `${f.joistSize} face-mount`, "Every joist end on the ledger or a flush beam", hw.hangers],
     ["Double hanger", `(2) ${f.joistSize}`, "The doubled outside joists", hw.doubleHangers],
+    ...(hw.skewHangers ? [["Skewed hanger", `${f.joistSize}, 45°`, "Every joist end on the flush beam along a corner cut", hw.skewHangers] as [string, string, string, number]] : []),
     ["Hurricane tie", "Joist to beam", "Every joist on a dropped beam", hw.ties],
     ["Post cap", `${postWords(d.framing.post)} to beam`, d.framing.post === OC_POST ? "Every post under a 3-ply beam (2-ply beams sit in a notch)" : "Every post", hw.postCaps],
     ["Post base", `${postWords(d.framing.post)}, standoff`, "Every post, 1\" above the concrete", hw.postBases],

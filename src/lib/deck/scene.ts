@@ -574,11 +574,25 @@ export function deckScene(s: DeckStructure): DeckScene {
       for (const by of zf.beamYs) {
         const b = f.beams.find((bb) => Math.abs(bb.lineY - by) < 0.6 && bb.zoneIds.includes(j.zoneId));
         if (!b) continue;
+        // (A flush beam a corner cut stopped short holds no joist past its end — 2026-11-21: those hang on the flush
+        // beam along the cut, below, and their hangers stood in the air past the corner.)
+        if (b.style === "flush" && (j.x < b.x0 - 0.5 || j.x > b.x1 + 0.5)) continue;
         if (b.style === "flush") {
           hanger(j.x + ox, b.y + oy - b.spec.thickIn / 2 - 0.9, -1, flanges);
           if (b.role === "middle") hanger(j.x + ox, b.y + oy + b.spec.thickIn / 2 + 0.9, 1, flanges);
         }
       }
+    }
+    // A LOW DECK'S CORNER CUT (2026-11-21): each joist over it hangs on the flush beam along the cut in a 45° skewed
+    // hanger — the frame's own list (lib/deck/frame skewAt), so the 3D shows what the material list counts. The seat
+    // and the flanges as any hanger's; the plate turned to lie on the beam's face.
+    for (const k of f.skewAt ?? []) {
+      const h = joistDepth * 0.75;
+      const y = k.y - 0.9;
+      box("hardware", k.x + ox, y + oy, f.joistBottomIn - 0.09, 1.9, 1.8, 0.12, hangerTag);
+      box("hardware", k.x + ox - 0.85, y + oy, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
+      box("hardware", k.x + ox + 0.85, y + oy, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
+      box("hardware", k.x + ox, k.y + oy - 0.1, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag, 0, k.dir === 1 ? Math.PI / 4 : -Math.PI / 4);
     }
     // The ties where a joist sits on a dropped beam — the frame's own list (lib/deck/frame tieAt), so the 3D shows the
     // ties the material list counts: none past a beam cut back at a corner, one on each joist over an angled beam.
