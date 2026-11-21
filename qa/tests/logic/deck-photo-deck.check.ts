@@ -39,13 +39,14 @@ function answer(over: Over = {}): Record<string, unknown> {
     subject: { kind: "deck", confidence: 0.95, reason: "a deck" },
     summary: "A deck.",
     placement: "attached",
-    shape: { kind: "rectangle", widthToDepth: 1.33, notchCorner: "none", notchWidthShare: 0, notchDepthShare: 0, other: "", certainty: "seen" },
+    shape: { kind: "rectangle", widthToDepth: 1.33, notchCorner: "none", notchWidthShare: 0, notchDepthShare: 0, other: "", certainty: "seen", sections: [] },
     size: { statedWidthFt: 0, statedDepthFt: 0, statedHeightIn: 0, estWidthFt: 0, estDepthFt: 0, estHeightIn: 0, basis: "", heightClass: "unknown" },
     levels: { count: 1, lower: "none", widthShare: 0, depthShare: 0, align: "centre", stepsDown: 0, certainty: "seen" },
     decking: { material: "wood", colorName: "", hex: "", direction: "along-house", border: 0, borderHex: "", breakers: 0, certainty: "seen" },
-    railing: { present: "no", system: "unknown", infill: "unknown", balusters: "unknown", colorName: "", hex: "", drinkCap: false, lights: false, certainty: "seen" },
+    railing: { present: "no", system: "unknown", infill: "unknown", balusters: "unknown", colorName: "", hex: "", drinkCap: false, lights: false, where: "all-open-edges", certainty: "seen" },
     stairs: [],
-    roof: { kind: "none", other: "", certainty: "seen" },
+    roof: { kind: "none", other: "", from: 0, to: 1, depthShare: 1, certainty: "seen" },
+    house: { seen: "no", storeys: 0, roof: "unknown", sidingHex: "", roofHex: "" },
     skirt: "unknown",
     features: [],
     seen: [],
@@ -133,7 +134,7 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     const three = build(read({ levels: { count: 3, lower: "front", widthShare: 0.6, depthShare: 0.5, stepsDown: 2 } }), sizes(18, 12, 48));
     check("three levels in the photo: two built, and the difference said", three.design.lower.on && has(three.notes.differs, /shows 3 levels; the studio builds two/));
     const side = build(read({ levels: { count: 2, lower: "side", widthShare: 0.5, depthShare: 0.5, stepsDown: 1 } }), sizes(18, 12, 48));
-    check("a lower level BESIDE the main deck: built in front, and said so", side.design.lower.on && side.design.lower.place === "front" && has(side.notes.differs, /beside the main deck/));
+    check("part of the deck lower, BESIDE the rest: one height (the studio's lower level is in front or under), and said", !side.design.lower.on && has(side.notes.differs, /lower, beside the rest.*one height/), side.notes.differs);
     check("each multi-level deck still passes the code checks", [two, dbl, three.design].every((d) => priced(d).checks.fail === 0), [two, dbl, three.design].map((d) => priced(d).checks));
   }
 
@@ -211,6 +212,56 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     check("the conversion makes no conflict of its own (nothing built across a stair)", !fails(d).some((c) => /builtin|spa|lower/.test(c.id)), fails(d).map((c) => c.id));
     check("what the code asks of the photo's deck is the studio's own check, with its fix: the handrail on 5 risers", fails(d).length === 1 && /handrail/.test(fails(d)[0].id) && !!fails(d)[0].fix, fails(d).map((c) => c.id));
     check("the covered deck passes the code checks", fails(cover).length === 0, fails(cover).map((c) => c.id));
+  }
+
+  console.log("── 7b. the owner's first real photo (2026-11-21): parts, a pergola over part, a hot tub at the left, a stain, the house");
+  {
+    // Shaped on what Claude read off it: a long deck, the dining end standing out farther with its right corner cut,
+    // a pergola over that end, box steps round the hot-tub end, a railed stair, lattice, a 2-storey grey house.
+    const r = read({
+      summary: "A cedar-toned deck: a hot-tub end on the left with box steps, a dining end on the right under a pergola.",
+      shape: { kind: "other", other: "two sections side by side", sections: [{ from: 0, to: 0.55, depthShare: 0.75, clipLeft: false, clipRight: false }, { from: 0.55, to: 1, depthShare: 1, clipLeft: false, clipRight: true }] },
+      levels: { count: 2, lower: "side", widthShare: 0.5, depthShare: 1, align: "left", stepsDown: 2 },
+      decking: { material: "wood", hex: "#b5804f", colorName: "warm cedar brown", direction: "along-house" },
+      railing: { present: "yes", system: "wood", infill: "balusters", balusters: "round", hex: "#b5804f", drinkCap: true, where: "part" },
+      stairs: [
+        { side: "front", along: 0.25, widthFt: 14, steps: 4, shape: "wrap-around", from: "lower", certainty: "partly" },
+        { side: "front", along: 0.5, widthFt: 4, steps: 4, shape: "straight", from: "upper", certainty: "seen" },
+        { side: "right", along: 0.6, widthFt: 6, steps: 4, shape: "straight", from: "upper", certainty: "partly" },
+      ],
+      roof: { kind: "pergola", from: 0.6, to: 1, depthShare: 0.9 },
+      skirt: "lattice",
+      features: [
+        { kind: "hot-tub", side: "left", along: 0.6, lengthFt: 7, name: "hot tub" },
+        { kind: "privacy-screen", side: "left", along: 0.3, lengthFt: 6, name: "lattice privacy screen" },
+        { kind: "planter", side: "front", along: 0.1, lengthFt: 2, name: "planter at the steps" },
+      ],
+      house: { seen: "yes", storeys: 2, roof: "gable-side", sidingHex: "#8e9297", roofHex: "#4a4a4c" },
+    });
+    const { design: d, notes } = build(r, sizes(36, 16, 30, { width: "estimate", depth: "estimate", height: "estimate" }));
+    const front = d.shape.kind === "wall" ? d.shape.front ?? [] : [];
+    check("the front in two parts as the photo has it: the left part shallower, the right part the deepest with its right corner cut", d.shape.kind === "wall" && front.length === 2 && front[0].yFt === 12 && front[1].yFt === 16 && Math.abs(front[0].x1Ft - 20) <= 0.5 && (front[1].clipRightFt ?? 0) > 0 && !front[0].clipLeftFt, d.shape);
+    check("the pergola over the dining end only: about 14 ft along, about 14 ft out, to the right of the middle", d.structure === "pergola" && d.roof.plan.shape === "rect" && Math.abs(d.roof.plan.widthFt - 14.5) <= 0.5 && Math.abs(d.roof.plan.depthFt - 14.5) <= 0.5 && d.roof.plan.offsetFt > 8 && d.roof.attach === "free", d.roof.plan);
+    check("the hot tub's spot at the left end", d.spa.on && d.spa.align === "left");
+    check("the boards in the photo's own stain, named", d.decking.ownColor?.hex === "#b5804f" && /cedar/i.test(d.decking.ownColor.name));
+    check("round black balusters in a wood rail with its cap", d.rail.type === "treated" && d.rail.baluster === "round" && d.rail.cap === true);
+    check("the box steps along the left part: a flight as wide as the studio builds, on that part — and said", d.stairs.some((s) => !s.wrap && s.widthFt === 12 && s.atFt < 20) && has(notes.differs, /Box steps along part of the deck/), d.stairs.map((s) => [s.side, s.atFt, s.widthFt, s.wrap]));
+    check("…a privacy screen seen along the left side keeps its place: no flight inferred down that side", !d.stairs.some((s) => s.side === "left"), d.stairs.map((s) => [s.side, s.atFt, s.widthFt]));
+    const open = build(read({ ...r, features: r.features.filter((f) => f.kind !== "privacy-screen") } as Over), sizes(36, 16, 30)).design;
+    check("…with nothing there, box steps that wrap the left end get a flight down the left side too", open.stairs.some((s) => s.side === "left" && s.widthFt >= 8), open.stairs.map((s) => [s.side, s.atFt, s.widthFt]));
+    check("no stair stands in a pergola post's way (the studio's own fix slid it clear)", !deckChecks(priceDeck(d, {}).structure).some((c) => /^roof-post-stair/.test(c.id) && c.level === "fail"));
+    check("the lattice skirt, the privacy screen, the planter", d.extras.skirt === "lattice" && (d.extras.builtIns ?? []).some((b) => b.kind === "screen") && (d.extras.builtIns ?? []).some((b) => b.kind === "planter"));
+    check("the house as the photo shows it: two storeys, a gable roof, grey", d.house.storeys === 2 && d.house.roof === "gable" && d.house.siding === "#8e9297" && d.house.roofColour === "#4a4a4c", d.house);
+    check("one height (the lower part beside the rest) and railing on only part of it: both said", has(notes.differs, /one height/) && has(notes.differs, /railing on only part/));
+    const fails = deckChecks(priceDeck(d, {}).structure).filter((c) => c.level === "fail");
+    check("the studio's code checks pass on it", fails.length === 0, fails.map((c) => c.id));
+    const own = applyDeckPatch(base, { house: { storeys: 1, siding: "cream", locked: true } });
+    const kept = build(r, sizes(36, 16, 30), own).design;
+    check("a house the contractor already locked or built from its own photo is kept, not redrawn", kept.house.storeys === 1 && kept.house.siding === "cream");
+    const whole = build(read({ roof: { kind: "pergola" } }), sizes(16, 12, 30)).design;
+    check("a pergola over all of it: the studio's own, following the deck", whole.structure === "pergola" && whole.roof.plan.shape === base.roof.plan.shape);
+    const same = build(read({ decking: { material: "wood", hex: "#a58a5c" } }), sizes(16, 12, 30)).design;
+    check("a wood board the photo shows in the board's own tone: no colour of its own", same.decking.ownColor === null);
   }
 
   console.log("── 8. saved and opened again");

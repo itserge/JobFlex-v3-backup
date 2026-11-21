@@ -18,11 +18,12 @@
 // and it counts no material (the takeoff counts the built deck). The picture decides how the deck LOOKS, the engine
 // what it is made of.
 
-import { applyDeckPatch, type DeckPatch } from "./checks";
+import { applyDeckPatch, deckChecks, type DeckPatch } from "./checks";
+import { buildStructure } from "./structure";
 import { deckingProduct, railColors, treatedDecking, type DeckingFamily, type RailTypeId } from "./catalog";
 import { deckingColors } from "./deckingColors";
 import { BUILT_IN_LIMITS, STAIR_LANDING_IN, defaultBuiltIn, type BuiltIn, type BuiltInKind } from "./builtins";
-import { DECK_LIMITS, LOWER_LIMITS, STAIR_LIMITS, defaultLowerLevel, defaultRailDesign, defaultSpa, defaultStair, type DeckDesign, type DeckShape, type LowerLevel, type RailDesign, type RailInfill, type StairDesign, type StairSide, type Structure } from "./design";
+import { DECK_LIMITS, LOWER_LIMITS, ROOF_LIMITS, STAIR_LIMITS, defaultLowerLevel, defaultRailDesign, defaultSpa, defaultStair, type DeckDesign, type DeckShape, type LowerLevel, type RailDesign, type RailInfill, type StairDesign, type StairSide, type Structure } from "./design";
 import { KINDS_FOR, switchStructure } from "./edit";
 import { houseForShape } from "./house";
 import { PD_LIMITS, type DeckFromPhoto, type PdSizeFrom, type PhotoDeckNotes, type PhotoDeckRead, type PhotoDeckSizes } from "./photoDeckRead";
@@ -110,8 +111,9 @@ export function nearestColour<T extends { hex: string }>(list: readonly T[], hex
   }
   return best;
 }
-/** A wood board's own tone and the photo's are "the same wood" inside this gap; past it the photo shows a stain or weathering. */
-const SAME_TONE = 90;
+/** A wood board's own tone and the photo's are "the same wood" inside this gap; past it the photo shows a stain or
+ *  weathering — drawn in the photo's own tone (2026-11-21: a cedar-brown stain came back the treated board's green). */
+const SAME_TONE = 30;
 
 /* ------------------------------------------------------------------ */
 /*  The reading → the patch                                            */
@@ -158,7 +160,20 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
   const structure: Structure = roofKind === "pergola" ? "pergola" : roofKind === "gazebo" ? "gazebo" : roofKind === "shed" || roofKind === "gable" || roofKind === "hip" ? "covered-deck" : "deck";
   let d = switchStructure(base, structure);
   if (structure === "covered-deck" && KINDS_FOR["covered-deck"].includes(roofKind as "shed")) d = applyDeckPatch(d, { roof: { kind: roofKind as "shed" | "gable" | "hip" } });
-  if (structure !== "deck") assumed.push("The roof is drawn over the whole deck, at the studio's usual size and pitch — set it in the Roof step.");
+  // OVER PART OF THE DECK (2026-11-21 — the owner's first real try: a pergola over the dining end of a long deck came
+  // back over all of it): the studio's own rectangle of roof, its size and its place along the deck — on its own posts.
+  const rf = read.roof;
+  const partRoof = structure !== "deck" && structure !== "gazebo" && (rf.to - rf.from < 0.9 || rf.depthShare < 0.9);
+  const roofPlan = partRoof
+    ? {
+        shape: "rect" as const,
+        widthFt: clamp(half((rf.to - rf.from) * W), ROOF_LIMITS.planFt.min, Math.min(ROOF_LIMITS.planFt.max, W)),
+        depthFt: clamp(half(rf.depthShare * D), ROOF_LIMITS.planFt.min, Math.min(ROOF_LIMITS.planFt.max, D)),
+        offsetFt: half(((rf.from + rf.to) / 2 - 0.5) * W),
+      }
+    : null;
+  if (roofPlan) assumed.push(`The ${structure === "pergola" ? "pergola" : "roof"} stands over the part of the deck the photo shows it over — ${feet(roofPlan.widthFt)} × ${feet(roofPlan.depthFt)} on its own posts; its height and pitch are the studio's usual. Set them in the Roof step.`);
+  else if (structure !== "deck") assumed.push("The roof is drawn over the whole deck, at the studio's usual size and pitch — set it in the Roof step.");
   if (roofKind === "other") differs.push(`The cover over the deck${read.roof.other ? ` (${read.roof.other})` : ""} was not copied — add a roof in the Roof step.`);
   if (read.subject.kind === "patio") differs.push("The photo shows a patio of stone or concrete, not boards: it is built as a deck of the same outline.");
 
@@ -173,9 +188,35 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
     shape = { kind: "rect", widthFt: W, depthFt: D, front: { kind: "clipped", bulgeFt: 2, clipFt: clamp(half(Math.min(W, D) * 0.2), DECK_LIMITS.clipFt.min, DECK_LIMITS.clipFt.max) } };
   } else if (read.shape.kind === "curved-front") {
     shape = { kind: "rect", widthFt: W, depthFt: D, front: { kind: "curve", bulgeFt: clamp(half(W * 0.12), DECK_LIMITS.bulgeFt.min, DECK_LIMITS.bulgeFt.max), clipFt: 2 } };
+  }
+  // THE FRONT IN SECTIONS (2026-11-21): a part that stands out farther than another, a single corner cut at an angle —
+  // the studio's deck in parts ("Any shape"), each part as deep as the photo shows it, its corners cut where they are.
+  const secs = read.shape.sections;
+  const inParts = shape.kind !== "L" && (secs.length >= 2 || secs.some((q) => q.clipLeft || q.clipRight));
+  if (inParts) {
+    const deepest = Math.max(...secs.map((q) => q.depthShare));
+    shape = {
+      kind: "wall",
+      widthFt: W,
+      depthFt: D,
+      back: [{ x0Ft: 0, x1Ft: W, yFt: 0 }],
+      front: secs.map((q, i) => {
+        const x0 = i === 0 ? 0 : half(q.from * W);
+        const x1 = i === secs.length - 1 ? W : half(q.to * W);
+        const y = Math.max(DECK_LIMITS.legFt.min, half((D * q.depthShare) / deepest));
+        const clip = clamp(half(Math.min(x1 - x0, y) * 0.3), 1, 4);
+        return { x0Ft: x0, x1Ft: x1, yFt: y, ...(q.clipLeft ? { clipLeftFt: clip } : {}), ...(q.clipRight ? { clipRightFt: clip } : {}) };
+      }),
+    };
+    assumed.push(`The front is drawn in ${secs.length === 1 ? "one part" : `${secs.length} parts`} as the photo shows it — each part's width and depth are judged from the photo. Set them in the Size step (Any shape).`);
   } else if (read.shape.kind === "other") {
     differs.push(`The deck's outline in the photo${read.shape.other ? ` (${read.shape.other})` : ""} is not one the studio draws by itself: it is built as the ${feet(W)} × ${feet(D)} rectangle it fits in. Reshape it part by part in the Size step.`);
   }
+  /** The part of the front a place along it is on: its ends, ft. */
+  const partAt = (t: number): [number, number] => {
+    const q = shape.kind === "wall" && shape.front ? shape.front.find((p) => t * W >= p.x0Ft - 1e-6 && t * W <= p.x1Ft + 1e-6) : null;
+    return q ? [q.x0Ft, q.x1Ft] : [0, W];
+  };
 
   // HOW IT MEETS THE HOUSE.
   const placement = read.placement === "freestanding" ? "detached" : "attached";
@@ -236,7 +277,10 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
   if (lv.lower === "under") {
     if (H - LOWER_LIMITS.heightIn.min >= LOWER_LIMITS.storeyIn) lower = { ...defaultLowerLevel(), on: true, place: "under", heightIn: Math.min(18, H - LOWER_LIMITS.storeyIn) };
     else differs.push(`The photo shows a deck under a deck (two floors). At ${inches(H)} high there is no room to stand under it: the lower deck was left out — raise the deck to 9 ft or more and turn on the double deck in the Size step.`);
-  } else if (lv.lower === "front" || lv.lower === "side") {
+  } else if (lv.lower === "side") {
+    // (The studio builds a lower level in front of a deck or under it — never beside it: one level, the outline as seen.)
+    differs.push(`The photo shows part of the deck${lv.stepsDown ? ` about ${lv.stepsDown} step${lv.stepsDown === 1 ? "" : "s"}` : ""} lower, beside the rest; the studio builds a lower level only in front of a deck or under it, so the whole deck is drawn at one height.`);
+  } else if (lv.lower === "front") {
     const dropIn = clamp((lv.stepsDown || 2) * 7.5, LOWER_LIMITS.dropIn.min, Math.max(LOWER_LIMITS.dropIn.min, Math.min(LOWER_LIMITS.dropIn.max, H - 4)));
     lower = {
       ...defaultLowerLevel(),
@@ -247,7 +291,6 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
       dropIn,
       align: lv.align,
     };
-    if (lv.lower === "side") differs.push(`The lower level stands beside the main deck in the photo; the studio builds it in front, at the ${lv.align === "centre" ? "middle" : lv.align} end.`);
     if (!lv.widthShare || !lv.depthShare || !lv.stepsDown) assumed.push("The lower level's size and its drop could not be judged in full — set them in the Size step.");
   }
   if (lv.count > 2) differs.push(`The photo shows ${lv.count} levels; the studio builds two — the main deck and one lower level.`);
@@ -255,17 +298,38 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
   // THE STAIRS: each flight on the edge it leaves from, where it stands along it; a turn becomes a landing half-way down.
   const lowerHeightIn = lower.on ? (lower.place === "under" ? lower.heightIn : H - lower.dropIn) : 0;
   const stairs: StairDesign[] = [];
-  let curved = false, back = false, wrapped = false;
+  let curved = false, back = false, wrapped = false, boxPart = 0;
   for (const s of read.stairs.slice(0, STAIR_LIMITS.count)) {
     const level: "upper" | "lower" = s.from === "lower" && lower.on ? "lower" : "upper";
     if (s.side === "back") back = true;
-    const side: StairSide = s.shape === "wrap-around" || s.side === "back" || s.side === "unknown" ? "front" : s.side;
+    // (Box steps on a deck in parts keep their edge — a side's run as a flight down that side; on a plain deck they are the studio's own, round the front.)
+    const side: StairSide = s.side === "back" || s.side === "unknown" || (s.shape === "wrap-around" && shape.kind !== "wall") ? "front" : s.side;
     const along = side === "front" ? (level === "lower" ? lower.widthFt : W) : level === "lower" ? lower.depthFt : D;
     const widthFt = Math.min(s.widthFt || 4, STAIR_LIMITS.widthFt.max, along);
     // (Where the studio will stand it: the whole flight on its edge — so what is kept clear of it is where it really is.)
     const st: StairDesign = { ...defaultStair(`s${stairs.length + 1}`, side, half(clamp(clamp(s.along, 0, 1) * along, widthFt / 2, Math.max(widthFt / 2, along - widthFt / 2)))), widthFt, level };
     const from = level === "lower" ? lowerHeightIn : H;
-    if (s.shape === "wrap-around" && !wrapped) {
+    if (s.shape === "wrap-around" && level === "upper" && shape.kind === "wall") {
+      // Box steps along PART of a deck in parts: the studio's box steps run the whole front — a flight as wide as that
+      // part (or that side), and where they wrap the deck's end, a second flight down that end's side.
+      const front = shape.front ?? [];
+      if (side === "front") {
+        const [p0, p1] = partAt(clamp(s.along, 0, 1));
+        st.widthFt = Math.min(STAIR_LIMITS.widthFt.max, Math.max(STAIR_LIMITS.widthFt.min, Math.floor(p1 - p0)));
+        st.atFt = half((p0 + p1) / 2);
+        const end: StairSide | null = p0 < 1e-6 ? "left" : p1 > W - 1e-6 ? "right" : null;
+        const endLen = end === "left" ? front[0]?.yFt ?? D : front[front.length - 1]?.yFt ?? D;
+        // (Only where the photo has nothing else along that side: what was seen there wins over a flight inferred.)
+        if (end && !read.stairs.some((o) => o.side === end) && !read.features.some((f) => f.side === end && f.kind !== "hot-tub") && read.stairs.length + stairs.length < STAIR_LIMITS.count && endLen >= STAIR_LIMITS.widthFt.min + 2) {
+          const w = Math.min(STAIR_LIMITS.widthFt.max, Math.floor(endLen - 2));
+          stairs.push({ ...defaultStair(`s${stairs.length + 2}`, end, half(endLen - w / 2)), widthFt: w, level });
+        }
+      } else {
+        st.widthFt = Math.min(STAIR_LIMITS.widthFt.max, Math.max(st.widthFt, Math.floor(along - 2)));
+        st.atFt = half(clamp(st.atFt, st.widthFt / 2, along - st.widthFt / 2));
+      }
+      boxPart = Math.max(boxPart, st.widthFt);
+    } else if (s.shape === "wrap-around" && !wrapped) {
       wrapped = true;
       st.wrap = true;
       st.wrapSides = 3;
@@ -275,7 +339,9 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
     } else if (s.shape === "curved") curved = true;
     stairs.push(st);
   }
+  stairs.forEach((st, i) => (st.id = `s${i + 1}`));
   if (curved) differs.push("Curved stairs are drawn as a straight flight — the studio builds straight flights and landings.");
+  if (boxPart) differs.push(`Box steps along part of the deck are drawn as a flight ${feet(boxPart)} wide on that part — the studio's box steps run the whole front.`);
   if (back) differs.push("A stair off the back of the deck is drawn on the front — move it in the Stairs step.");
   if (read.stairs.some((s) => s.side === "unknown")) assumed.push("Which edge a stair leaves from could not be told — it is drawn on the front. Move it in the Stairs step.");
 
@@ -330,6 +396,10 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
     builtIns.push({ ...b, side, atFt, lengthFt });
   }
   if (blocked.length) differs.push(`Left out — no room for it beside the stairs on its edge: ${blocked.join("; ")}. Place it by hand in the Accessories step.`);
+  // The hot tub's spot: the studio frames it at the deck's front edge, slid to the end the photo has it at.
+  const tubAt = read.features.find((f) => f.kind === "hot-tub");
+  const tubAlign: "left" | "centre" | "right" = !tubAt ? "right" : tubAt.side === "left" ? "left" : tubAt.side === "right" ? "right" : tubAt.along < 0.38 ? "left" : tubAt.along > 0.62 ? "right" : "centre";
+  if (tub) assumed.push(`The hot tub's spot is drawn at the ${tubAlign === "centre" ? "middle" : `${tubAlign} end`} of the front edge — where the studio frames it (the tub itself is by others). Move it in the Accessories step.`);
   if (left.length) differs.push(`Not copied — the studio has no such part: ${left.join("; ")}. Add it as your own item in Extras if it is in the price.`);
   if (read.decking.breakers > 0 && pattern !== "straight") differs.push("The divider board across the field is not drawn: the studio lays breaker boards on boards square to the joists only.");
 
@@ -344,15 +414,38 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
     rail,
     stairs,
     lower,
-    spa: { ...defaultSpa(), on: tub },
+    spa: { ...defaultSpa(), on: tub, align: tubAlign },
+    ...(roofPlan ? { roof: { ...d.roof, attach: "free" as const, plan: { ...d.roof.plan, ...roofPlan } } } : {}),
     electrical: { fixtures: [] },
     // (A deck that ran past the house's corner: the wall is behind the new one again, as a sample's — the studio's applySample.)
     ...(base.house.leftFt < 0 || base.house.rightFt < 0 ? { house: { leftFt: Math.max(0, base.house.leftFt), rightFt: Math.max(0, base.house.rightFt) } } : {}),
   };
+  // THE HOUSE BEHIND IT (2026-11-21): storeys, its roof, its colours as the photo shows them — unless the contractor's own
+  // house is already drawn from a photo of it, or its wall is locked: that one is the real house, and stays.
+  const hs = read.house;
+  const ownHouse = !!base.house.photo || !!base.house.locked;
+  if (hs.seen === "yes" && !ownHouse) {
+    const roofOf = { hip: "hip", "gable-side": "gable", "gable-end": "gable-end", shed: "shed", flat: "flat" } as const;
+    patch.house = {
+      ...(patch.house ?? {}),
+      ...(hs.storeys === 1 || hs.storeys === 2 ? { storeys: hs.storeys as 1 | 2 } : {}),
+      ...(hs.roof !== "unknown" ? { roof: roofOf[hs.roof] } : {}),
+      ...(hs.sidingHex ? { siding: hs.sidingHex as `#${string}` } : {}),
+      ...(hs.roofHex ? { roofColour: hs.roofHex as `#${string}` } : {}),
+    };
+    assumed.push(`The house is drawn as the photo shows it${hs.storeys ? `: ${hs.storeys === 2 ? "two storeys" : "one storey"}` : ""}${hs.roof !== "unknown" ? `, a ${hs.roof.replace("-side", "").replace("-", " ")} roof` : ""} — or build it from a photo of your own house in the House step.`);
+  }
   let next = applyDeckPatch(d, patch);
   const h2 = houseForShape(next.house, next.shape);
   if (h2 !== next.house) next = applyDeckPatch(next, { house: h2 });
   if (opts.settle) next = opts.settle(next);
+  // Where the conversion stood a stair in a roof post's way, the studio's own fix slides it clear ("Slide the stair clear of the post").
+  for (let round = 0; round < 4; round++) {
+    const fix = deckChecks(buildStructure(next, {})).find((c) => c.level === "fail" && /^roof-post-stair-/.test(c.id) && c.fix)?.fix;
+    if (!fix) break;
+    next = applyDeckPatch(next, fix.patch);
+    if (opts.settle) next = opts.settle(next);
+  }
 
   // WHAT STANDS AGAINST WHAT WAS ASKED: the studio's own rules dropped what it does not build; say each.
   if (lower.on && !next.lower.on) differs.push("A lower level in front can't stand on this outline (an L, or a bowed front) or this low a deck: it was left out.");
@@ -362,6 +455,7 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
   if (placement === "attached" && next.placement !== "attached") assumed.push("This house wall takes no ledger — the deck stands beside it on its own posts.");
   if (next.stairs.length) assumed.push(`Stairs: ${next.stairs.map((s) => (s.wrap ? "box steps round the front" : `${feet(s.widthFt)} wide off ${STAIR_WORDS[s.side]}${s.level === "lower" ? " of the lower level" : ""}`)).join("; ")} — their exact place and width are judged from the photo.`);
   else if (H > 8 && !read.stairs.length) assumed.push("No stairs show in the photo, so none are drawn. Add them in the Stairs step.");
+  if (r.present === "yes" && r.where === "part") differs.push("The photo has railing on only part of the deck; the studio rails every open edge that has no stairs. Change it in the Railing step.");
   if (r.present !== "yes" && H >= 30) assumed.push("No railing is drawn — at this height the code asks for a guard. Pick one in the Railing step.");
   assumed.push("Joists, beams, posts and footings are sized by Deck Studio's code tables, not copied from the photo.");
 

@@ -56,6 +56,8 @@ async function goto(page: Page, url: string) {
   await page.locator(".v1-top").first().waitFor({ timeout: 180_000 });
 }
 const text = async (page: Page, sel: string) => ((await page.locator(sel).first().textContent().catch(() => "")) ?? "").replace(/\s+/g, " ").trim();
+/** The size line over the 3D — its words only (lib/deck/steadyFacts lays an unseen copy of it under them). */
+const facts = (page: Page) => text(page, "[data-deck-view-facts] .v1-view-facts-words");
 const price = async (page: Page) => Number((await text(page, "[data-v1-price]")).replace(/[^0-9.]/g, ""));
 /** A picture with no deck in it: a sky and a red ball, drawn in the browser. */
 async function noDeckPicture(page: Page): Promise<Buffer> {
@@ -146,7 +148,7 @@ async function admin(browser: Browser) {
   await page.waitForTimeout(2500);
   check("built: the line above the picture says it is made from a photo, not confirmed yet", (await strip.getAttribute("data-photo-deck-confirmed")) === "no" && /Made from a photo/.test(await text(page, "[data-photo-deck-strip]")));
   check("the reference photo over the corner of the 3D", await page.waitForFunction(() => { const i = document.querySelector<HTMLImageElement>("[data-photo-deck-pip] img"); return !!i && i.complete && i.naturalWidth > 0; }, undefined, { timeout: 30_000 }).then(() => true).catch(() => false));
-  check("the 3D says the size confirmed: 16 by 12", /16.*12/.test(await text(page, "[data-deck-view-facts]")), await text(page, "[data-deck-view-facts]"));
+  check("the 3D says the size confirmed: 16 by 12", /16.*12/.test(await facts(page)), await facts(page));
   const built = await price(page);
   check("the studio priced it (its own estimate)", built > 1000 && built !== before, { before, built });
   await shot(page, "pd-4-built-1440");
@@ -161,7 +163,7 @@ async function admin(browser: Browser) {
   const draftId = await page.locator("[data-deck-draft]").first().getAttribute("data-deck-draft");
   await goto(page, `/dashboard/deck-estimator?draft=${draftId}`);
   await strip.waitFor({ timeout: 60_000 });
-  check("the photo's deck opens again from the drafts: photo, notes and all", (await strip.getAttribute("data-photo-deck-confirmed")) === "no" && /16.*12/.test(await text(page, "[data-deck-view-facts]")));
+  check("the photo's deck opens again from the drafts: photo, notes and all", (await strip.getAttribute("data-photo-deck-confirmed")) === "no" && /16.*12/.test(await facts(page)));
   const loaded = await page
     .waitForFunction(() => { const i = document.querySelector<HTMLImageElement>("[data-photo-deck-pip] img"); return !!i && i.complete && i.naturalWidth > 0; }, undefined, { timeout: 60_000 })
     .then(() => true)
@@ -188,7 +190,7 @@ async function admin(browser: Browser) {
   await along.getByRole("button", { name: "Along the house: more" }).click();
   await page.waitForTimeout(1500);
   const p2 = await price(page);
-  check("2 ft wider by hand: 18 by 12, and the price follows", /18.*12/.test(await text(page, "[data-deck-view-facts]")) && p2 > p1, { p1, p2, facts: await text(page, "[data-deck-view-facts]") });
+  check("2 ft wider by hand: 18 by 12, and the price follows", /18.*12/.test(await facts(page)) && p2 > p1, { p1, p2, facts: await facts(page) });
   await ctx.close();
 
   // The window on a phone.
