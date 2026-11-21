@@ -802,7 +802,7 @@ function splitCompliance(checks: DeckCheck[], capacityPt = 690): [DeckCheck[], D
   let used = 0;
   for (let i = 0; i < checks.length; i++) {
     const c = checks[i];
-    const lines = Math.max(1, Math.ceil(c.text.length / 82), Math.ceil((c.rule ?? "").length / 34));
+    const lines = Math.max(1, Math.ceil((c.printed ?? c.text).length / 82), Math.ceil((c.rule ?? "").length / 34));
     used += lines * 8.5 + 3.5;
     if (used > capacityPt) return [checks.slice(0, i), checks.slice(i)];
   }
@@ -869,7 +869,8 @@ function ComplianceTable({ checks }: { checks: DeckCheck[] }) {
             {checks.map((c) => (
               <tr key={c.id}>
                 <td className={s.k}>{c.part}</td>
-                <td>{c.text}</td>
+                {/* (a check's own words for the permit set, where its studio words speak of the app: DeckCheck.printed) */}
+                <td>{c.printed ?? c.text}</td>
                 <td className={s.rule}>{c.rule ?? ""}</td>
                 <td className={s.c}><span className={LEVEL[c.level]?.[1]}>{LEVEL[c.level]?.[0] ?? c.level}</span></td>
               </tr>
