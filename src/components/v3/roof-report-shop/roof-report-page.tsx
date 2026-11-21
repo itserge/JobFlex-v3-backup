@@ -97,7 +97,7 @@ export function RoofReportPage({ packs, open, cancelled }: RoofReportPageProps) 
             <div className={s.pitch}>
               <p className="lp-eyebrow text-lp-sky">Instant roof report · no subscription</p>
               <h1 className={s.h1}>
-                An instant roof report for any address. <span className="text-lp-sky">From {from}.</span>
+                An instant roof report for any address. <span className="text-lp-sky">From {from}</span>
               </h1>
               <p className={s.sub}>
                 Type an address. In about a minute you have the roof&rsquo;s area, squares and pitch, its lines, aerial photos, and a material list with its cost in your state. <b>Pay per report.</b> No sign-up.
