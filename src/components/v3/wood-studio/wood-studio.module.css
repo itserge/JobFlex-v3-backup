@@ -1,0 +1,170 @@
+/* WOOD STUDIO (2026-11-20, admin test) — the Blueprint sheet (DESIGN.md): drafting paper, white cards in ink frames,
+   uppercase headings, mono annotations, one blue primary action per group, near-square corners, no shadows on cards.
+   The tool's own colour (--tool-wood) marks only the studio's head plate and the open tab's bar. Every rule is two
+   classes deep or under [data-nest] (CLAUDE.md: the shell's production reset). One layout tree: at <=768px the 3D
+   sits on top at 360px and every section stacks in one column; touch targets 44px. */
+
+.root[data-nest] { --wd-pad: 20px; --wd-gap: 16px; --wd-form: 470px; display: grid; gap: var(--wd-gap); min-width: 0; padding: 20px 24px 64px; color: var(--ink); font: 14px/1.5 var(--font-sans); }
+.root[data-nest] :is(h1, h2, h3, h4, p) { margin: 0; }
+.root[data-nest] :is(button, input, select, textarea, summary, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.root[data-nest] button { font: inherit; cursor: pointer; }
+.root[data-nest] button:disabled { cursor: not-allowed; opacity: 0.55; }
+
+/* ── Head ───────────────────────────────────────────────────────────────────────────────────────────────── */
+.root .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.root .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.root .mark { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border: 2px solid var(--ink); background: var(--tool-wood); color: #fff; }
+.root .mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.root .kicker { display: block; color: var(--ink-muted); font: 600 10.5px/1.4 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.root .title { font-size: 30px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.05; text-transform: uppercase; }
+.root .stamp { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1.5px solid currentColor; font: 800 10px/1.4 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
+.root .stampTest { color: var(--tool-wood); background: color-mix(in srgb, var(--tool-wood) 8%, var(--paper-deep)); }
+.root .headActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* ── Buttons, fields ────────────────────────────────────────────────────────────────────────────────────── */
+.root .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 14px; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 800 12px/1.3 var(--font-sans); letter-spacing: 0.04em; text-transform: uppercase; transition: background-color 150ms var(--ease-out); }
+.root .btn:hover:not(:disabled) { background: var(--paper); }
+.root .primary { background: var(--accent); border-color: var(--ink); color: #fff; }
+.root .primary:hover:not(:disabled) { background: var(--accent-ink); }
+.root .quiet { border-color: transparent; background: transparent; color: var(--ink-soft); font-weight: 600; letter-spacing: 0; text-transform: none; text-decoration: underline; text-underline-offset: 3px; padding-inline: 4px; }
+.root .quiet:hover:not(:disabled) { background: transparent; color: var(--ink); }
+.root .danger { color: var(--rose); border-color: var(--rose); }
+.root .small { min-height: 32px; padding: 4px 10px; font-size: 11px; }
+.root .field { display: grid; gap: 4px; min-width: 0; }
+.root .field > span { color: var(--ink); font: 700 11px/1.35 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root .field > small, .root .hint { color: var(--ink-muted); font-size: 12px; line-height: 1.45; }
+.root .input, .root .select, .root .textarea { width: 100%; min-width: 0; min-height: 38px; padding: 7px 10px; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 14px/1.4 var(--font-sans); }
+.root .textarea { min-height: 84px; resize: vertical; }
+.root .input[aria-invalid="true"] { border-color: var(--rose); background: color-mix(in srgb, var(--rose) 6%, var(--paper-deep)); }
+.root .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.root .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.root .row4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.root .check { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 13.5px; font-weight: 600; }
+.root .check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.root .seg { display: flex; flex-wrap: wrap; border: 1.5px solid var(--ink); background: var(--paper-deep); }
+.root .seg button { flex: 1 1 auto; min-height: 36px; padding: 6px 10px; border: 0; border-right: 1px solid var(--ink-line); background: transparent; color: var(--ink); font: 700 12.5px/1.2 var(--font-sans); }
+.root .seg button:last-child { border-right: 0; }
+.root .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); box-shadow: inset 0 -2px 0 var(--accent); }
+.root .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.root .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 3px 8px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 12.5px; font-weight: 600; }
+.root .chip button { border: 0; background: transparent; padding: 0 2px; color: var(--ink-muted); font-size: 14px; line-height: 1; }
+.root .swatch { display: inline-block; width: 12px; height: 12px; border: 1px solid rgba(0, 0, 0, 0.35); flex: none; }
+
+/* ── Tabs ───────────────────────────────────────────────────────────────────────────────────────────────── */
+.root .tabs { display: flex; gap: 0; overflow-x: auto; border: 2px solid var(--ink); background: var(--paper-deep); scrollbar-width: thin; }
+.root .tabs button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 0; border-right: 1px solid var(--ink-line); background: transparent; color: var(--ink); font: 800 12px/1.2 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.root .tabs button[aria-selected="true"] { background: var(--paper); box-shadow: inset 0 -3px 0 var(--tool-wood); }
+.root .tabs .count { padding: 0 6px; border: 1.5px solid currentColor; font-size: 10px; }
+.root .tabs .warn { color: var(--rose); }
+
+/* ── Cards ──────────────────────────────────────────────────────────────────────────────────────────────── */
+.root .card { display: grid; gap: 14px; min-width: 0; padding: var(--wd-pad); border: 2px solid var(--ink); background: var(--paper-deep); }
+.root .cardHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+.root .card h2 { font-size: 17px; font-weight: 900; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1.2; }
+.root .card h3 { font-size: 13px; font-weight: 850; letter-spacing: 0.06em; text-transform: uppercase; }
+.root .num { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 8px; border: 2px solid var(--ink); font: 900 12px/1 var(--font-sans); vertical-align: middle; }
+.root .label { color: var(--ink-muted); font: 600 10.5px/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root .rule { height: 0; margin: 0 calc(-1 * var(--wd-pad)); border-top: 1px solid var(--ink-line); }
+.root .muted { color: var(--ink-muted); }
+.root .soft { color: var(--ink-soft); }
+.root .mono { font-family: var(--font-mono); font-size: 12px; }
+.root .tab { font-variant-numeric: tabular-nums; }
+.root .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: var(--wd-gap); align-items: start; }
+.root .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: var(--wd-gap); align-items: start; }
+
+/* status tones */
+.root .tOk { color: var(--emerald); }
+.root .tWarn { color: var(--amber); }
+.root .tRisk { color: var(--rose); }
+.root .tInfo { color: var(--accent); }
+.root .note { display: grid; gap: 4px; padding: 10px 12px; border: 1.5px solid currentColor; background: color-mix(in srgb, currentColor 5%, var(--paper-deep)); }
+.root .note b { font-weight: 800; }
+.root .note p { color: var(--ink); font-size: 13px; }
+.root .note small { color: var(--ink-muted); font-size: 11.5px; }
+
+/* ── The design page: form beside a sticky viewer ───────────────────────────────────────────────────────── */
+.root .studio { display: grid; grid-template-columns: var(--wd-form) minmax(0, 1fr); gap: var(--wd-gap); align-items: start; }
+.root .form { display: grid; gap: var(--wd-gap); min-width: 0; }
+.root .viewer { position: sticky; top: 72px; display: grid; gap: 10px; min-width: 0; }
+.root .stage { position: relative; height: min(72vh, 720px); min-height: 380px; border: 2px solid var(--ink); background: #ecebe6; overflow: hidden; touch-action: none; }
+.root .stage canvas { display: block; width: 100%; height: 100%; }
+.root .stageBar { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+.root .stageBar > * { pointer-events: auto; }
+.root .stageBtn { min-height: 34px; padding: 4px 10px; border: 1.5px solid var(--ink); background: rgba(255, 255, 255, 0.94); color: var(--ink); font: 800 11px/1 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; }
+.root .stageBtn[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.root .hover { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px); padding: 6px 10px; border: 1.5px solid var(--ink); background: rgba(255, 255, 255, 0.96); font-size: 12.5px; pointer-events: none; }
+.root .hover b { font-weight: 800; }
+.root .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 2px solid var(--ink); background: var(--paper-deep); }
+.root .fact { display: grid; gap: 2px; padding: 10px 12px; border-right: 1px solid var(--ink-line); min-width: 0; }
+.root .fact:last-child { border-right: 0; }
+.root .fact b { font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.15; overflow-wrap: anywhere; }
+.root .fact span { color: var(--ink-muted); font: 600 10px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* the brief and its concepts */
+.root .concepts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; }
+.root .concept { display: grid; gap: 8px; align-content: start; padding: 14px; border: 2px solid var(--ink); background: var(--paper-deep); text-align: left; }
+.root .concept[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
+.root .concept h3 { font-size: 14px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; }
+.root .concept ul { margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--ink-soft); }
+.root .money { display: flex; flex-wrap: wrap; gap: 4px 14px; font-variant-numeric: tabular-nums; font-size: 13px; }
+.root .money b { font-weight: 850; }
+
+/* tables */
+.root .tableWrap { overflow-x: auto; margin: 0 calc(-1 * var(--wd-pad)); padding: 0 var(--wd-pad); }
+.root table.t { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.root table.t th { padding: 6px 8px; border-bottom: 1.5px solid var(--ink); color: var(--ink-muted); font: 700 10.5px/1.3 var(--font-mono); letter-spacing: 0.08em; text-align: left; text-transform: uppercase; white-space: nowrap; }
+.root table.t td { padding: 7px 8px; border-bottom: 1px solid var(--ink-line); vertical-align: top; }
+.root table.t td.r, .root table.t th.r { text-align: right; }
+.root table.t tr.total td { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 900; }
+.root .lab { display: inline-grid; place-items: center; min-width: 26px; height: 22px; padding: 0 4px; border: 1.5px solid var(--ink); font: 800 11px/1 var(--font-mono); }
+
+/* the build plan */
+.root .steps { display: grid; gap: 0; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root .step { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-bottom: 1px solid var(--ink-line); }
+.root .step:last-child { border-bottom: 0; }
+.root .step .sn { display: grid; place-items: center; width: 28px; height: 28px; border: 2px solid currentColor; font: 900 11px/1 var(--font-sans); }
+.root .step h4 { font-size: 14px; font-weight: 800; }
+.root .step .way { font-size: 13px; color: var(--ink-soft); }
+.root .step .time { text-align: right; font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.root .step details { grid-column: 2 / -1; }
+.root .step summary { cursor: pointer; color: var(--accent); font-size: 12.5px; font-weight: 700; min-height: 28px; display: flex; align-items: center; }
+.root .phase { padding: 8px 14px; border-bottom: 1.5px solid var(--ink); background: var(--paper); font: 800 11px/1.3 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.root .gantt { position: relative; height: 18px; margin-top: 4px; background: repeating-linear-gradient(90deg, transparent 0 calc(100% / 14 - 1px), var(--ink-line) calc(100% / 14 - 1px) calc(100% / 14)); }
+.root .gantt i { position: absolute; top: 3px; height: 12px; background: var(--accent); }
+.root .gantt i[data-wait] { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--amber) 55%, transparent) 0 4px, transparent 4px 8px); }
+
+/* the cut diagrams */
+.root .boards { display: grid; gap: 14px; }
+.root .boardSvg { display: block; width: 100%; height: auto; max-width: 100%; border: 1.5px solid var(--ink); background: #fff; }
+.root .boardSvg svg { display: block; width: 100%; height: auto; }
+
+/* machines */
+.root .machine { display: grid; gap: 10px; padding: 12px 14px; border: 1.5px solid var(--ink); background: var(--paper-deep); }
+.root .machineHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.root .machineHead b { font-size: 14px; font-weight: 850; }
+.root .confirm { color: var(--amber); font-size: 12px; font-weight: 700; }
+.root .results { display: grid; gap: 0; border: 1.5px solid var(--ink); max-height: 300px; overflow-y: auto; }
+.root .result { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; min-height: 44px; padding: 6px 10px; border: 0; border-bottom: 1px solid var(--ink-line); background: var(--paper-deep); text-align: left; }
+.root .result:last-child { border-bottom: 0; }
+.root .result:hover { background: var(--accent-soft); }
+
+@media (max-width: 1180px) { .root[data-nest] { --wd-form: 400px; } }
+@media (max-width: 960px) {
+  .root .studio { grid-template-columns: minmax(0, 1fr); }
+  .root .viewer { position: static; order: -1; }
+  .root .stage { height: 420px; }
+}
+@media (max-width: 768px) {
+  .root[data-nest] { --wd-pad: 16px; padding: 12px 12px 72px; }
+  .root .title { font-size: 24px; }
+  .root .stage { height: 360px; min-height: 0; }
+  .root .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .root .fact:nth-child(2) { border-right: 0; }
+  .root .fact:nth-child(-n + 2) { border-bottom: 1px solid var(--ink-line); }
+  .root .row3, .root .row4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .root .btn, .root .seg button, .root .stageBtn { min-height: 44px; }
+  .root .input, .root .select { min-height: 44px; font-size: 16px; }
+  .root .step { grid-template-columns: 30px minmax(0, 1fr); }
+  .root .step .time { grid-column: 2; text-align: left; }
+}
+@media (prefers-reduced-motion: reduce) { .root .btn { transition: none; } }
