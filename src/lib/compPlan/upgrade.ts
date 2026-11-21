@@ -8,11 +8,18 @@
 //
 // The Classic plans (the Plans switch off) are bought on their own cards, through /api/checkout/subscription — that
 // route already serves a company with no live plan; nothing of it is repeated here.
+//
+// A PLAN THAT ENDED COMES BACK THE SAME WAY (owner, 2026-11-20 — lib/comeBack: "if they cancel their subscription and
+// later want to get back again should use new subscription plan like we have now"). A company on the Free plan —
+// cancelled, an ended trial — builds its plan on the same builder and pays on the same Checkout: it keeps its Stripe
+// customer, carries no new trial (one per company), and from the return on it is an ordinary shop on the new plans,
+// whatever plan it had before.
 import "server-only";
 import type Stripe from "stripe";
 import { db } from "@/lib/db";
 import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
 import { planLapsed } from "@/lib/planStatus";
+import { onFreePlan } from "@/lib/freePlan";
 import { resolveSignupPrice, PLANS_CHANGED, type SignupInterval } from "@/lib/signupPricing";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
 import { syncSubscriptionFromStripe } from "@/lib/stripeSync";
@@ -28,7 +35,8 @@ export const COMP_UPGRADE_PURPOSE = "comp-upgrade";
 
 export type CompUpgradeStart = { ok: true; url: string } | { ok: false; error: string };
 
-/** Stripe's card page for the plan as built. Refused for a company that is not on the complimentary plan now. */
+/** Stripe's card page for the plan as built. For a company on the complimentary plan, or one whose plan ended (the
+ *  Free plan); refused for a company that holds a plan now. */
 export async function openCompUpgradeCheckout(opts: {
   organizationId: string;
   email: string | null;
@@ -42,8 +50,9 @@ export async function openCompUpgradeCheckout(opts: {
   if (!isStripeEnabled()) return { ok: false, error: "Checkout isn't available right now. Try again in a minute." };
   if (!isToolsSlug(opts.planSlug) || !(await toolsPlansOn())) return { ok: false, error: PLANS_CHANGED };
   const [sub, rec] = await Promise.all([db.subscription.findUnique({ where: { organizationId } }), readCompRecord(organizationId)]);
-  if (!compLive(rec)) return { ok: false, error: "This is for a company on the Complimentary plan." };
   if (sub && !planLapsed(sub)) return { ok: false, error: "You already have a plan. Change it on the Subscription page." };
+  // The complimentary plan, or a plan that ended. A company that never had a plan starts at the sign-up's own step.
+  if (!compLive(rec) && !(sub && onFreePlan(sub))) return { ok: false, error: "This is for a company whose plan has ended. Pick your plan from the sign-up page." };
 
   const { stripe, mode } = await getStripeClient();
   const priced = await resolveSignupPrice({ stripe, mode, planSlug: opts.planSlug, interval: opts.interval, customPages: [], mainTool: opts.tools ?? "" });

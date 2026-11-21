@@ -11,6 +11,7 @@ import type { Route } from "next";
 import { redirect } from "next/navigation";
 import { requireOrg, isOwnerRole, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
 import { finishCardCheckout, trialView } from "@/lib/cardlessTrial";
+import { COME_BACK_HREF, comeBackState } from "@/lib/comeBack";
 import { TRIAL_ENDED_MESSAGE } from "@/lib/trialLock";
 import { TrialSheet } from "@/components/v3/trial-card/trial-card";
 import { isTrialCapKey } from "@/lib/trialCaps";
@@ -52,6 +53,10 @@ export default async function TrialPage({ searchParams }: { searchParams: Promis
     notice = { tone: "error", text: `That change wasn't saved. ${TRIAL_ENDED_MESSAGE}` };
   }
 
+  // A trial that ended on a Classic plan comes back on the new plans (lib/comeBack, owner 2026-11-20): the builder on
+  // Subscription, not a restart of the plan it tried. A trial of one of the new plans restarts here as before.
+  const back = notice?.tone === "ok" ? null : await comeBackState(organizationId);
+  if (back?.back && back.classic) redirect(COME_BACK_HREF as Route);
   const view = await trialView(organizationId);
   // Nothing to show (a paid signup, a restarted plan, a free account): the
   // plan lives on Subscription. A restart lands here once with its notice.

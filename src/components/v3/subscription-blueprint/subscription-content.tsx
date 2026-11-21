@@ -15,7 +15,7 @@ import { initSubscriptionContent } from "./subscription-behavior";
 import { SubscriptionSprite } from "./subscription-sprite";
 // Type-only: erased at compile, so the loader's server imports never reach
 // this client bundle.
-import { CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
+import { comeBackWords, CompPlanCard, CompUpgradeBuilder } from "@/components/v3/comp-plan/comp-plan";
 import { BillingRecovery } from "../payment-ribbon/billing-recovery";
 import type { SubscriptionViewProps } from "@/app/(dashboard)/dashboard/subscription/subscription-load";
 import { FreeSwitchNotice } from "@/components/billing/FreeSwitch";
@@ -219,6 +219,14 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
               </svg>
               See paid plans
             </a>
+          ) : props.comeBack?.catalog ? (
+            /* A plan that ended (lib/comeBack): the plans to come back on are on this page, below. */
+            <a className={cx("btn", "btn-primary")} href="#plans" data-come-back-jump="">
+              <svg className={cx("ic")}>
+                <use href="#i-arrow" />
+              </svg>
+              Pick a plan
+            </a>
           ) : (
             <Link className={cx("btn", "btn-primary")} href={UPGRADE}>
               <svg className={cx("ic")}>
@@ -355,9 +363,9 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
         </div>
       ) : props.tools ? (
         <div className={cx(RV)}>
-          <ToolsSubscriptionSection model={props.tools} />
+          <ToolsSubscriptionSection model={props.tools} comeBack={Boolean(props.comeBack?.catalog)} />
         </div>
-      ) : (
+      ) : props.comeBack?.catalog ? null : (
         /* THE DECK STUDIO ADD-ON (owner, 2026-10-19): on the plan with Remove, or the way to add it — reads its own state. */
         <div className={cx(RV)}>
           <DeckAddonCard />
@@ -378,6 +386,12 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
       {props.compPlan?.model === "tools" && props.compPlan.catalog ? (
         <div className={cx(RV)}>
           <CompUpgradeBuilder catalog={props.compPlan.catalog} trialDays={props.compPlan.trialDays} />
+        </div>
+      ) : props.comeBack?.catalog ? (
+        /* A PLAN THAT ENDED (owner, 2026-11-20 — lib/comeBack): the company comes back on the new plans — their
+           builder stands where the Classic cards were (and under a new-plan shop's own section). */
+        <div className={cx(RV)}>
+          <CompUpgradeBuilder catalog={props.comeBack.catalog} trialDays={props.comeBack.trialDays} words={comeBackWords(props.comeBack)} />
         </div>
       ) : props.tools ? null : (
       <section className={cx("plans-embed", RV)} id="plans">

@@ -681,6 +681,25 @@ monthly" is one 12px line (weight 600) under the price.
   stands in the page's middle (620px): the blue kicker "Add it to your
   plan", the name, four ticked lines, the price in a framed box, the button.
   A Classic menu shows the row whether the add-on is held or not.
+- A plan that ended comes back on the new plans (owner, 2026-11-20 — "if
+  they cancel their subscription and later want to get back again should use
+  new subscription plan like we have now"; `lib/comeBack`). With the new
+  plans on sale, a company on the Free plan — cancelled, an ended trial —
+  has no Classic cards anywhere: the upgrade pages send it to its
+  Subscription page, where the plan builder
+  ([tools-builder.tsx](src/components/v3/tools-plan/tools-builder.tsx), the
+  one the complimentary plan upgrades with) stands where the Classic cards
+  were, under the heading "Pick your plan to come back" and one sentence —
+  "Your Professional plan has ended — everything you made is still here. Our
+  plans have changed since then: pick a size and tick the tools you use.
+  Billed from today." The page head's blue button reads "Pick a plan" and
+  jumps to it; the Classic add-on rows are not drawn. With no free days the
+  builder never says "free": step 2 is "Add the tools you want" ("Each tool
+  you tick goes on your bill with the plan, from today"), the summary's box
+  reads "Billed from today. $179 now, then each month." and the button "Start
+  Professional". A shop of the new plans whose plan ended gets the same
+  builder under its own section, whose note now points to it ("Pick a plan
+  below to start again") instead of "write to us".
 - Gravel, pressure washing and the roof in the lawn estimator (owner,
   2026-11-20 — "if something needs to be regraveled or add gravel, like
   driveways or something else, that you can measure and this is where the

@@ -20,6 +20,7 @@ import { CUSTOM_PLAN_OFF_SALE, customPlanOffered } from "@/lib/customPlanFlag";
 import { deckAddonCheckoutItems, heldDeckAddonPrice } from "@/lib/deckAddonBilling";
 import { heldWebAddonPrices } from "@/lib/webAddonBilling";
 import { heldLawnAddonPrice } from "@/lib/lawnAddonBilling";
+import { COME_BACK_HREF, comeBackState, PLANS_CHANGED_WORDS } from "@/lib/comeBack";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
 
 // Real SaaS subscription checkout. A captured influencer promo (the org's
@@ -44,6 +45,13 @@ export async function POST(req: Request) {
   }
   if (interval !== "MONTH" && interval !== "YEAR") {
     return NextResponse.json({ error: "interval must be MONTH or YEAR." }, { status: 400 });
+  }
+
+  /* A PLAN THAT ENDED COMES BACK ON THE NEW PLANS (owner, 2026-11-20 — lib/comeBack). This route sells the Classic
+     plans; a company on the Free plan, with the new plans on sale, is not sold one — an old page left open, an old
+     link — and is told where its plans are. A shop that holds a Classic plan changes it here as before. */
+  if ((await comeBackState(organizationId)).back) {
+    return NextResponse.json({ error: PLANS_CHANGED_WORDS, code: "plans-changed", href: COME_BACK_HREF }, { status: 409 });
   }
 
   /* THE CUSTOM PLAN can be bought here by a shop on a catalog plan (or none)
