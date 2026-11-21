@@ -314,8 +314,11 @@ export function deckTakeoff(s: DeckStructure): DeckTakeoff {
     // Framing connectors.
     hw("hangers", "framing", `Joist hangers, ${frame.joistSize}`, hardware.hangers, "hw.hanger");
     hw("double-hangers", "framing", `Double joist hangers, ${frame.joistSize}`, hardware.doubleHangers, "hw.hangerDouble");
+    // (A low deck's corner cut at an angle: the joists over it hang on a flush beam along the cut — 2026-11-21. A skewed
+    // hanger costs about two and a half square ones.)
+    hw("skew-hangers", "framing", `Skewed 45° joist hangers, ${frame.joistSize}`, hardware.skewHangers, "hw.hanger", 2.5, "ea", "the joists hung on the flush beam along a corner cut");
     hw("ties", "framing", "Hurricane ties, joist to beam", hardware.ties, "hw.tie");
-    hw("connector-fasteners", "framing", oc ? "Connector screws, #9 × 1 1/2 in. exterior grade" : "Connector nails and screws", hardware.hangers + 2 * hardware.doubleHangers + hardware.ties + hardware.postCaps + poured.length, "hw.connectorFasteners", 1, "ea", oc ? "one set per connector — OC Lumber is screwed, never nailed" : "one set per connector");
+    hw("connector-fasteners", "framing", oc ? "Connector screws, #9 × 1 1/2 in. exterior grade" : "Connector nails and screws", hardware.hangers + 2 * hardware.doubleHangers + hardware.skewHangers + hardware.ties + hardware.postCaps + poured.length, "hw.connectorFasteners", 1, "ea", oc ? "one set per connector — OC Lumber is screwed, never nailed" : "one set per connector");
     hw("brace-lags", "framing", "1/2-in. lag screws for the knee braces", hardware.braces * 2, "hw.lag", 1, "ea", "one at each end of a brace");
     if (oc) {
       // OC framing is screwed together with stainless composite screws (DrJ listing 2302-42, 6.7; the installation

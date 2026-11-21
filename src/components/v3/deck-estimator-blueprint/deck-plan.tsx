@@ -219,7 +219,8 @@ export function DeckPlan({
         {f.beams.map((b) => (
           <rect key={b.id} x={b.x0 + ox} y={b.y + oy - b.spec.thickIn / 2} width={b.x1 - b.x0} height={b.spec.thickIn} fill={b.style === "flush" ? "var(--paper-deep)" : "none"} stroke="var(--blueprint)" strokeWidth={lw * 1.6} strokeDasharray={b.style === "dropped" ? `${lw * 6} ${lw * 3}` : undefined} />
         ))}
-        {/* The angled beams under corners cut at 45° (2026-11-14): the same dashed line as the beams they meet. */}
+        {/* The angled beams under corners cut at 45° (2026-11-14): the same line as the beams they meet — dashed under
+            the joists, solid and filled where the deck is too low for that and the beam is flush with them (2026-11-21). */}
         {f.cornerBeams.map((c) => {
           const len = Math.hypot(c.x1 - c.x0, c.y1 - c.y0) || 1;
           const nx = (-(c.y1 - c.y0) / len) * (c.spec.thickIn / 2);
@@ -228,10 +229,10 @@ export function DeckPlan({
             <polygon
               key={c.id}
               points={`${c.x0 + nx + ox},${c.y0 + ny + oy} ${c.x1 + nx + ox},${c.y1 + ny + oy} ${c.x1 - nx + ox},${c.y1 - ny + oy} ${c.x0 - nx + ox},${c.y0 - ny + oy}`}
-              fill="none"
+              fill={c.flush ? "var(--paper-deep)" : "none"}
               stroke="var(--blueprint)"
               strokeWidth={lw * 1.6}
-              strokeDasharray={`${lw * 6} ${lw * 3}`}
+              strokeDasharray={c.flush ? undefined : `${lw * 6} ${lw * 3}`}
               data-deck-plan-corner-beam={c.id}
             />
           );

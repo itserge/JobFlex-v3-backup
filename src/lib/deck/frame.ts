@@ -269,6 +269,12 @@ export interface CornerBeam {
   clip: FrontClip;
   overIn: number;
   behindY: number;
+  /** FLUSH (2026-11-21, a deck too low for a beam under its joists): the beam lies along the cut itself, level with
+   *  the joists, its outer face on the deck's edge; the joists over the cut are cut short and hang on it in 45° skewed
+   *  hangers. Absent: a dropped beam under the joists, parallel to the cut. */
+  flush?: boolean;
+  /** How far the beam runs on past its side post, to the deck's side, inches. Absent: CORNER_BEAM_PAST_IN. */
+  pastIn?: number;
 }
 
 export interface LedgerRun {
@@ -338,6 +344,9 @@ export interface DeckFrame {
    * counted on every joist along every beam's line, and stood in the air past the cut).
    */
   tieAt: Array<{ x: number; y: number; n: 1 | 2 }>;
+  /** Where a joist hangs on a flush beam along a corner cut, in a 45° skewed hanger (2026-11-21): the joist's line, its
+   *  end (the beam's inner face), and which way the cut runs (the clip's dir). The 3D draws these, the list counts them. */
+  skewAt?: Array<{ x: number; y: number; dir: 1 | -1 }>;
   /** Levels, inches above the ground. */
   surfaceIn: number;
   joistTopIn: number;
@@ -354,6 +363,8 @@ export interface DeckFrame {
   hardware: {
     hangers: number;
     doubleHangers: number;
+    /** 45° skewed hangers: a joist hung on a flush beam along a corner cut (2026-11-21). */
+    skewHangers: number;
     ties: number;
     postBases: number;
     postCaps: number;
@@ -716,6 +727,9 @@ const CLIP_ANGLED_MIN_IN = 18;
 /** An angled beam's own post stands this far in from the deck's side, in.; the beam runs this far past it. */
 const CORNER_POST_IN_IN = 6;
 const CORNER_BEAM_PAST_IN = 3;
+/** A LOW DECK'S CORNER CUT (2026-11-21): a cut this long or longer gets a flush beam of its own along it; a shorter one
+ *  is sawn off the front beam's end on site. */
+const FLUSH_CLIP_MIN_IN = 12;
 
 /**
  * layoutPosts for a beam with an end — or both — on a post it shares with an angled beam: a post AT that end, the
@@ -992,14 +1006,22 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
     // rectangle with 5-ft clipped corners had two posts out in the open). Every beam now stops inside the cut; and where
     // the cut goes more than 18 in. past the overhang, the FRONT beam stops where the cut begins and an angled beam
     // carries the joists under it (cornerPlans, built below).
+    // AND ON A DECK TOO LOW FOR A BEAM UNDER ITS JOISTS (2026-11-21 — owner, a 16-in. deck with two corners cut by the
+    // map's toggles: "it's cutting only the decking, but the frame not"). The frame then falls back to FLUSH beams, and
+    // that frame ran square to the corner under boards cut at the angle — the joists, the front beam and a post out in
+    // the cut-off triangle. Now a flush frame is cut too: the front beam stops where the cut begins, and a flush beam
+    // of the same size runs along the cut itself, its outer face on the deck's edge, the joists over the cut hung on it.
     const cornerPlans: Array<{ clip: FrontClip; frontY: number; overIn: number; behind: number; wide: number; host: MergedLine | null }> = [];
-    if (style === "dropped" && clips.length) {
+    if ((style === "dropped" || style === "flush") && clips.length) {
       for (const k of clips) {
         const zf = plan.zones.find((q) => Math.abs(q.zone.y1 - k.y) < 0.5 && (k.dir === 1 ? Math.abs(q.zone.x0 - k.x) < 1 : Math.abs(q.zone.x1 - k.x) < 1));
         if (!zf) continue;
         const frontY = zf.beamYs[zf.beamYs.length - 1];
-        const overIn = k.y - frontY;
-        const angled = k.c - overIn > CLIP_ANGLED_MIN_IN;
+        // (A flush front beam is the deck's edge: no joist hangs past it.)
+        const overIn = style === "flush" ? 0 : k.y - frontY;
+        const angled = style === "flush" ? k.c >= FLUSH_CLIP_MIN_IN : k.c - overIn > CLIP_ANGLED_MIN_IN;
+        // A short cut on a low deck is sawn off the front beam's end: nothing moves.
+        if (style === "flush" && !angled) continue;
         const behind = zf.beamYs.length >= 2 ? zf.beamYs[zf.beamYs.length - 2] : zf.zone.y0;
         let host: MergedLine | null = null;
         for (const line of lines) {
@@ -1215,11 +1237,27 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
       const start = Math.max(0, k.c - Math.max(CORNER_POST_IN_IN, cp.wide - CORNER_POST_IN_IN));
       const reach = Math.min(k.c - CORNER_POST_IN_IN, cp.frontY - (cp.behind + 12)) - start;
       if (!(reach > 12)) return;
+      const maxSpanIn = hostBeam ? hostBeam.maxSpanIn : 0;
+      const areaSqFt = Math.round(((k.c * ((cp.frontY - k.c / 2 - cp.behind) / 2 + cp.overIn)) / 144) * 10) / 10;
+      if (style === "flush") {
+        // Along the cut itself: its centre line half its thickness in from the edge (a 45° line moved in by t/2 drops
+        // t/√2), from the front beam's line to a post a few inches in from the deck's side, and on past that post to
+        // the side. Its top level with the joists'.
+        const t = spec.thickIn;
+        const lineY = (x: number) => k.y - k.c + k.dir * (x - k.x) - t / Math.SQRT2;
+        const J = { x: k.x + k.dir * (k.c - (k.y - cp.frontY) + t / Math.SQRT2 - start), y: cp.frontY - start };
+        const xK = k.x + k.dir * CORNER_POST_IN_IN;
+        const K = { x: xK, y: lineY(xK) };
+        const run = Math.abs(J.x - K.x);
+        if (!(run > 12) || K.y < cp.behind + 12) return;
+        const cb: CornerBeam = { id: `c${n + 1}`, x0: J.x, y0: J.y, x1: K.x, y1: K.y, spec, lengthIn: run * Math.SQRT2, maxSpanIn, bottomIn: joistTopIn - spec.depthIn, hostBeamId: hostBeam?.id ?? null, areaSqFt, clip: k, overIn: 0, behindY: cp.behind, flush: true, pastIn: Math.max(0, (CORNER_POST_IN_IN - t / (2 * Math.SQRT2)) * Math.SQRT2) };
+        cornerBeams.push(cb);
+        cornerEnds.push({ cb, hostAt: hostBeam ? (k.dir === 1 ? "left" : "right") : null });
+        return;
+      }
       const J = { x: k.x + k.dir * (k.c - start), y: cp.frontY - start };
       const K = { x: J.x - k.dir * reach, y: J.y - reach };
       const lengthIn = reach * Math.SQRT2;
-      const maxSpanIn = hostBeam ? hostBeam.maxSpanIn : 0;
-      const areaSqFt = Math.round(((k.c * ((cp.frontY - k.c / 2 - cp.behind) / 2 + cp.overIn)) / 144) * 10) / 10;
       const topIn = joistBottomIn;
       const cb: CornerBeam = { id: `c${n + 1}`, x0: J.x, y0: J.y, x1: K.x, y1: K.y, spec, lengthIn, maxSpanIn, bottomIn: topIn - spec.depthIn, hostBeamId: hostBeam?.id ?? null, areaSqFt, clip: k, overIn: cp.overIn, behindY: cp.behind };
       cornerBeams.push(cb);
@@ -1343,8 +1381,9 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
     const sticks: Stick[] = [];
     const near = (bottomIn: number) => bottomIn < GROUND_CONTACT_WITHIN_IN;
     const joistGround = near(joistBottomIn);
-    const hardware = { hangers: 0, doubleHangers: 0, ties: 0, postBases: 0, postCaps: 0, braces: 0, rimScrews: 0, lateralTies: 0, notchedPosts: 0, beamSeats: 0 };
+    const hardware = { hangers: 0, doubleHangers: 0, skewHangers: 0, ties: 0, postBases: 0, postCaps: 0, braces: 0, rimScrews: 0, lateralTies: 0, notchedPosts: 0, beamSeats: 0 };
     const tieAt: DeckFrame["tieAt"] = [];
+    const skewAt: NonNullable<DeckFrame["skewAt"]> = [];
     /** Braces the tables' layout would set that the contractor took out by hand. */
     let bracesLeftOut = 0;
     const rimPlies = (exposed: boolean) => (design.framing.doubleRim && exposed ? 2 : 1);
@@ -1406,16 +1445,24 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
 
       // (A free deck's bowed back — 2026-11-15: each joist runs on past the back beam to the arc.)
       const backBowed = backBowIn > 0 && zf.back === "beam" && style === "dropped";
+      /** A flush angled beam this joist hangs on: over a corner cut of this zone, on a low deck (2026-11-21). */
+      const flushCorner = (x: number) =>
+        style === "flush" ? cornerBeams.find((cb) => cb.flush && (cb.clip.dir === 1 ? x < cb.clip.x + cb.clip.c - 0.01 && x >= cb.clip.x - 0.01 : x > cb.clip.x - cb.clip.c + 0.01 && x <= cb.clip.x + 0.01) && x >= z.x0 - 0.01 && x <= z.x1 + 0.01) ?? null : null;
       for (const j of mine) {
-        // A shaped front cuts each joist to the arc or the clip (a rim's thickness back from it).
-        const end = shaped && style === "dropped" ? frontAt(j.x, z.y1) - frontRim : endStraight;
+        // A shaped front cuts each joist to the arc or the clip (a rim's thickness back from it); on a low deck, a
+        // joist over a corner cut ends at the flush angled beam's inner face (its outer face on the edge).
+        const fc = flushCorner(j.x);
+        const fcEnd = fc ? frontAt(j.x, z.y1) - fc.spec.thickIn * Math.SQRT2 : null;
+        const end = shaped && style === "dropped" ? frontAt(j.x, z.y1) - frontRim : fcEnd !== null ? Math.min(endStraight, fcEnd) : endStraight;
         const start = backBowed ? start0 - sideBowAt(design.shape, "back", j.x) : start0;
         // Where this joist is cut: at every flush middle beam; over a dropped one only when it is longer than stock.
         let cuts: Array<[number, number]>;
+        // (…at a flush middle beam only where it runs: one a corner cut stopped short carries nothing past its end.)
+        const crossed = style === "flush" ? middleBeams.filter((b) => j.x >= b.x0 - 0.5 && j.x <= b.x1 + 0.5 && b.y + b.spec.thickIn / 2 < end) : middleBeams;
         if (style === "flush") {
           cuts = [];
           let at = start;
-          for (const b of middleBeams) {
+          for (const b of crossed) {
             cuts.push([at, b.y - b.spec.thickIn / 2]);
             at = b.y + b.spec.thickIn / 2;
           }
@@ -1433,7 +1480,15 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
         };
         // Hangers: at the ledger, and at both faces of every flush beam it meets.
         if (zf.back === "ledger") hang(1);
-        if (style === "flush") hang((backBeam ? 1 : 0) + 1 + 2 * middleBeams.length);
+        if (style === "flush") {
+          // The end on a flush angled beam takes a 45° skewed hanger; every other end a square one.
+          const onCorner = fcEnd !== null && fcEnd < endStraight;
+          hang((backBeam ? 1 : 0) + (onCorner ? 0 : 1) + 2 * crossed.length);
+          if (onCorner && fc && fcEnd !== null) {
+            hardware.skewHangers += 1;
+            skewAt.push({ x: j.x, y: fcEnd, dir: fc.clip.dir });
+          }
+        }
         else {
           // A tie where the joist really sits on a beam: one that runs under it, that it reaches — and the angled beam
           // under a corner cut at 45°, where it crosses that.
@@ -1549,8 +1604,9 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
       const uy = (cb.y1 - cb.y0) / cb.lengthIn;
       // (Clear of whatever else stands on its front post: the front beam's end, or the other angled beam of a point.)
       const met = cb.hostBeamId !== null || cornerBeams.some((o) => o !== cb && Math.abs(o.x0 - cb.x0) < 0.5 && Math.abs(o.y0 - cb.y0) < 0.5);
-      const from = met ? cb.spec.thickIn / 2 + 0.25 : -CORNER_BEAM_PAST_IN;
-      const len = cb.lengthIn + CORNER_BEAM_PAST_IN - from;
+      const past = cb.pastIn ?? CORNER_BEAM_PAST_IN;
+      const from = met ? cb.spec.thickIn / 2 + 0.25 : -past;
+      const len = cb.lengthIn + past - from;
       const mid = from + len / 2;
       const ply = cb.spec.kind === "solid" ? THICK_4X_IN : THICK_2X_IN;
       for (let p = 0; p < cb.spec.plies; p++) {
@@ -1769,6 +1825,7 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
       seats,
       cornerBeams,
       tieAt,
+      ...(skewAt.length ? { skewAt } : {}),
       surfaceIn,
       joistTopIn,
       joistBottomIn,
