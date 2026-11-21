@@ -69,6 +69,9 @@ export function houseDrawn(s: DeckStructure): { shape: DeckShape; ctx: HouseScen
       deckHeightFt: heightIn / 12,
       peakFt: peakIn / 12,
       mainEdge: main ? { x0: main.x0 / 12, x1: main.x1 / 12 } : null,
+      // The guard's height over the boards, where the deck has one: the windows drawn by rule keep clear of where its
+      // side rails meet the wall (lib/deck/house houseScene, 2026-11-21).
+      ...(s.rails.on ? { railFt: s.rails.heightIn / 12 } : {}),
       // The lower floor of a double deck: its boards, and its own back edge along the house.
       lower: low ? { floorFt: low.frame.surfaceIn / 12, x0: (low.offsetXIn + (lowMain ? lowMain.x0 : 0)) / 12, x1: (low.offsetXIn + (lowMain ? lowMain.x1 : low.design.shape.widthFt * 12)) / 12 } : null,
     },
