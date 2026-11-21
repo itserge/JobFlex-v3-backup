@@ -52,6 +52,7 @@ import { POST_ACTUAL_IN, STAIR_MIN_WIDTH_IN } from "./codeTables";
 import { FRAMING_SPECIES, defaultFramingSpecies, speciesWords } from "./catalog";
 import { cite, codeWords, inFrac, stateName } from "./stateCodes";
 import { openingChecks } from "./openingChecks";
+import { settleHouseRaise } from "./houseRaise";
 import { deckPast, pastWords } from "./house";
 import { railHeldWords, railMountLine } from "./rails";
 import { borderWords, breakerWords } from "./surface";
@@ -82,7 +83,19 @@ export function applyDeckPatch(design: DeckDesign, patch: DeckPatch): DeckDesign
   if (patch.house?.jogs !== undefined && !("parts" in patch.house) && patch.house.jogs.length !== design.house.jogs.length) {
     delete (out.house as Record<string, unknown>).parts;
   }
-  return normalizeDeckDesign(out);
+  // THE HOUSE COMES UP WITH A DECK RAISED OVER ITS DOOR (2026-11-21, lib/deck/houseRaise) — when the DECK moved: its
+  // height set, set on the house or off it, or a house just read off its photo. Not when a door or a window is moved
+  // by hand on the wall: the whole house jumping under the hand that drags one window would be no help, and a window
+  // the deck then runs across is said by the checks as before.
+  const house = patch.house as Record<string, unknown> | undefined;
+  const wallByRule = !!house && "openings" in house && !house.openings;
+  // (A wall put back to the rule's own doors and windows gives up its raise: the eave comes down with it.)
+  if (wallByRule && design.house.raisedFt && !("eaveHeightFt" in house) && typeof (out.house as Record<string, unknown>).eaveHeightFt === "number") {
+    (out.house as Record<string, unknown>).eaveHeightFt = ((out.house as Record<string, unknown>).eaveHeightFt as number) - design.house.raisedFt;
+  }
+  const normal = normalizeDeckDesign(out);
+  const deckMoved = "heightIn" in patch || "placement" in patch || "structure" in patch || (!!house && "photo" in house);
+  return deckMoved ? settleHouseRaise(normal) : normal;
 }
 
 export interface DeckCheck {

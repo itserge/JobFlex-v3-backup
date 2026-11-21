@@ -326,8 +326,12 @@ export function houseFromPhoto(input: PhotoHouseInput): PhotoHouse | null {
   /** The storeys the picture shows: a taller building's own count, drawn as two storeys of wall up to its eave. */
   const seenStoreys = read.floors ?? storeys;
 
+  // (A house read again off its photo stands where the photo shows it: a raise the last one carried goes — the deck
+  // brings it up again if it still stands over the door, lib/deck/houseRaise.)
+  const { raisedFt: _raised, ...kept } = input.house;
+  void _raised;
   const house: HouseDesign = {
-    ...input.house,
+    ...kept,
     storeys,
     roof,
     leftFt,

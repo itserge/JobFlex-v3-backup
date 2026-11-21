@@ -1224,6 +1224,41 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     let sceneSpan = 20;
     /** The house is out of the picture while the camera is under the lawn. */
     let houseHidden = false;
+    // THE CAMERA STAYS OUT OF THE HOUSE (2026-11-21 — owner, of a wide house built from a photo, turning the picture
+    // in "Edit in 3D": "in 3D you can see from inside — ugly look, fix it, make smart"). The house is drawn as closed
+    // blocks seen from outside: a camera turned or zoomed in past the wall stood INSIDE one, where a block's own
+    // faces are not drawn — the windows hung in the air, the roof's underside overhead, the deck seen through the
+    // wall. The blocks the house is made of are kept here (the picture's own feet), and after every move of the
+    // camera one that has gone in is put back out by the nearest way: the wall it came through, a side, the roof.
+    let houseSolids: Array<{ x0: number; x1: number; z0: number; z1: number; top: number }> = [];
+    /** How near the house's wall the camera may stand, ft: close enough for a look at the ledger, not in the siding. */
+    const HOUSE_CLEAR_FT = 0.6;
+    const keepOutOfHouse = (): boolean => {
+      if (!houseSolids.length || houseHidden) return false;
+      const p = camera.position;
+      // Under the lawn (the Under view) the house is out of the picture: nothing to stay out of.
+      if (p.y < groundAt(p.x, p.z) - 0.05) return false;
+      let moved = false;
+      for (let pass = 0; pass < 6; pass++) {
+        const b = houseSolids.find((h) => p.x > h.x0 - HOUSE_CLEAR_FT && p.x < h.x1 + HOUSE_CLEAR_FT && p.z > h.z0 - HOUSE_CLEAR_FT && p.z < h.z1 + HOUSE_CLEAR_FT && p.y < h.top + HOUSE_CLEAR_FT);
+        if (!b) break;
+        const ways: Array<[number, () => void]> = [
+          [b.z1 + HOUSE_CLEAR_FT - p.z, () => { p.z = b.z1 + HOUSE_CLEAR_FT; }],
+          [p.x - (b.x0 - HOUSE_CLEAR_FT), () => { p.x = b.x0 - HOUSE_CLEAR_FT; }],
+          [b.x1 + HOUSE_CLEAR_FT - p.x, () => { p.x = b.x1 + HOUSE_CLEAR_FT; }],
+          [p.z - (b.z0 - HOUSE_CLEAR_FT), () => { p.z = b.z0 - HOUSE_CLEAR_FT; }],
+          [b.top + HOUSE_CLEAR_FT - p.y, () => { p.y = b.top + HOUSE_CLEAR_FT; }],
+        ];
+        ways.sort((a, c) => a[0] - c[0])[0][1]();
+        moved = true;
+      }
+      if (moved) {
+        camera.lookAt(orbit.target);
+        // (for the QA walk: how many times the camera was put back out)
+        mount.dataset.deck3dKeptOut = String(Number(mount.dataset.deck3dKeptOut ?? 0) + 1);
+      }
+      return moved;
+    };
 
     // THE VIEW BAR (2026-10-22): the camera's moves on the scene itself, for every pointer and keyboard.
     let viewBar: HTMLDivElement | null = null;
@@ -1475,6 +1510,7 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
     };
 
     const build = (): Built => {
+      houseSolids = [];
       const s = sceneRef.current;
       const group = new THREE.Group();
       const { ox, oz } = origin(s);
@@ -2027,8 +2063,11 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
         const railMat = new THREE.MeshStandardMaterial({ color: 0xd9d5cc, roughness: 0.85 });
         owned.push(wallMat, baseMat, roofMat, glassMat, handleMat, trimMat, doorMat, railMat);
         const height = H.heightFt;
-        const band = Math.min(1.5, Math.max(0.5, s.heightFt - 0.6));
+        // The wall's foot is foundation: a band under the siding — and, where the house was brought up with the deck
+        // (lib/deck/houseRaise, 2026-11-21), all the way up to the floor it was raised to.
+        const band = H.raisedFt && H.raisedFt > 0.75 ? H.raisedFt : Math.min(1.5, Math.max(0.5, s.heightFt - 0.6));
         const blocks = H.blocks.map((b) => ({ x0: b[0], y0: b[1], x1: b[2], y1: b[3], h: b[4] ?? height }));
+        houseSolids = blocks.map((b) => ({ x0: b.x0 - ox, x1: b.x1 - ox, z0: b.y0 - oz, z1: b.y1 - oz, top: b.h }));
         mount.dataset.deck3dHouse = `${H.storeys ?? 1}:${H.roof ?? "hip"}:${blocks.length}:${H.windows?.length ?? 0}:${H.siding ?? ""}:${H.roofColour ?? ""}:${H.material ?? "lap"}:${H.doors?.length ?? "-"}:${H.roofs?.map((r) => r[0]).join("") ?? "-"}`;
         const part = (geo: THREE.BufferGeometry | null, mat: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number, shadow = false) => {
           const m = new THREE.Mesh(geo ?? unitBox, mat);
@@ -3918,7 +3957,9 @@ export function DeckModel3D({ scene, built = Number.POSITIVE_INFINITY, xray = fa
           dirty = true;
         }
       }
-      const moved = orbit.update();
+      const turned = orbit.update();
+      // …and never from inside the house: a camera that went in through a wall is put back out (keepOutOfHouse).
+      const moved = keepOutOfHouse() || turned;
       if (moved || dirty) {
         dirty = false;
         if (shadowsDirty) {

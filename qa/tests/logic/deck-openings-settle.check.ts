@@ -112,7 +112,9 @@ const messy: HouseOpening[] = [o("w1", "window", 2.5, 3, 4, 5.2), o("w2", "windo
 
 console.log("— what the 3D is given —");
 const d0 = defaultDeckDesign({ state: "WA" });
-const withOpenings = (openings: HouseOpening[], more: Parameters<typeof applyDeckPatch>[1] = {}): DeckDesign => applyDeckPatch(d0, { shape: { kind: "rect", widthFt: 20, depthFt: 12 }, heightIn: 30, ...more, house: { ...d0.house, openings } });
+// (The deck first, then the wall: a wall given its doors and windows by hand leaves the house where it stands — only a
+// change of the deck's own height brings the house up with it, lib/deck/houseRaise, 2026-11-21.)
+const withOpenings = (openings: HouseOpening[], more: Parameters<typeof applyDeckPatch>[1] = {}): DeckDesign => applyDeckPatch(applyDeckPatch(d0, { shape: { kind: "rect", widthFt: 20, depthFt: 12 }, heightIn: 30, ...more }), { house: { ...d0.house, openings } });
 {
   const scene = deckScene(buildStructure(withOpenings(messy)));
   const H = scene.house!;
