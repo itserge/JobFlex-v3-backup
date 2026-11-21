@@ -56,7 +56,7 @@ check("a long comparison runs over two pages", pitchPages({ figures: false, recu
 console.log("── the prices a new shop sees");
 const tools = toolsPricing(DEFAULT_CATALOG, 7);
 check("the four sizes at their prices", tools.model === "tools" && tools.sizes.map((s) => `${s.name} ${s.cents}`).join() === "Basic 3999,Professional 7500,Advanced 24900,Complete 44900", tools.sizes);
-check("eleven tools, the office ones told apart", tools.tools.length === 11 && tools.tools.filter((t) => t.kind === "office").map((t) => t.label).join() === "AI desk,Text messaging,Smart CRM");
+check("twelve tools, the office ones told apart", tools.tools.length === 12 && tools.tools.filter((t) => t.kind === "office").map((t) => t.label).join() === "AI desk,Text messaging,Smart CRM");
 check("a size's few words: who it is for, what is included", tools.sizes[0].note === "the owner alone" && tools.sizes[1].note === "up to 5 people, then $9.99 each" && /any 2 trade tools included/.test(tools.sizes[2].note) && /every tool included/.test(tools.sizes[3].note), tools.sizes.map((s) => s.note));
 check("the examples measure against Professional", JSON.stringify(referencePlan(tools)) === JSON.stringify({ name: "Professional", cents: 7500 }));
 const classic = classicPricing([{ name: "Starter", priceCents: 4500, trialDays: 7, highlight: false }, { name: "Professional", priceCents: 9500, trialDays: 7, highlight: true }, { name: "Advanced", priceCents: 19900, trialDays: 7, highlight: false }]);

@@ -29,7 +29,7 @@ import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { isLimitedRole, requireOrg } from "@/lib/orgContext";
 import { logServerError } from "@/lib/server-events";
 import { enforceRateLimit, HOUR, RateLimitError } from "@/lib/rateLimit";
-import { canUseLawnEstimator } from "@/lib/lawn/access";
+import { lawnOpenFor } from "@/lib/lawn/access";
 import { readProperty, ReadError } from "@/lib/lawn/read";
 import type { LawnSite } from "@/lib/lawn/site";
 import { cleanLawnSettings, cleanOptions, DEFAULT_LAWN_SETTINGS, type LawnSettings, type ServiceOptions } from "@/lib/lawn/pricing";
@@ -50,7 +50,8 @@ async function gate(): Promise<Gate> {
   try {
     const ctx = await requireOrg();
     if (isLimitedRole(ctx.role)) return { ok: false, error: "Yard and Lawn Works isn't open to this role." };
-    if (!(await canUseLawnEstimator(ctx.user))) return { ok: false, error: "Yard and Lawn Works is in preview for admins." };
+    // On sale since 2026-11-20: the tool on a new plan, a Classic shop's add-on, or a preview account (lib/lawn/access).
+    if (!(await lawnOpenFor(ctx.user, ctx.organizationId))) return { ok: false, error: "Yard and Lawn Works isn't on your plan. Add it on the Subscription page." };
     return { ok: true, organizationId: ctx.organizationId, userId: ctx.user.id, role: String(ctx.role) };
   } catch {
     return { ok: false, error: "Sign in again to use Yard and Lawn Works." };

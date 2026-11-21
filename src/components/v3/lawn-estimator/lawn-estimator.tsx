@@ -12,7 +12,7 @@
 // them in the scroll". So: tabs (New estimate · My clients · Schedule) with an EN / ES switch; four steps lit as they
 // are done; two cards ask what the job is, each with its price on it (lawn-job-panel); every price has a − and a +;
 // a fifth pencil draws ground to clear; and the bar that sends — the total, the client, Send — stays at the foot of
-// the screen. Admin preview.
+// the screen. On sale since 2026-11-20 (a tool of the new plans; lib/lawn/access).
 //
 // GRAVEL, PRESSURE WASHING, THE ROOF (2026-11-20 — owner: "if something needs to be regraveled or add gravel, like
 // driveways or something else, that you can measure and this is where the gravel will be, and also pressure washing

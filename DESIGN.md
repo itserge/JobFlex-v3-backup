@@ -658,6 +658,16 @@ monthly" is one 12px line (weight 600) under the price.
   this document still says "the lawn estimator" for the same screens. What a
   client reads ("Lawn care", "Lawn job") names the work, not the tool, and
   stays.
+- Yard and Lawn Works is ON SALE (owner, 2026-11-20 — "should be live to users
+  that already using new way of sign up, add it to the pricing on landing page
+  and in the subscriptions to select tools and price it $55"): a tool of the
+  new plans (`lib/toolPlans/shared` TOOLS, id `lawn`, $55/mo), so it is a tile
+  in the plan builder on the landing, /pricing and the sign-up, and a card on
+  the Subscription page's "Add tools" like every other tool — nothing drawn
+  for it alone. Its tabs no longer carry the amber "Admin preview" note. Its
+  menu row is drawn only for an account that holds it (the menu shows what the
+  shop has); a new-plan shop without it gets the tool's own card at its
+  address ("Add it to your plan · $55/mo on your bill").
 - Gravel, pressure washing and the roof in the lawn estimator (owner,
   2026-11-20 — "if something needs to be regraveled or add gravel, like
   driveways or something else, that you can measure and this is where the
