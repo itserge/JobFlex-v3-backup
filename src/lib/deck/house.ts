@@ -77,6 +77,10 @@ export interface HouseDesign {
   storeys: 1 | 2;
   /** Ground to eave at the photo's scale. Absent on houses drawn by rule. */
   eaveHeightFt?: number;
+  /** How far the house stands above where its photo showed it, ft (2026-11-21, lib/deck/houseRaise): a deck raised
+   *  over the door brings the house up with it — its doors, its windows and its eave already carry the raise; this
+   *  is how much of the wall's foot is foundation. Absent on a house that stands where it was read. */
+  raisedFt?: number;
   roof: HouseRoof;
   /**
    * How far the back wall runs past the deck's left and right ends, ft. NEGATIVE (2026-11-14) where the deck runs past
@@ -343,6 +347,8 @@ export function normalizeHouse(raw: unknown, shape: DeckShape): HouseDesign {
   }
   if (typeof r.eaveHeightFt === "number" && Number.isFinite(r.eaveHeightFt) && r.eaveHeightFt >= 4 && r.eaveHeightFt <= 60) out.eaveHeightFt = toInchFt(r.eaveHeightFt);
   if (Array.isArray(r.openings)) out.openings = normalizeOpenings(r.openings, -leftFt, W + rightFt);
+  // The raise goes with the doors and windows it moved: without them there is nothing it says.
+  if (out.openings && typeof r.raisedFt === "number" && Number.isFinite(r.raisedFt) && r.raisedFt > 0 && r.raisedFt <= 12) out.raisedFt = toInchFt(r.raisedFt);
   if (r.openingsSketch === true && out.openings) out.openingsSketch = true;
   // How far back along the house's side — only where the deck is past that corner, and no deeper than a deck goes.
   const wrap = (v: unknown) => half(clamp(num(v, 0), HOUSE_LIMITS.wrapFt.min, Math.max(0, Math.min(HOUSE_LIMITS.wrapFt.max, Math.floor((DECK_LIMITS.depthFt.max - shape.depthFt) * 2) / 2))));
@@ -701,6 +707,8 @@ export interface HouseScene {
   roofs?: number[][];
   /** Every window and door as it stands in the picture, each with its name (2026-11-15): the 3D takes hold of one by it. */
   openingsAt?: DrawnOpening[];
+  /** The house stands this far above where its photo showed it (2026-11-21, lib/deck/houseRaise): that much of the wall's foot is drawn as foundation. */
+  raisedFt?: number;
 }
 /** A window or a door as it stands on the wall in the picture: which one (its id in the design's list, or the rule's own), where, how big. Ft. */
 export interface DrawnOpening {
@@ -868,7 +876,7 @@ export function houseScene(shape: DeckShape, house: HouseDesign, ctx: HouseScene
     const front = r2(clamp(Math.min(c.heightFt, partH[i] - rise - 0.4), COVER_LIMITS.heightFt.min, COVER_LIMITS.heightFt.max));
     roofs.push([ROOF_PIECE.cover, c.x0Ft, face, c.x1Ft, r2(face + c.outFt), front, COVER_PITCH]);
   }
-  const look = { storeys: house.storeys, roof: house.roof, siding: sidingHex(house.siding), roofColour: roofHex(house.roofColour), roofs, ...(house.material && house.material !== "lap" ? { material: house.material } : {}) };
+  const look = { storeys: house.storeys, roof: house.roof, siding: sidingHex(house.siding), roofColour: roofHex(house.roofColour), roofs, ...(house.material && house.material !== "lap" ? { material: house.material } : {}), ...(house.openings && house.raisedFt ? { raisedFt: house.raisedFt } : {}) };
   if (house.openings) {
     // (One that stands on a floor follows it: a door set by hand stays on the deck's boards when the deck goes up.)
     const placed = placeOpenings(resolveOpenings(house.openings, { deckFt: ctx.deckHeightFt, lowerFt: ctx.lower?.floorFt ?? null }), parts, partH, house.eaveHeightFt !== undefined, above);

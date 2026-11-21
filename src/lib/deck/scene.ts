@@ -218,7 +218,7 @@ export interface DeckScene {
   /** The outline as a flat ring, ft (the deck's, or the roof's posts when there is no deck). */
   outline: number[];
   /** The house, where the deck touches one: blocks [x0, y0, x1, y1], its height, and a door on the main wall [centre x, width, height]. */
-  house: { blocks: number[][]; heightFt: number; door: number[] | null; storeys?: 1 | 2; roof?: HouseRoof; windows?: number[][]; siding?: string; roofColour?: string; doors?: number[][]; material?: HouseMaterial; roofs?: number[][] } | null;
+  house: { blocks: number[][]; heightFt: number; door: number[] | null; storeys?: 1 | 2; roof?: HouseRoof; windows?: number[][]; siding?: string; roofColour?: string; doors?: number[][]; material?: HouseMaterial; roofs?: number[][]; /** The house stands this far above where its photo showed it: its foot is foundation to there (2026-11-21, lib/deck/houseRaise). */ raisedFt?: number } | null;
   /** The ground's fall across the deck, ft: out from the house over its depth, left to right over its width (null = flat). */
   ground: { outDropFt: number; acrossDropFt: number } | null;
   /** Fixtures that glow in the night view: [x, y, z, colour as 0xRRGGBB, sample (1 = the client's own fixture)], ft. */
@@ -1152,6 +1152,7 @@ export function deckScene(s: DeckStructure): DeckScene {
     if (hs.doors) house.doors = hs.doors;
     if (hs.material) house.material = hs.material;
     if (hs.roofs) house.roofs = hs.roofs;
+    if (hs.raisedFt) house.raisedFt = hs.raisedFt;
   }
 
   // THE HOT TUB SPOT — the tub (by others) standing where the doubled
@@ -1443,6 +1444,7 @@ export function parseDeckScene(raw: unknown): DeckScene | null {
       const roofs = h.roofs.map((x) => numbers(x, 7)).filter((x): x is number[] => !!x && Number.isInteger(x[0]) && x[0] >= 0 && x[0] <= 9);
       if (roofs.length && roofs.length === h.roofs.length) house.roofs = roofs;
     }
+    if (typeof h.raisedFt === "number" && Number.isFinite(h.raisedFt) && h.raisedFt > 0 && h.raisedFt <= 12) house.raisedFt = h.raisedFt;
   }
   // Version 3: the legend, the tags, the callouts, the ground, the glows. Anything malformed is dropped, not fatal.
   let legend: SceneLegend[] = [];

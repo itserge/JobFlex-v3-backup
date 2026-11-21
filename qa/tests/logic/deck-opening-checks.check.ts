@@ -114,9 +114,16 @@ check("the old fault: no 'stands 108 in. above the threshold', no 'set the deck 
 const tubUp = applyDeckPatch(tubDeck, { heightIn: 114 });
 check("a window of the floor below, under the deck, is not glass beside the tub", !find(run(withOpenings(tubUp, [win(8, 3, 3, 4)])), "spa-glass"), ids(run(withOpenings(tubUp, [win(8, 3, 3, 4)]))));
 check("…a window above the boards within reach of the water still is", find(run(withOpenings(tubUp, [win(8, 10.5, 3, 4)])), "spa-glass")?.level === "warn");
-const crossing = find(run(applyDeckPatch(upDeck, { heightIn: 60 })), "door-threshold");
-check("a deck across the middle of a door is a real conflict still: under its threshold, or clear above its head", crossing?.level === "fail" && /would run across the door/.test(crossing.text) && crossing.fix?.patch.heightIn === 5 && crossing.alts?.[0].patch.heightIn === 96, JSON.stringify(crossing));
-check("…raised clear above it, that door is under the deck", !!find(run(applyDeckPatch(applyDeckPatch(upDeck, { heightIn: 60 }), crossing!.alts![0].patch)), "door-under"));
+// (2026-11-21, lib/deck/houseRaise: a deck SET across a door brings the house up with it — owner: "raising deck up it
+// covers door windows, should raise foundation" — and the checks WARN with the same two ways out as before.)
+const setAcross = applyDeckPatch(upDeck, { heightIn: 60 });
+const crossing = find(run(setAcross), "house-raised");
+check("a deck set across the middle of a door: the house comes up with it, and the checks warn — the deck under its threshold, or clear over the ground floor", (setAcross.house.raisedFt ?? 0) > 4 && crossing?.level === "warn" && /drawn raised/.test(crossing.text) && crossing.fix?.patch.heightIn === 5 && crossing.alts?.[0].patch.heightIn === 100 && find(run(setAcross), "door-threshold")?.level !== "fail", JSON.stringify(crossing));
+check("…raised clear above it, that door is under the deck and the house is back where it was read", !!find(run(applyDeckPatch(setAcross, crossing!.alts![0].patch)), "door-under") && applyDeckPatch(setAcross, crossing!.alts![0].patch).house.raisedFt === undefined);
+// …and a deck that stands across a door WITHOUT having been set there (a door moved by hand) is the conflict it always was.
+const byHand = withOpenings(applyDeckPatch(upDeck, { heightIn: 114 }), (upDeck.house.openings ?? []).map((o) => (o.id === "d1" ? { ...o, sillFt: 2.5 } : o)));
+const still = run(byHand).find((c) => /^door-threshold/.test(c.id) && c.level === "fail");
+check("a door moved by hand into the deck's frame is a real conflict still: under its threshold, or clear above its head", byHand.house.raisedFt === undefined && !!still && /would run across/.test(still.text) && !!still.fix && !!still.alts?.length, JSON.stringify(run(byHand).filter((c) => /^door/.test(c.id)).map((c) => `${c.id}:${c.level}`)));
 const freeUp = run(applyDeckPatch(upDeck, { placement: "beside" }));
 const inWay = find(freeUp, "door-under-post");
 check("a free-standing deck's post in front of the door below: a warning, by the post's own place", inWay?.level === "warn" && /24 in\. out from the wall/.test(inWay.text) && inWay.rule === "IRC R311.3", JSON.stringify(inWay));

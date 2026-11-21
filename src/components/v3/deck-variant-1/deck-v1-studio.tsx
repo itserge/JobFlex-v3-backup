@@ -1833,6 +1833,12 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
         <Answers label="Deck height" cols={2} value={HEIGHT_PRESETS.some((h) => h.inches === design.heightIn) ? design.heightIn : -1} onChange={(v) => patch({ heightIn: v })} options={HEIGHT_PRESETS.map((h) => ({ value: h.inches, label: h.label, sub: ftIn(h.inches) }))} />
         <Stepper label="Deck height" unit="in." aside={ftIn(design.heightIn)} value={design.heightIn} step={1} parse={parseInches} format={(n2) => String(Math.round(n2 * 4) / 4)} min={DECK_LIMITS.heightIn.min} max={DECK_LIMITS.heightIn.max} onCommit={(n2) => patch({ heightIn: n2 })} />
       </div>
+      {/* THE HOUSE CAME UP WITH THE DECK (2026-11-21, lib/deck/houseRaise): said where the height is set. */}
+      {(design.house.raisedFt ?? 0) >= 1 ? (
+        <p className="v1-hint" data-deck-house-raised>
+          The deck stands over the door as the photo showed it, so the house is drawn raised {ftIn(Math.round((design.house.raisedFt ?? 0) * 12))} on its foundation — its doors and windows come up with the deck. Bring the deck back down and the house comes down with it.
+        </p>
+      ) : null}
       {design.shape.kind === "rect" || design.shape.kind === "wall" ? (
         <More title={design.shape.kind === "wall" ? "Double deck, lower level, hot tub" : "Front edge, double deck, lower level, hot tub"} now={[front ? FRONT_LABEL[front.kind] : "", design.lower.on ? (design.lower.place === "under" ? "double deck" : "lower level") : "", design.spa.on ? "hot tub" : ""].filter(Boolean).join(" · ") || "Straight front, one level"} open={!!front || design.lower.on || design.spa.on} id="size-more">
           {design.shape.kind === "rect" ? (

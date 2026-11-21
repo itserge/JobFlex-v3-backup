@@ -846,16 +846,22 @@
 }
 
 /* ── The house built from its photo (2026-10-23, deck-v1-house-photo.tsx) ──────────────────────────────────── */
-.jf-deck-v1 .v1-hp-card { display: grid; gap: 10px; padding: 12px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
-.jf-deck-v1 .v1-hp-lead { display: grid; gap: 4px; }
+/* A NARROW CARD (2026-11-21 — owner: "the deck map on the left — a lot of space is taken by the upload pic card"): it
+   stands over the drawing, so it is kept low — less padding, a smaller picture, its three actions as words in a line. */
+.jf-deck-v1 .v1-hp-card { display: grid; gap: 8px; padding: 8px 10px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
+.jf-deck-v1 .v1-hp-lead { display: grid; gap: 2px; }
 .jf-deck-v1 .v1-hp-lead b { font-size: 15px; font-weight: 800; }
-.jf-deck-v1 .v1-hp-lead span { font-size: 13.5px; line-height: 1.45; color: var(--ink-soft); }
-.jf-deck-v1 .v1-hp-built { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: start; }
-.jf-deck-v1 .v1-hp-thumb { display: block; width: 112px; aspect-ratio: 4 / 3; overflow: hidden; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper); }
+.jf-deck-v1 .v1-hp-lead span { font-size: 13px; line-height: 1.4; color: var(--ink-soft); }
+.jf-deck-v1 .v1-hp-built { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; align-items: center; }
+.jf-deck-v1 .v1-hp-thumb { display: block; width: 76px; padding: 0; aspect-ratio: 4 / 3; overflow: hidden; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper); cursor: pointer; }
 .jf-deck-v1 .v1-hp-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.jf-deck-v1 .v1-hp-built-text { display: grid; gap: 4px; min-width: 0; }
-.jf-deck-v1 .v1-hp-built-text b { font-size: 15px; font-weight: 800; }
-.jf-deck-v1 .v1-hp-built-text > span { font-size: 13.5px; color: var(--ink-soft); }
+.jf-deck-v1 .v1-hp-built-text { display: grid; gap: 1px; min-width: 0; }
+.jf-deck-v1 .v1-hp-built-text b { font-size: 14px; font-weight: 800; line-height: 1.25; }
+.jf-deck-v1 .v1-hp-built-text > span { font-size: 13px; line-height: 1.3; color: var(--ink-soft); }
+.jf-deck-v1 .v1-hp-links { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.jf-deck-v1 .v1-hp-link { display: inline-flex; align-items: center; gap: 4px; padding: 2px 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; font-weight: 700; line-height: 1.3; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.jf-deck-v1 .v1-hp-link:hover, .jf-deck-v1 .v1-hp-link:focus-visible { text-decoration-thickness: 2px; }
+.jf-deck-v1 .v1-hp-link:disabled { opacity: 0.5; cursor: default; }
 /* Reading the picture (owner, 2026-10-26): one square with the line running round its frame and the step in words
    beside it — not a spinner, not a bar. The line runs while the work runs; the words say which step. */
 .jf-deck-v1 .v1-hp-busy { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); font-size: 13.5px; font-weight: 600; line-height: 1.4; }
@@ -967,8 +973,15 @@
   .jf-deck-v1 .v1-hp-pic { width: min(100%, calc(56dvh * var(--arn))); }
   .jf-deck-v1 .v1-hp-handle { width: 28px; height: 28px; margin: -14px 0 0 -14px; }
   .jf-deck-v1 .v1-hp-handle.is-win, .jf-deck-v1 .v1-hp-handle.is-small { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
-      .jf-deck-v1 .v1-hp-built { grid-template-columns: 88px minmax(0, 1fr); }
-  .jf-deck-v1 .v1-hp-thumb { width: 88px; }
+  /* The picture beside the words, the three actions in one line under both — a finger needs more than a line of
+     words to land on, and beside the picture they took two. */
+  .jf-deck-v1 .v1-hp-built { grid-template-columns: 72px minmax(0, 1fr); row-gap: 0; }
+  .jf-deck-v1 .v1-hp-built-text { display: contents; }
+  .jf-deck-v1 .v1-hp-thumb { width: 72px; grid-row: 1 / span 2; }
+  .jf-deck-v1 .v1-hp-built-text > b { grid-column: 2; align-self: end; }
+  .jf-deck-v1 .v1-hp-built-text > span { grid-column: 2; align-self: start; }
+  .jf-deck-v1 .v1-hp-links { grid-column: 1 / -1; justify-content: space-between; gap: 0 8px; margin-top: 2px; }
+  .jf-deck-v1 .v1-hp-link { min-height: 34px; padding: 6px 0; font-size: 12.5px; }
 }
 /* The review's portal on the page (above the app's sidebar): only the studio's style scope, no layout of its own. */
 .jf-deck-v1.v1-hp-portal { display: block; padding: 0; gap: 0; }

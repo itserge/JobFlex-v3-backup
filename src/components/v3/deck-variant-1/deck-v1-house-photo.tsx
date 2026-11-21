@@ -785,14 +785,17 @@ export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: De
               ≈ {ftIn(Math.round(photo.wallFt * 2) / 2)} wall · {wins} {wins === 1 ? "window" : "windows"}
               {n - wins ? ` · ${n - wins} ${n - wins === 1 ? "door" : "doors"}` : ""} · {design.house.storeys === 2 ? "two storeys" : "one storey"}
             </span>
-            <div className="v1-row-acts">
-              <button type="button" className="v1-btn v1-btn-sm" onClick={() => void hp.lookAgain()} data-deck-house-photo-again>
-                <RotateCcw size={15} aria-hidden="true" /> Look again
+            {/* A NARROW CARD (2026-11-21 — owner: "the deck map on the left — a lot of space is taken by the upload pic
+                card, fix it"): three tall buttons under the words stood a quarter of the column high over the drawing.
+                The same three as plain words in one line; the picture itself still opens "Look again". */}
+            <div className="v1-hp-links">
+              <button type="button" className="v1-hp-link" onClick={() => void hp.lookAgain()} data-deck-house-photo-again>
+                <RotateCcw size={13} aria-hidden="true" /> Look again
               </button>
-              <button type="button" className="v1-btn v1-btn-sm" onClick={hp.pickFile} disabled={!!hp.busy}>
-                <ImagePlus size={15} aria-hidden="true" /> New photo
+              <button type="button" className="v1-hp-link" onClick={hp.pickFile} disabled={!!hp.busy}>
+                <ImagePlus size={13} aria-hidden="true" /> New photo
               </button>
-              <button type="button" className="v1-btn v1-btn-sm v1-btn-quiet" onClick={hp.removePhoto} title="The house stays as it was built">
+              <button type="button" className="v1-hp-link" onClick={hp.removePhoto} title="The house stays as it was built">
                 Remove the photo
               </button>
             </div>
@@ -804,8 +807,8 @@ export function HousePhotoCard({ hp, design }: { hp: HousePhotoState; design: De
             <b>{hp.audience === "client" ? "Build your house from a photo" : "Build the house from a photo"}</b>
             <span>
               {hp.audience === "client"
-                ? "Stand outside and take the back (or side) wall where the deck goes, the whole wall in the picture — a house, a shop, any building. Its shape, steps, windows and doors, storeys, roof and colour come off it, and cars, bushes or a fence in front of it are left out — then adjust anything."
-                : "The back (or side) wall where the deck goes — the client’s picture or yours, of a house, a shop or any building. The wall, its steps, the windows and doors, the storeys, the roof and the colour come off it; cars, bushes or a fence in front of it are left out; then adjust anything."}
+                ? "Stand outside and take the whole wall where the deck goes — a house, a shop, any building. Its shape, windows, doors and colour come off the photo; cars or bushes in front are left out."
+                : "A photo of the wall where the deck goes — a house, a shop, any building. Its shape, windows, doors and colour come off it; cars or bushes in front are left out."}
             </span>
           </div>
           <div className="v1-row-acts">

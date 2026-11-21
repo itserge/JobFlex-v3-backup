@@ -251,7 +251,7 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
                 <li>
                   <Tick />
                   <span>
-                    <b>Billed from today.</b> {year ? `${money(totalYear)} now for the year.` : `${money(build.cents)} now, then each month.`}
+                    <b>Billed from today.</b> {year ? <><Price cents={totalYear} /> now for the year.</> : <><Price cents={build.cents} /> now, then each month.</>}
                   </span>
                 </li>
                 <li>

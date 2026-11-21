@@ -23,6 +23,7 @@ import type { DeckStructure } from "./structure";
 import type { RoofFrame } from "./roof";
 import type { DeckCheck } from "./checks";
 import { realOpenings } from "./wallOpenings";
+import { clearDeckFt, houseFloorFt, overDeckFt } from "./houseRaise";
 
 const PART = "Doors and windows";
 /** The usual mark: the boards an inch under the threshold — under it for the water, close for the foot. */
@@ -98,6 +99,32 @@ export function openingChecks(s: DeckStructure, add: (c: DeckCheck) => void): vo
   const deck = { x0: 0, x1: W };
   const top = design.heightIn;
   const onDeck = all.filter((o) => overlapIn(span(o), deck) > 3);
+  /* ── The house brought up with the deck (2026-11-21, lib/deck/houseRaise) ── */
+  // A WARNING where the deck could stand at the door instead — the photo shows the door lower than the deck was set,
+  // and a deck built that much over a real threshold is the fault the threshold check used to name; a note where it
+  // could not (a door on the ground: the lowest deck is still over it).
+  const raisedIn = Math.round((design.house.raisedFt ?? 0) * 12);
+  const clearFt = raisedIn > 0 ? clearDeckFt(design.house, design.shape.widthFt) : null;
+  if (raisedIn > 0 && clearFt !== null) {
+    const reachable = Math.floor(clearFt * 12 + 1e-6) >= DECK_LIMITS.heightIn.min;
+    const home = Math.max(DECK_LIMITS.heightIn.min, Math.floor(clearFt * 12 + 1e-6));
+    const byDoor = houseFloorFt(design.house) < clearFt + 1e-6 || all.some((o) => o.kind !== "window" && !o.floor);
+    const what = byDoor ? "the door" : "the window sills";
+    const size = (n: number) => (n < 12 ? inches(n) : ftIn(n));
+    const overFt = overDeckFt(design.house, design.shape.widthFt);
+    const over = overFt === null ? null : Math.ceil(overFt * 12 - 1e-6);
+    if (reachable || raisedIn >= 12) {
+      add({
+        id: "house-raised",
+        level: reachable ? "warn" : "info",
+        part: PART,
+        text: `The deck stands ${size(Math.round(top))} off the ground — over ${what} as the photo showed ${byDoor ? "it" : "them"}. So the house is drawn raised ${size(raisedIn)} on its foundation: its doors and windows come up with the deck${byDoor ? ", and the door stands an inch over the boards" : ""}. If the house does not stand that high, bring the deck back down${reachable ? ` to ${size(home)}` : ""}.`,
+        ...(home < top - 0.5 ? { fix: { label: `Set the deck at ${byDoor ? "the door" : "the windows"}: ${size(home)}`, patch: { heightIn: home } } } : {}),
+        // …or the other way: clear over the ground floor, a second-storey deck — the house then stands where the photo showed it.
+        ...(over !== null && over > top && over <= DECK_LIMITS.heightIn.max ? { alts: [{ label: `Raise the deck clear over the ground floor: ${size(over)}`, patch: { heightIn: over } }] } : {}),
+      });
+    }
+  }
   const minH = DECK_LIMITS.heightIn.min;
   const maxH = DECK_LIMITS.heightIn.max;
 
