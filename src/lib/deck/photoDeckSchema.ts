@@ -18,7 +18,7 @@
 import { z } from "zod/v4";
 import {
   PD_ALIGN, PD_BALUSTERS, PD_BOARDS, PD_CERTAINTY, PD_CORNERS, PD_DIRECTIONS, PD_FEATURES, PD_FEATURE_SIDES, PD_HEIGHTS, PD_LOWER, PD_PLACEMENTS, PD_RAIL_INFILLS,
-  PD_RAIL_SYSTEMS, PD_ROOFS, PD_SHAPES, PD_SKIRTS, PD_STAIR_SHAPES, PD_STAIR_SIDES, PD_SUBJECTS, PD_YES_NO,
+  PD_HOUSE_ROOFS, PD_RAIL_SYSTEMS, PD_RAIL_WHERE, PD_ROOFS, PD_SHAPES, PD_SKIRTS, PD_STAIR_SHAPES, PD_STAIR_SIDES, PD_SUBJECTS, PD_YES_NO,
 } from "./photoDeckRead";
 
 const certainty = z.enum(PD_CERTAINTY);
@@ -28,13 +28,17 @@ export const photoDeckSchema = z.object({
   subject: z.object({ kind: z.enum(PD_SUBJECTS), confidence: z.number(), reason: z.string() }),
   summary: z.string(),
   placement: z.enum(PD_PLACEMENTS),
-  shape: z.object({ kind: z.enum(PD_SHAPES), widthToDepth: z.number(), notchCorner: z.enum(PD_CORNERS), notchWidthShare: z.number(), notchDepthShare: z.number(), other: z.string(), certainty }),
+  shape: z.object({
+    kind: z.enum(PD_SHAPES), widthToDepth: z.number(), notchCorner: z.enum(PD_CORNERS), notchWidthShare: z.number(), notchDepthShare: z.number(), other: z.string(), certainty,
+    sections: z.array(z.object({ from: z.number(), to: z.number(), depthShare: z.number(), clipLeft: z.boolean(), clipRight: z.boolean() })),
+  }),
   size: z.object({ statedWidthFt: z.number(), statedDepthFt: z.number(), statedHeightIn: z.number(), estWidthFt: z.number(), estDepthFt: z.number(), estHeightIn: z.number(), basis: z.string(), heightClass: z.enum(PD_HEIGHTS) }),
   levels: z.object({ count: z.number(), lower: z.enum(PD_LOWER), widthShare: z.number(), depthShare: z.number(), align: z.enum(PD_ALIGN), stepsDown: z.number(), certainty }),
   decking: z.object({ material: z.enum(PD_BOARDS), colorName: z.string(), hex: z.string(), direction: z.enum(PD_DIRECTIONS), border: z.number(), borderHex: z.string(), breakers: z.number(), certainty }),
-  railing: z.object({ present: z.enum(PD_YES_NO), system: z.enum(PD_RAIL_SYSTEMS), infill: z.enum(PD_RAIL_INFILLS), balusters: z.enum(PD_BALUSTERS), colorName: z.string(), hex: z.string(), drinkCap: z.boolean(), lights: z.boolean(), certainty }),
+  railing: z.object({ present: z.enum(PD_YES_NO), system: z.enum(PD_RAIL_SYSTEMS), infill: z.enum(PD_RAIL_INFILLS), balusters: z.enum(PD_BALUSTERS), colorName: z.string(), hex: z.string(), drinkCap: z.boolean(), lights: z.boolean(), where: z.enum(PD_RAIL_WHERE), certainty }),
   stairs: z.array(z.object({ side: z.enum(PD_STAIR_SIDES), along: z.number(), widthFt: z.number(), steps: z.number(), shape: z.enum(PD_STAIR_SHAPES), from: z.enum(["upper", "lower"]), certainty })),
-  roof: z.object({ kind: z.enum(PD_ROOFS), other: z.string(), certainty }),
+  roof: z.object({ kind: z.enum(PD_ROOFS), other: z.string(), from: z.number(), to: z.number(), depthShare: z.number(), certainty }),
+  house: z.object({ seen: z.enum(PD_YES_NO), storeys: z.number(), roof: z.enum(PD_HOUSE_ROOFS), sidingHex: z.string(), roofHex: z.string() }),
   skirt: z.enum(PD_SKIRTS),
   features: z.array(z.object({ kind: z.enum(PD_FEATURES), side: z.enum(PD_FEATURE_SIDES), along: z.number(), lengthFt: z.number(), name: z.string() })),
   seen: z.array(z.string()),
