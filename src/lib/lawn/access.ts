@@ -7,14 +7,15 @@ import "server-only";
 //   A shop on the NEW PLANS (Base + Tools) holds it as a tool (lib/toolPlans/shared TOOLS, id "lawn"): its main tool,
 //     a tool on its bill, a free try still running, one of Advanced's two trade tools, or Complete. The page gate
 //     (lib/customPageAccess, id "lawn-estimator") answers that — a plan that ended closes it like every other tool.
-//   A CLASSIC shop holds it as an add-on line on its subscription, or not at all (the add-on is the next step; until
-//     it lands a Classic shop has no way in, as before).
+//   A CLASSIC shop holds it as an add-on line on its subscription (lib/lawnAddonBilling, $55 — the tool's own
+//     price), or while its trial runs (a Classic trial holds every tool, as it holds Deck Studio); otherwise not.
 //   The preview accounts — platform admins, the admin console's sign-in, the owner's early-access account — and a
 //     company with full access hold it whatever the plan.
 // The pages, the photo route, every server action and the AI Operator's lawn tools ask here.
 import { canUseDesignStudio } from "@/lib/design/access";
 import { isPageLocked, isToolsShop } from "@/lib/customPageAccess";
 import { hasFullAccess } from "@/lib/fullAccess";
+import { classicLawnOpen } from "@/lib/lawnAddonBilling";
 
 /** The gated page's id (lib/customPlan TOOLS_PAGES; the tool's `opens`). */
 export const LAWN_PAGE = "lawn-estimator" as const;
@@ -27,7 +28,8 @@ export async function lawnOpenFor(user: { id: string; email?: string | null }, o
   if (await canUseLawnEstimator(user)) return true;
   try {
     if (await isToolsShop(organizationId)) return !(await isPageLocked(organizationId, LAWN_PAGE, { as: user.id }));
-    return await hasFullAccess(organizationId, user.id);
+    if (await hasFullAccess(organizationId, user.id)) return true;
+    return await classicLawnOpen(organizationId);
   } catch {
     return false;
   }
