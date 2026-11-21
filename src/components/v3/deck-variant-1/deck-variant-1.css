@@ -1138,3 +1138,74 @@
 .jf-deck-v1 .v1-form-section[data-stage-tone] .v1-toggle .v1-toggle-box { border-color: var(--stage); }
 .jf-deck-v1 .v1-form-section[data-stage-tone] .v1-answer.is-on .v1-answer-tick,
 .jf-deck-v1 .v1-form-section[data-stage-tone] .v1-toggle input:checked + .v1-toggle-box { border-color: var(--stage); background: var(--stage); color: #fff; }
+
+/* ── AI PHOTO TO DECK (2026-11-20; deck-v1-photo-deck.tsx) ─────────────────────────────────────────────────────────
+   The window rides the house photo's own sheet (.v1-hp-scrim / .v1-hp-sheet): a picture on the left, the asking on
+   the right. Blueprint sheet: ink frames, 2px corners, no soft cards. */
+.jf-deck-v1 .v1-btn.v1-pd-open { min-height: var(--deck-tool-control); gap: var(--deck-space-xs); padding: 0 var(--deck-space-sm); font-size: var(--deck-meta); white-space: nowrap; }
+.jf-deck-v1 .v1-pd-sheet { width: min(1080px, 100%); }
+.jf-deck-v1 .v1-pd-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr); align-content: start; align-items: start; gap: 16px; padding: 16px; overflow: auto; }
+.jf-deck-v1 .v1-pd-pick, .jf-deck-v1 .v1-pd-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.jf-deck-v1 .v1-pd-drop { display: grid; gap: 8px; justify-items: center; align-content: center; min-height: 300px; padding: 24px 16px; text-align: center; background: var(--paper-deep); border: 2px dashed var(--ink); border-radius: var(--r-sm); color: var(--ink); cursor: pointer; }
+.jf-deck-v1 .v1-pd-drop:hover:not(:disabled), .jf-deck-v1 .v1-pd-drop.is-over { background: var(--accent-soft); border-color: var(--accent-ink); }
+.jf-deck-v1 .v1-pd-drop b { font-size: 17px; font-weight: 800; }
+.jf-deck-v1 .v1-pd-drop span { font-size: 14px; line-height: 1.45; max-width: 44ch; }
+.jf-deck-v1 .v1-pd-drop:disabled { cursor: progress; }
+.jf-deck-v1 .v1-pd-preview { display: grid; gap: 8px; margin: 0; }
+.jf-deck-v1 .v1-pd-preview img { display: block; width: 100%; max-height: min(52vh, 460px); object-fit: contain; background: var(--paper-deep); border: 2px solid var(--ink); border-radius: var(--r-sm); }
+.jf-deck-v1 .v1-pd-preview figcaption { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.jf-deck-v1 .v1-pd-ask { height: auto; min-height: 132px; padding: 10px; font-size: 16px; font-weight: 500; line-height: 1.45; resize: vertical; }
+.jf-deck-v1 .v1-pd-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.jf-deck-v1 .v1-pd-acts .v1-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.jf-deck-v1 .v1-pd-fine { line-height: 1.45; }
+.jf-deck-v1 .v1-pd-saw { display: grid; gap: 4px; padding: 10px 12px; background: var(--paper-deep); border: 1.5px solid var(--ink); border-radius: var(--r-sm); }
+.jf-deck-v1 .v1-pd-saw p { margin: 0; font-size: 14.5px; line-height: 1.45; }
+.jf-deck-v1 .v1-pd-list { display: grid; gap: 6px; padding: 10px 12px; border: 1.5px solid var(--ink-line); border-left: 4px solid var(--ink); border-radius: var(--r-sm); background: var(--paper); }
+.jf-deck-v1 .v1-pd-list.is-warn { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 7%, #fff); }
+.jf-deck-v1 .v1-pd-list.is-ok { border-left-color: var(--accent); }
+.jf-deck-v1 .v1-pd-list-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; }
+.jf-deck-v1 .v1-pd-count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; background: var(--ink); color: #fff; border-radius: var(--r-sm); font-size: 12px; letter-spacing: 0; }
+.jf-deck-v1 .v1-pd-list ul { display: grid; gap: 5px; margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.45; }
+.jf-deck-v1 .v1-pd-go { justify-self: start; }
+.jf-deck-v1 .v1-pd-sizes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 10px; }
+.jf-deck-v1 .v1-pd-size { display: grid; gap: 4px; align-content: start; padding: 10px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper); }
+.jf-deck-v1 .v1-pd-size.is-estimate { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 7%, #fff); }
+.jf-deck-v1 .v1-pd-size.is-bad { border-color: var(--rose); background: color-mix(in srgb, var(--rose) 6%, #fff); }
+.jf-deck-v1 .v1-pd-size-row { display: flex; align-items: center; gap: 6px; }
+.jf-deck-v1 .v1-pd-size-in { width: 100%; min-width: 0; padding: 0 8px; font-size: 22px; }
+.jf-deck-v1 .v1-pd-unit { font-size: 15px; font-weight: 800; }
+.jf-deck-v1 .v1-pd-size-words { font-size: 13px; font-weight: 700; line-height: 1.35; }
+.jf-deck-v1 .v1-pd-tag { padding: 1px 6px; background: var(--amber); color: #fff; border-radius: var(--r-sm); font-size: 11px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.jf-deck-v1 .v1-pd-warn span { display: block; }
+.jf-deck-v1 .v1-pd-warn svg { vertical-align: -2px; }
+.jf-deck-v1 .v1-pd-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 4px; }
+.jf-deck-v1 .v1-pd-done { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 2px solid var(--accent); border-radius: var(--r-sm); color: var(--accent-ink); font-weight: 800; }
+.jf-deck-v1 .v1-pd-remove { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ink-line); }
+.jf-deck-v1 .v1-pd-remove .v1-btn { display: inline-flex; align-items: center; gap: 6px; }
+/* The line above the picture, and the reference photo over its corner. */
+.jf-deck-v1 .v1-pd-strip { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 8px 10px; background: color-mix(in srgb, var(--amber) 9%, #fff); border: 1.5px solid var(--amber); border-radius: var(--r-sm); }
+.jf-deck-v1 .v1-pd-strip.is-confirmed { background: var(--accent-soft); border-color: var(--accent); }
+.jf-deck-v1 .v1-pd-strip-words { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 14px; line-height: 1.35; }
+.jf-deck-v1 .v1-pd-strip-words svg { flex: none; }
+.jf-deck-v1 .v1-pd-strip-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.jf-deck-v1 .v1-pd-strip-acts .v1-btn { display: inline-flex; align-items: center; gap: 6px; }
+.jf-deck-v1 .v1-pd-pip { position: absolute; left: 10px; bottom: 10px; z-index: 3; display: grid; width: min(30%, 260px); margin: 0; background: var(--paper); border: 2px solid var(--ink); border-radius: var(--r-sm); box-shadow: 4px 4px 0 rgba(10, 10, 10, 0.18); overflow: hidden; }
+.jf-deck-v1 .v1-pd-pip.is-large { width: min(48%, 560px); }
+.jf-deck-v1 .v1-pd-pip img { display: block; width: 100%; max-height: 62vh; object-fit: contain; background: var(--paper-deep); cursor: zoom-in; }
+.jf-deck-v1 .v1-pd-pip figcaption { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 8px; border-top: 1.5px solid var(--ink); font-size: 12px; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; }
+.jf-deck-v1 .v1-pd-pip figcaption span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jf-deck-v1 .v1-pd-pip-btn { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; background: var(--paper-deep); border: 1.5px solid var(--ink); border-radius: var(--r-sm); color: var(--ink); }
+.jf-deck-v1 .v1-pd-pip-btn:hover { background: var(--accent-soft); }
+@media (max-width: 768px) {
+  .jf-deck-v1 .v1-pd-body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .jf-deck-v1 .v1-pd-drop { min-height: 200px; }
+  .jf-deck-v1 .v1-pd-sizes { grid-template-columns: minmax(0, 1fr); }
+  .jf-deck-v1 .v1-pd-size { grid-template-columns: minmax(0, 1fr); }
+  .jf-deck-v1 .v1-pd-acts .v1-btn { flex: 1 1 auto; justify-content: center; }
+  .jf-deck-v1 .v1-btn.v1-pd-open { min-height: 44px; }
+  .jf-deck-v1 .v1-pd-strip-acts .v1-btn { min-height: 44px; }
+  .jf-deck-v1 .v1-pd-pip { width: min(38%, 170px); }
+  .jf-deck-v1 .v1-pd-pip.is-large { width: min(70%, 320px); }
+  .jf-deck-v1 .v1-pd-pip-btn { width: 44px; height: 44px; }
+  .jf-deck-v1 .v1-pd-go { min-height: 44px; }
+}

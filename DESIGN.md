@@ -1193,6 +1193,22 @@ The form column is 500px on a wide desktop, 440px at middle widths. Use a
 12px column gap and 4px above the price footer. Numbered cards and footer
 share their outer edges.
 
+AI Photo to Deck (2026-11-20, a platform admin's until the owner opens it;
+`deck-v1-photo-deck.tsx`, classes `v1-pd-*` under `.jf-deck-v1`): a primary
+blue "AI Photo to Deck" button with the sparkle icon left of Drafts. Its window
+rides the house photo's sheet (`v1-hp-scrim` / `v1-hp-sheet`): the picture on
+the left (a dashed ink drop box before one is picked), the asking on the right;
+one column at 768px. The size step is three ink-framed boxes, Width · Depth ·
+Height, each with its big number, its unit and where the number came from; a
+size the model judged is amber with an "ESTIMATE" plate, an empty or refused
+box rose. Built, a strip above the picture says "Made from a photo" — amber
+until confirmed, blue after — with Back to my deck and Review and confirm; the
+reference photo sits over the 3D's lower-left corner in an ink frame (bigger,
+smaller, hide). The review's lists are left-ruled blocks: blue for what was
+seen, amber for what to check (code checks, estimates, differences, what could
+not be told), ink for what was assumed — each title with its count in an ink
+plate.
+
 Use one Job address field, with its label above and a 520px maximum width.
 Keep the compact icon-and-label Drafts menu beside
 the title; omit idle save-status text. Remove the region/frost/snow/lumber shorthand

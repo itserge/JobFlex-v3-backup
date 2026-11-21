@@ -28,6 +28,18 @@ export function ownDeckPhoto(url: unknown, organizationId: string): boolean {
   return isPrivateFileUnder(url, `deck-photos/${organizationId}/`) || /^data:image\//i.test(url);
 }
 
+/**
+ * A DECK MADE FROM A PHOTO (lib/deck/photoDeck) whose reference picture is not this shop's own private file: the
+ * picture's address goes — what was read off it and the deck itself stay. (A read link is only ever made for the
+ * shop's own folder — actions/deckEstimator deckPhotoHref — so this keeps a stranger's address from being stored,
+ * not from being shown.)
+ */
+export function ownReferencePhoto<T extends { fromPhoto?: { url: string; w: number; h: number } }>(design: T, organizationId: string): T {
+  const fp = design.fromPhoto;
+  if (!fp || !fp.url || isPrivateFileUnder(fp.url, `deck-photos/${organizationId}/`)) return design;
+  return { ...design, fromPhoto: { ...fp, url: "", w: 0, h: 0 } };
+}
+
 const unitToType = (unit: string | undefined) => (unit === "sqft" ? "SQFT" : unit === "ln ft" ? "LINEAR_FT" : unit === "lot" ? "LUMP_SUM" : "UNIT");
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -125,6 +137,7 @@ export async function writeDeckProposal(ctx: { organizationId: string; userId: s
       const plan: { v: number; design: typeof data.plan.design; scene: typeof data.plan.scene; address: string | null; written: DeckWritten } = { v: DECK_PLAN_VERSION, design: data.plan.design, scene: data.plan.scene, address, written };
       // A photo from another shop's folder never rides along.
       if (plan.design.photo && !ownDeckPhoto(plan.design.photo.url, organizationId)) plan.design = { ...plan.design, photo: null };
+      plan.design = ownReferencePhoto(plan.design, organizationId);
       await db.activityEvent.create({ data: { organizationId, actorId: userId, proposalId: proposal.id, kind: DECK_PLAN_EVENT, summary: `Deck designed for the proposal — ${data.plan.scene.facts}`, meta: JSON.stringify(plan) } });
     } catch {
       /* the picture never blocks the proposal */

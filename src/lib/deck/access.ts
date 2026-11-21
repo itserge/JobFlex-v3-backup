@@ -30,3 +30,14 @@ export async function canUseDeckEstimator(user: { id: string; email?: string | n
 export async function canDesignDeck(user: { id: string; email?: string | null }, organizationId?: string | null): Promise<boolean> {
   return (await deckStudioAccess(user, organizationId)) !== "none";
 }
+
+/**
+ * AI PHOTO TO DECK (2026-11-20; lib/deck/photoDeck) — a deck made from a reference photo — is a platform admin's while
+ * it is being tried (owner: "only for admin Deck Studio to test after it's done"): the admin's own rule
+ * (lib/fullAccess — the flag and a seat in this company), asked by the page for its button and by the server action
+ * for the read. Opening it to every shop with the studio is this one function.
+ */
+export async function canUsePhotoToDeck(user: { id: string }, organizationId?: string | null): Promise<boolean> {
+  if (!organizationId) return false;
+  return hasFullAccess(organizationId, user.id).catch(() => false);
+}

@@ -31,6 +31,7 @@ import { defaultHouse, fitDeckEnds, normalizeHouse, type HouseDesign } from "./h
 import { deckCodeFor } from "./stateCodes";
 import { normalizeBuiltIns, type BuiltIn } from "./builtins";
 import { normalizeFinish as finishOf, type PartFinish } from "./finish";
+import { normalizeFromPhoto, type DeckFromPhoto } from "./photoDeckRead";
 
 export const DECK_DESIGN_VERSION = 3;
 
@@ -771,6 +772,12 @@ export interface DeckDesign {
   house: HouseDesign;
   /** Products of the contractor's own, by list (2026-10-12): a slot set here names and prices that list's material. */
   custom: Partial<Record<CustomSlot, CustomProduct>>;
+  /**
+   * MADE FROM A REFERENCE PHOTO (2026-11-20; lib/deck/photoDeck — AI Photo to Deck): the photo, what was read off it,
+   * the sizes the contractor confirmed, what was assumed and where the studio's deck differs, and whether they have
+   * confirmed the design. Absent on every deck drawn by hand — and nothing else in the design knows the difference.
+   */
+  fromPhoto?: DeckFromPhoto;
 }
 
 /** The rails every number is held inside. */
@@ -1379,6 +1386,7 @@ export function normalizeDeckDesign(raw: unknown, opts: { state?: string | null;
     photo,
     house,
     custom: normalizeCustom(r.custom),
+    ...(normalizeFromPhoto(r.fromPhoto) ? { fromPhoto: normalizeFromPhoto(r.fromPhoto)! } : {}),
   };
 }
 

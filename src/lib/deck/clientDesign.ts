@@ -272,9 +272,19 @@ export function standingLine(l: Pick<ClientLinkRow, "clientName" | "expired" | "
   }
 }
 
+/** A deck made from a reference photo (lib/deck/photoDeck), without it: the picture, what was read off it and the
+ *  contractor's notes on it are the shop's own working papers — the client gets the deck. */
+function withoutReference(design: DeckDesign): DeckDesign {
+  if (!design.fromPhoto) return design;
+  const rest = { ...design };
+  delete rest.fromPhoto;
+  return rest;
+}
+
 /** The contractor's design as the client gets it: no photo of the house (it is the shop's private file). */
 export function clientCopyOf(design: DeckDesign): DeckDesign {
-  return design.photo ? { ...design, photo: null } : design;
+  const d = withoutReference(design);
+  return d.photo ? { ...d, photo: null } : d;
 }
 
 /** Where the photos a client sends through their link are kept: the shop's private folder, under the link's own. */
@@ -282,7 +292,8 @@ export const clientPhotoFolder = (orgId: string, token: string) => `deck-photos/
 
 /** A design as the client's page shows it (2026-10-23): the house a photo built stays, the shop's own picture never
  *  reaches the page — only a photo the client sent themselves (`ownPhoto`, a test on its stored URL). */
-export function forTheClient(design: DeckDesign, ownPhoto: (url: string) => boolean): DeckDesign {
+export function forTheClient(design0: DeckDesign, ownPhoto: (url: string) => boolean): DeckDesign {
+  const design = withoutReference(design0);
   const keepHouse = !design.house.photo || ownPhoto(design.house.photo.url);
   if (!design.photo && keepHouse) return design;
   return { ...design, photo: null, house: keepHouse ? design.house : { ...design.house, photo: null } };
@@ -360,6 +371,8 @@ export function mergeClientDesign(base: DeckDesign, raw: unknown, opts: { settle
     // was built from only when it came through their link (`photoOk`); else the contractor's, as it was.
     house: { ...c.house, photo: c.house.photo && opts.photoOk?.(c.house.photo.url) ? c.house.photo : (base.house.photo ?? null) },
     photo: base.photo,
+    // (A deck made from a photo: the reference and its notes are the contractor's, as they were — never the client's to send.)
+    fromPhoto: base.fromPhoto,
     electrical: mergeFixtures(base.electrical, c.electrical),
     rail: { ...c.rail, heightIn: base.rail.heightIn, postSpacingFt: base.rail.postSpacingFt, customPerFt: base.rail.customPerFt, mount: base.rail.mount, mountBy: base.rail.mountBy, type: c.rail.type === "custom" && base.rail.type !== "custom" ? base.rail.type : c.rail.type },
     // The colour is the client's to pick from the line's own list; a colour typed in is the contractor's.

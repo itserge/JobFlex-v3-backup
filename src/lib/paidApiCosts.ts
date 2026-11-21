@@ -29,7 +29,8 @@ export type PaidService =
   | "serpapi"
   | "coolcalc"
   | "twilio"
-  | "fal";
+  | "fal"
+  | "anthropic";
 
 export const PAID_SERVICE_LABEL: Record<PaidService, string> = {
   openai: "OpenAI",
@@ -44,6 +45,7 @@ export const PAID_SERVICE_LABEL: Record<PaidService, string> = {
   coolcalc: "Cool Calc",
   twilio: "Twilio",
   fal: "fal.ai",
+  anthropic: "Anthropic",
 };
 
 /** Cents per unit, by service and operation. A missing op costs nothing. */
@@ -78,6 +80,10 @@ export const UNIT_CENTS: Record<PaidService, Record<string, number>> = {
   // Anything v2 run on fal, billed by the compute second — a few seconds on a
   // 1,024-px picture, a cent or so at list price.
   fal: { depth: 1 },
+  // Claude (2026-11-20, Deck Studio's AI Photo to Deck — lib/deck/photoDeckServer): a message is priced from its own
+  // token counts (ANTHROPIC_PER_1M); this is the fallback when a response carries no usage — one photo read at
+  // medium effort on Opus 5.5, a few thousand tokens each way.
+  anthropic: { message: 10 },
 };
 
 /** OpenAI list prices, dollars per 1M tokens: [input, output]. The GPT-6 line and the GPT-5.6 tiers read off
@@ -105,6 +111,24 @@ const OPENAI_PER_1M: Array<[RegExp, number, number]> = [
 export function openAiChatCents(model: string, promptTokens: number, completionTokens: number): number {
   const [, inPrice, outPrice] = OPENAI_PER_1M.find(([re]) => re.test(model)) ?? [null, 2.5, 10];
   return ((promptTokens * inPrice + completionTokens * outPrice) / 1_000_000) * 100;
+}
+
+/** Anthropic list prices, dollars per 1M tokens: [input, output] (platform.claude.com pricing, read 2026-11-03). */
+const ANTHROPIC_PER_1M: Array<[RegExp, number, number]> = [
+  [/^claude-(fable|mythos)-5-2/, 8, 40],
+  [/^claude-(fable|mythos)-5/, 10, 50],
+  [/^claude-opus-5-5/, 4, 20],
+  [/^claude-opus/, 5, 25],
+  [/^claude-sonnet-4/, 3, 15],
+  [/^claude-sonnet/, 2, 10],
+  [/^claude-haiku-5/, 0.1, 0.5],
+  [/^claude-haiku/, 1, 5],
+];
+
+/** Cents for one Claude message, from its usage (output tokens include its thinking). Unknown models price as Opus 5.5. */
+export function anthropicCents(model: string, inputTokens: number, outputTokens: number): number {
+  const [, inPrice, outPrice] = ANTHROPIC_PER_1M.find(([re]) => re.test(model)) ?? [null, 4, 20];
+  return ((inputTokens * inPrice + outputTokens * outPrice) / 1_000_000) * 100;
 }
 
 /** Cents for `units` of an operation, or 0 when it is not billed. */

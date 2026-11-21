@@ -157,6 +157,8 @@ import { DeckAddonDialog, DeckPreviewBanner } from "@/components/v3/deck-addon/d
 import type { AddonInterval } from "@/lib/deckAddon";
 import { PHOTO_ENABLED, PhotoFileInput, PhotoSection, PhotoTools, PhotoViewBox, PhotoWhere, useDeckPhoto, type V1View } from "./deck-v1-photo";
 import { HousePhotoCard, HousePhotoReview, useHousePhoto } from "./deck-v1-house-photo";
+import { PhotoDeckButton, PhotoDeckDialog, PhotoDeckPip, PhotoDeckReview, PhotoDeckStrip, usePhotoDeck, type PhotoDeckOrder } from "./deck-v1-photo-deck";
+import { photoDeckDesign, photoDeckUnconfirmed } from "@/lib/deck/photoDeck";
 import "./deck-variant-1.css";
 // The Talk button and the panel's styles load with the studio (the panel itself loads when first opened).
 import "@/components/v3/deck-voice/deck-voice.css";
@@ -299,7 +301,7 @@ export interface OpenedDesign {
 
 const DeckKindPickerView = React.memo(DeckKindPicker);
 
-export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId, clientContact = null, opened = null, preview = false, trialEndsAt = null, addonInterval = "MONTH" }: { initialBook: DeckRateBook; homeState: string | null; initialAddress?: string; clientId?: string; /** The client the page was opened for (the filing cookie's, a client record's): Send to client starts filled. */ clientContact?: SendPrefill | null; adminPreview?: boolean; opened?: OpenedDesign | null; preview?: boolean; trialEndsAt?: string | null; addonInterval?: AddonInterval }) {
+export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId, clientContact = null, opened = null, preview = false, trialEndsAt = null, addonInterval = "MONTH", photoToDeck = false }: { initialBook: DeckRateBook; homeState: string | null; initialAddress?: string; clientId?: string; /** The client the page was opened for (the filing cookie's, a client record's): Send to client starts filled. */ clientContact?: SendPrefill | null; adminPreview?: boolean; opened?: OpenedDesign | null; preview?: boolean; trialEndsAt?: string | null; addonInterval?: AddonInterval; /** AI Photo to Deck (lib/deck/photoDeck) is open to this user — an admin's while it is tried (lib/deck/access canUsePhotoToDeck). */ photoToDeck?: boolean }) {
   const router = useRouter();
   // THE PREVIEW (owner, 2026-10-19): an account whose plan runs without Deck Studio designs here freely; every save,
   // send and print opens the add-on's dialog instead (components/v3/deck-addon; the server refuses them too —
@@ -483,6 +485,8 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     dirty.current = true;
     // (A sample is a plain deck on the wall: where this one ran past the house's corner, the wall is behind it again.)
     let next = applyDeckPatch(design, sample.patch.shape && (design.house.leftFt < 0 || design.house.rightFt < 0) ? { ...sample.patch, house: { ...sample.patch.house, leftFt: Math.max(0, design.house.leftFt), rightFt: Math.max(0, design.house.rightFt) } } : sample.patch);
+    // (A sample laid over a deck that was made from a photo: it is the sample's deck now, not the photo's.)
+    if (next.fromPhoto) next = applyDeckPatch(next, { fromPhoto: undefined });
     const h2 = houseForShape(next.house, next.shape);
     if (h2 !== next.house) next = applyDeckPatch(next, { house: h2 });
     next = settle(next);
@@ -1057,6 +1061,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     const res = await loadDeckDraft(id);
     if (!res.ok) return;
     dirty.current = false;
+    setBeforePhoto(null);
     setDesign(res.draft.design);
     if (preview) setFrozen(res.draft.design);
     setDraftId(res.draft.id);
@@ -1084,6 +1089,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
   };
   const startFresh = () => {
     dirty.current = false;
+    setBeforePhoto(null);
     setFrozen(null);
     setDesign(defaultDeckDesign({ state: market.state || homeState, frostIn: market.frostIn }));
     setDraftId(null);
@@ -1124,6 +1130,83 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
   const [busy, setBusy] = React.useState<false | "convert" | "update">(false);
   const [error, setError] = React.useState<string | null>(null);
   const title = `${structureWords(design)} — ${frame ? frame.decking.label : ROOFING_LABEL[design.roof.roofing]}`;
+  // AI PHOTO TO DECK (2026-11-20; ./deck-v1-photo-deck, lib/deck/photoDeck) — an admin's for now (`photoToDeck`).
+  // The deck a photo makes is a NEW project: the one that was open is saved first when it had changes and then left
+  // as it was — its draft, its proposal, its client's link — and "Back to my deck" opens it again. Only when the deck
+  // that is open IS the photo's own, built again or resized, is it rebuilt in place. The build is the studio's: the
+  // reading laid over this design as a patch (photoDeckDesign), settled to the tables, opened in the 3D.
+  const [beforePhoto, setBeforePhoto] = React.useState<null | { design: DeckDesign; draftId: string | null; draftTitle: string; savedAt: string | null; linked: LinkedDeckProposal | null; proposalSig: string | null; fromClient: ReturnedClientDesign | null }>(null);
+  const buildFromPhoto = async (order: PhotoDeckOrder) => {
+    const again = !!design.fromPhoto;
+    let keptId = draftId;
+    let keptAt = savedAt;
+    if (!again && dirty.current && !preview) {
+      const res = await saveDeckDraft({ id: draftId, title: draftTitle || null, design, address, proposalId: linkedId, clientToken }).catch(() => null);
+      if (res?.ok) {
+        keptId = res.id;
+        keptAt = res.updatedAt;
+      }
+    }
+    const built = photoDeckDesign(design, order.read, order.sizes, { settle, photo: order.photo, ask: order.ask, by: order.by, at: Date.now() });
+    if (!again) {
+      setBeforePhoto({ design, draftId: keptId, draftTitle, savedAt: keptAt, linked, proposalSig, fromClient });
+      setDraftId(null);
+      setDraftTitle("");
+      setSavedAt(null);
+      setSaveState("idle");
+      setLinked(null);
+      setProposalSig(null);
+      setUpdated(null);
+      setConfirmAt(null);
+      setFromClient(null);
+    }
+    dirty.current = true;
+    setFrozen(null);
+    setApplied(null);
+    setPicked(null);
+    setDesign(built.design);
+    setView("3d");
+  };
+  const undoPhotoDeck = () => {
+    const b = beforePhoto;
+    if (!b) return;
+    // (The photo's deck stays among the drafts, saved as its own; the studio opens the one that stood before it.)
+    dirty.current = false;
+    setDesign(b.design);
+    setDraftId(b.draftId);
+    setDraftTitle(b.draftTitle);
+    setSavedAt(b.savedAt);
+    setSaveState(b.draftId ? "saved" : "idle");
+    setLinked(b.linked);
+    setProposalSig(b.proposalSig);
+    setFromClient(b.fromClient);
+    setUpdated(null);
+    setConfirmAt(null);
+    setPicked(null);
+    setBeforePhoto(null);
+  };
+  const pd = usePhotoDeck({
+    design,
+    canRead: photoToDeck && !viewOnly,
+    failing: design.fromPhoto ? checks.filter((c) => c.level === "fail").map((c) => c.text) : [],
+    onBuild: buildFromPhoto,
+    onConfirm: () => {
+      if (design.fromPhoto) patch({ fromPhoto: { ...design.fromPhoto, confirmed: true } });
+    },
+    onRemove: () => {
+      patch({ fromPhoto: undefined });
+      setBeforePhoto(null);
+    },
+    onUndo: beforePhoto && design.fromPhoto ? undoPhotoDeck : null,
+    go: (step) => go(step),
+  });
+  /** A deck made from a photo is confirmed by its contractor before it goes into a proposal or to a client: true when the review was opened to ask. */
+  const askPhotoConfirm = (): boolean => {
+    if (!photoDeckUnconfirmed(design)) return false;
+    pd.review("This deck was made from a photo. Check it against the photo and confirm the design first — then save or send it again.");
+    return true;
+  };
+
   const proposalPayload = () => ({
     title: title.slice(0, 200),
     scope: deckScope(pkg, address || null).join("\n").slice(0, 6000),
@@ -1139,6 +1222,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
       askAddon("Make the proposal with Deck Studio");
       return true;
     }
+    if (askPhotoConfirm()) return true;
     setActAt("bottom");
     setBusy("convert");
     setError(null);
@@ -1163,6 +1247,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
       askAddon("Update the proposal with Deck Studio");
       return;
     }
+    if (askPhotoConfirm()) return;
     setBusy("update");
     setError(null);
     setConfirmAt(null);
@@ -1187,6 +1272,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
       askAddon("Update the proposal with Deck Studio");
       return;
     }
+    if (askPhotoConfirm()) return;
     setActAt(where);
     setError(null);
     if (linked?.seen) setConfirmAt(where);
@@ -1462,6 +1548,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
    *  design to the client"): the panel opens at the finish, under the package, and is brought into view. */
   const openSend = () => {
     if (preview) return askAddon("Send the design to your client with Deck Studio");
+    if (askPhotoConfirm()) return;
     setSendOpen(true);
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
@@ -3954,6 +4041,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
           <h1 className="v1-title">Deck Studio</h1>
           <div className="v1-job-side">
             {saveState === "failed" ? <span className="v1-save-error" role="alert">Could not save</span> : null}
+            {photoToDeck && !viewOnly ? <PhotoDeckButton pd={pd} /> : null}
             <div className="v1-pop-wrap">
               <button
                 type="button"
@@ -4203,6 +4291,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
               </span>
               <Seg label="View" value={view} onChange={setView} options={viewTabs} />
             </div>
+            <PhotoDeckStrip pd={pd} />
             <div className={cx("v1-view-box", view === "wall" && "is-wall")}>
               {view === "wall" ? (
                 <div className="v1-wall-large" onPointerDownCapture={quiet} data-deck-wall-large-view>
@@ -4212,6 +4301,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
               ) : view === "3d" ? (
                 <>
                   <Lit3D hover={hover} structure={structure} focusLit={focusLit} wallLit={wallLit} voiceLit={voiceLit ?? partLit} look={look} flyOnClick={false} viewControls="top-right" scene={scene} built={built} xray={xray} backdrop={ph.backdrop} night={night} connections={connections} placing={placing?.kind === "fixture" || placing?.kind === "stair" || placing?.kind === "opening"} hold={hold} edit={editing} onEdit={onEditStable} resetToken={resetToken} focus={focus} onPick={onPickStable} className="v1-canvas" label={`The ${what.toLowerCase()} in 3D: ${scene.facts}`} />
+                  <PhotoDeckPip pd={pd} hidden={!!placing || editing} />
                   {hoverPick?.legend && !placing ? (
                     <div className="v1-tag" data-deck-hover>
                       <b>
@@ -4457,6 +4547,8 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
         </aside>
       </div>
       <DeckAddonDialog open={addonAsk !== null} why={addonAsk} onClose={() => setAddonAsk(null)} />
+      <PhotoDeckDialog pd={pd} />
+      <PhotoDeckReview pd={pd} />
       <HousePhotoReview hp={hp} design={design} />
     </div>
   );
