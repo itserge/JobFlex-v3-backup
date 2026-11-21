@@ -13,6 +13,7 @@ import type { BillingTerm } from "@/lib/planDeal";
 import { COMP_INCLUDES, COMP_PAID_ADDS, COMP_PLAN_NAME, compDay } from "@/lib/compPlan/shared";
 import { pickWire, type ToolsBuild } from "@/lib/toolPlans/cards";
 import type { Catalog, ToolId, ToolPlanId } from "@/lib/toolPlans/shared";
+import { comeBackWords, type BuilderWords } from "@/lib/comeBackWords";
 import s from "./comp-plan.module.css";
 
 export interface CompPlanView {
@@ -98,8 +99,23 @@ export function CompUpgradeNotice({ notice }: { notice: NonNullable<CompPlanView
   );
 }
 
+/** A COMPANY WHOSE PLAN ENDED, COMING BACK (owner, 2026-11-20 — lib/comeBack): the same builder, with the words of
+ *  a return — the plan it had, that everything is still there, that the plans have changed since. */
+export interface ComeBackView {
+  /** The prices in force, for the builder. */
+  catalog: Catalog | null;
+  /** The free days a first plan carries (0 for a company that has had a plan: it pays from today). */
+  trialDays: number;
+  /** The plan it had ("Professional"), "" when none is known. */
+  wasName: string;
+  /** It was a Classic plan (the plans have changed since); false: one of the new plans. */
+  classic: boolean;
+}
+
+export { comeBackWords };
+
 /** The builder: the size, the tools, the month — and one button to Stripe's card page. */
-export function CompUpgradeBuilder({ catalog, trialDays }: { catalog: Catalog; trialDays: number }) {
+export function CompUpgradeBuilder({ catalog, trialDays, words }: { catalog: Catalog; trialDays: number; words?: BuilderWords }) {
   const [plan, setPlan] = React.useState<ToolPlanId>("basic");
   const [picks, setPicks] = React.useState<ToolId[]>([]);
   const [term, setTerm] = React.useState<BillingTerm>("MONTH");
@@ -124,10 +140,10 @@ export function CompUpgradeBuilder({ catalog, trialDays }: { catalog: Catalog; t
   }
 
   return (
-    <section className={s.up} id="plans" data-comp-upgrade="">
+    <section className={s.up} id="plans" data-comp-upgrade="" data-come-back={words ? "" : undefined}>
       <div className={s.upHead}>
-        <h2 className={s.upTitle}>Choose a paid plan</h2>
-        <p className={s.upSub}>Pick a size, tick the tools you want. {trialDays > 0 ? `The first ${trialDays} days are free.` : "Billed from today."}</p>
+        <h2 className={s.upTitle}>{words ? words.title : "Choose a paid plan"}</h2>
+        <p className={s.upSub}>{words ? words.sub : <>Pick a size, tick the tools you want. {trialDays > 0 ? `The first ${trialDays} days are free.` : "Billed from today."}</>}</p>
       </div>
       <ToolsBuilder
         catalog={catalog}
@@ -151,7 +167,7 @@ export function CompUpgradeBuilder({ catalog, trialDays }: { catalog: Catalog; t
                 {error}
               </p>
             ) : null}
-            <p className={s.fine}>Your card is taken on Stripe&apos;s secure page. Cancel any time and you are back on the {COMP_PLAN_NAME} plan.</p>
+            <p className={s.fine}>{words ? words.fine : <>Your card is taken on Stripe&apos;s secure page. Cancel any time and you are back on the {COMP_PLAN_NAME} plan.</>}</p>
           </>
         )}
       />

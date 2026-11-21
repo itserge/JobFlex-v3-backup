@@ -122,7 +122,7 @@ function Confirm({ act, words, yes, onYes, busyWords }: { act: Act; words: strin
 
 // ── your plan ────────────────────────────────────────────────────────────────
 
-function PlanBlock({ model, act }: { model: ToolsView; act: Act }) {
+function PlanBlock({ model, act, comeBack = false }: { model: ToolsView; act: Act; comeBack?: boolean }) {
   const p = model.plan;
   return (
     <div className={s.block} data-tools-plan="">
@@ -144,7 +144,11 @@ function PlanBlock({ model, act }: { model: ToolsView; act: Act }) {
           <dd className={s.factV}>{p.seatCents === null ? "Just you" : `${p.people} of ${p.paidPeople}`}</dd>
         </div>
       </dl>
-      {model.lapsed ? <p className={s.note}>Your plan has ended, so nothing can be added. Write to us from Help to start it again.</p> : null}
+      {model.lapsed ? (
+        <p className={s.note} data-tools-lapsed="">
+          {comeBack ? "Your plan has ended, so nothing can be added to it. Pick a plan below to start again — everything you made is still here." : "Your plan has ended, so nothing can be added. Write to us from Help to start it again."}
+        </p>
+      ) : null}
       <Note act={act} k="plan" />
     </div>
   );
@@ -527,11 +531,11 @@ function UpgradeBlock({ model, act }: { model: ToolsView; act: Act }) {
 // ── the two pieces ───────────────────────────────────────────────────────────
 
 /** The Subscription page's section for a shop on the new plans (desk and phone). */
-export function ToolsSubscriptionSection({ model, className }: { model: ToolsView; className?: string }) {
+export function ToolsSubscriptionSection({ model, className, comeBack = false }: { model: ToolsView; className?: string; /** The plan ended and the builder below is the way back (lib/comeBack). */ comeBack?: boolean }) {
   const act = useAct();
   return (
     <section id="tools" className={cx(s.tp, className)} aria-label="Your plan and tools" data-tools-section="">
-      <PlanBlock model={model} act={act} />
+      <PlanBlock model={model} act={act} comeBack={comeBack} />
       <FreeDaysNote model={model} />
       <ToolsBlock model={model} act={act} />
       {model.inTrial && model.switchTo.length && !model.lapsed ? <SwitchBox model={model} act={act} /> : null}

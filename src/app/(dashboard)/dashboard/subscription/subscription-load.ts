@@ -33,8 +33,9 @@ import { titleCaseSlug, type PlanDTO } from "@/lib/planCatalog";
 import type { SubscriptionInvoice } from "@/actions/billing";
 import { readPlanGrant } from "@/lib/planGrant";
 import { compPlanOnSafe } from "@/lib/compPlan/server";
+import { comeBackState } from "@/lib/comeBack";
 import { COMP_PLAN_NAME, isCompSlug } from "@/lib/compPlan/shared";
-import type { CompPlanView } from "@/components/v3/comp-plan/comp-plan";
+import type { ComeBackView, CompPlanView } from "@/components/v3/comp-plan/comp-plan";
 import { toolsPlansOn } from "@/lib/toolPlans/server";
 import { readToolCatalog } from "@/lib/toolPlans/prices";
 import { trialDaysFor } from "@/lib/trialEligibility";
@@ -109,6 +110,10 @@ export interface SubscriptionViewProps {
   /** THE COMPLIMENTARY PLAN (owner, 2026-11-19 — lib/compPlan): the company is on it now. The hero reads as a
    *  complimentary plan (`complimentary` carries its end), this adds what it holds and the way to a paid plan. */
   compPlan?: CompPlanView | null;
+  /** A PLAN THAT ENDED, with the new plans on sale (owner, 2026-11-20 — lib/comeBack): the company comes back on
+   *  them — the builder stands where the Classic plan cards were. Null when it holds a plan, or the Classic plans are
+   *  on sale. */
+  comeBack?: ComeBackView | null;
   /** The limits engine's enforced caps for this org (unlimited keys omitted). */
   usage: UsageRow[];
   /** Every accessible uncapped resource, including a real zero count. */
@@ -530,7 +535,20 @@ export async function loadSubscriptionData(
     };
   }
 
+  /* A PLAN THAT ENDED (lib/comeBack): with the new plans on sale the way back is their builder, whatever plan the
+     company had — a Classic one, or one of the new plans (whose page used to say "write to us"). */
+  const back = sub && onFreePlan({ status }) ? await comeBackState(organizationId, { plan: sub.plan, status }) : null;
+  const comeBack: ComeBackView | null = back?.back
+    ? {
+        catalog: await readToolCatalog().catch(() => null),
+        trialDays: await trialDaysFor(organizationId, storedTrialOffer().days).catch(() => 0),
+        wasName: tools ? tools.plan.name : (freePlan?.wasName ?? ""),
+        classic: back.classic,
+      }
+    : null;
+
   return {
+    comeBack,
     planName: freePlan ? FREE_PLAN_NAME : tools ? tools.plan.label : wasName,
     priceCents: freePlan ? 0 : accessBlocked ? null : (toolsPrice ?? priceCents),
     interval: accessBlocked || freePlan ? null : term.currentInterval,

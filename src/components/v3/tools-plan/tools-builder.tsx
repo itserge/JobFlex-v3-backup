@@ -78,6 +78,8 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
   const groupId = React.useId();
   const size = catalog.plans.find((p) => p.id === plan)!;
   const everything = size.includedTrade === "all";
+  // No free days: a company that has had a plan before (one trial per company) is billed from the day it starts.
+  const noTrial = trialDays <= 0;
 
   const toggle = (id: ToolId) => {
     if (busy) return;
@@ -182,12 +184,14 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
       <div className={s.body}>
         <div className={s.toolsCol}>
           <p className={s.step}>
-            <b>2</b> {everything ? "Every tool is included" : "Add the tools you want to try"}
+            <b>2</b> {everything ? "Every tool is included" : noTrial ? "Add the tools you want" : "Add the tools you want to try"}
           </p>
           <p className={s.stepSub}>
             {everything
               ? `${size.name} opens all of them. Nothing to tick.`
-              : `Ticked tools are free for your ${trialDays} days, like the plan. Keep what you use, remove the rest before the trial ends.`}
+              : noTrial
+                ? "Each tool you tick goes on your bill with the plan, from today. Add or remove tools any time from Subscription."
+                : `Ticked tools are free for your ${trialDays} days, like the plan. Keep what you use, remove the rest before the trial ends.`}
           </p>
           <div className={s.panel}>
             <p className={s.groupH}>Estimators and project tools</p>
@@ -237,6 +241,26 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
             </div>
             {year ? <p className={s.fine}>A year is 10 months: 2 months free.</p> : null}
             {below ? below(build) : null}
+            {noTrial ? (
+              /* No free days (a company that has had a plan — it comes back, or leaves the complimentary plan again):
+                 the bill starts today, and the box says so instead of "Free for 0 days". */
+              <ul className={s.trial} data-tools-trial="none">
+                <li>
+                  <Tick />
+                  <span>
+                    <b>Billed from today.</b> {year ? `${money(totalYear)} now for the year.` : `${money(build.cents)} now, then each month.`}
+                  </span>
+                </li>
+                <li>
+                  <Tick />
+                  <span>Add a tool, remove one or change your plan any time, from Subscription in the app.</span>
+                </li>
+                <li>
+                  <Tick />
+                  <span>Cancel any time.</span>
+                </li>
+              </ul>
+            ) : (
             <ul className={s.trial} data-tools-trial="">
               <li>
                 <Tick />
@@ -253,6 +277,7 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
                 <span>When the trial ends you pay only for what’s still on your plan. Cancel any time.</span>
               </li>
             </ul>
+            )}
             {build.better ? (
               <div className={s.better} data-tools-better={build.better.plan}>
                 <p>
