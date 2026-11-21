@@ -70,7 +70,9 @@ Amber stays reserved there for what an estimator still needs.
 A second (owner, 2026-10-17, overriding the 2026-10-16 entry that made them
 ordinary rows): the sidebar's Estimating tools, desk and drawer, give each
 tool one colour from `--tool-smart`, `--tool-plan`, `--tool-roof`,
-`--tool-fence`, `--tool-video`, `--tool-hvac`, `--tool-deck` (globals.css).
+`--tool-fence`, `--tool-video`, `--tool-hvac`, `--tool-deck` (globals.css);
+Wood Studio (2026-11-20, an admin test) wears `--tool-wood`, a walnut brown
+(tone `walnut`, icon `i-wood`: a board with its grain).
 A tool row is one line: a white icon square in an ink frame on a hard offset
 shadow in the tool's colour, the square filled with that colour while the
 tool is open; then the name (no caption under it), "Soon" beside it when it
@@ -777,6 +779,28 @@ monthly" is one 12px line (weight 600) under the price.
   the photo found is a pale red ring with a dot where it stands (9px for
   over 60 ft, 7px from 25 ft, 5px under), the same trees the price card
   counts.
+- Wood Studio (owner, 2026-11-20 — "one more tool … go deep and let's build it
+  for admin only to test"; [wood-studio](src/components/v3/wood-studio/wood-studio.tsx),
+  [styles](src/components/v3/wood-studio/wood-studio.module.css)). One page,
+  one layout tree: a head (the walnut `--tool-wood` mark, the project's name in
+  30px 900 caps, an "Admin test" stamp, Projects / New design… / Save), then the
+  sections as one framed tab strip (Design · Cut list & drawings · Build plan ·
+  Profit · My woodshop · Wood inventory · Wood library) — the open tab on paper
+  with a 3px walnut bar at its foot, a framed count beside Build plan (blocked /
+  to confirm, rose when blocked) and Profit (the margin). Design is the deck
+  studio's composition: the numbered white cards in a 470px left column (400px
+  under 1180px), the 3D a sticky block on the right with its buttons in white
+  1.5px-ink plates over the picture's foot (Pull apart, Photo mode and its
+  studio / warm / dark grounds, Reset view, Save picture) and a four-cell facts
+  strip under it (size, wood, labor · elapsed, cost · margin). The other
+  sections are full-width cards; the build plan is one framed list of steps
+  grouped under mono phase bands, each with a numbered square in its state's
+  tone (emerald ok, amber to confirm, rose blocked), its way, its minutes and a
+  thin bar of where it falls in the elapsed days (amber hatching for the wait).
+  Under 960px the 3D moves above the form; at <=768px it is 360px tall, the facts
+  two by two, every control 44px. The 3D's ground is a warm light grey studio
+  sweep; the wood is painted grain under physically based light, never a
+  photograph, and the page says real wood will differ.
 - A lawn proposal opened again in the estimator (owner, 2026-11-17 — "when the
   proposal is already converted … give me the option to edit, to come back
   with the map"). Under the tabs, one soft-yellow bar with an 8px yellow left

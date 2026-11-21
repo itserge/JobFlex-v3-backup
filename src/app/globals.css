@@ -44,6 +44,7 @@
   --tool-hvac: #0d7a8a;
   --tool-deck: #a0582a;
   --tool-design: #66702a;
+  --tool-wood: #6b4430;
   /* The Remodeling bay's Projects hub (2026-11-04) — a colour no tool wears. */
   --tool-project: #c9961a;
   /* The three Projects workspaces (lib/projectSpaces SPACES[id].color / .wash read these by var()): the chooser

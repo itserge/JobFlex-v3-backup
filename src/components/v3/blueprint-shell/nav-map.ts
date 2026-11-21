@@ -51,7 +51,7 @@ export type NavItem = {
   topbar?: boolean;
 };
 /** The tool colours (globals.css `--tool-*`, mapped by `[data-tone]`). One per tool. */
-export type ToolTone = "violet" | "blue" | "spruce" | "berry" | "teal" | "cedar" | "navy" | "olive" | "gold";
+export type ToolTone = "violet" | "blue" | "spruce" | "berry" | "teal" | "cedar" | "navy" | "olive" | "gold" | "walnut";
 /** `short`: the name the desk sidebar's tool row prints when the full one would
  *  not fit beside its "Soon" tag and subpage button (2026-10-16: "Deck"; none since 2026-10-22). */
 export type NavTool = { tone: ToolTone; short?: string };
@@ -119,6 +119,10 @@ export const NAV_SECTIONS: NavSection[] = [
         preview: true,
         children: [{ label: "Design inventory", icon: "i-folder", href: "/dashboard/design-studio/inventory" }],
       },
+      // Wood Studio (owner, 2026-11-20: "build it for admin only to test"): furniture, cutting boards and boxes designed
+      // in 3D for the shop's own machines and wood, cut-listed, planned and priced — drawn only where the layout lists it
+      // (lib/wood/access), like the Design Studio.
+      { label: "Wood Studio", icon: "i-wood", href: "/dashboard/wood-studio", tool: { tone: "walnut" }, preview: true },
       // The lawn & landscape estimator (2026-10-18): the address → the yard measured from the USDA aerial photo, every
       // service priced by the crew's time — on sale since 2026-11-20 (a tool of the new plans); drawn only for the accounts lib/lawn/access opens (`preview` = "only where the layout lists it").
       // Named "Yard and Lawn Works" since 2026-11-20 (owner: "let's rename lawn estimator for Yard and Lawn Works" — it

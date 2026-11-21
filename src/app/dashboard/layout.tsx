@@ -44,6 +44,7 @@ import { getBlockedCustomPages } from "@/lib/customPageAccess";
 import { workspaceOf } from "@/lib/editionAccess";
 import { unlockedByEdition } from "@/lib/editions";
 import { canUseDesignStudio } from "@/lib/design/access";
+import { canUseWoodStudio, WOOD_HREF } from "@/lib/wood/access";
 import type { NavView } from "@/components/v3/blueprint-shell/nav-role";
 import { UpgradeGate } from "@/components/v3/upgrade-gate/upgrade-gate";
 import { isCustomBlockedPath, PLAN_ENDED_MARK, TOOLS_MARK } from "@/lib/customPlan";
@@ -194,9 +195,11 @@ export default async function DashboardBlueprintLayout({
     // The Home Design Studio (lib/design/access): its sidebar row is drawn only for the accounts it opens to.
     // Yard and Lawn Works (lib/lawn/access — on sale since 2026-11-20): its row is drawn for whoever holds it — the
     // tool on a new plan, a preview account — and for nobody else (the menu shows only what the shop has).
-    const [ws, designPreview] = await Promise.all([
+    const [ws, designPreview, woodPreview] = await Promise.all([
       workspaceOf(ctx.organizationId).catch(() => null),
       isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseDesignStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
+      // Wood Studio (lib/wood/access, an admin test since 2026-11-20): its row is drawn only for the accounts it opens to.
+      isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseWoodStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
     ]);
     // Read off the blocked list already in hand (no second trip to the database): a live new-plan shop's list carries
     // the new plans' mark and every address it does not hold — the lawn's is open when it is not among them. A
@@ -210,7 +213,7 @@ export default async function DashboardBlueprintLayout({
     // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
     // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
     if (ws) navView = { workspace: ws.workspace, unlocked: ws.deckLevel !== "none" ? [...unlockedByEdition("deck")] : [], switchable: ws.switchable };
-    const listed = [...(designPreview ? ["/dashboard/design-studio"] : []), ...(lawnOpen ? [LAWN_HREF] : [])];
+    const listed = [...(designPreview ? ["/dashboard/design-studio"] : []), ...(woodPreview ? [WOOD_HREF] : []), ...(lawnOpen ? [LAWN_HREF] : [])];
     if (listed.length) navView = { ...navView, tools: listed };
     announcements = await db.announcement
       .findMany({
