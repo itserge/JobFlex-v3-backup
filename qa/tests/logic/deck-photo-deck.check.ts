@@ -1,0 +1,416 @@
+// AI PHOTO TO DECK (2026-11-20; lib/deck/photoDeck*) — the owner's eleven test scenarios, as far as they run without a
+// browser: what the model's reading becomes (a deck the studio's own engine builds, prices and checks), the sizes the
+// contractor confirms, what is said where the studio differs from the photo, saving and reopening, editing and the
+// estimate following, and every way the read can fail — the picture refused, the model busy, an answer outside the
+// shape (sent back once with what was wrong), a picture with no deck in it. The read itself runs against a stand-in
+// for Anthropic's API on this machine (the check starts it), so nothing here spends anything.
+// The readings below are shaped on what Claude really read off five public deck photos on 2026-11-20.
+// The window, the build in the studio and the review are walked in a browser (qa/walks/deck-photo-deck.walk.ts).
+//   npx tsx --tsconfig tsconfig.json qa/tests/logic/deck-photo-deck.check.ts
+import "../_lib/_server-only";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { defaultDeckDesign, normalizeDeckDesign, type DeckDesign } from "../../../src/lib/deck/design";
+import { PD_LIMITS, cleanAsk, normalizeFromPhoto, parsePhotoDeckRead, refusedPhotoDeck, refusedPick, sniffImage, type PhotoDeckRead, type PhotoDeckSizes } from "../../../src/lib/deck/photoDeckRead";
+import { checkPhotoDeckSizes, colourGap, estimateLines, nearestColour, photoDeckDesign, photoDeckSizeOffers, photoDeckUnconfirmed } from "../../../src/lib/deck/photoDeck";
+import { photoDeckIssues, photoDeckJsonSchema, photoDeckSchema, unquote } from "../../../src/lib/deck/photoDeckSchema";
+import { priceDeck } from "../../../src/lib/deck/pricing";
+import { settleDesign } from "../../../src/lib/deck/settle";
+import { checkSummary, deckChecks, applyDeckPatch } from "../../../src/lib/deck/checks";
+import { patchDesign } from "../../../src/lib/deck/edit";
+import { deckConvertSchema, parseDeckPlan } from "../../../src/lib/deck/convertSchema";
+import { deckScene } from "../../../src/lib/deck/scene";
+import { buildStructure } from "../../../src/lib/deck/structure";
+import { clientCopyOf, forTheClient, mergeClientDesign } from "../../../src/lib/deck/clientDesign";
+import { ownReferencePhoto } from "../../../src/lib/deck/proposalWrite";
+import { DECK_SAMPLES, sampleDesign } from "../../../src/lib/deck/samples";
+import { deckingProduct, railColors, treatedDecking } from "../../../src/lib/deck/catalog";
+
+let bad = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => {
+  if (!ok) bad++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail !== "" ? ` — ${typeof detail === "string" ? detail : JSON.stringify(detail)}` : ""}`);
+};
+
+/** A reading as the model writes it: the defaults of a plain deck, and the fields a scenario sets. */
+type Over = { [K in keyof PhotoDeckRead]?: PhotoDeckRead[K] extends Array<unknown> ? PhotoDeckRead[K] : PhotoDeckRead[K] extends object ? Partial<PhotoDeckRead[K]> : PhotoDeckRead[K] };
+function answer(over: Over = {}): Record<string, unknown> {
+  const base: PhotoDeckRead = {
+    subject: { kind: "deck", confidence: 0.95, reason: "a deck" },
+    summary: "A deck.",
+    placement: "attached",
+    shape: { kind: "rectangle", widthToDepth: 1.33, notchCorner: "none", notchWidthShare: 0, notchDepthShare: 0, other: "", certainty: "seen" },
+    size: { statedWidthFt: 0, statedDepthFt: 0, statedHeightIn: 0, estWidthFt: 0, estDepthFt: 0, estHeightIn: 0, basis: "", heightClass: "unknown" },
+    levels: { count: 1, lower: "none", widthShare: 0, depthShare: 0, align: "centre", stepsDown: 0, certainty: "seen" },
+    decking: { material: "wood", colorName: "", hex: "", direction: "along-house", border: 0, borderHex: "", breakers: 0, certainty: "seen" },
+    railing: { present: "no", system: "unknown", infill: "unknown", balusters: "unknown", colorName: "", hex: "", drinkCap: false, lights: false, certainty: "seen" },
+    stairs: [],
+    roof: { kind: "none", other: "", certainty: "seen" },
+    skirt: "unknown",
+    features: [],
+    seen: [],
+    assumed: [],
+    missing: [],
+    notable: [],
+    confidence: 0.7,
+  };
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const cur = (base as unknown as Record<string, unknown>)[k];
+    out[k] = v && typeof v === "object" && !Array.isArray(v) && cur && typeof cur === "object" ? { ...cur, ...v } : v;
+  }
+  return out;
+}
+const read = (over: Over = {}) => {
+  const r = parsePhotoDeckRead(answer(over));
+  if (!r) throw new Error("the test reading did not read");
+  return r;
+};
+const sizes = (widthFt: number, depthFt: number, heightIn: number, from: PhotoDeckSizes["from"] = { width: "typed", depth: "typed", height: "typed" }): PhotoDeckSizes => ({ widthFt, depthFt, heightIn, from });
+const base = defaultDeckDesign({ state: "WA" });
+const settle = (d: DeckDesign) => settleDesign(d, {}).design;
+const build = (r: PhotoDeckRead, s: PhotoDeckSizes, on: DeckDesign = base) => photoDeckDesign(on, r, s, { settle, photo: { url: "", w: 0, h: 0 }, at: 1, by: "claude-opus-5-5" });
+const priced = (d: DeckDesign) => {
+  const pkg = priceDeck(d, {});
+  return { pkg, checks: checkSummary(deckChecks(pkg.structure)) };
+};
+const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
+
+(async () => {
+  console.log("── 1. a simple rectangular deck with no railings");
+  {
+    const r = read({ size: { heightClass: "low" }, decking: { material: "wood" }, railing: { present: "no" }, seen: ["Treated pine boards"] });
+    const { design: d, notes } = build(r, sizes(12, 10, 16));
+    const { pkg, checks } = priced(d);
+    check("an ordinary deck: a 12 × 10 ft rectangle 16 in. up, on the house", d.shape.kind === "rect" && d.shape.widthFt === 12 && d.shape.depthFt === 10 && d.heightIn === 16 && d.placement === "attached" && d.structure === "deck", d.shape);
+    check("no railing — and at 16 in. none is asked for", d.rail.type === "none" && pkg.railFt === 0 && !has(notes.assumed, /code asks for a guard/));
+    check("wood boards in the photo: the region's treated board (the shop's framing lumber stays)", d.decking.product === treatedDecking("WA") && deckingProduct(d.decking.product).family === "treated" && d.framing.species === base.framing.species, d.decking.product);
+    check("the estimate is the studio's own: priced lines, a material list, the area", pkg.lines.length > 0 && pkg.bom.length > 0 && pkg.areaSqFt === 120 && pkg.subtotal > 0, { lines: pkg.lines.length, area: pkg.areaSqFt });
+    check("the studio's code checks pass on it", checks.fail === 0, checks);
+    check("the frame is sized by the tables, never copied from a photo", d.framing.joist === "auto" && d.framing.beam === "auto" && has(notes.assumed, /code tables, not copied from the photo/));
+  }
+
+  console.log("── 2. an elevated deck with stairs and railings");
+  {
+    const r = read({
+      size: { heightClass: "high", estHeightIn: 96, basis: "Twelve risers to the ground." },
+      railing: { present: "yes", system: "composite", infill: "balusters", balusters: "round", hex: "#f0eee9", colorName: "white" },
+      stairs: [{ side: "right", along: 0.7, widthFt: 4, steps: 12, shape: "turn-left", from: "upper", certainty: "seen" }, { side: "front", along: 0.25, widthFt: 5, steps: 12, shape: "straight", from: "upper", certainty: "partly" }],
+    });
+    const { design: d } = build(r, sizes(20, 14, 96, { width: "typed", depth: "typed", height: "estimate" }));
+    const { pkg, checks } = priced(d);
+    check("a composite railing, white, with round balusters", d.rail.type === "composite" && d.rail.color === "white" && d.rail.baluster === "round", d.rail);
+    check("two stairs, each on the edge it leaves from, where it stands along it", d.stairs.length === 2 && d.stairs[0].side === "right" && Math.abs(d.stairs[0].atFt - 0.7 * 14) <= 1 && d.stairs[1].side === "front" && Math.abs(d.stairs[1].atFt - 5) <= 1, d.stairs.map((s) => [s.side, s.atFt]));
+    check("the stair that turns gets a landing half-way, turned left", d.stairs[0].landings.length === 1 && d.stairs[0].landings[0].turn === "left" && Math.abs(d.stairs[0].landings[0].heightIn - 48) <= 1, d.stairs[0].landings);
+    check("the second stair keeps the width seen (5 ft)", d.stairs[1].widthFt === 5);
+    check("the takeoff counts the rail and the stair treads", pkg.railFt > 40 && pkg.stairSteps > 10, { rail: pkg.railFt, steps: pkg.stairSteps });
+    check("the studio's code checks pass (the frame of a 96-in. deck sized by the tables)", checks.fail === 0, checks);
+  }
+
+  console.log("── 3. composite decking with a railing of a contrasting colour");
+  {
+    const r = read({ decking: { material: "composite", hex: "#a87d52", colorName: "warm tan brown", border: 1, borderHex: "#5a4030" }, railing: { present: "yes", system: "aluminum", infill: "horizontal", hex: "#1c1c1c", colorName: "black" } });
+    const { design: d, notes } = build(r, sizes(16, 12, 36));
+    check("composite boards in the photo's own colour, named, matched by eye — and said so", d.decking.product === "composite-better" && d.decking.ownColor?.hex === "#a87d52" && d.decking.ownColor.name === "Warm tan brown" && has(notes.assumed, /matched by eye/), d.decking);
+    check("a black aluminum railing with horizontal bars", d.rail.type === "aluminum" && d.rail.color === "black" && d.rail.infill === "horizontal", d.rail);
+    check("a picture-frame border", d.decking.border === 1);
+    const black = nearestColour(railColors("aluminum"), "#1c1c1c");
+    check("the nearest stock colour is the one the eye would pick", black?.id === "black" && colourGap("#1c1c1c", "#1f1f1e") < colourGap("#1c1c1c", "#4d4435"));
+    // A shop already on a maker's line keeps that line: the nearest of ITS colours.
+    const trex = applyDeckPatch(base, { decking: { product: "trex-select" } });
+    const t = build(read({ decking: { material: "composite", hex: "#866a5a" } }), sizes(16, 12, 36), trex).design;
+    check("…on the shop's own composite line, the nearest colour that line is sold in", t.decking.product === "trex-select" && t.decking.color === "whiskey-barrel" && t.decking.ownColor === null, t.decking);
+  }
+
+  console.log("── 4. a multi-level deck");
+  {
+    const two = build(read({ levels: { count: 2, lower: "front", widthShare: 0.5, depthShare: 0.6, align: "right", stepsDown: 2 } }), sizes(18, 12, 48)).design;
+    check("two levels: a lower level in front, half the width, at the right, two steps down", two.lower.on && two.lower.place === "front" && two.lower.widthFt === 9 && two.lower.align === "right" && two.lower.dropIn === 15, two.lower);
+    const dbl = build(read({ levels: { count: 2, lower: "under" } }), sizes(16, 12, 126)).design;
+    check("a deck under a deck (two floors) at 10 ft 6 in.: the studio's double deck", dbl.lower.on && dbl.lower.place === "under" && dbl.heightIn === 126, dbl.lower);
+    const low = build(read({ levels: { count: 2, lower: "under" } }), sizes(16, 12, 60));
+    check("…too low to stand under: left out, and said why", !low.design.lower.on && has(low.notes.differs, /no room to stand under it/), low.notes.differs);
+    const three = build(read({ levels: { count: 3, lower: "front", widthShare: 0.6, depthShare: 0.5, stepsDown: 2 } }), sizes(18, 12, 48));
+    check("three levels in the photo: two built, and the difference said", three.design.lower.on && has(three.notes.differs, /shows 3 levels; the studio builds two/));
+    const side = build(read({ levels: { count: 2, lower: "side", widthShare: 0.5, depthShare: 0.5, stepsDown: 1 } }), sizes(18, 12, 48));
+    check("a lower level BESIDE the main deck: built in front, and said so", side.design.lower.on && side.design.lower.place === "front" && has(side.notes.differs, /beside the main deck/));
+    check("each multi-level deck still passes the code checks", [two, dbl, three.design].every((d) => priced(d).checks.fail === 0), [two, dbl, three.design].map((d) => priced(d).checks));
+  }
+
+  console.log("── 5. a photo with parts hidden");
+  {
+    const r = read({
+      shape: { certainty: "partly" },
+      stairs: [{ side: "unknown", along: 0.5, widthFt: 0, steps: 0, shape: "straight", from: "upper", certainty: "partly" }],
+      seen: ["Composite decking"],
+      assumed: ["The left side is out of frame — taken to match the right"],
+      missing: ["How high the deck stands: the ground is hidden by plants"],
+    });
+    check("how it knows each part is kept: partly seen", r.shape.certainty === "partly" && r.stairs[0].certainty === "partly");
+    const { design: d, notes } = build(r, sizes(14, 12, 30));
+    check("a stair whose edge is hidden: drawn on the front at its usual width, and said so", d.stairs.length === 1 && d.stairs[0].side === "front" && d.stairs[0].widthFt === 4 && has(notes.assumed, /could not be told — it is drawn on the front/));
+    check("what the model assumed and what it could not tell are carried to the review", has(notes.assumed, /out of frame/) && has(notes.missing, /ground is hidden/));
+  }
+
+  console.log("── 6. a photo with no known dimensions");
+  {
+    const r = read({ shape: { widthToDepth: 0 }, size: { heightClass: "unknown" } });
+    const o = photoDeckSizeOffers(r);
+    check("nothing to judge by: every box empty — no size is made up", o.width.value === null && o.depth.value === null && o.height.value === null && /can't tell/.test(o.width.words), o);
+    check("an empty size is refused, with the box named", (() => { const c = checkPhotoDeckSizes({ widthFt: null, depthFt: 12, heightIn: 30 }); return !c.ok && c.field === "width"; })());
+    check("a size outside the studio's limits is refused", (() => { const c = checkPhotoDeckSizes({ widthFt: 16, depthFt: 12, heightIn: 500 }); return !c.ok && c.field === "height"; })());
+    const said = read({ size: { statedWidthFt: 16, statedDepthFt: 12, estHeightIn: 60, basis: "Eight risers to the ground." } });
+    const s = photoDeckSizeOffers(said);
+    check("the note's sizes are taken as said; the height the photo gives is an ESTIMATE, named so", s.width.value === 16 && s.width.from === "note" && s.depth.from === "note" && s.height.value === 60 && s.height.from === "estimate" && /^Estimate from the photo \(eight risers/.test(s.height.words), s);
+    const one = photoDeckSizeOffers(read({ shape: { widthToDepth: 2 }, size: { estWidthFt: 24 } }));
+    check("one side judged and the proportions seen: the other side offered from them, as an estimate", one.width.value === 24 && one.depth.value === 12 && one.depth.from === "estimate" && /proportions/.test(one.depth.words), one);
+    const cls = photoDeckSizeOffers(read({ size: { heightClass: "mid" } }));
+    check("only how high it looks: a height offered, as an estimate", cls.height.value === 36 && cls.height.from === "estimate" && /looks about waist high/.test(cls.height.words), cls.height);
+    const { design: d } = build(said, sizes(16, 12, 60, { width: "note", depth: "note", height: "estimate" }));
+    check("built: the estimate is kept as one until it is measured", estimateLines(d).length === 1 && /Height 60 in\..*estimate/.test(estimateLines(d)[0]), estimateLines(d));
+    const typed = patchDesign(d, { heightIn: 54 }, settle);
+    check("…the height typed in by hand: no longer an estimate", estimateLines(typed).length === 0);
+  }
+
+  console.log("── 7. an unsupported or unusually complex deck");
+  {
+    const r = read({
+      shape: { kind: "other", other: "an octagon with an angled bay" },
+      decking: { direction: "out-from-house", material: "hardwood", breakers: 1 },
+      stairs: [{ side: "back", along: 0.85, widthFt: 6, steps: 5, shape: "curved", from: "upper", certainty: "seen" }],
+      roof: { kind: "other", other: "a sail shade" },
+      features: [{ kind: "hot-tub", side: "front", along: 0.5, lengthFt: 0, name: "hot tub" }, { kind: "other", side: "left", along: 0.5, lengthFt: 0, name: "a swing bed" }, { kind: "bench", side: "front", along: 0.5, lengthFt: 40, name: "a long bench" }],
+      notable: ["The fascia is painted black"],
+    });
+    const { design: d, notes } = build(r, sizes(16, 12, 30));
+    check("an outline the studio does not draw: the rectangle it fits in, and said", d.shape.kind === "rect" && has(notes.differs, /octagon with an angled bay.*rectangle it fits in/));
+    check("boards running out from the house: laid along it, and said", has(notes.differs, /run out from the house/));
+    check("a curved stair off the back: a straight flight on the front, both said", d.stairs[0].side === "front" && d.stairs[0].landings.length === 0 && has(notes.differs, /Curved stairs/) && has(notes.differs, /off the back of the deck/));
+    check("a cover the studio has no roof for: left off, and said", d.structure === "deck" && has(notes.differs, /sail shade.*was not copied/));
+    check("a hot tub: the studio's tub spot", d.spa.on === true);
+    check("a part the studio has none of: not copied, and named", has(notes.differs, /no such part: a swing bed/));
+    const bench = (d.extras.builtIns ?? [])[0];
+    const stair = d.stairs[0];
+    check("a bench longer than its edge, where the stair is: shortened and slid clear of the stair's top", (d.extras.builtIns ?? []).length === 1 && bench.lengthFt <= 15.5 && (bench.atFt + bench.lengthFt / 2 <= stair.atFt - stair.widthFt / 2 - 3 || bench.atFt - bench.lengthFt / 2 >= stair.atFt + stair.widthFt / 2 + 3) && has(notes.assumed, /clear of the stair's top/), { bench, stair: [stair.atFt, stair.widthFt] });
+    const crowded = build(read({ stairs: [{ side: "front", along: 0.5, widthFt: 4, steps: 4, shape: "straight", from: "upper", certainty: "seen" }], features: [{ kind: "kitchen", side: "front", along: 0.5, lengthFt: 8, name: "an outdoor kitchen" }] }), sizes(10, 10, 30));
+    check("no room beside the stair for it: left out, and said", !(crowded.design.extras.builtIns ?? []).length && has(crowded.notes.differs, /no room for it beside the stairs.*outdoor kitchen/), crowded.notes.differs);
+    check("hardwood boards: the studio's hardwood", d.decking.product === "ipe-54");
+    check("what else the model noticed goes with what was seen, not with the differences", has(notes.seen, /fascia is painted black/) && !has(notes.differs, /fascia/));
+    const diag = build(read({ decking: { direction: "diagonal", breakers: 1 } }), sizes(16, 12, 30));
+    check("a divider board on diagonal boards: not drawn, and said", diag.design.decking.pattern === "diagonal" && !diag.design.decking.breakers && has(diag.notes.differs, /divider board/));
+    const straight = build(read({ decking: { direction: "along-house", breakers: 1 } }), sizes(16, 12, 30)).design;
+    check("…on straight boards: a breaker board", straight.decking.breakers === 1);
+    const tiny = build(read({ features: [{ kind: "hot-tub", side: "front", along: 0.5, lengthFt: 0, name: "hot tub" }] }), sizes(6, 5, 30));
+    check("a hot tub that does not fit the deck: left out, and said", !tiny.design.spa.on && has(tiny.notes.differs, /hot tub.*does not fit/));
+    const cover = build(read({ roof: { kind: "gable" } }), sizes(16, 12, 30)).design;
+    check("a gable roof over the deck: a covered deck with a gable", cover.structure === "covered-deck" && cover.roof.kind === "gable");
+    check("…and a pergola: a pergola on the deck", build(read({ roof: { kind: "pergola" } }), sizes(16, 12, 30)).design.structure === "pergola");
+    // The conversion makes no conflict of its own; what the code asks of the PHOTO'S deck is the studio's own check, with
+    // its own fix (a 5-riser stair with no railing in the photo asks for a handrail), shown in the review.
+    const fails = (x: DeckDesign) => deckChecks(priceDeck(x, {}).structure).filter((c) => c.level === "fail");
+    check("the conversion makes no conflict of its own (nothing built across a stair)", !fails(d).some((c) => /builtin|spa|lower/.test(c.id)), fails(d).map((c) => c.id));
+    check("what the code asks of the photo's deck is the studio's own check, with its fix: the handrail on 5 risers", fails(d).length === 1 && /handrail/.test(fails(d)[0].id) && !!fails(d)[0].fix, fails(d).map((c) => c.id));
+    check("the covered deck passes the code checks", fails(cover).length === 0, fails(cover).map((c) => c.id));
+  }
+
+  console.log("── 8. saved and opened again");
+  {
+    const r = read({ railing: { present: "yes", system: "aluminum" }, stairs: [{ side: "left", along: 0.5, widthFt: 4, steps: 4, shape: "straight", from: "upper", certainty: "seen" }] });
+    const d = photoDeckDesign(base, r, sizes(16, 12, 30, { width: "note", depth: "estimate", height: "typed" }), { settle, photo: { url: "local:deck-photos/org1/abc.jpg", w: 1200, h: 900 }, ask: "Make it 16 feet wide.", by: "claude-opus-5-5", at: 1763680000000 }).design;
+    const back = normalizeDeckDesign(JSON.parse(JSON.stringify(d)));
+    check("a draft read back: the same deck, its photo, its reading, its sizes, its notes", JSON.stringify(back) === JSON.stringify(d), "differs after a round trip");
+    check("the reference photo and the note are kept", back.fromPhoto?.url === "local:deck-photos/org1/abc.jpg" && back.fromPhoto.ask === "Make it 16 feet wide." && back.fromPhoto.sizes.from.depth === "estimate");
+    const scene = deckScene(buildStructure(back, {}));
+    const payload = deckConvertSchema.safeParse({ title: "Deck", assumptions: [], lines: priceDeck(back, {}).lines.map((l) => ({ name: l.name, quantity: l.quantity, unit: l.unit, materialCost: l.materialCost, laborCost: l.laborCost })), plan: { design: back, scene } });
+    check("a proposal takes it as it takes any deck", payload.success && !!payload.data.plan?.design.fromPhoto, payload.success ? "" : payload.error.issues[0]);
+    const plan = parseDeckPlan({ design: back, scene, address: null });
+    check("…and the deck opens again from the proposal, photo and all", !!plan && JSON.stringify(plan.design) === JSON.stringify(back));
+    check("a deck drawn by hand has nothing of it", !("fromPhoto" in normalizeDeckDesign(JSON.parse(JSON.stringify(base)))));
+    const foreign = ownReferencePhoto({ ...back, fromPhoto: { ...back.fromPhoto!, url: "local:deck-photos/other-org/x.jpg" } }, "org1");
+    check("another shop's picture address is dropped when saved (the reading and the deck stay)", foreign.fromPhoto?.url === "" && foreign.fromPhoto.read.subject.kind === "deck" && ownReferencePhoto(back, "org1").fromPhoto?.url === back.fromPhoto?.url);
+    check("the client's copy has no photo, no reading, no notes", !("fromPhoto" in clientCopyOf(back)) && !("fromPhoto" in forTheClient(back, () => true)));
+    const merged = mergeClientDesign(back, { ...clientCopyOf(back), heightIn: 24 });
+    check("a design that comes back from the client keeps the contractor's reference", JSON.stringify(merged.fromPhoto) === JSON.stringify(back.fromPhoto) && merged.heightIn === 24);
+    check("a broken record of it reads back as nothing, never a crash", normalizeFromPhoto({ read: { subject: "x" } }) === null && normalizeFromPhoto({ read: answer(), sizes: { widthFt: 0 } }) === null && normalizeDeckDesign({ ...d, fromPhoto: 42 }).fromPhoto === undefined);
+    check("a picture address that is not the shop's private store is not kept", normalizeFromPhoto({ ...d.fromPhoto, url: "x".repeat(700) })?.url === "");
+  }
+
+  console.log("── 9. sizes changed by hand: the estimate follows");
+  {
+    const { design: d } = build(read({ railing: { present: "yes", system: "composite" }, stairs: [{ side: "front", along: 0.5, widthFt: 4, steps: 5, shape: "straight", from: "upper", certainty: "seen" }] }), sizes(16, 12, 36, { width: "estimate", depth: "estimate", height: "estimate" }));
+    const a = priceDeck(d, {});
+    const wider = patchDesign(d, { shape: { ...d.shape, widthFt: 20 } }, settle);
+    const b = priceDeck(wider, {});
+    check("4 ft wider: more area, more boards, more railing, a higher price", b.areaSqFt === 240 && a.areaSqFt === 192 && b.subtotal > a.subtotal && b.railFt > a.railFt, { a: [a.areaSqFt, Math.round(a.subtotal), a.railFt], b: [b.areaSqFt, Math.round(b.subtotal), b.railFt] });
+    const higher = patchDesign(d, { heightIn: 60 }, settle);
+    const c = priceDeck(higher, {});
+    check("higher: more stair treads and a higher price", c.stairSteps > a.stairSteps && c.subtotal > a.subtotal, { a: a.stairSteps, c: c.stairSteps });
+    // (Boards run along the house: a wider deck takes longer boards, a deeper one more rows of them.)
+    const boardsLine = (p: typeof a) => p.bom.filter((l) => l.step === "decking" && !/screw|clip|fasten|plug/i.test(l.label)).reduce((n, l) => n + l.qty, 0);
+    const deeper = priceDeck(patchDesign(d, { shape: { ...d.shape, depthFt: 16 } }, settle), {});
+    check("the material list is counted from the deck as it stands, never from the photo: 4 ft deeper, more boards", boardsLine(deeper) > boardsLine(a) && deeper.subtotal > a.subtotal, { a: boardsLine(a), deeper: boardsLine(deeper) });
+    check("the width typed: that estimate is gone, the others stay", estimateLines(wider).length === 2 && !has(estimateLines(wider), /^Width/));
+    check("the edited deck is still the photo's (its reference kept)", !!wider.fromPhoto && wider.fromPhoto.read.subject.kind === "deck");
+    check("not confirmed until its contractor says so; confirmed, it is", photoDeckUnconfirmed(d) && !photoDeckUnconfirmed(applyDeckPatch(d, { fromPhoto: { ...d.fromPhoto!, confirmed: true } })) && !photoDeckUnconfirmed(base));
+  }
+
+  console.log("── 10. failures: the picture, the model's answer, the service");
+  {
+    check("a reading with no subject or shape is no reading", parsePhotoDeckRead(null) === null && parsePhotoDeckRead("x") === null && parsePhotoDeckRead({ subject: { kind: "boat" }, shape: { kind: "rectangle" } }) === null && parsePhotoDeckRead({ subject: { kind: "deck" } }) === null);
+    const odd = parsePhotoDeckRead({ ...answer(), size: { statedWidthFt: 5000, estHeightIn: -3, heightClass: "sky-high" }, decking: { material: "gold", hex: "red", border: 9 }, stairs: Array.from({ length: 20 }, () => ({ side: "up", along: 7, widthFt: 99, steps: -1, shape: "spiral" })), seen: Array.from({ length: 40 }, (_, i) => `line ${i}`), confidence: 9 })!;
+    check("out-of-range numbers and unknown words are brought inside or dropped", odd.size.statedWidthFt === 0 && odd.size.estHeightIn === 0 && odd.size.heightClass === "unknown" && odd.decking.material === "unknown" && odd.decking.hex === "" && odd.decking.border === 2 && odd.stairs.length === PD_LIMITS.stairs && odd.stairs[0].side === "unknown" && odd.stairs[0].along === 1 && odd.stairs[0].widthFt === 0 && odd.stairs[0].shape === "straight" && odd.seen.length === PD_LIMITS.lines && odd.confidence === 1, odd.size);
+    check("a picture with no deck in it is refused in words; a doubtful one is read", !!refusedPhotoDeck(read({ subject: { kind: "not-a-deck", confidence: 0.9 } })) && !refusedPhotoDeck(read({ subject: { kind: "not-a-deck", confidence: 0.3 } })) && !refusedPhotoDeck(read({ subject: { kind: "patio" } })));
+    check("a patio is built as a ground deck of its outline, and said", has(build(read({ subject: { kind: "patio" } }), sizes(12, 12, 6)).notes.differs, /patio of stone or concrete/));
+    const bytes = (...b: number[]) => Uint8Array.from(b);
+    check("a file is judged by its own first bytes: JPEG, PNG, WebP — not a PDF, an SVG, a page called .jpg", sniffImage(bytes(0xff, 0xd8, 0xff, 0xe0)) === "image/jpeg" && sniffImage(bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) === "image/png" && sniffImage(bytes(0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50)) === "image/webp" && sniffImage(new TextEncoder().encode("%PDF-1.7")) === null && sniffImage(new TextEncoder().encode("<svg onload=alert(1)>")) === null && sniffImage(new TextEncoder().encode("<html>")) === null);
+    check("picked in the browser: JPG, PNG, WEBP up to 25 MB; HEIC, GIF, empty and huge files refused in words", refusedPick({ name: "d.jpg", type: "image/jpeg", size: 3e6 }) === null && refusedPick({ name: "d.webp", type: "", size: 1e6 }) === null && /HEIC/.test(refusedPick({ name: "IMG_1.HEIC", type: "image/heic", size: 2e6 }) ?? "") && /JPG, PNG or WEBP/.test(refusedPick({ name: "d.gif", type: "image/gif", size: 1e6 }) ?? "") && /empty/.test(refusedPick({ name: "d.png", type: "image/png", size: 0 }) ?? "") && /25 MB/.test(refusedPick({ name: "d.png", type: "image/png", size: 30e6 }) ?? ""));
+    check("the note is one paragraph, no longer than the box", cleanAsk(`a\n\n${"b".repeat(900)}`).length === PD_LIMITS.ask && !/\n/.test(cleanAsk("a\nb")));
+    const wrong = photoDeckSchema.safeParse({ ...answer(), railing: { ...(answer().railing as object), system: "bamboo" } }, { reportInput: true });
+    check("an answer outside the schema: what was wrong, in words the model can act on", !wrong.success && /railing\.system: .*got "bamboo"/.test(photoDeckIssues(wrong.error)), wrong.success ? "" : photoDeckIssues(wrong.error));
+    check("the schema takes every reading the model writes as asked", photoDeckSchema.safeParse(answer()).success && (photoDeckJsonSchema() as { properties?: object }).properties !== undefined);
+    check("a word written in two pairs of quotes is read as the word", JSON.stringify(unquote({ skirt: '"unknown"', seen: ['"x"', "plain"], n: 1 })) === JSON.stringify({ skirt: "unknown", seen: ["x", "plain"], n: 1 }) && unquote('"') === '"');
+
+    // THE READ, against a stand-in for Anthropic's API on this machine: what it answers is set per test.
+    let plan: Array<(body: Record<string, unknown>) => { status: number; sse?: unknown[]; json?: unknown }> = [];
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        const body = JSON.parse(raw || "{}") as Record<string, unknown>;
+        seenBodies.push(body);
+        const step = plan.shift();
+        const out = step ? step(body) : { status: 500, json: { type: "error", error: { type: "api_error", message: "no plan" } } };
+        if (out.sse) {
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          for (const ev of out.sse) res.write(`event: ${(ev as { type: string }).type}\ndata: ${JSON.stringify(ev)}\n\n`);
+          res.end();
+        } else {
+          res.writeHead(out.status, { "content-type": "application/json", "retry-after-ms": "10" });
+          res.end(JSON.stringify(out.json));
+        }
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    process.env.ANTHROPIC_API_KEY = "stand-in";
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.DECK_PHOTO_AI;
+    const toolAnswer = (input: unknown, stop = "tool_use") => () => ({
+      status: 200,
+      sse: [
+        { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1500, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "record_deck_reading", input: {} } },
+        { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 900 } },
+        { type: "message_stop" },
+      ],
+    });
+    const textAnswer = (text: string, stop = "end_turn") => () => ({
+      status: 200,
+      sse: [
+        { type: "message_start", message: { id: "msg_2", type: "message", role: "assistant", model: "claude-opus-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1500, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 20 } },
+        { type: "message_stop" },
+      ],
+    });
+    const busy = () => ({ status: 529, json: { type: "error", error: { type: "overloaded_error", message: "Overloaded" } } });
+    const { readDeckFromPhotoImage } = await import("../../../src/lib/deck/photoDeckServer");
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7)]);
+    const form = (over: { file?: File | string; w?: string; h?: string; ask?: string } = {}) => {
+      const f = new FormData();
+      f.set("file", over.file ?? new File([jpeg], "deck.jpg", { type: "image/jpeg" }));
+      f.set("w", over.w ?? "1600");
+      f.set("h", over.h ?? "1200");
+      f.set("ask", over.ask ?? "Make it 16 feet wide");
+      return f;
+    };
+    // (an empty organization: nothing is written to a spend meter from a check)
+    const ask = (f: FormData) => readDeckFromPhotoImage(f, { organizationId: "" });
+
+    plan = [toolAnswer(answer({ size: { statedWidthFt: 16 } }))];
+    let r = await ask(form());
+    const sent = seenBodies.at(-1) as { messages: Array<{ content: Array<{ type: string; source?: { media_type: string; data: string }; text?: string }> }>; tools: Array<{ name: string; strict?: boolean }>; output_config: { effort: string } };
+    check("the read: the picture sent as bytes, the note with it, the tool to record with — and the reading back", r.ok && r.read.size.statedWidthFt === 16 && r.by === "claude-opus-5-5" && sent.messages[0].content[0].source?.media_type === "image/jpeg" && sent.messages[0].content[0].source.data === jpeg.toString("base64") && /Make it 16 feet wide/.test(sent.messages[0].content[1].text ?? "") && sent.tools[0].name === "record_deck_reading" && !sent.tools[0].strict && sent.output_config.effort === "medium", r);
+
+    plan = [toolAnswer({ ...answer(), railing: { ...(answer().railing as object), system: "bamboo" } }), toolAnswer(answer({ summary: "corrected" }))];
+    seenBodies.length = 0;
+    r = await ask(form());
+    const second = seenBodies[1] as { messages: Array<{ role: string; content: unknown }> } | undefined;
+    const fed = JSON.stringify(second?.messages.at(-1) ?? "");
+    check("an answer outside the schema is sent back once with what was wrong; the corrected one is used", r.ok && r.read.summary === "corrected" && seenBodies.length === 2 && /tool_result/.test(fed) && /is_error/.test(fed) && /railing\.system/.test(fed), fed.slice(0, 200));
+
+    plan = [toolAnswer({ junk: true }), toolAnswer({ junk: true })];
+    r = await ask(form());
+    check("wrong twice: \"could not be read\", nothing built", !r.ok && r.reason === "unreadable" && /could not be read/.test(r.error), r);
+
+    plan = [textAnswer("I think it is a nice deck."), toolAnswer(answer())];
+    seenBodies.length = 0;
+    r = await ask(form());
+    check("no tool call at all: asked once more to record it, and that answer is used", r.ok && seenBodies.length === 2 && /Record the reading with the record_deck_reading tool now/.test(JSON.stringify(seenBodies[1])));
+
+    plan = [textAnswer("", "refusal")];
+    r = await ask(form());
+    check("declined by the model: said, nothing built", !r.ok && /would not read that picture/.test(r.error), r);
+
+    plan = [toolAnswer({ subject: { kind: "deck" } }, "max_tokens")];
+    r = await ask(form());
+    check("an answer cut off: never half a reading", !r.ok && r.reason === "unreadable", r);
+
+    plan = [busy, busy];
+    r = await ask(form());
+    check("the service busy (after its one retry): \"busy, try again\"", !r.ok && r.reason === "busy" && /busy/.test(r.error), r);
+
+    plan = [busy, toolAnswer(answer())];
+    r = await ask(form());
+    check("busy once, then answered: the reading", r.ok);
+
+    plan = [toolAnswer(answer({ subject: { kind: "not-a-deck", confidence: 0.95 } }))];
+    r = await ask(form());
+    check("no deck in the picture: refused in words, nothing built", !r.ok && r.reason === "not-a-deck" && /can't find a deck/.test(r.error), r);
+
+    plan = [];
+    const refusedFiles: Array<[string, FormData]> = [
+      ["a PDF renamed deck.jpg", form({ file: new File([Buffer.from("%PDF-1.7 ...")], "deck.jpg", { type: "image/jpeg" }) })],
+      ["an SVG", form({ file: new File([Buffer.from("<svg onload=alert(1)>")], "deck.svg", { type: "image/svg+xml" }) })],
+      ["no file", form({ file: "not a file" })],
+      ["an empty file", form({ file: new File([], "deck.jpg", { type: "image/jpeg" }) })],
+      ["too big for the server", form({ file: new File([Buffer.concat([jpeg, Buffer.alloc(7 * 1024 * 1024)])], "deck.jpg", { type: "image/jpeg" }) })],
+      ["a size that is not a picture's", form({ w: "0", h: "abc" })],
+    ];
+    const before = seenBodies.length;
+    for (const [what, f] of refusedFiles) {
+      const res = await ask(f);
+      check(`refused before anything is sent: ${what}`, !res.ok && res.reason === "picture", res);
+    }
+    check("…and none of them reached the model", seenBodies.length === before);
+
+    delete process.env.ANTHROPIC_API_KEY;
+    r = await ask(form());
+    check("no AI key on the server: said, nothing to try again", !r.ok && r.reason === "no-key" && r.configured === false, r);
+    server.close();
+  }
+
+  console.log("── 11. the manual workflow is as it was");
+  {
+    const s = DECK_SAMPLES[0];
+    const a = sampleDesign(s, base);
+    check("a sample deck is applied as before, with nothing of a photo", !("fromPhoto" in a) && a.shape.widthFt === 16);
+    check("the default deck reads back exactly as it was", JSON.stringify(normalizeDeckDesign(JSON.parse(JSON.stringify(base)))) === JSON.stringify(base));
+    const fromPhoto = build(read(), sizes(16, 12, 36)).design;
+    const sampled = applyDeckPatch(applyDeckPatch(fromPhoto, s.patch), { fromPhoto: undefined });
+    check("a sample laid over a photo's deck is the sample's deck (the reference goes)", !sampled.fromPhoto);
+    check("a hand edit of a photo's deck goes through the same door as any other", patchDesign(fromPhoto, { heightIn: 40 }, settle).heightIn === 40 && priced(patchDesign(fromPhoto, { heightIn: 40 }, settle)).checks.fail === 0);
+    check("the deck the photo was built over is never changed", JSON.stringify(base) === JSON.stringify(defaultDeckDesign({ state: "WA" })));
+  }
+
+  console.log(bad ? `\n${bad} FAILED` : "\nall ok");
+  process.exit(bad ? 1 : 0);
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

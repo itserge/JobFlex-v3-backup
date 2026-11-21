@@ -33,7 +33,7 @@ import { readDeckRateBook } from "@/lib/deck/rateBookStore";
 import { resolveMarket } from "@/lib/fence/market";
 import { freshVoiceState, hear, type VoiceState } from "@/lib/deck/voice/assistant";
 import { DECK_PLAN_EVENT, deckConvertSchema } from "@/lib/deck/convertSchema";
-import { ownDeckPhoto, writeDeckProposal } from "@/lib/deck/proposalWrite";
+import { ownDeckPhoto, ownReferencePhoto, writeDeckProposal } from "@/lib/deck/proposalWrite";
 import { runSmartEstimate } from "@/lib/estimate/smartRun";
 import { convertEstimateAs, convertInput, saveEstimateAs } from "@/lib/estimate/convertCore";
 import { proposalScope, type AssistantActor } from "@/lib/assistant/actor";
@@ -381,7 +381,7 @@ async function deckOf(actor: AssistantActor, proposalId: string) {
   if (!raw?.design) return { p, design: null };
   const design = normalizeDeckDesign(raw.design);
   if (design.photo && !ownDeckPhoto(design.photo.url, actor.organizationId)) design.photo = null;
-  return { p, design, address: p.address ?? (typeof raw.address === "string" ? raw.address : null) };
+  return { p, design: ownReferencePhoto(design, actor.organizationId), address: p.address ?? (typeof raw.address === "string" ? raw.address : null) };
 }
 
 const changeDeck: WriteTool<ChangeArgs, ChangeArgs> = {

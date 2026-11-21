@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { NoOrgError, UnauthorizedError, isEstimatorRole, isSalesRole, requireEstimatorOrManager } from "@/lib/orgContext";
-import { deckStudioAccess } from "@/lib/deck/access";
+import { canUsePhotoToDeck, deckStudioAccess } from "@/lib/deck/access";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE, type LimitKey } from "@/lib/planLimits";
 import { clearFilingContext, readFilingContext } from "@/lib/filingContext";
@@ -28,6 +28,8 @@ import { friendlyAIError, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { parseWallRead, WALL_READ_PROMPT, type WallRead } from "@/lib/deck/photoFit";
 import { keepHousePhoto, photoOf, readHouseCornerImage, readHouseImage, type DeckPhotoResult, type HouseCornerRead, type HousePhotoRead } from "@/lib/deck/housePhotoServer";
 import { readHouseDepthImage, type HouseDepthResult } from "@/lib/deck/houseDepth";
+import { readDeckFromPhotoImage, type PhotoDeckResult } from "@/lib/deck/photoDeckServer";
+import { HOUR, RateLimitError, enforceRateLimit } from "@/lib/rateLimit";
 import { foldersOrgMayRead, orgMayReadFolder } from "@/lib/home/files";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { sanitizeDeckRateBook, type DeckRateBook } from "@/lib/deck/rates";
@@ -35,7 +37,7 @@ import { deckBookKey as bookKey } from "@/lib/deck/rateBookStore";
 import { DECK_PLAN_EVENT, DECK_PLAN_VERSION, deckConvertSchema, deckUpdateSchema, firstIssue } from "@/lib/deck/convertSchema";
 import { DECK_LOCK_WORDS, deckProposalLock, deckProposalSeen, readDeckWritten, type DeckProposalLock, type LinkedDeckProposal } from "@/lib/deck/proposalEdit";
 import { deckUpdatePayload } from "@/lib/deck/proposalUpdate";
-import { clientFromDesignLink, ownDeckPhoto, writeDeckProposal } from "@/lib/deck/proposalWrite";
+import { clientFromDesignLink, ownDeckPhoto, ownReferencePhoto, writeDeckProposal } from "@/lib/deck/proposalWrite";
 import { clientLinkOfDraft, markClientLinkSeen, tieClientLinkToProposal } from "@/lib/deck/clientLinksServer";
 import { CLIENT_TOKEN_RE, linkTitle } from "@/lib/deck/clientDesign";
 import { saveProposal } from "@/actions/proposals";
@@ -216,6 +218,30 @@ export async function deckClientPhotoData(id: string): Promise<{ ok: true; dataU
     logServerError("deck-client-photo", err, { kind: "action", organizationId: g.organizationId });
     return { ok: false, error: "That photo could not be opened right now." };
   }
+}
+
+/** How many photos one person may have read in an hour: each read is a paid call to the model. */
+const PHOTO_DECK_READS_PER_HOUR = 20;
+
+/**
+ * AI PHOTO TO DECK · THE READ (2026-11-20). Owner: "users should be able to upload a reference photograph of a deck and
+ * have AI automatically recreate a similar deck as a fully editable 3D project". The vision model looks at the picture
+ * and says what the deck is like (lib/deck/photoDeckServer readDeckFromPhotoImage → the reading of
+ * lib/deck/photoDeckRead); the studio builds the deck from it in the browser, at the sizes its user confirms
+ * (lib/deck/photoDeck). Nothing is saved here and no design is touched.
+ * An admin's while it is tried (lib/deck/access canUsePhotoToDeck), and no more than twenty reads an hour a person.
+ */
+export async function readDeckFromPhoto(form: FormData): Promise<PhotoDeckResult> {
+  const g = await gate("design");
+  if (!g.ok) return { ok: false, error: g.error, configured: true, reason: "picture" };
+  if (!(await canUsePhotoToDeck({ id: g.userId }, g.organizationId))) return { ok: false, error: "AI Photo to Deck is being tested and is not open on this account yet.", configured: true, reason: "picture" };
+  try {
+    await enforceRateLimit(`deck-photo-deck:${g.userId}`, PHOTO_DECK_READS_PER_HOUR, HOUR, "photo reads");
+  } catch (err) {
+    if (err instanceof RateLimitError) return { ok: false, error: err.message, configured: true, reason: "busy" };
+    throw err;
+  }
+  return readDeckFromPhotoImage(form, { organizationId: g.organizationId });
 }
 
 /** A fresh read link for a photo the design already holds (the stored URL never goes to the browser as is). */
@@ -437,7 +463,7 @@ export async function loadDeckFromProposal(proposalId: string): Promise<{ ok: tr
     const design = normalizeDeckDesign(raw.design);
     // A photo from another shop's folder never comes along.
     if (design.photo && !ownDeckPhoto(design.photo.url, g.organizationId)) design.photo = null;
-    return { ok: true, design, address: proposal.address ?? (typeof raw.address === "string" ? raw.address : null), title: proposal.title, proposal: linked };
+    return { ok: true, design: ownReferencePhoto(design, g.organizationId), address: proposal.address ?? (typeof raw.address === "string" ? raw.address : null), title: proposal.title, proposal: linked };
   } catch {
     return { ok: false, error: "The saved deck could not be read." };
   }
@@ -501,6 +527,7 @@ export async function updateDeckProposal(raw: unknown): Promise<DeckUpdateResult
       try {
         const plan = { v: DECK_PLAN_VERSION, design: data.plan.design, scene: data.plan.scene, address: next.payload.address || null, written: next.written };
         if (plan.design.photo && !ownDeckPhoto(plan.design.photo.url, g.organizationId)) plan.design = { ...plan.design, photo: null };
+        plan.design = ownReferencePhoto(plan.design, g.organizationId);
         await db.activityEvent.create({ data: { organizationId: g.organizationId, actorId: g.userId, proposalId: row.id, kind: DECK_PLAN_EVENT, summary: `Deck design changed — ${data.plan.scene.facts}`, meta: JSON.stringify(plan) } });
       } catch {
         /* the picture never blocks the price */
