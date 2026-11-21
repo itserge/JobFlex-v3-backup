@@ -63,7 +63,6 @@ export function LawnTabs({ active, w, lang, setLang, onCounts, count: known }: {
         </>,
       )}
       <span className={s.tabsSpace}>
-        <span className={s.adminNote}>{w.preview}</span>
         <div className={s.lang} role="group" aria-label={w.language} data-lawn-lang={lang}>
           <button type="button" className={`${s.langB} ${lang === "en" ? s.langOn : ""}`} onClick={() => setLang("en")} aria-pressed={lang === "en"} data-lawn-lang-en>
             EN

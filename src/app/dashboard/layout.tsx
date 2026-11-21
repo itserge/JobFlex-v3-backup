@@ -46,7 +46,7 @@ import { unlockedByEdition } from "@/lib/editions";
 import { canUseDesignStudio } from "@/lib/design/access";
 import type { NavView } from "@/components/v3/blueprint-shell/nav-role";
 import { UpgradeGate } from "@/components/v3/upgrade-gate/upgrade-gate";
-import { isCustomBlockedPath } from "@/lib/customPlan";
+import { isCustomBlockedPath, TOOLS_MARK } from "@/lib/customPlan";
 import { getBadgeCounts } from "@/lib/badgeCounts";
 import { getNavLimitState, type NavLimitInfo } from "@/lib/navLimits";
 import { ResponsiveDashboardShell } from "@/components/v3/responsive-shell/responsive-dashboard-shell";
@@ -80,6 +80,9 @@ import { PhoneSetupSheet } from "@/components/company-setup/phone-setup-sheet";
 function humanRole(role: string): string {
   return role.charAt(0) + role.slice(1).toLowerCase();
 }
+
+/** Yard and Lawn Works' own address: its menu row is listed for whoever holds it (lib/lawn/access). */
+const LAWN_HREF = "/dashboard/lawn-estimator";
 
 export default async function DashboardBlueprintLayout({
   children,
@@ -188,15 +191,21 @@ export default async function DashboardBlueprintLayout({
       getBlockedCustomPages(ctx.organizationId),
     );
     // The Home Design Studio (lib/design/access): its sidebar row is drawn only for the accounts it opens to.
+    // Yard and Lawn Works (lib/lawn/access — on sale since 2026-11-20): its row is drawn for whoever holds it — the
+    // tool on a new plan, a preview account — and for nobody else (the menu shows only what the shop has).
     const [ws, designPreview] = await Promise.all([
       workspaceOf(ctx.organizationId).catch(() => null),
       isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseDesignStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
     ]);
+    // Read off the blocked list already in hand (no second trip to the database): a live new-plan shop's list carries
+    // the new plans' mark and every address it does not hold — the lawn's is open when it is not among them. The
+    // preview accounts hold it whatever the plan. The pages and the actions ask lib/lawn/access themselves.
+    const lawnOpen = !isLimitedRole(ctx.role) && (designPreview || (!!lockedPages && lockedPages.includes(TOOLS_MARK) && !isCustomBlockedPath(lockedPages, LAWN_HREF)));
     // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
     // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
     if (ws) navView = { workspace: ws.workspace, unlocked: ws.deckLevel !== "none" ? [...unlockedByEdition("deck")] : [], switchable: ws.switchable };
-    // The lawn estimator (lib/lawn/access) opens to the same accounts as the studio.
-    if (designPreview) navView = { ...navView, tools: ["/dashboard/design-studio", "/dashboard/lawn-estimator"] };
+    const listed = [...(designPreview ? ["/dashboard/design-studio"] : []), ...(lawnOpen ? [LAWN_HREF] : [])];
+    if (listed.length) navView = { ...navView, tools: listed };
     announcements = await db.announcement
       .findMany({
         where: {

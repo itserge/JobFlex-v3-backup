@@ -49,7 +49,6 @@ const EN = {
   // tabs
   // The product's name (owner, 2026-11-20: "let's rename lawn estimator for Yard and Lawn Works").
   brand: "Yard and Lawn Works",
-  preview: "Admin preview",
   tabEstimate: "New estimate",
   tabClients: "My clients",
   tabSchedule: "Schedule",
@@ -518,7 +517,6 @@ export type Words = typeof EN;
 
 const ES: Words = {
   brand: "Jardín y pasto",
-  preview: "Vista previa",
   tabEstimate: "Nueva cotización",
   tabClients: "Mis clientes",
   tabSchedule: "Agenda",

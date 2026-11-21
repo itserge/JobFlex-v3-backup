@@ -120,7 +120,7 @@ export const NAV_SECTIONS: NavSection[] = [
         children: [{ label: "Design inventory", icon: "i-folder", href: "/dashboard/design-studio/inventory" }],
       },
       // The lawn & landscape estimator (2026-10-18): the address → the yard measured from the USDA aerial photo, every
-      // service priced by the crew's time — admin preview, drawn only for the accounts lib/lawn/access opens.
+      // service priced by the crew's time — on sale since 2026-11-20 (a tool of the new plans); drawn only for the accounts lib/lawn/access opens (`preview` = "only where the layout lists it").
       // Named "Yard and Lawn Works" since 2026-11-20 (owner: "let's rename lawn estimator for Yard and Lawn Works" — it
       // prices gravel, pressure washing and roofs now, not only lawns). The address stays /dashboard/lawn-estimator.
       { label: "Yard and Lawn Works", icon: "i-leaf", href: "/dashboard/lawn-estimator", tool: { tone: "spruce" }, preview: true },
