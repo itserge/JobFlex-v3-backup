@@ -668,6 +668,19 @@ monthly" is one 12px line (weight 600) under the price.
   menu row is drawn only for an account that holds it (the menu shows what the
   shop has); a new-plan shop without it gets the tool's own card at its
   address ("Add it to your plan · $55/mo on your bill").
+  **A Classic shop** (any plan from before the new sign-up pricing) adds it
+  to the plan it has — "just add it to their subscription as a tool to add
+  $55" — through the Deck Studio add-on's own card
+  ([lawn-addon.tsx](src/components/v3/lawn-addon/lawn-addon.tsx), the styles
+  of `deck-addon.module.css`): on the Subscription page a row "Yard and Lawn
+  Works add-on" under Deck Studio's — its price or "On your plan · $55/month"
+  in green on the right, one sentence, then "Add Yard and Lawn Works ·
+  $55/mo" (blue) or Open / Remove. The first press only asks, in place, with
+  what today's charge is in words ("the rest of this billing period,
+  prorated"); the second adds it. At the tool's own address the same card
+  stands in the page's middle (620px): the blue kicker "Add it to your
+  plan", the name, four ticked lines, the price in a framed box, the button.
+  A Classic menu shows the row whether the add-on is held or not.
 - Gravel, pressure washing and the roof in the lawn estimator (owner,
   2026-11-20 — "if something needs to be regraveled or add gravel, like
   driveways or something else, that you can measure and this is where the

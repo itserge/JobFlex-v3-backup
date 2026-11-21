@@ -46,7 +46,8 @@ import { unlockedByEdition } from "@/lib/editions";
 import { canUseDesignStudio } from "@/lib/design/access";
 import type { NavView } from "@/components/v3/blueprint-shell/nav-role";
 import { UpgradeGate } from "@/components/v3/upgrade-gate/upgrade-gate";
-import { isCustomBlockedPath, TOOLS_MARK } from "@/lib/customPlan";
+import { isCustomBlockedPath, PLAN_ENDED_MARK, TOOLS_MARK } from "@/lib/customPlan";
+import { COMP_MARK } from "@/lib/compPlan/shared";
 import { getBadgeCounts } from "@/lib/badgeCounts";
 import { getNavLimitState, type NavLimitInfo } from "@/lib/navLimits";
 import { ResponsiveDashboardShell } from "@/components/v3/responsive-shell/responsive-dashboard-shell";
@@ -198,9 +199,14 @@ export default async function DashboardBlueprintLayout({
       isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseDesignStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
     ]);
     // Read off the blocked list already in hand (no second trip to the database): a live new-plan shop's list carries
-    // the new plans' mark and every address it does not hold — the lawn's is open when it is not among them. The
+    // the new plans' mark and every address it does not hold — the lawn's is open when it is not among them. A
+    // Classic shop on a paid plan (no mark of the new plans, of an ended plan, or of the complimentary plan) sees the
+    // row whether it holds the add-on or not: a Classic menu shows every tool, and the page offers the add-on. The
     // preview accounts hold it whatever the plan. The pages and the actions ask lib/lawn/access themselves.
-    const lawnOpen = !isLimitedRole(ctx.role) && (designPreview || (!!lockedPages && lockedPages.includes(TOOLS_MARK) && !isCustomBlockedPath(lockedPages, LAWN_HREF)));
+    const marks = lockedPages ?? [];
+    const onNewPlans = marks.includes(TOOLS_MARK);
+    const classicLive = !onNewPlans && !marks.includes(PLAN_ENDED_MARK) && !marks.includes(COMP_MARK);
+    const lawnOpen = !isLimitedRole(ctx.role) && (designPreview || (onNewPlans ? !isCustomBlockedPath(lockedPages, LAWN_HREF) : classicLive));
     // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
     // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
     if (ws) navView = { workspace: ws.workspace, unlocked: ws.deckLevel !== "none" ? [...unlockedByEdition("deck")] : [], switchable: ws.switchable };

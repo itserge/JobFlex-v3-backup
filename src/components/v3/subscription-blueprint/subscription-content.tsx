@@ -24,6 +24,7 @@ import { useUpdateCard } from "@/components/v3/payment-ribbon/payment-ribbon";
 import { nextChargeLines, usd } from "@/app/(dashboard)/dashboard/subscription/next-charge-lines";
 import styles from "./subscription.module.css";
 import { DeckAddonCard } from "@/components/v3/deck-addon/deck-addon";
+import { LawnAddonCard } from "@/components/v3/lawn-addon/lawn-addon";
 import { WebAddonCard } from "@/components/v3/web-estimator/web-addon-card";
 import { ToolsSubscriptionSection } from "@/components/v3/tools-plan/tools-plan";
 import { money as toolsMoney } from "@/lib/toolPlans/shared";
@@ -360,6 +361,8 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
         /* THE DECK STUDIO ADD-ON (owner, 2026-10-19): on the plan with Remove, or the way to add it — reads its own state. */
         <div className={cx(RV)}>
           <DeckAddonCard />
+          {/* YARD AND LAWN WORKS (owner, 2026-11-20): a Classic shop adds it to the plan it has, $55 — reads its own state. */}
+          <LawnAddonCard />
           <WebAddonCard />
         </div>
       )}

@@ -19,6 +19,7 @@ import { customLineItems, customMetadata } from "@/lib/customBilling";
 import { CUSTOM_PLAN_OFF_SALE, customPlanOffered } from "@/lib/customPlanFlag";
 import { deckAddonCheckoutItems, heldDeckAddonPrice } from "@/lib/deckAddonBilling";
 import { heldWebAddonPrices } from "@/lib/webAddonBilling";
+import { heldLawnAddonPrice } from "@/lib/lawnAddonBilling";
 import { CARD_ONLY_CHECKOUT } from "@/lib/stripeCheckoutCard";
 
 // Real SaaS subscription checkout. A captured influencer promo (the org's
@@ -280,11 +281,14 @@ export async function POST(req: Request) {
   // The website estimators' lines (lib/webAddonBilling, 2026-10-27) ride a replacement the same way: a shop keeps its
   // estimators, at the prices it bought them at, through a plan bought again on this term.
   const keepWebPrices = replacesSubId ? await heldWebAddonPrices(stripe, replacesSubId, interval) : [];
+  // A Classic shop's Yard and Lawn Works add-on (lib/lawnAddonBilling, 2026-11-20) rides a replacement the same way:
+  // the plan bought again on this term keeps the tool, at the price its line was bought at.
+  const keepLawnPrice = replacesSubId ? await heldLawnAddonPrice(stripe, replacesSubId, interval) : null;
   const baseParams = {
     mode: "subscription" as const,
     // Cards only — the card form, not Link (lib/stripeCheckoutCard).
     ...CARD_ONLY_CHECKOUT,
-    line_items: [...lineItems, ...deck.lineItems, ...keepWebPrices.map((price) => ({ price, quantity: 1 }))],
+    line_items: [...lineItems, ...deck.lineItems, ...keepWebPrices.map((price) => ({ price, quantity: 1 })), ...(keepLawnPrice ? [{ price: keepLawnPrice, quantity: 1 }] : [])],
     ...(deck.optionalItems.length ? { optional_items: deck.optionalItems } : {}),
     ...(sub?.externalCustomerId && mode === "live"
       ? { customer: sub.externalCustomerId }

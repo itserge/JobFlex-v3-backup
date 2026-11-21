@@ -223,7 +223,11 @@ async function resolve(
     addon && !holdsLine && !(await customDeckPageHeld(organizationId).catch(() => false))
       ? await ensureRecurringPrice({ stripe, mode, kind: DECK_ADDON_KIND, name: DECK_ADDON_NAME, interval, cents: deckAddonCents(interval) })
       : null;
-  const webCarry = fromInterval !== interval ? await webAddonPricesFor(stripe, mode, sub, interval).catch(() => []) : [];
+  // A Classic shop's Yard and Lawn Works add-on (lib/lawnAddonBilling) is carried over a change of term the way the
+  // website estimators' lines are: off with the old term's, on again at the new term's price (imported here, not at
+  // the top: that module reads this one's booked switch).
+  const lawnCarry = fromInterval !== interval ? await import("@/lib/lawnAddonBilling").then((m) => m.lawnAddonCarry(stripe, mode, sub, interval)).catch(() => []) : [];
+  const webCarry = [...(fromInterval !== interval ? await webAddonPricesFor(stripe, mode, sub, interval).catch(() => []) : []), ...lawnCarry];
   return { stripe, mode, sub, priceId, plan, interval, fromInterval, termCents, route, anchorNow: route === "charge" && fromInterval !== interval, addonPrice, webCarry };
 }
 
