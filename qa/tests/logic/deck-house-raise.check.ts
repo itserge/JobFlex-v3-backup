@@ -92,6 +92,8 @@ check("it comes through the 3D's scene and its parser", near(sc.house?.raisedFt 
 const checks = deckChecks(buildStructure(up));
 const said = checks.find((c) => c.id === "house-raised");
 check("the checks say it — a note, the door being on the ground — with the way back: the deck as low as it goes", !!said && said.level === "info" && /drawn raised 5'-7" on its foundation/.test(said.text) && said.fix?.patch.heightIn === 4 && /^Set the deck at the door: 4 in\.$/.test(said.fix?.label ?? ""), JSON.stringify(said));
+check("on the permit set it is an assumption to verify, in a building department's words — nothing of the 3D, no button", !!said?.printed && /taken at the deck's level, 5'-6" above the grade/.test(said.printed) && /verify the threshold height on site before the ledger is set/.test(said.printed) && !/drawn|bring the deck|3D|foundation/i.test(said.printed), said?.printed);
+check("…and every other check prints its own words, as before", deckChecks(buildStructure(up)).filter((c) => c.id !== "house-raised").every((c) => c.printed === undefined));
 check("…and the other way: the deck raised clear over the ground floor, 8 ft 1 in.", said?.alts?.[0].patch.heightIn === 97 && /clear over the ground floor: 8'-1"/.test(said.alts[0].label), JSON.stringify(said?.alts));
 // a real door 30 in. up; the deck set 6 in. over its threshold: the house comes up 7 in. — and that is a WARNING, with the deck an inch under the door as the photo showed it
 const real = applyDeckPatch(applyDeckPatch(base, { house: { openings: openings.map((o) => (o.id === "d1" ? { ...o, sillFt: 2.5 } : o.kind === "garage" ? { ...o, sillFt: 2.5 } : { ...o, sillFt: o.sillFt + 2.5 })) } }), { heightIn: 36 });

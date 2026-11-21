@@ -119,6 +119,9 @@ export function openingChecks(s: DeckStructure, add: (c: DeckCheck) => void): vo
         level: reachable ? "warn" : "info",
         part: PART,
         text: `The deck stands ${size(Math.round(top))} off the ground — over ${what} as the photo showed ${byDoor ? "it" : "them"}. So the house is drawn raised ${size(raisedIn)} on its foundation: its doors and windows come up with the deck${byDoor ? ", and the door stands an inch over the boards" : ""}. If the house does not stand that high, bring the deck back down${reachable ? ` to ${size(home)}` : ""}.`,
+        // On the permit set it is an assumption to verify, not a word about the 3D: the set draws the house as a
+        // plain wall, and a reviewer reads "drawn raised… bring the deck back down" as nonsense (2026-11-21).
+        printed: `The house's floor at the deck is taken at the deck's level, ${size(Math.round(top))} above the grade at the wall: the ${byDoor ? "door's threshold" : "windows' sills"} ${byDoor ? "an inch" : "at least 4 in."} above the deck's surface. The photo the design was taken from showed ${byDoor ? "the door" : "them"} lower — verify the threshold height on site before the ledger is set.`,
         ...(home < top - 0.5 ? { fix: { label: `Set the deck at ${byDoor ? "the door" : "the windows"}: ${size(home)}`, patch: { heightIn: home } } } : {}),
         // …or the other way: clear over the ground floor, a second-storey deck — the house then stands where the photo showed it.
         ...(over !== null && over > top && over <= DECK_LIMITS.heightIn.max ? { alts: [{ label: `Raise the deck clear over the ground floor: ${size(over)}`, patch: { heightIn: over } }] } : {}),

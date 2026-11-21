@@ -110,6 +110,9 @@ export interface DeckCheck {
   fix?: { label: string; patch: DeckPatch };
   /** Other answers, where there is a real choice (a gable or a shed; a wood, composite or aluminum railing). Auto-fix takes `fix`. */
   alts?: Array<{ label: string; patch: DeckPatch }>;
+  /** The words printed on the permit set's code-compliance table, where `text` speaks to the contractor in the studio
+   *  — of the 3D, of a button — and a building department would read it wrong (2026-11-21). Absent: `text` is printed. */
+  printed?: string;
 }
 
 const plural = (n: number, w: string, many = `${w}s`) => `${n} ${n === 1 ? w : many}`;
