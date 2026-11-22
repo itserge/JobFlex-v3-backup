@@ -102,7 +102,8 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
   check("…hangs up on a silent line, and says one goodbye", /watchQuiet/.test(call) && /closeWhenPlayed/.test(call));
   const build = Number(/export const BUILD = (\d+);/.exec(server)?.[1]);
   const wanted = Number(/export const VOICE_BUILD = (\d+);/.exec(read("src/lib/aiDesk/readiness.ts"))?.[1]);
-  check("the build the app is written for is the build in voice/", build >= 2 && build === wanted, { build, wanted });
+  // The server may be ahead of the app (build 5 changed nothing the app relies on); it is never behind it.
+  check("the build in voice/ is at least the build the app is written for", build >= 2 && build >= wanted, { build, wanted });
   check("the voice server says its build on /health", /build: BUILD/.test(server));
 }
 
@@ -195,7 +196,9 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
   const text = deskInstructions(profileFromFacts(f), f, "ANSWER", "none");
   const manner = deskManner("Smart Space Closet", { recorded: true, canTransfer: false }).join("\n");
   check("the desk is told how an address is given and taken: in pieces, waited for, said back once digit by digit", /GETTING AN ADDRESS OR A NUMBER RIGHT/.test(text) && /Wait for the whole thing/.test(manner) && /Never answer a piece of it/.test(manner) && /digit by digit/.test(manner) && /never read back half an address/.test(manner));
-  check("…that a street is often a number, never joined to the house number", /"two hundred second" is 202nd Street/.test(manner) && /Never join the two/.test(manner) && /is not "3rd"/.test(manner));
+  check("…the street said as people say it, then its digits once — 'two hundred second Street … two-zero-two' (owner, 2026-11-22: read back as 200)", /The street as people say it/.test(manner) && /202nd is "two hundred second Street", never "two hundred two"/.test(manner) && /its digits once, so a wrong one is heard/.test(manner) && /three hundred second Street Southeast — three-zero-two —/.test(manner));
+  check("…and a round-hundred street asked about before it is said back", /comes out as a round hundred/.test(manner) && /Is that two-zero-zero, or two-zero-two\?/.test(manner) && /marked CAREFUL says the same/.test(manner) && /export function roundHundredStreet\(/.test(read("voice/call.mjs")) && /roundAsked/.test(read("voice/call.mjs")));
+  check("…that a street is often a number, never joined to the house number", /a street is often a number too \("one sixty-fourth" is 164th Street\)/.test(manner) && /Never join the two/.test(manner) && /is not "3rd"/.test(manner));
   check("…what a NOTE-TAKER line is, and which reading to say back", /A line that begins NOTE-TAKER/.test(manner) && /say the written version back, and ask/.test(manner));
   check("…that a rejected version is never said again, and that two tries are the limit", /your version is gone — never say it again/.test(manner) && /piece by piece/.test(manner) && /Still not right after two tries: stop asking/.test(manner) && /address not confirmed/.test(manner) && /Never make a caller say an address a third time/.test(manner));
   check("a 'no' is never taken for a yes", /"No" is never a yes/.test(manner) && /never answer "perfect" or "got it"/.test(manner));

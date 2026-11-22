@@ -13,6 +13,8 @@
 //   address     how many tries until the desk said the address back right, and what it finally wrote down
 //   ignored     caller words over the desk that were thrown away
 //   latency     how long the caller waited for an answer after finishing
+//   said        what the desk's voice actually said, heard back by a transcriber (the model's own text of its speech
+//               is not proof of how a number was pronounced — the owner heard "202" where the text said "202nd")
 //
 // Knobs: VOICE_MODEL, DRILL_EAGERNESS (low|medium|high), DRILL_ENGINE (another copy of the call engine, to compare),
 // DRILL_CALENDAR=full (no open times → the message path), DRILL_VOICE (the caller's voice), DRILL_ACCENT=1,
@@ -28,7 +30,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mulawDecode, rms, SILENCE_FRAME, wavToFrames } from "./audio.mjs";
+import { mulawDecode, rms, SILENCE_FRAME, wavToFrames, writeWav } from "./audio.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const KEY = process.env.OPENAI_API_KEY || "";
@@ -152,6 +154,7 @@ const SAY = {
   bye: [["No, that's all. Thank you. Bye."]],
   what: [["Sorry, what was that?"]],
   hello: [["Hello? Are you there?"]],
+  which: [["Three zero two.", 500], ["Three hundred second."]],
   okay: [["Okay."]],
   wait: [["No, wait."]],
 };
@@ -165,6 +168,8 @@ function next(heard) {
     state.hangUp = true; // the desk went on after the goodbyes: a real caller is gone
     return null;
   }
+  // "Is that three-zero-zero, or three-zero-two?" — the question a round-hundred street gets.
+  if (/(zero-zero|0-0|hundredth)\b.*\bor\b.*(zero-two|0-2|hundred second)/i.test(heard)) return "which";
   // A read-back to judge comes before anything else in the same breath.
   if (saysAddress(heard)) {
     if (addressRight(heard)) {
@@ -241,12 +246,15 @@ let deskStopAt = 0;
 let deskFrames = 0;
 const marks = [];
 const cutIns = [];
+const deskAudio = []; // everything the desk's voice sent, to be heard back at the end
 const latencies = [];
 let waitingSince = 0; // the caller finished and is waiting for an answer
 line.send = (raw) => {
   const m = JSON.parse(raw);
   if (m.event === "media" && m.media?.payload) {
-    const ms = Buffer.from(m.media.payload, "base64").length / 8;
+    const bytes = Buffer.from(m.media.payload, "base64");
+    deskAudio.push(bytes);
+    const ms = bytes.length / 8;
     const now = Date.now();
     if (!deskTalking) {
       deskTalking = true;
@@ -482,6 +490,22 @@ if (!closed) {
 clearInterval(tick);
 await new Promise((r) => setTimeout(r, 800));
 
+/** The desk's side of the call as a transcriber hears it: "302nd Street" or "three hundred second" = said as people say it; "302 Street" or "3-0-2" = read out as digits. */
+async function heardBack() {
+  if (FAKE_URL || !deskAudio.length || process.env.DRILL_HEAR === "off") return "";
+  try {
+    const form = new FormData();
+    form.append("model", "gpt-4o-mini-transcribe");
+    form.append("language", "en");
+    form.append("file", new Blob([writeWav(mulawDecode(Buffer.concat(deskAudio)), 8000)], { type: "audio/wav" }), "desk.wav");
+    const r = await fetch("https://api.openai.com/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${KEY}` }, body: form });
+    return r.ok ? String((await r.json()).text ?? "") : `(not heard back: ${r.status})`;
+  } catch (e) {
+    return `(not heard back: ${e.message})`;
+  }
+}
+const heard = await heardBack();
+
 // ── the report ────────────────────────────────────────────────────────────────────────────────────────────────
 console.log("\n— the call, as it happened —");
 for (const e of timeline) {
@@ -489,7 +513,13 @@ for (const e of timeline) {
   if (e.kind === "desk-quiet" || e.kind === "caller-done") continue;
   console.log(`${stamp(e.at)}  ${e.kind.padEnd(12)} ${e.text}`);
 }
+if (heard) {
+  console.log("\n— the desk's voice, as a transcriber heard it —");
+  console.log(heard);
+}
 const deskLines = (ended?.transcript ?? call.transcript).filter((l) => l.role === "desk").map((l) => l.text);
+// How the street was said aloud: every mention of a street in what was heard back.
+const streetsHeard = [...heard.matchAll(/[^.?!,]{0,40}\bstreet\b[^.?!,]{0,20}/gi)].map((m) => m[0].trim());
 const readBacks = deskLines.filter(saysAddress);
 const firstRight = readBacks.findIndex(addressRight);
 const written = posts.filter((p) => p.path === "/api/desk/message" || p.path === "/api/desk/book").map((p) => JSON.stringify({ ...p.body, token: undefined }));
@@ -511,6 +541,7 @@ const summary = {
   wrongReadBacks: readBacks.filter((r) => !addressRight(r)).length,
   writtenDownRight: written.length ? written.some((w) => addressRight(w)) : "nothing written",
   written,
+  streetAsSaidAloud: streetsHeard,
   ignoredSounds: call.stats?.ignored ?? null,
   wordsOverDeskAnswered: call.stats?.late ?? null,
   pausesWaitedThrough: call.stats?.continued ?? null,

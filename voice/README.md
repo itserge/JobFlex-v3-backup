@@ -77,9 +77,11 @@ The owner's own call: "12103 202nd Street Southeast" was read back as "1210 3rd 
 - **A call that answered into the caller's pause waits longer from then on** (`HOLD_STEP_MS`, twice at most; `HOLD_MS` is the hold every answer gets, 0 by default).
 - **No "you're all set" without a booking**: `end_call` after times were offered and nothing was booked or taken down is held once, with the reason; `book_visit` without the job's address is sent back for it once.
 
+**"Two hundred second Street" (build 5, 2026-11-22).** The owner's own street, 202nd, was read back as 200 on his first real call on build 4. A transcriber drops the last word of that phrase — it wrote the desk's own spoken "302nd" as "300th" when the drill played the desk's voice back to it — and the note sent the model the wrong number as "usually the right one". So: `figures` also reads the hundreds in figures with the rest in a word ("200 Second Street", "200 2nd St", "200 seconds" → 202nd); a street written as a round hundred gets `CAREFUL` in its note, telling the model to ask "Is that two-zero-zero, or two-zero-two?" before saying it back (once for each such street on a call, `roundHundredStreet`); and a desk line said in digits ("two-zero-two") counts as asking for a detail. The instructions say the street "as people say it" and then its digits once.
+
 ### The drill
 
-`test/drill.mjs` is a practice caller against the real API, in-process with `call.mjs`: it pauses mid-sentence, dictates a made-up address in pieces ("one four one zero three … three hundred second street southeast"), says "No" over a wrong read-back and corrects it. It reports cut-ins, how many tries the address took, what was written down, and what the run cost (6 to 10 cents on the mini model).
+`test/drill.mjs` is a practice caller against the real API, in-process with `call.mjs`: it pauses mid-sentence, dictates a made-up address in pieces ("one four one zero three … three hundred second street southeast"), says "No" over a wrong read-back and corrects it. It reports cut-ins, how many tries the address took, what was written down, and what the run cost (6 to 10 cents on the mini model). At the end it plays the desk's side of the call back to a transcriber and prints what was heard — how the voice said a thing is not always what the model's own text of it says (and the transcriber has its own slips: read it as a second witness, not as the truth).
 
 ```
 npx tsx --tsconfig tsconfig.json qa/tools/desk-drill-brief.ts     # from the repo root: the desk's real instructions → voice/test/out/
