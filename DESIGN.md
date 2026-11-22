@@ -137,6 +137,14 @@ the address, "Read my website", and one line under them that becomes the
 result. "How it listens" is a select like the voice's, each choice saying in
 words how long it waits. No new colours; the note's line "Not legal advice"
 is always there.
+A call the desk took (owner, 2026-11-21, shown another company's call screen:
+"if our AI desk work like this, that's the way I want it") opens with what it
+did, before the summary and the transcript. On a phone: a status band in the
+success tone (8px left rule, a filled 28px tick square, "Booked" in 11.5px
+caps, the day and hour in 15px/700 ink, "with <name>" under it, a white
+"Open visit" button 44px tall). On both: **Details captured · N** — rows in one
+frame, the label in mono annotation type, the answer in ink, a drawn success
+tick at the row's end; only what the caller gave is a row. No new colours.
 Texting (owner, 2026-10-17) uses the same checklist on the desk and the phone:
 one status line in its tone, then "Set up texting" with Number, Team, Clients
 and Your own texts as rows; the extras stay as two cards at the foot. The

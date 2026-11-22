@@ -4,7 +4,7 @@
 // Twilio sends μ-law 8 kHz frames as base64 ("media"); OpenAI's realtime API takes and
 // returns the same format (audio/pcmu), so audio passes straight through, no transcoding.
 // The model speaks first (the greeting), listens with server-side turn detection, and
-// calls tools: open_times, book_visit, take_message, transfer_call, end_call. Each tool
+// calls tools: open_times, check_time, book_visit, take_message, transfer_call, end_call. Each tool
 // is one POST to the app with the call's token. A brief may bring its own tools instead
 // (2026-10-23: JobFlex's own outreach calls to contractors — lib/outreach in the app):
 // the session offers those, and any of them but transfer_call / end_call goes to the
@@ -23,16 +23,31 @@ export const TOOLS = [
   },
   {
     type: "function",
-    name: "book_visit",
-    description: "Book one of the open times for the caller. Only after the caller chose a time from open_times and gave their name and phone number.",
+    name: "check_time",
+    description: "Check the very day or time a caller asks for — \"Can you do Thursday at 2?\", \"Anything Friday morning?\". Call it whenever the caller names their own day or time, before you say whether it is open. Returns whether it is open (with its id for book_visit), or the nearest open times.",
     parameters: {
       type: "object",
       properties: {
-        time_id: { type: "string", description: "The id of the chosen time from open_times" },
+        day: { type: "string", description: "The day as the caller said it: a weekday (\"thursday\", \"next monday\"), \"today\", \"tomorrow\", or a date (\"november 26\")" },
+        time: { type: "string", description: "The time they asked for, when they named one: \"2 pm\", \"9:30 am\"" },
+        part: { type: "string", enum: ["morning", "afternoon", "evening"], description: "When they named only a part of the day" },
+        service: { type: "string", description: "What the visit is for, in the caller's words (estimate, repair, leak…)" },
+      },
+      required: ["day"],
+    },
+  },
+  {
+    type: "function",
+    name: "book_visit",
+    description: "Book one of the open times for the caller. Only after the caller chose a time from open_times or check_time and gave their name and phone number.",
+    parameters: {
+      type: "object",
+      properties: {
+        time_id: { type: "string", description: "The id of the chosen time from open_times or check_time" },
         name: { type: "string" },
         phone: { type: "string", description: "The caller's phone number; the number they are calling from if they say so" },
         address: { type: "string", description: "The job address, if given" },
-        notes: { type: "string", description: "Everything you learned for the team, as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access — only the ones you learned" },
+        notes: { type: "string", description: "Everything you learned for the team, as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access — only the ones you learned. Add a line \"Texts: yes\" or \"Texts: no\" when you asked whether the confirmation may be texted" },
       },
       required: ["time_id", "name", "phone"],
     },
@@ -41,7 +56,7 @@ export const TOOLS = [
     type: "function",
     name: "take_message",
     description: "Take a message for the company: who called, their number, what it is about. Use when you cannot help or the caller asks for a call back.",
-    parameters: { type: "object", properties: { name: { type: "string" }, phone: { type: "string" }, about: { type: "string", description: "What it is about, then everything you learned as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access" } }, required: ["name", "phone", "about"] },
+    parameters: { type: "object", properties: { name: { type: "string" }, phone: { type: "string" }, about: { type: "string", description: "What it is about, then everything you learned as short labelled lines: Job, Details, Address, Timeline, Budget, Decision, Email, Heard about us, Access" } }, required: ["name", "phone", "about"] },
   },
   {
     type: "function",
@@ -576,7 +591,8 @@ export class Call {
             this.booked = { appointmentId: r.appointmentId, when: r.when };
             this.outcome = "done";
           }
-          output = r.ok ? { booked: true, when: r.when, service: r.serviceLabel } : { error: r.error };
+          // `with`: who is coming, when the app knows — the desk says it ("You'll be meeting with Jack").
+          output = r.ok ? { booked: true, when: r.when, service: r.serviceLabel, ...(r.with ? { with: r.with } : {}), ...(r.texted ? { texted: true } : {}) } : { error: r.error };
           break;
         }
         case "take_message": {
@@ -608,8 +624,9 @@ export class Call {
           break;
         }
         default: {
-          // A tool the brief brought (an outreach call's): the app runs it.
-          if (!this.briefTools().some((t) => t.name === name)) {
+          // A tool the brief brought (an outreach call's), or one of the desk's own that the app runs (check_time,
+          // 2026-11-21): the app runs it.
+          if (!toolsFor(this.brief).some((t) => t.name === name)) {
             output = { error: `unknown tool ${name}` };
             break;
           }

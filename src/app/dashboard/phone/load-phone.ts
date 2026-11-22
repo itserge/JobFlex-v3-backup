@@ -16,6 +16,7 @@ import { relative } from "@/lib/format";
 import type { CallOutcome } from "@/lib/aiDesk/liveCall";
 import { DESK_OUTCOME_LABEL, deskOutcomeWord, minutesOf, prettyPhone } from "@/lib/aiDesk/shared";
 import { deskStripFor } from "@/lib/aiDesk/strip";
+import { capturedRows, type CapturedRow } from "@/lib/aiDesk/intakeNotes";
 import { readDeskUse } from "@/lib/aiDesk/usage";
 import type { PhoneContentProps } from "@/components/v3/phone-blueprint/phone-content";
 import type { Call, CallDesk, CallScriptLine } from "@/components/v3/phone-blueprint/phone-data";
@@ -107,10 +108,18 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
   }
   // Who was on the line: the lead the call is on (a call the desk took, or one turned into a lead).
   const leadIds = Array.from(new Set(calls.map((c) => c.leadId).filter((x): x is string => !!x)));
-  const leads = leadIds.length ? await db.lead.findMany({ where: { id: { in: leadIds }, organizationId }, select: { id: true, name: true } }) : [];
+  const leads = leadIds.length ? await db.lead.findMany({ where: { id: { in: leadIds }, organizationId }, select: { id: true, name: true, phone: true, email: true, address: true, description: true, scope: true } }) : [];
   const nameByLead = new Map(leads.map((l) => [l.id, l.name?.trim() || null]));
+  const leadById = new Map(leads.map((l) => [l.id, l]));
   const apptIds = Array.from(outcomes.values()).map((o) => o.appointmentId).filter((x): x is string => !!x);
-  const appts = apptIds.length ? await db.appointment.findMany({ where: { id: { in: apptIds }, organizationId }, select: { id: true, startsAt: true } }) : [];
+  // …and who the visit is with (2026-11-21): the person it is assigned to, or the one whose reserved hours it was made in.
+  const appts = apptIds.length
+    ? await db.appointment.findMany({
+        where: { id: { in: apptIds }, organizationId },
+        select: { id: true, startsAt: true, createdBy: { select: { name: true } }, assignments: { select: { worker: { select: { displayName: true, user: { select: { name: true } } } } }, take: 1 } },
+      })
+    : [];
+  const withOf = (a: (typeof appts)[number]): string | null => (a.assignments[0]?.worker.user?.name || a.assignments[0]?.worker.displayName || a.createdBy?.name || "").trim().split(/\s+/)[0] || null;
   const apptById = new Map(appts.map((a) => [a.id, a]));
   const tz = org?.timezone || "America/New_York";
   const deskOf = (callSid: string): CallDesk | null => {
@@ -122,12 +131,30 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
       word,
       label: DESK_OUTCOME_LABEL[word],
       seconds: o.seconds,
-      appointment: a ? { id: a.id, when: a.startsAt.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz }), date: localDate(a.startsAt, tz) } : null,
+      appointment: a ? { id: a.id, when: a.startsAt.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz }), date: localDate(a.startsAt, tz), with: withOf(a) } : null,
       error: typeof o.error === "string" && o.error ? o.error : null,
     };
   };
 
-  const entries: Call[] = calls.map((c) => ({
+  // What the desk captured on the call, as rows (2026-11-21) — from the lead the call is on and the visit it booked.
+  // Only for a call the desk took: a forwarded call's lead was typed by a person, and is theirs to read on the lead.
+  const capturedOf = (c: (typeof calls)[number], desk: CallDesk | null): CapturedRow[] => {
+    if (!desk || desk.word === "failed") return [];
+    const lead = c.leadId ? leadById.get(c.leadId) : null;
+    if (!lead && !desk.appointment) return [];
+    return capturedRows({
+      name: lead?.name,
+      phone: prettyPhone(lead?.phone || (c.direction === "OUTBOUND" ? c.toNumber : c.fromNumber)),
+      email: lead?.email,
+      address: lead?.address,
+      notes: [lead?.scope, lead?.description].filter(Boolean).join("\n"),
+      visit: desk.appointment ? { when: desk.appointment.when, with: desk.appointment.with } : null,
+    });
+  };
+
+  const entries: Call[] = calls.map((c) => {
+    const desk = deskOf(c.callSid);
+    return {
     id: c.id,
     // Numbers as people read them: "(509) 555-0173", not "+15095550173" (a non-US number stays as stored).
     from: prettyPhone(c.fromNumber),
@@ -141,9 +168,11 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
     summary: c.summary,
     script: parseTranscript(c.transcript),
     transcript: c.transcript,
-    desk: deskOf(c.callSid),
+    desk,
+    captured: capturedOf(c, desk),
     name: c.leadId ? (nameByLead.get(c.leadId) ?? null) : null,
-  }));
+    };
+  });
 
   const appUrl = await appBaseUrl();
   const webhookUrl = `${process.env.TWILIO_APP_URL ?? appUrl}/api/twilio/voice`;

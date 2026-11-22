@@ -165,7 +165,41 @@ test("the beta session shape, for an account still on it", () => {
   const s = sessionUpdate({ instructions: "x", voice: "cedar" }, "beta").session;
   assert.equal(s.input_audio_format, "g711_ulaw");
   assert.equal(s.voice, "cedar");
-  assert.equal(s.tools.length, 5);
+  assert.equal(s.tools.length, 6);
+});
+
+test("check_time — the caller's own day and hour: the app answers it, with or without the brief bringing the list; who is coming is passed on", async () => {
+  const posts = [];
+  const sent = [];
+  const app = {
+    post: async (path, body) => {
+      posts.push({ path, body });
+      if (path === "/api/desk/book") return { ok: true, appointmentId: "a1", when: "Thu, Nov 26 · 2:00 PM", serviceLabel: "Free estimate", with: "Jack", texted: true };
+      return { ok: true, output: { asked: "Thursday, November 26 at 2:00 PM", open: true, time: { id: "estimate|2026-11-26T22:00:00.000Z", label: "Thu, Nov 26 · 2:00 PM", with: "Jack" } } };
+    },
+  };
+  const outputs = () => sent.filter((e) => e.type === "conversation.item.create").map((e) => JSON.parse(e.item.output));
+  for (const brief of [{}, { tools: TOOLS }]) {
+    posts.length = 0;
+    sent.length = 0;
+    const call = new Call({ twilio: { on() {}, send() {}, close() {}, readyState: 1 }, openAI: async () => null, app, log: () => {} });
+    call.token = "tok";
+    call.brief = brief;
+    call.ai = { readyState: 1, send: (x) => sent.push(JSON.parse(x)) };
+    await call.tool("check_time", "c1", JSON.stringify({ day: "thursday", time: "2 pm" }));
+    assert.deepEqual(posts[0], { path: "/api/desk/tool", body: { token: "tok", name: "check_time", args: { day: "thursday", time: "2 pm" } } });
+    assert.equal(outputs()[0].open, true);
+    assert.equal(outputs()[0].time.with, "Jack", "whose time it is reaches the model");
+    await call.tool("book_visit", "c2", JSON.stringify({ time_id: "estimate|2026-11-26T22:00:00.000Z", name: "Tom Savage", phone: "+14075550142", notes: "Job: exterior painting\nTexts: yes" }));
+    assert.equal(posts[1].path, "/api/desk/book");
+    assert.equal(posts[1].body.notes, "Job: exterior painting\nTexts: yes", "the caller's yes to a text rides in the notes");
+    assert.deepEqual(outputs()[1], { booked: true, when: "Thu, Nov 26 · 2:00 PM", service: "Free estimate", with: "Jack", texted: true });
+    await call.tool("format_disk", "c3", "{}");
+    assert.equal(posts.length, 2, "a tool nobody offered is not sent anywhere");
+    assert.match(outputs()[2].error, /unknown tool/);
+    for (const t of call.timers ?? []) clearTimeout(t);
+    if (call.quiet?.timer) clearTimeout(call.quiet.timer);
+  }
 });
 
 test("the caller's level: silence is 0, a talking frame is loud", () => {

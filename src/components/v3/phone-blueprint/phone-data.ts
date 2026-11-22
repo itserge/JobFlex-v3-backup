@@ -12,6 +12,7 @@
 // It is a fixture: it has no recordings, so its player never renders.
 
 import type { CallsGo, DeskMode, DeskOutcomeWord, DeskVoice } from "@/lib/aiDesk/shared";
+import type { CapturedRow } from "@/lib/aiDesk/intakeNotes";
 
 /** One transcript line: [who, text], where `who` is 'caller', 'agent' or
  *  'desk' (the AI desk's side of a call it answered). */
@@ -47,6 +48,10 @@ export type Call = {
   /** What the AI desk did on this call (2026-10-13) — null when the desk did
    *  not take it (forwarded, voicemail before the live desk, outbound). */
   desk: CallDesk | null;
+  /** What the desk captured on the call, a row each (2026-11-21): the job, the customer, how to reach them, where,
+   *  how soon, the visit — from the lead the call is on (lib/aiDesk/intakeNotes capturedRows). Empty or absent: the
+   *  desk did not take the call, or took nothing down. */
+  captured?: CapturedRow[];
   /** The person on the other end (2026-11-11), from the lead the call is on — so the log reads "Mark Ellison",
    *  not "+15095550173". Absent or null: the number is all we know. */
   name?: string | null;
@@ -60,8 +65,8 @@ export type CallDesk = {
   label: string;
   /** Seconds the desk was on the line — the minutes the company is charged. */
   seconds: number;
-  /** The visit it booked, with the calendar link's two halves. */
-  appointment: { id: string; when: string; date: string } | null;
+  /** The visit it booked, with the calendar link's two halves — and who it is with, when the visit is a person's. */
+  appointment: { id: string; when: string; date: string; with?: string | null } | null;
   /** Why it could not take the call, when it could not (OpenAI's words, or the session never opening). */
   error: string | null;
 };

@@ -37,7 +37,7 @@ import { companyFacts } from "@/lib/aiDesk/facts";
 import { currentForwardCheck, deskNumberFor, noteForwardCheck, startForwardTest } from "@/lib/aiDesk/forwardTest";
 import type { ForwardCheck } from "@/lib/aiDesk/forwardCheck";
 import { cleanPack, matchBusiness, PACK_SYSTEM, packPrompt, presetProfile, pruneReview, reviewAfterCompose, type DeskReviewItem, type TradePack } from "@/lib/aiDesk/tradePresets";
-import { openTimes } from "@/lib/aiDesk/liveCall";
+import { checkTime, openTimes } from "@/lib/aiDesk/liveCall";
 import { saveSettings as saveBookingSettings, settingsOf as bookingSettingsOf } from "@/lib/bookingBook";
 import type { BookingService, DayHours } from "@/lib/booking";
 import { DEFAULT_VOICE_MODEL, realtimeCallsUrl, TEST_NOTE, TEST_TOOL_NAMES, testSession, timeIdWords, type RealtimeApi } from "@/lib/aiDesk/testCall";
@@ -342,7 +342,7 @@ export async function startDeskTest(): Promise<DeskActionResult<DeskTestStart>> 
   // An approved Wisetack company says yes to financing (lib/financing/desk).
   const profile = withFinancingAnswer(settings.profile ?? profileFromFacts(facts), await deskFinancingAnswer(organizationId));
   const nowWords = new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: facts.timezone });
-  const instructions = [deskInstructions(profile, facts, settings.mode, settings.forwarding), "", `THIS CALL: it is ${nowWords} (${facts.timezone}). ${TEST_NOTE}`, "Offer only times that open_times returns, and book only with book_visit."].join("\n");
+  const instructions = [deskInstructions(profile, facts, settings.mode, settings.forwarding), "", `THIS CALL: it is ${nowWords} (${facts.timezone}). ${TEST_NOTE}`, "Offer only times that open_times or check_time returns, and book only with book_visit."].join("\n");
   const api = realtimeApi();
   const model = voiceModel();
   const url = `${openAIBase()}/realtime/${api === "beta" ? "sessions" : "client_secrets"}`;
@@ -390,6 +390,15 @@ export async function deskTestTool(name: string, args: Record<string, unknown>):
       const days = typeof a.days === "number" && Number.isFinite(a.days) ? a.days : 7;
       const r = await openTimes(organizationId, str("service") || null, days);
       return { ok: true, output: r.ok ? { times: r.times, note: r.note } : { error: r.error }, line: r.ok ? `The desk looked up open times — ${r.times.length} to offer.` : `The desk looked up open times — ${r.error}` };
+    }
+    case "check_time": {
+      const r = await checkTime(organizationId, { service: str("service") || null, day: str("day", 80) || null, time: str("time", 40) || null, part: str("part", 20) || null });
+      if (!r.ok) return { ok: true, output: { error: r.error }, line: `The desk checked a time the caller asked for — ${r.error}` };
+      return {
+        ok: true,
+        output: { asked: r.asked, open: r.open, ...(r.time ? { time: r.time } : {}), ...(r.nearest.length ? { nearest: r.nearest } : {}), note: r.note, say: r.say },
+        line: r.open ? `The desk checked ${r.asked} — open.` : `The desk checked ${r.asked} — not open; ${r.nearest.length} nearby to offer.`,
+      };
     }
     case "book_visit": {
       const facts = await companyFacts(organizationId);

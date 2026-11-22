@@ -4,6 +4,8 @@
 //               today's date and time, the caller's number, a client the shop knows by
 //               it), its voice, the time cap
 //   openTimes   the next open visits from the online-booking calendar, in words
+//   checkTime   the very day and hour a caller asks for ("can you do Thursday at 2?") — open or not, and the nearest
+//               open times when it is not (2026-11-21, lib/aiDesk/askedTime)
 //   bookVisit   one of them, booked the way the booking page books (lib/bookingBook)
 //   takeMessage a lead with the caller's words, and the office told; "Texts: yes" in them is the caller's yes to
 //               SmartBook's texts (2026-10-31)
@@ -15,7 +17,17 @@ import { createBooking, deskAvailabilityFor, settingsOf } from "@/lib/bookingBoo
 import { slotLabel, type BookingService } from "@/lib/booking";
 import { attachTranscript } from "@/lib/aiPhoneCalls";
 import { logActivity } from "@/lib/activityLog";
-import { emailFromNotes } from "./intakeNotes";
+import { afterResponse } from "@/lib/server-events";
+import { appBaseUrl } from "@/lib/appUrl";
+import { shopToday } from "@/lib/deskHours";
+import { recordTextConsent } from "@/lib/sms/consent";
+import { sendText } from "@/lib/sms/send";
+import { orgMayText } from "@/lib/paidCaps";
+import { toolsTextingClosed } from "@/lib/toolPlans/allowances";
+import { addDays, askedDay, askedMinutes, askedPart, askedWords, pickAsked, type DayPart } from "./askedTime";
+import { detailsFromNotes, emailFromNotes, textsAnswer, withoutTextsLine } from "./intakeNotes";
+import { DESK_TOOLS } from "./testCall";
+import { bookedText, CONFIRM_BY_TEXT, NO_WRITTEN_CONFIRMATION } from "./confirm";
 import { companyFacts } from "./facts";
 import { readDeskSettings } from "./numbers";
 import { listenBrief } from "./shared";
@@ -85,17 +97,20 @@ export async function callBrief(t: { callSid: string; organizationId: string; fr
   const nowWords = new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: facts.timezone });
   const extras = [
     `THIS CALL: it is ${nowWords} (${facts.timezone}). The caller's number is ${t.from}${caller ? `, which belongs to ${caller.name}, a client the company knows${caller.lastVisit ? ` (last visit: ${caller.lastVisit})` : ""} — greet them by name once they confirm it is them` : " — not a client the company knows yet"}.`,
-    "Offer only times that open_times returns, and book only with book_visit. When the caller gives no other number, their phone is the number they are calling from.",
+    "Offer only times that open_times or check_time returns, and book only with book_visit. When the caller gives no other number, their phone is the number they are calling from.",
     // SmartBook follows a message up with times — by text only with the caller's yes (owner, 2026-10-31, decision 2).
     // …and the caller is told what happens next, so no message ends in "someone will call" when a text is on its way.
     !smart && (await textsAfterMessage(t.organizationId))
       ? "TEXTS: before take_message, ask whether the company may text them at that number about times for a visit, and add a line \"Texts: yes\" or \"Texts: no\" to the message. If they said yes, tell them a text with a few open times is on its way and they can pick one by replying; if no, that the office will call them. When no open time suits them, put the day and time they would like in the message (\"Prefers: Saturday morning\") — the team answers it."
       : "",
+    // A visit booked on the call (2026-11-21): the confirmation by text, with the caller's yes — and never a promise
+    // of a text or an email the company cannot send.
+    !smart ? ((await canTextCallers(t.organizationId)) ? CONFIRM_BY_TEXT : NO_WRITTEN_CONFIRMATION) : "",
     smart?.lines ?? "",
   ].filter(Boolean).join("\n");
   // A call is capped at ten minutes, or at what is left on the balance (a minute at least, so the desk can say so).
   const maxSeconds = balance ? Math.max(60, Math.min(600, balance.remainingSeconds)) : 600;
-  return { ok: true, instructions: `${deskInstructions(profile, facts, settings.mode, settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting: profile.greeting, listen: listenBrief(settings.listen), ...(smart ? { tools: smart.tools } : {}) };
+  return { ok: true, instructions: `${deskInstructions(profile, facts, settings.mode, settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting: profile.greeting, listen: listenBrief(settings.listen), tools: smart ? smart.tools : deskCallTools() };
 }
 
 /** SmartBook would text a caller who left a message (it is on, answers desk messages, and texts). */
@@ -109,6 +124,41 @@ async function textsAfterMessage(organizationId: string): Promise<boolean> {
   }
 }
 
+/**
+ * The desk's tools, sent with every call's brief (2026-11-21). The voice server keeps its own copy for a brief that
+ * brings none, but a tool the app learns after the server was last deployed — check_time — would never reach a call
+ * that way; a tool the server does not run itself comes back to /api/desk/tool (voice/README "A brief's own tools").
+ */
+export function deskCallTools(): unknown[] {
+  return DESK_TOOLS.map((t) => ({ ...t }));
+}
+
+/** The company's own number may text a caller: it has a registered number, the plan carries texts, and texting clients is on it. */
+export async function canTextCallers(organizationId: string): Promise<boolean> {
+  try {
+    const org = await db.organization.findUnique({ where: { id: organizationId }, select: { smsFromNumber: true } });
+    if (!org?.smsFromNumber) return false;
+    return (await orgMayText(organizationId)) && !(await toolsTextingClosed(organizationId));
+  } catch {
+    return false;
+  }
+}
+
+/** First names of the people the desk's times belong to (reserved hours): "You'll be meeting with Jack." */
+async function firstNames(organizationId: string, userIds: ReadonlyArray<string | null | undefined>): Promise<Map<string, string>> {
+  const ids = Array.from(new Set(userIds.filter((u): u is string => !!u)));
+  const out = new Map<string, string>();
+  if (!ids.length) return out;
+  const [users, workers] = await Promise.all([
+    db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }).catch(() => []),
+    db.workerProfile.findMany({ where: { organizationId, userId: { in: ids } }, select: { userId: true, displayName: true } }).catch(() => []),
+  ]);
+  const first = (name: string | null | undefined) => (name ?? "").trim().split(/\s+/)[0] ?? "";
+  for (const u of users) if (first(u.name)) out.set(u.id, first(u.name));
+  for (const w of workers) if (!out.has(w.userId) && first(w.displayName)) out.set(w.userId, first(w.displayName));
+  return out;
+}
+
 type OrgRow = { id: string; name: string | null; slug: string; timezone: string; logoUrl: string | null; phone: string | null; billingEmail: string | null; gmailSettingsJson: string | null; gmailTokensJson: string | null; tradeTypesJson: string | null; bookingSettingsJson: string | null };
 
 /** The booked service that fits the caller's words — an estimate unless they said repair, leak, no heat…; "other" for anything else. */
@@ -120,7 +170,8 @@ function serviceFor(services: BookingService[], words: string | null): BookingSe
   return by((s) => s.kind === "estimate") ?? by((s) => s.kind === "consult") ?? by((s) => s.kind === "diagnostic") ?? services[0] ?? null;
 }
 
-export type OpenTime = { id: string; label: string; startsAt: string };
+/** `with`: whose time it is — the person coming, when the company reserved hours by person. */
+export type OpenTime = { id: string; label: string; startsAt: string; with?: string };
 
 export async function openTimes(organizationId: string, serviceWords: string | null, days = 7, now = new Date()): Promise<{ ok: true; times: OpenTime[]; note: string; serviceKey: string } | { ok: false; error: string }> {
   const org = (await db.organization.findUnique({ where: { id: organizationId }, select: ORG_SELECT })) as OrgRow | null;
@@ -133,16 +184,78 @@ export async function openTimes(organizationId: string, serviceWords: string | n
   const { mode, days: daysOut } = await deskAvailabilityFor(org, service, now);
   const tz = org.timezone || "America/New_York";
   const times: OpenTime[] = [];
+  const picked = [];
   for (const d of daysOut.slice(0, Math.max(1, Math.min(days, 14)))) {
     // Two a day — enough to offer without reading a list.
-    for (const s of d.slots.slice(0, 2)) times.push({ id: `${service.key}|${s.startsAt.toISOString()}`, label: slotLabel(s, tz, settings.arrivalWindow), startsAt: s.startsAt.toISOString() });
-    if (times.length >= 6) break;
+    for (const s of d.slots.slice(0, 2)) picked.push(s);
+    if (picked.length >= 6) break;
   }
+  const names = await firstNames(organizationId, picked.map((s) => s.userId));
+  for (const s of picked) times.push(openTime(service.key, s, tz, settings.arrivalWindow, names));
   if (!times.length) return { ok: false, error: mode === "reserved" ? "No reserved hours are open in that time — offer to take a message so the office can find a time." : "Nothing is open in that time — offer to take a message so the office can find a time." };
   return { ok: true, times, note: `${service.label} — ${service.priceText}${settings.arrivalWindow ? `, a ${settings.arrivalWindow / 60}-hour arrival window` : ""}.`, serviceKey: service.key };
 }
 
-export async function bookVisit(organizationId: string, callSid: string, input: { timeId: string; name: string; phone: string; address: string | null; notes: string | null }): Promise<{ ok: true; appointmentId: string; when: string; serviceLabel: string } | { ok: false; error: string }> {
+const openTime = (serviceKey: string, s: { startsAt: Date; endsAt: Date; userId: string | null }, tz: string, arrivalWindow: number, names: Map<string, string>): OpenTime => {
+  const who = s.userId ? names.get(s.userId) : undefined;
+  return { id: `${serviceKey}|${s.startsAt.toISOString()}`, label: slotLabel(s, tz, arrivalWindow), startsAt: s.startsAt.toISOString(), ...(who ? { with: who } : {}) };
+};
+
+export type CheckedTime =
+  | { ok: true; asked: string; open: boolean; time: OpenTime | null; nearest: OpenTime[]; note: string; say: string; serviceKey: string }
+  | { ok: false; error: string };
+
+/**
+ * "Can you do Thursday at 2?" — the day and hour the caller named, against the same calendar open_times reads. Open:
+ * the time itself, with the id book_visit takes. Not open: that day's nearest open times, or the nearest days' when
+ * the day is full. The day comes as the caller said it ("thursday", "tomorrow", "november 26") — worked out here on the
+ * shop's calendar, not by the voice model.
+ */
+export async function checkTime(organizationId: string, input: { service: string | null; day: string | null; time: string | null; part: string | null }, now = new Date()): Promise<CheckedTime> {
+  const org = (await db.organization.findUnique({ where: { id: organizationId }, select: ORG_SELECT })) as OrgRow | null;
+  if (!org) return { ok: false, error: "no such company" };
+  const settings = settingsOf(org);
+  if (!settings.enabled) return { ok: false, error: "The company does not book visits by phone right now — offer to take a message instead." };
+  const service = serviceFor(settings.services, input.service);
+  if (!service) return { ok: false, error: "No visit types are set up — offer to take a message." };
+  const tz = org.timezone || "America/New_York";
+  const today = shopToday(now, tz);
+  const words = `${input.day ?? ""} ${input.time ?? ""}`;
+  const named = askedDay(input.day, today) ?? askedDay(input.time, today);
+  if (!named) return { ok: false, error: "No day was named. Ask the caller which day they mean, then call check_time again with it." };
+  let day: string = named;
+  if (day < today) return { ok: false, error: "That day has already passed. Ask the caller which day they mean." };
+  const { mode, days } = await deskAvailabilityFor(org, service, now);
+  // "Thursday", said on a Thursday with nothing left today, is next Thursday (unless they said "today").
+  if (day === today && !days.some((d) => d.day === today && d.slots.length) && !/\btoday\b|\btonight\b|\bthis (?:morning|afternoon|evening)\b/i.test(words)) {
+    const week = addDays(today, 7);
+    if (askedDay(input.day, week) === week || askedDay(input.time, week) === week) day = week;
+  }
+  const minutes = askedMinutes(input.time);
+  const part: DayPart | null = input.part === "morning" || input.part === "afternoon" || input.part === "evening" ? input.part : minutes === null ? (askedPart(input.time) ?? askedPart(input.day)) : null;
+  const asked = { day, minutes, part };
+  const pick = pickAsked(days, asked, tz, 3);
+  const names = await firstNames(organizationId, [pick.exact?.userId, ...pick.nearest.map((s) => s.userId)]);
+  const note = `${service.label} — ${service.priceText}${settings.arrivalWindow ? `, a ${settings.arrivalWindow / 60}-hour arrival window` : ""}.`;
+  const said = askedWords(asked);
+  if (pick.exact) {
+    return { ok: true, asked: said, open: true, time: openTime(service.key, pick.exact, tz, settings.arrivalWindow, names), nearest: [], note, say: "That time is open. Tell the caller, and book it with book_visit and this id once they say yes.", serviceKey: service.key };
+  }
+  const nearest = pick.nearest.map((s) => openTime(service.key, s, tz, settings.arrivalWindow, names));
+  if (!nearest.length) return { ok: false, error: mode === "reserved" ? "No reserved hours are open near that day — offer to take a message so the office can find a time." : "Nothing is open near that day — offer to take a message so the office can find a time." };
+  // A day further out than the calendar books: the desk says how far it goes, not that the day is "full".
+  const lastOpen = days.filter((d) => d.slots.length).at(-1)?.day ?? null;
+  const say = pick.dayOpen
+    ? minutes !== null
+      ? "That exact time is not open. Say so in a few words and offer the nearest open times that day (listed) — two at most."
+      : "These are that day's open times. Offer two."
+    : lastOpen && day > lastOpen
+      ? `The calendar is open only through ${askedWords({ day: lastOpen, minutes: null, part: null })}. Say so in a few words, and offer the latest open times (listed) — or take a message so the office can set a later day.`
+      : "Nothing is open that day. Say so in a few words and offer the nearest days' times (listed).";
+  return { ok: true, asked: said, open: false, time: null, nearest, note, say, serviceKey: service.key };
+}
+
+export async function bookVisit(organizationId: string, callSid: string, input: { timeId: string; name: string; phone: string; address: string | null; notes: string | null }): Promise<{ ok: true; appointmentId: string; when: string; serviceLabel: string; with: string | null; texted: boolean } | { ok: false; error: string }> {
   const org = (await db.organization.findUnique({ where: { id: organizationId }, select: ORG_SELECT })) as OrgRow | null;
   if (!org) return { ok: false, error: "no such company" };
   const [serviceKey, startsAtISO] = (input.timeId ?? "").split("|");
@@ -153,19 +266,46 @@ export async function bookVisit(organizationId: string, callSid: string, input: 
   // channel "ai-desk": the visit is tagged as the desk's on the calendar, the
   // office text says "by the AI desk", a caller the shop knows by this number
   // is booked as that client (or onto their open lead) instead of a new lead.
-  const r = await createBooking(org, { serviceKey, startsAtISO, name, phone, address: input.address?.trim().slice(0, 200) || null, email: emailFromNotes(input.notes), notes: input.notes?.trim().slice(0, 1500) || null, answers: [], channel: "ai-desk", callSid });
+  // "Texts: yes" in the notes is the caller's yes to a text confirmation (the brief's TEXT CONFIRMATION) — the desk's
+  // word to JobFlex, not part of what the team reads about the job.
+  const textsOk = textsAnswer(input.notes) === true;
+  const notes = withoutTextsLine(input.notes).slice(0, 1500) || null;
+  const address = input.address?.trim().slice(0, 200) || detailsFromNotes(notes).address || null;
+  const r = await createBooking(org, { serviceKey, startsAtISO, name, phone, address, email: emailFromNotes(notes), notes, answers: [], channel: "ai-desk", callSid });
   if (!r.ok) return r;
   const appt = await db.booking.findUnique({ where: { manageToken: r.manageToken }, select: { appointmentId: true, leadId: true } });
   // The call row points at the lead it booked, so the phone log opens it.
   await db.aiPhoneCall.updateMany({ where: { callSid }, data: { summary: `Booked ${r.serviceLabel} — ${r.when}`, ...(appt?.leadId ? { leadId: appt.leadId } : {}) } });
-  return { ok: true, appointmentId: appt?.appointmentId ?? "", when: r.when, serviceLabel: r.serviceLabel };
+  const who = appt?.appointmentId ? await visitPerson(appt.appointmentId) : null;
+  // The caller said yes to a text: their yes is kept first (the company's number texts only people who agreed), then
+  // the confirmation goes — after the answer, so the caller is not kept waiting on the line for it.
+  if (textsOk) {
+    const manageHref = `${await appBaseUrl()}/book/manage/${r.manageToken}`;
+    const body = bookedText({ company: org.name, service: r.serviceLabel, when: r.when, who, address, manageHref });
+    afterResponse(async () => {
+      await recordTextConsent(organizationId, phone, { source: "phone-call", name, leadId: appt?.leadId ?? null });
+      await sendText({ organizationId, to: phone, body, kind: "desk-booked" });
+    });
+  }
+  return { ok: true, appointmentId: appt?.appointmentId ?? "", when: r.when, serviceLabel: r.serviceLabel, with: who, texted: textsOk };
+}
+
+/** Who a booked visit is with: the person it is assigned to, or the one whose reserved hours it was made in. */
+async function visitPerson(appointmentId: string): Promise<string | null> {
+  const a = await db.appointment
+    .findUnique({ where: { id: appointmentId }, select: { createdBy: { select: { name: true } }, assignments: { select: { worker: { select: { displayName: true, user: { select: { name: true } } } } }, take: 1 } } })
+    .catch(() => null);
+  const name = a?.assignments[0]?.worker.user?.name || a?.assignments[0]?.worker.displayName || a?.createdBy?.name || "";
+  return name.trim().split(/\s+/)[0] || null;
 }
 
 export async function takeMessage(organizationId: string, callSid: string, input: { name: string; phone: string; about: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   const name = input.name.trim().slice(0, 80) || "Caller";
   const phone = toE164(input.phone) ?? input.phone.trim().slice(0, 30);
   const about = input.about.trim().slice(0, 2000);
-  const lead = await db.lead.create({ data: { organizationId, name, phone, email: emailFromNotes(about), description: stripTextsLine(about), source: "phone", status: "NEW" }, select: { id: true } });
+  // What the desk learned goes onto the lead as fields too (2026-11-21), not only as lines of text: the job and the address.
+  const learned = detailsFromNotes(about);
+  const lead = await db.lead.create({ data: { organizationId, name, phone, email: emailFromNotes(about), ...(learned.address ? { address: learned.address.slice(0, 200) } : {}), ...(learned.job ? { projectType: learned.job.slice(0, 120) } : {}), description: stripTextsLine(about), source: "phone", status: "NEW" }, select: { id: true } });
   await db.aiPhoneCall.updateMany({ where: { callSid }, data: { leadId: lead.id, summary: `Message from ${name}: ${about.slice(0, 100)}` } });
   await logActivity({ organizationId, actorId: null, kind: "CREATED", summary: `The AI desk took a message from ${name} (${phone}): ${about.slice(0, 120)}`, leadId: lead.id });
   // SmartBook (2026-10-31) follows up with times — by text only when the caller said yes on the call ("Texts: yes",
