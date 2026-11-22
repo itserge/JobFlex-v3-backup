@@ -26,6 +26,7 @@ import { BUILT_IN_LIMITS, STAIR_LANDING_IN, defaultBuiltIn, type BuiltIn, type B
 import { DECK_LIMITS, LOWER_LIMITS, ROOF_LIMITS, STAIR_LIMITS, defaultLowerLevel, defaultRailDesign, defaultSpa, defaultStair, type DeckDesign, type DeckShape, type LowerLevel, type RailDesign, type RailInfill, type StairDesign, type StairSide, type Structure } from "./design";
 import { KINDS_FOR, switchStructure } from "./edit";
 import { houseForShape } from "./house";
+import { outlineParts, outlineWords } from "./photoDeckOutline";
 import { PD_LIMITS, type DeckFromPhoto, type PdSection, type PdSizeFrom, type PhotoDeckNotes, type PhotoDeckRead, type PhotoDeckSizes } from "./photoDeckRead";
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -244,10 +245,21 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
   // THE FRONT IN SECTIONS (2026-11-21): a part that stands out farther than another, a single corner cut at an angle —
   // the studio's deck in parts ("Any shape"), each part as deep as the photo shows it, its corners cut where they are.
   // (A diagonal the model read as a narrow section of its own is made the corner cut it is: angledJogs.)
+  // THE OUTLINE TRACED FROM ABOVE (2026-11-22; lib/deck/photoDeckOutline) comes first: every edge, every 45° cut and
+  // square step, by geometry — the sections are the fallback when the trace does not read. (Not for a bowed front, which
+  // the trace's straight edges cannot say, nor for an L notched at the back, which is the house stepping in.)
+  const traceable = read.shape.kind !== "curved-front" && !(read.shape.kind === "l-shape" && read.shape.notchCorner.startsWith("back"));
+  const traced = traceable ? outlineParts(read.shape.outline, W, D) : null;
+  const useTrace = !!traced && (traced.parts.length >= 2 || traced.parts.some((q) => q.clipLeftFt || q.clipRightFt));
   const jogs = angledJogs(read, W, D);
-  if (jogs.merged) assumed.push(jogs.merged);
+  if (jogs.merged && !useTrace) assumed.push(jogs.merged);
   const secs = jogs.sections;
-  const inParts = shape.kind !== "L" && (secs.length >= 2 || secs.some((q) => q.clipLeft || q.clipRight));
+  const inParts = !useTrace && shape.kind !== "L" && (secs.length >= 2 || secs.some((q) => q.clipLeft || q.clipRight));
+  if (useTrace && traced) {
+    shape = { kind: "wall", widthFt: W, depthFt: D, back: [{ x0Ft: 0, x1Ft: W, yFt: 0 }], front: traced.parts };
+    assumed.push(outlineWords(traced));
+    differs.push(...traced.differs);
+  } else if (traced?.differs.length) differs.push(...traced.differs);
   if (inParts) {
     const deepest = Math.max(...secs.map((q) => q.depthShare));
     shape = {
@@ -271,7 +283,7 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
       }),
     };
     assumed.push(`The front is drawn in ${secs.length === 1 ? "one part" : `${secs.length} parts`} as the photo shows it — each part's width and depth are judged from the photo. Set them in the Size step (Any shape).`);
-  } else if (read.shape.kind === "other") {
+  } else if (read.shape.kind === "other" && !useTrace) {
     differs.push(`The deck's outline in the photo${read.shape.other ? ` (${read.shape.other})` : ""} is not one the studio draws by itself: it is built as the ${feet(W)} × ${feet(D)} rectangle it fits in. Reshape it part by part in the Size step.`);
   }
   /** The part of the front a place along it is on: its ends, ft. */
