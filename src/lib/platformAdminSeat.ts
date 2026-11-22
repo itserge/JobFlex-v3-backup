@@ -7,7 +7,10 @@
 //     paused" on the requests the owner's own Free company sent);
 //   - its texts from webhooks and crons go (lib/paidCaps orgMayText — owner, 2026-11-19: "send SMS as well, to user
 //     when they get something received"; the sub's text back was held as "plan-ended");
-//   - the sweeps treat it as open (lib/customPageAccess lapsedOrgIds: the reminders, the estimate reads).
+//   - the sweeps treat it as open (lib/customPageAccess lapsedOrgIds: the reminders, the estimate reads);
+//   - its AI desk answers its calls and calls its leads, on the top tier's minutes (lib/aiDesk/calls assistantOnPlan,
+//     lib/aiDesk/minutes includedDeskMinutes, lib/aiDesk/leadCalls leadCallReadiness — owner, 2026-11-22: his own Free
+//     company's number told every caller "We can't take your call right now" while the page said the desk was live).
 // A company with nobody of JobFlex's in it keeps its plan's rules exactly as they were.
 
 import { db } from "@/lib/db";
