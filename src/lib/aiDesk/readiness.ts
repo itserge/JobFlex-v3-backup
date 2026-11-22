@@ -60,15 +60,19 @@ const voiceModel = () => process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL;
  * takes every call — it only lacks what the newer build learned: build 2 (2026-11-21) says the brief's own greeting,
  * ends a caller's turn when the thought does, opens the line faster, says one goodbye and hangs up on a silent line;
  * build 3 (2026-11-22) tells the call's note-taker the company's languages, so a short or unclear sound is no longer
- * written down in a language nobody spoke.
+ * written down in a language nobody spoke; build 4 (2026-11-22) lets a caller finish an address or a number said in
+ * pieces, shows the model those words in writing, answers a short "No" said over the desk, and will not end a call
+ * on "you're all set" with nothing booked.
  */
-export const VOICE_BUILD = 3;
+export const VOICE_BUILD = 4;
 const OLD_BUILD = /older build/;
 /** What a server of that build still does, for the go-live card — the newest thing it lacks first. */
 export const olderBuildWords = (build: number): string =>
   build < 2
     ? "it still ends a caller's turn on a pause, starts the hello later and never hangs up on a silent line"
-    : "the written record of a call still guesses the caller's language, so an unclear word can come out in a foreign one";
+    : build < 3
+      ? "the written record of a call still guesses the caller's language, so an unclear word can come out in a foreign one"
+      : "it still answers inside the pauses of an address or a phone number, and throws away a short \"No\" said over it";
 const healthUrlOf = (ws: string) => ws.trim().replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/+$/, "") + "/health";
 
 async function probeVoiceServer(): Promise<ReadinessItem> {

@@ -130,7 +130,9 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
   check("salespeople, wrong numbers and machines have their line", /Someone selling something/.test(ins) && /A wrong number/.test(ins) && /A recording, a menu or a voicemail/.test(ins));
   check("the greeting is in the instructions as the words the call opens with", ins.includes("GREETING — the call opens with exactly these words, nothing before or after them:\nHello, it's Smart Space Closet on a recorded line. How can I help you?"));
   check("the company's own parts follow the manner", ins.indexOf("THIS COMPANY") > ins.indexOf("YOUR TOOLS") && ins.indexOf("SERVICES:") > ins.indexOf("THIS COMPANY") && /NEVER:\n- Never quote a price/.test(ins));
-  check("the manner is the same for every company and fits a voice model (under 6,500 characters)", deskManner("X", { recorded: true, canTransfer: true }).join("\n").length < 6500, deskManner("X", { recorded: true, canTransfer: true }).join("\n").length);
+  // 6,500 until 2026-11-22; the lines on taking an address (rehearsed word for word against the real API,
+  // voice/test/drill.mjs) took it to about 8,100. Past 8,500, cut something before adding.
+  check("the manner is the same for every company and fits a voice model (under 8,500 characters)", deskManner("X", { recorded: true, canTransfer: true }).join("\n").length < 8500, deskManner("X", { recorded: true, canTransfer: true }).join("\n").length);
   check("the samples are examples: vary them", /Vary your words, and never say the same sentence twice/.test(ins));
   // The AI that rewrites the profile keeps the hello.
   check("a rewrite from the owner's words keeps the greeting as it is", /greeting: keep the current greeting word for word/.test(composePrompt("We do closets.", f, p)) && /Hello, it's <company> on a recorded line/.test(composePrompt("We do closets.", f)));
@@ -182,8 +184,31 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
   check("every call's brief brings it: a call answered, a call the desk places, the test", /transcribe: transcribeBrief\(profile\.languages\)/.test(live) && /transcribe: transcribeBrief\(profile\.languages\)/.test(leads) && /transcribeBrief\(profile\.languages\)/.test(action) && /mint\(null, true\)/.test(action));
   const call = read("voice/call.mjs");
   check("the voice server passes it to its transcriber, not on the way back from a refusal, and keeps a turn it could not write", /export function transcription\(/.test(call) && /if \(safe\) return \{ model: "gpt-4o-mini-transcribe" \}/.test(call) && /transcription: transcription\(brief, \{ safe \}\)/.test(call) && /input_audio_transcription\.failed/.test(call) && /TRANSCRIBE_HINT/.test(call));
-  check("the go-live card says what an older server lacks, by build", VOICE_BUILD === 3 && /pause/.test(olderBuildWords(1)) && /language/.test(olderBuildWords(2)) && !/pause/.test(olderBuildWords(2)));
+  check("the go-live card says what an older server lacks, by build", VOICE_BUILD === 4 && /pause/.test(olderBuildWords(1)) && /language/.test(olderBuildWords(2)) && !/pause/.test(olderBuildWords(2)) && /address or a phone number/.test(olderBuildWords(3)) && !/language/.test(olderBuildWords(3)));
   check("the Languages box says what it is for", /every language your callers speak/.test(read("src/lib/aiDesk/profile.ts")) && /written record/.test(read("src/lib/aiDesk/profile.ts")));
+}
+
+// ── an address heard right, a caller not cut in on (owner's call, 2026-11-22: "its not understanding address and dont
+//    want to lissten braking me up") ─────────────────────────────────────────────────────────────────────────────
+{
+  const f = factsFor({ name: "Smart Space Closet", phone: null, address: "13620 NE 20th St, Bellevue, WA 98005", website: null, trades: ["Closets"], hours: [], services: [], bookingUrl: null, timezone: null });
+  const text = deskInstructions(profileFromFacts(f), f, "ANSWER", "none");
+  const manner = deskManner("Smart Space Closet", { recorded: true, canTransfer: false }).join("\n");
+  check("the desk is told how an address is given and taken: in pieces, waited for, said back once digit by digit", /GETTING AN ADDRESS OR A NUMBER RIGHT/.test(text) && /Wait for the whole thing/.test(manner) && /Never answer a piece of it/.test(manner) && /digit by digit/.test(manner) && /never read back half an address/.test(manner));
+  check("…that a street is often a number, never joined to the house number", /"two hundred second" is 202nd Street/.test(manner) && /Never join the two/.test(manner) && /is not "3rd"/.test(manner));
+  check("…what a NOTE-TAKER line is, and which reading to say back", /A line that begins NOTE-TAKER/.test(manner) && /say the written version back, and ask/.test(manner));
+  check("…that a rejected version is never said again, and that two tries are the limit", /your version is gone — never say it again/.test(manner) && /piece by piece/.test(manner) && /Still not right after two tries: stop asking/.test(manner) && /address not confirmed/.test(manner) && /Never make a caller say an address a third time/.test(manner));
+  check("a 'no' is never taken for a yes", /"No" is never a yes/.test(manner) && /never answer "perfect" or "got it"/.test(manner));
+  check("'yes, we do that' only for work the company wrote down — a closet company is not a flooring company", /"Yes, we do that" is only for work written below/.test(manner) && /never say yes to be agreeable/.test(manner));
+  check("a visit exists only once it is booked, with the address taken first; a late correction reaches the team", /A visit exists only once book_visit has answered "booked"/.test(text) && /the job's address — said back and confirmed — before you call it/.test(text) && /call take_message with the correction/.test(text));
+  const call = read("voice/call.mjs");
+  check("the voice server listens longer while details are taken, and puts the usual way back", /setDetail\(asksDetail\(text\)\)/.test(call) && /detailSilenceMs/.test(call) && /LISTEN_EVENT/.test(call) && /could not be changed mid-call/.test(call));
+  check("…shows the model the written version, with spoken street numbers as figures", /NOTE-TAKER — the caller's last words/.test(call) && /export function figures\(/.test(call) && /with the numbers as figures/.test(call));
+  check("…waits on half an address, and waits longer once it has cut a caller short", /export function looksUnfinished\(/.test(call) && /moreMs/.test(call) && /cutShort/.test(call) && /holdStepMs/.test(call));
+  check("…answers a short 'No' said over the desk instead of deleting it; a cough is still taken out", /export function overDeskSays\(/.test(call) && /overWaitMs/.test(call) && /STOP_WORD/.test(call));
+  check("…will not end on 'you're all set' with nothing booked, nor book without the address — once each", /book_visit was never called/.test(call) && /the address of the job is missing/.test(call) && /endHeld/.test(call) && /addressAsked/.test(call));
+  check("…and is told at once when it says a visit is set, or winds the call up, with a chosen time unbooked", /export const claimsBooked/.test(call) && /export const wrapsUp/.test(call) && /nothing is booked: book_visit has not answered/.test(call) && /claimFixes < 2/.test(call));
+  check("the rehearsal that found all this is in the repo, with the desk's real instructions to run it on", /cut-ins/.test(read("voice/test/drill.mjs")) && /deskInstructions/.test(read("qa/tools/desk-drill-brief.ts")));
 }
 
 // ── the voice of a spoken line ───────────────────────────────────────────────

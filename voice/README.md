@@ -66,6 +66,28 @@ The desk hears the caller's audio itself; a second model (`TRANSCRIBE_MODEL`) wr
 
 If the API refuses a session over it, the session is sent again as it ran before (`fellBack`, said on `/admin/health`), without it. A turn the transcriber fails on stays in the record as "(the caller spoke here — the words could not be written down)", so the app still makes a lead of the call, and the log says why once. `TRANSCRIBE_HINT=off` leaves the transcriber to guess again. A caller who speaks a language the company did not name is still answered by the desk; only the written record of their side suffers.
 
+## An address heard right, a caller not cut in on (build 4, 2026-11-22)
+
+The owner's own call: "12103 202nd Street Southeast" was read back as "1210 3rd Avenue Southeast" five times, each piece of it answered before the next was said, and every short "No" he said over the desk was thrown away. What the server does about it:
+
+- **While details are taken, a turn ends on a longer quiet.** When the desk's last line asked for an address, a number, a name or a spelling (or read one back), the turn detection is switched to the pause rule with `DETAIL_SILENCE_MS` (1.2 s) of quiet, and back to the call's usual way after (`setDetail`; a `session.update` of the input block alone, event id `desk_listen` — refused once, it is not tried again on that call).
+- **Half an answer is waited on.** A house number alone to "what's the address?", or three digits of a phone number, is plainly a piece (`looksUnfinished`): the caller is given `DETAIL_MORE_MS` (3 s) to go on before the desk asks for the rest.
+- **The model gets a second, written reading.** The transcriber's version of a detail turn — and of any turn with numbers in it — is put in front of the model as a `NOTE-TAKER` line before it answers (`NOTE_WAIT_MS`, 0.8 s at most), with spoken numbers as figures (`figures`): "three hundred second street" → "302nd Street", "one-four-one-zero-three" → "14103". The desk's instructions say what the line is (the app's `deskManner`).
+- **A short "No" over the desk is answered.** A sound over the desk that is not loud or long enough to stop it at once used to be deleted. Now its written version decides (`overDeskSays`): words ("No.", "Hold on", two words or more) stop the desk and are answered; a nod ("mm-hm", "okay") is talked through; noise the transcriber made a word of ("Kindion.") is taken out, as is a sound with no written version after `OVER_WAIT_MS`.
+- **A call that answered into the caller's pause waits longer from then on** (`HOLD_STEP_MS`, twice at most; `HOLD_MS` is the hold every answer gets, 0 by default).
+- **No "you're all set" without a booking**: `end_call` after times were offered and nothing was booked or taken down is held once, with the reason; `book_visit` without the job's address is sent back for it once.
+
+### The drill
+
+`test/drill.mjs` is a practice caller against the real API, in-process with `call.mjs`: it pauses mid-sentence, dictates a made-up address in pieces ("one four one zero three … three hundred second street southeast"), says "No" over a wrong read-back and corrects it. It reports cut-ins, how many tries the address took, what was written down, and what the run cost (6 to 10 cents on the mini model).
+
+```
+npx tsx --tsconfig tsconfig.json qa/tools/desk-drill-brief.ts     # from the repo root: the desk's real instructions → voice/test/out/
+cd voice && OPENAI_API_KEY=sk-… node test/drill.mjs
+```
+
+On 2026-11-22, same caller, `gpt-realtime-mini`: the morning's engine — 14 cut-ins, ten wrong read-backs, the visit booked at the wrong address; build 4 — 0 to 2 cut-ins, the address right at the first or second read-back. The mini model still varies from run to run: read the call, not only the numbers.
+
 ## Models with an end date
 
 OpenAI has announced shut-down dates for what this server runs on today: **`gpt-realtime-mini` on 20 January 2027** (its replacement is `gpt-realtime-2.1-mini`, same price) and **`gpt-4o-mini-transcribe` on 26 February 2027** (`gpt-transcribe`). Neither is switched here yet because neither has been rehearsed against the real API. To try them: `VOICE_MODEL=gpt-realtime-2.1-mini TRANSCRIBE_MODEL=gpt-transcribe OPENAI_API_KEY=… node test/live.mjs` — the server already sends a reasoning model `reasoning: { effort: "minimal" }` (`REASONING_EFFORT`). When the rehearsal passes, set both in `fly.toml` (and `VOICE_MODEL` on Vercel for "Test it here"), then `fly deploy`.
@@ -74,5 +96,5 @@ OpenAI has announced shut-down dates for what this server runs on today: **`gpt-
 
 - `VOICE_MODEL` (default `gpt-realtime-mini`; `gpt-realtime` for the full model, about three times the cost). The app's "Test it here" (Settings → AI desk) reads the same variable on Vercel — set both to change the model everywhere.
 - `REALTIME_API` — `ga` (default) or `beta` for an account still on the older session shape.
-- `TURN_MODE` (`semantic` default, `server` = the pause rule), `VAD_EAGERNESS` (`medium`; a brief's own choice wins), `VAD_THRESHOLD` / `VAD_PREFIX_MS` / `VAD_SILENCE_MS` (the pause rule's numbers), `BARGE_IN_MS`, `NOISE_REDUCTION`, `TRANSCRIBE_HINT` (`off` = the transcriber guesses the language), `QUIET_FIRST_MS` / `QUIET_NEXT_MS` / `QUIET_ASKS`, `TRANSCRIBE_MODEL`, `REASONING_EFFORT`, `SESSION_WAIT_MS`.
+- `TURN_MODE` (`semantic` default, `server` = the pause rule), `VAD_EAGERNESS` (`medium`; a brief's own choice wins), `VAD_THRESHOLD` / `VAD_PREFIX_MS` / `VAD_SILENCE_MS` (the pause rule's numbers), `BARGE_IN_MS`, `NOISE_REDUCTION`, `TRANSCRIBE_HINT` (`off` = the transcriber guesses the language), `DETAIL_SILENCE_MS` (0 = no change of listening while details are taken) / `DETAIL_MORE_MS` / `NOTE_WAIT_MS` (0 = no written second reading) / `HOLD_MS` / `HOLD_STEP_MS` / `OVER_WAIT_MS`, `QUIET_FIRST_MS` / `QUIET_NEXT_MS` / `QUIET_ASKS`, `TRANSCRIBE_MODEL`, `REASONING_EFFORT`, `SESSION_WAIT_MS`.
 - A call is capped at the `maxSeconds` the app sends (10 minutes by default); the desk is told to wrap up 30 s before.
