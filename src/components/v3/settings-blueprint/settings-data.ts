@@ -29,7 +29,7 @@ import type { SmsRegistrationView } from '@/lib/sms/registrationShared';
 import type { CompanyFacts, DeskProfile } from '@/lib/aiDesk/profile';
 import type { DeskReviewItem } from '@/lib/aiDesk/tradePresets';
 import type { ForwardCheck } from '@/lib/aiDesk/forwardCheck';
-import type { CallsGo, DeskBalance, DeskForwarding, DeskMode, DeskPackRecord, DeskUse, DeskVoice } from '@/lib/aiDesk/shared';
+import type { CallsGo, DeskBalance, DeskForwarding, DeskListen, DeskMode, DeskPackRecord, DeskUse, DeskVoice } from '@/lib/aiDesk/shared';
 
 export type IconName =
   | 'i-arrow'
@@ -1222,6 +1222,13 @@ export const DESK_COPY = {
   // describe the business → the professional write-up (2026-10-14)
   describeTitle: 'Describe your business',
   describeSub: 'Talk or type the way you\u2019d brief a new office manager — what you do, how you work, your area, prices, warranty, what makes you different. JobFlex corrects it and writes it up professionally; the desk answers callers\u2019 questions from it.',
+  // read it off the company's own website (2026-11-21)
+  siteTitle: 'Have a website? Start from it',
+  siteSub: 'JobFlex reads your site and writes what it says into the box below — then you check it, add what\u2019s missing and press Write it professionally.',
+  sitePlaceholder: 'yourcompany.com',
+  siteRead: 'Read my website',
+  siteReading: 'Reading…',
+  siteDone: (site: string, pages: number) => `Read ${pages} page${pages === 1 ? '' : 's'} of ${site} — it\u2019s in the box. Check every line, then press Write it professionally.`,
   coverageTitle: 'Covered so far',
   writePro: 'Write it professionally',
   rewritePro: 'Write it again from this',
@@ -1301,7 +1308,16 @@ export const DESK_COPY = {
   previewLoading: 'Looking…',
   previewNone: 'Nothing open in the next 7 days.',
   step4: 'Voice and a test',
-  step4Sub: 'Pick the voice, ask it something by text, then call it from this browser.',
+  step4Sub: 'Pick the voice and how patiently it listens, ask it something by text, then call it from this browser.',
+  // how it listens (2026-11-21: "it listens till the end … very fast reacting")
+  listenTitle: 'How it listens',
+  listenSub: 'The desk answers the moment a caller finishes a sentence, and waits when they stop mid-thought ("I was thinking about, um…"). This is how long it waits before it speaks.',
+  // the hello (2026-11-21: "hello, it's Smart Space Closet, how can I help you?")
+  helloTitle: 'One-click greetings',
+  helloUse: 'Use this',
+  helloInUse: 'In use',
+  helloFine: 'Said word for word when the desk picks up. Change any word.',
+  helloLaw: 'Not legal advice — the rules on recorded calls differ by state.',
   // a number customers already know: forwarded at the carrier, not in JobFlex
   forwardTip: (number: string) => `Have a number customers already know? Forward it to ${number} at your phone carrier and the desk answers that one too — Verizon: dial *72 then the number (*73 turns it off); AT&T and T-Mobile: dial **21*, the number, then # (##21# turns it off). Your own phone keeps working as before.`,
   // the voice, and the month's minutes (step 4)
@@ -1560,6 +1576,8 @@ export interface DeskSettingsData {
   mode: DeskMode;
   /** The voice the live desk speaks with (lib/aiDesk/shared VOICES). */
   voice: DeskVoice;
+  /** How long the desk waits on a caller's unfinished thought (lib/aiDesk/shared DESK_LISTEN). */
+  listen: DeskListen;
   /** How the company's own phone reaches the desk (set at the carrier). */
   forwarding: DeskForwarding;
   /** The number customers call the company on (Organization.phone), as typed. */

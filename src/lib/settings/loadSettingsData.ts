@@ -652,6 +652,7 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     assistantOnPlan: !phoneLocked,
     mode: d.mode,
     voice: d.voice,
+    listen: d.listen,
     forwarding: d.forwarding,
     businessPhone: orgRow?.phone?.trim() || null,
     timezone: orgRow?.timezone || "America/New_York",

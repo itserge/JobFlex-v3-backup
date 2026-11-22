@@ -96,6 +96,7 @@ scripts:
   - { file: admin-tasks-team.check.ts, suite: logic, kind: check, status: live, note: "added upstream 2026-10-15 (e7a1580a) in scripts/qa, moved in the merge; forwarder left in scripts/qa" }
   - { file: ai-desk-forwarding.check.ts, suite: logic, kind: check, status: live }
   - { file: ai-desk-minutes.check.ts, suite: logic, kind: check, status: live, note: "its cleanup (slug qa-aidesk*) also removes ai-desk-route's orgs — never run the two at once" }
+  - { file: ai-desk-manner.check.ts, suite: logic, kind: check, status: live, note: "how the AI desk answers and carries a call (owner 2026-11-21: hello, it's <company>, how can I help you — not 'this is your virtual assistant'; it listens till the end, loyal, professional, fast, can talk about anything, the smart questions first, easy to connect): the hello and the company's name as a person says it; the three one-click greetings and the note about recorded lines; the old stock greeting read as the new one and a greeting of their own left alone; the three ways of listening and what the voice server is sent; the manner written into the instructions; the website read into the description; the natural voice of every spoken line; the voice server's build" }
   - { file: ai-desk-overview.check.ts, suite: logic, kind: check, status: live, note: "added upstream 2026-10-14 while the move was in progress" }
   - { file: ai-desk-presets.check.ts, suite: logic, kind: check, status: live }
   - { file: ai-desk-profile.check.ts, suite: logic, kind: check, status: live }

@@ -42,6 +42,7 @@ import { sendText } from "@/lib/sms/send";
 import { appBaseUrl } from "@/lib/appUrl";
 import { OUTREACH_SENDER, outreachLetter } from "./letter";
 import { listProspects, newProspectId, optOutId, readProspect, updateProspect, writeProspect } from "./store";
+import { SAY } from "@/lib/sdk/twilioVoice";
 
 /** The company a call token names for these calls: none — JobFlex itself. */
 export const OUTREACH_ORG = "jobflex-outreach";
@@ -328,7 +329,7 @@ export async function outreachAnswered(id: string, params: Record<string, string
   if (answeredBy && /^machine_end/.test(answeredBy)) {
     await updateProspect(id, (x) => withLastCall(x, { status: "voicemail", outcome: "voicemail", answeredBy }));
     const say = outreachVoicemail(p, await outreachFrom(), SITE);
-    return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Say voice="Polly.Joanna">${xmlEsc(say)}</Say><Hangup/></Response>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Say ${SAY}>${xmlEsc(say)}</Say><Hangup/></Response>`;
   }
   if (answeredBy && (/^machine/.test(answeredBy) || answeredBy === "fax")) {
     await updateProspect(id, (x) => withLastCall(x, { status: "no-answer", outcome: "no-answer", answeredBy }));

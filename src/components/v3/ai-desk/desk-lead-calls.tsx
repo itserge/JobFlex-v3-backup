@@ -85,7 +85,7 @@ export function DeskLeadCalls({ desk }: { desk: DeskSettingsData }) {
             <span className={s.h}>What the desk keeps to</span>
             <ul className={s.rules}>
               <li>Calls 9 AM–7 PM your time, Monday to Saturday. A lead that comes in later is called the next morning.</li>
-              <li>Says it&rsquo;s your virtual assistant and that the call is recorded, and asks for the person by name.</li>
+              <li>Says it&rsquo;s your AI assistant on a recorded line, and asks for the person by name.</li>
               <li>Never calls a number that texted STOP, or anyone who asked not to be called again.</li>
               <li>No answer: a short voicemail with your number. A text follows only to people who agreed to your texts.</li>
             </ul>

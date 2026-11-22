@@ -67,13 +67,22 @@ export const DEFAULT_VOICE_MODEL = "gpt-realtime-mini";
 
 export type RealtimeApi = "ga" | "beta";
 
-/** How the test listens — the phone desk's stricter, more patient detector (voice/call.mjs TURN, 2026-10-14: "it
- *  interrupts real fast, so sensitive"), with the laptop's far-field noise reduction. The browser's WebRTC cuts its own
- *  playback on an interruption, so here the server still interrupts and answers by itself. */
+/** How the test listened until 2026-11-21, and still does when the API will not take the new way (`classic`): the
+ *  phone desk's stricter, more patient pause rule (voice/call.mjs TURN, 2026-10-14: "it interrupts real fast, so
+ *  sensitive"), with the laptop's far-field noise reduction. The browser's WebRTC cuts its own playback on an
+ *  interruption, so here the server still interrupts and answers by itself. */
 export const TEST_TURN = { type: "server_vad", threshold: 0.7, prefix_padding_ms: 300, silence_duration_ms: 800 } as const;
 
-/** The session the ephemeral key is minted for — GA shape, or the beta shape when REALTIME_API=beta (as voice/call.mjs). */
-export function testSession(input: { instructions: string; voice: string; model: string; api: RealtimeApi }): Record<string, unknown> {
+/** How the test listens: as the phone desk does — a caller's turn ends when the thought does, and how long an
+ *  unfinished one is waited for is the company's choice (lib/aiDesk/shared DESK_LISTEN → `eagerness`). */
+export function testTurn(eagerness: "low" | "medium" | "high" | null): Record<string, unknown> {
+  return eagerness ? { type: "semantic_vad", eagerness } : { ...TEST_TURN };
+}
+
+/** The session the ephemeral key is minted for — GA shape, or the beta shape when REALTIME_API=beta (as voice/call.mjs).
+ *  `eagerness` null = the pause rule (the beta shape always: it never learned the other). */
+export function testSession(input: { instructions: string; voice: string; model: string; api: RealtimeApi; eagerness?: "low" | "medium" | "high" | null }): Record<string, unknown> {
+  const turn = testTurn(input.api === "beta" ? null : (input.eagerness ?? null));
   if (input.api === "beta") {
     return {
       model: input.model,
@@ -93,7 +102,7 @@ export function testSession(input: { instructions: string; voice: string; model:
     instructions: input.instructions,
     output_modalities: ["audio"],
     audio: {
-      input: { transcription: { model: "gpt-4o-mini-transcribe" }, noise_reduction: { type: "far_field" }, turn_detection: TEST_TURN },
+      input: { transcription: { model: "gpt-4o-mini-transcribe" }, noise_reduction: { type: "far_field" }, turn_detection: turn },
       output: { voice: input.voice },
     },
     tools: DESK_TOOLS,
@@ -150,8 +159,19 @@ export function readRealtimeEvent(raw: unknown): TestEvent {
   return null;
 }
 
-/** The first client event on the channel: the desk speaks first, as on a real call. */
-export const GREET_FIRST = { type: "response.create", response: { instructions: "Start the call by saying your GREETING exactly as written in your instructions — every word of it, including that this is a virtual assistant and the call is recorded — then wait for the caller." } } as const;
+/** The first client event on the channel: the desk speaks first, as on a real call — the greeting's own words and
+ *  nothing more (the same order the voice server gives, voice/call.mjs greetingOrder). */
+export function greetFirst(greeting: string): { type: "response.create"; response: { instructions: string } } {
+  const words = (greeting || "").replace(/\s+/g, " ").trim().slice(0, 500).replace(/"/g, "'");
+  return {
+    type: "response.create",
+    response: {
+      instructions: words
+        ? `The call has just connected. Say exactly these words, in a warm, natural voice, and nothing before or after them — then stop and listen: "${words}"`
+        : "Start the call by saying your GREETING exactly as written in your instructions — those words and nothing more — then wait for the caller.",
+    },
+  };
+}
 
 /** A tool's result back to the model, then the model's next turn. */
 export const toolOutputEvents = (callId: string, output: unknown): Array<Record<string, unknown>> => [

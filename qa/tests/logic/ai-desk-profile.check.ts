@@ -29,13 +29,13 @@ const facts = factsFor({
 check("the facts: city from the address, services with their prices, a default timezone", facts.city === "Bellevue" && facts.services[1] === "Leak call — $149 leak diagnosis" && facts.timezone === "America/Los_Angeles", JSON.stringify(facts));
 
 const base = profileFromFacts(facts);
-check("the starting profile greets by name, says it is a virtual assistant and that the call is recorded", /^Thanks for calling Ridgeline Roofing Co\. This is/.test(base.greeting) && /virtual assistant/.test(base.greeting) && /recorded/.test(base.greeting), base.greeting);
+check("the starting profile's hello: the company's name the way a person answers, a recorded line, how can I help — no 'virtual assistant'", base.greeting === "Hello, it's Ridgeline Roofing Co. on a recorded line. How can I help you?" && !/virtual|assistant/i.test(base.greeting), base.greeting);
 check("…knows the trades, the city, the hours and the booked services; never quotes a price", /Roofing, Gutters/.test(base.about) && base.serviceArea === "Bellevue and nearby" && base.hours === facts.hoursWords && base.services.length === 2 && /never quotes a price/.test(base.pricing) && base.neverSay.length === 3);
 check("what it still needs: credentials only (the rest is on file)", JSON.stringify(gapQuestions(base)) === JSON.stringify(["Are you licensed and insured, and do you offer a warranty?"]), JSON.stringify(gapQuestions(base)));
 check("an empty profile asks about everything", gapQuestions(EMPTY_PROFILE).length === 6);
 
 const prompt = composePrompt("We do roofs and gutters in Bellevue and the Eastside. Licensed and insured, 10 year workmanship warranty. Free estimates, leak calls are $149. Open 7 to 5 weekdays. Emergencies: a leak during rain is urgent, book the first slot. We speak English and Spanish.", facts);
-check("the prompt carries the facts and the owner's words, and asks for the profile, questions and samples", /Company: Ridgeline Roofing Co\./.test(prompt) && /«We do roofs and gutters/.test(prompt) && /"questions"/.test(prompt) && /"samples"/.test(prompt) && /virtual assistant and that the call is recorded/.test(prompt));
+check("the prompt carries the facts and the owner's words, and asks for the profile, questions and samples", /Company: Ridgeline Roofing Co\./.test(prompt) && /«We do roofs and gutters/.test(prompt) && /"questions"/.test(prompt) && /"samples"/.test(prompt) && /the way a person answers a company phone/.test(prompt) && !/must say it is a virtual assistant/.test(prompt));
 
 const composed = cleanCompose(
   {
@@ -53,7 +53,7 @@ const edited = cleanProfile({ ...composed.profile, greeting: "  Thanks for   cal
 check("the form's text reads as lists, spaces tidied", edited.greeting === "Thanks for calling." && edited.services.join("|") === "Roofs|Gutters|Siding" && edited.neverSay.join("|") === "a|b");
 
 const instr = deskInstructions(composed.profile, facts, "ANSWER");
-check("the working instructions: the company, the recording, every section, the never list, booking from the calendar only", /phone assistant for Ridgeline Roofing Co\., a Roofing, Gutters company/.test(instr) && /Every call is recorded/.test(instr) && /PRICES:\nFree estimates; leak calls are \$149\./.test(instr) && /NEVER:\n- Never quote a roof price/.test(instr) && /never invent one/.test(instr) && /Speak English, Spanish/.test(instr) && /books online at https:\/\/www\.jobflex\.app\/book\/ridgeline/.test(instr));
+check("the working instructions: the company, the recording, every section, the never list, booking from the calendar only", /You answer the phone for Ridgeline Roofing Co\., a Roofing, Gutters company/.test(instr) && /The line is recorded/.test(instr) && /PRICES:\nFree estimates; leak calls are \$149\./.test(instr) && /NEVER:\n- Never quote a roof price/.test(instr) && /never invent one/.test(instr) && /Speak English, Spanish/.test(instr) && /books online at https:\/\/www\.jobflex\.app\/book\/ridgeline/.test(instr));
 check("…in FORWARD mode it knows the phone rang first", /nobody picked up/.test(deskInstructions({ ...composed.profile, transfer: "" }, facts, "FORWARD")));
 check("the try-it box asks for JSON", /"answer"/.test(ASK_FORMAT));
 
