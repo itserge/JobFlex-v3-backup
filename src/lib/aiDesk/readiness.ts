@@ -58,10 +58,17 @@ const voiceModel = () => process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL;
 /**
  * The voice server build this app is written for (voice/server.mjs BUILD, said on its /health). An older server still
  * takes every call — it only lacks what the newer build learned: build 2 (2026-11-21) says the brief's own greeting,
- * ends a caller's turn when the thought does, opens the line faster, says one goodbye and hangs up on a silent line.
+ * ends a caller's turn when the thought does, opens the line faster, says one goodbye and hangs up on a silent line;
+ * build 3 (2026-11-22) tells the call's note-taker the company's languages, so a short or unclear sound is no longer
+ * written down in a language nobody spoke.
  */
-export const VOICE_BUILD = 2;
+export const VOICE_BUILD = 3;
 const OLD_BUILD = /older build/;
+/** What a server of that build still does, for the go-live card — the newest thing it lacks first. */
+export const olderBuildWords = (build: number): string =>
+  build < 2
+    ? "it still ends a caller's turn on a pause, starts the hello later and never hangs up on a silent line"
+    : "the written record of a call still guesses the caller's language, so an unclear word can come out in a foreign one";
 const healthUrlOf = (ws: string) => ws.trim().replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/+$/, "") + "/health";
 
 async function probeVoiceServer(): Promise<ReadinessItem> {
@@ -93,7 +100,7 @@ async function probeVoiceServer(): Promise<ReadinessItem> {
     if (secret === "unchecked") words.push("secret not checked yet — the server on Fly is from before this check: `git pull`, then `fly deploy` in voice/, and it will be");
     if (!sameModel) words.push(`the app's VOICE_MODEL is ${voiceModel()}: set the same on both`);
     const build = typeof j.build === "number" && j.build > 0 ? j.build : 1;
-    if (build < VOICE_BUILD) words.push(`the server on Fly is an older build (${build}; the app is written for ${VOICE_BUILD}) — calls are answered, but it still ends a caller's turn on a pause, starts the hello later and never hangs up on a silent line: update it with \`bash go-live.sh\` in voice/`);
+    if (build < VOICE_BUILD) words.push(`the server on Fly is an older build (${build}; the app is written for ${VOICE_BUILD}) — calls are answered, but ${olderBuildWords(build)}: update it with \`bash go-live.sh\` in voice/`);
     else words.push(`build ${build}`);
     return { key: "voice", label: "Voice server", state: sameModel && secret !== "mismatch" && build >= VOICE_BUILD ? "ok" : "warn", detail: words.join(" · ") };
   } catch (err) {
@@ -245,7 +252,7 @@ export async function deskReadiness(adminUserId: string | null = null): Promise<
     else if (lastFailure && /api key/i.test(lastFailure.error)) steps.push("OpenAI refuses the key on Fly: set it again in voice/ — `fly secrets set OPENAI_API_KEY='sk-…'` (a fresh key from platform.openai.com/api-keys, pasted with nothing before or after it) — then call once more.");
     else if (lastFailure && /model/i.test(lastFailure.error)) steps.push(`OpenAI refuses the model: ${lastFailure.error} — set VOICE_MODEL on Fly (fly.toml) and Vercel to one your account has, e.g. gpt-realtime.`);
     else if (lastFailure) steps.push(`The last call failed — ${lastFailure.error}. Fix that, then call once more; \`fly logs -a jobflex-voice\` has the server's side.`);
-    else if (OLD_BUILD.test(voice.detail)) steps.push("Update the voice server so callers get the new listening and the faster hello: in voice/, `fly auth login` if it asks, then `bash go-live.sh` (it only re-deploys; the secrets stay). /health then says the new build.");
+    else if (OLD_BUILD.test(voice.detail)) steps.push("Update the voice server so calls get what the newer build learned: in voice/, `fly auth login` if it asks (the Fly account that owns jobflex-voice), then `bash go-live.sh` (it only re-deploys; the secrets stay). /health then says the new build.");
     else if (lastFellBack) steps.push("OpenAI would not take the desk's new way of listening, so calls run on the pause rule (nothing is broken). Tell the developer the words above; `fly secrets set TURN_MODE=server -a jobflex-voice` stops it trying on every call.");
     else steps.push("The voice server is set but not right: check `fly status`, the DNS name in VOICE_SERVER_URL, and VOICE_MODEL on both sides.");
   }

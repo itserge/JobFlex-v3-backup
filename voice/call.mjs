@@ -151,6 +151,8 @@ export function frameLevel(b64) {
 const AUDIO_DELTA = new Set(["response.output_audio.delta", "response.audio.delta"]);
 const ASSISTANT_TEXT = new Set(["response.output_audio_transcript.done", "response.audio_transcript.done"]);
 const USER_TEXT = new Set(["conversation.item.input_audio_transcription.completed"]);
+/** The caller's line in the record when the transcriber failed on a turn. */
+export const UNWRITTEN = "(the caller spoke here — the words could not be written down)";
 
 export class Call {
   /**
@@ -507,6 +509,14 @@ export class Call {
       this.transcript.push({ role: "caller", text: String(ev.transcript).trim() });
       return;
     }
+    // The transcriber could not write a turn down (the desk heard it all the same): the record says somebody spoke —
+    // so the app still makes a lead of the call — and the log says why, once.
+    if (t === "conversation.item.input_audio_transcription.failed") {
+      this.transcript.push({ role: "caller", text: UNWRITTEN });
+      if (!this.unwritten) this.log(`a caller's words were not written down: ${String(ev.error?.message ?? "no reason given").slice(0, 200)}`);
+      this.unwritten = (this.unwritten ?? 0) + 1;
+      return;
+    }
     if (ASSISTANT_TEXT.has(t) && ev.transcript) {
       this.transcript.push({ role: "desk", text: String(ev.transcript).trim() });
       return;
@@ -727,6 +737,32 @@ export function toolsFor(brief) {
 
 /** The model that writes down what the caller said (the call's transcript on the Phone page — the desk itself hears the audio). */
 const TRANSCRIBE = process.env.TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe";
+/** TRANSCRIBE_HINT=off: the transcriber is left to guess the language, as every call ran before build 3. */
+const TRANSCRIBE_HINT = process.env.TRANSCRIBE_HINT !== "off";
+/** The newer transcribers take a list of expected languages; the 4o ones and whisper take a single one. */
+const takesLanguageList = (model) => /^gpt-(?:live-)?transcribe/.test(String(model || ""));
+
+/**
+ * What the transcriber is told to expect (build 3, 2026-11-22 — the owner's own call, spoken in English, had "Иди"
+ * and "Kindion." in its transcript: left to guess, the model writes a short or unclear sound in whichever language
+ * it resembles). The brief's `transcribe` (the app's lib/aiDesk/shared transcribeBrief) brings `languages` — ISO
+ * 639-1 codes, when the company's languages are all ones the app knows the code of — and a `prompt` naming them:
+ *   one code                     → `language` (the words are written in it)
+ *   several codes, a newer model → `languages`
+ *   otherwise                    → the prompt, no language forced
+ * A brief without it (an older app, JobFlex's own outreach calls) → the model alone, as before. `safe`: as before too,
+ * so a session the API refused over this is taken the second time.
+ */
+export function transcription(brief, { safe = false, model = TRANSCRIBE, hint = TRANSCRIBE_HINT } = {}) {
+  if (safe) return { model: "gpt-4o-mini-transcribe" };
+  const t = hint && brief && typeof brief.transcribe === "object" && brief.transcribe ? brief.transcribe : null;
+  if (!t) return { model };
+  const codes = Array.isArray(t.languages) ? [...new Set(t.languages.filter((c) => typeof c === "string" && /^[a-z]{2}$/.test(c)))].slice(0, 5) : [];
+  const prompt = typeof t.prompt === "string" ? t.prompt.replace(/[\r\n<>]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) : "";
+  if (codes.length === 1) return takesLanguageList(model) ? { model, languages: codes } : { model, language: codes[0] };
+  if (codes.length > 1 && takesLanguageList(model)) return { model, languages: codes };
+  return prompt ? { model, prompt } : { model };
+}
 /** Reasoning models (gpt-realtime-2 and later) think before they speak: the least of it, for the phone. */
 const REASONING = ["minimal", "low", "medium", "high"].includes(process.env.REASONING_EFFORT) ? process.env.REASONING_EFFORT : "minimal";
 const reasons = (model) => /realtime-(?:[2-9]|\d\d)/.test(String(model || ""));
@@ -747,7 +783,7 @@ export function sessionUpdate(brief, api = "ga", { safe = false, model = process
         voice,
         input_audio_format: "g711_ulaw",
         output_audio_format: "g711_ulaw",
-        input_audio_transcription: { model: TRANSCRIBE },
+        input_audio_transcription: transcription(brief, { safe }),
         ...(TURN.noiseReduction ? { input_audio_noise_reduction: { type: TURN.noiseReduction } } : {}),
         turn_detection: turnDetection(listen),
         tools: toolsFor(brief),
@@ -766,7 +802,7 @@ export function sessionUpdate(brief, api = "ga", { safe = false, model = process
       audio: {
         input: {
           format: { type: "audio/pcmu" },
-          transcription: { model: safe ? "gpt-4o-mini-transcribe" : TRANSCRIBE },
+          transcription: transcription(brief, { safe }),
           ...(TURN.noiseReduction ? { noise_reduction: { type: TURN.noiseReduction } } : {}),
           turn_detection: turnDetection(listen),
         },

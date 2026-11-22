@@ -89,7 +89,7 @@ export const PROFILE_SECTIONS: readonly { key: keyof DeskProfile; label: string;
   { key: "emergencies", label: "Emergencies", hint: "What counts, and what the desk does — book today, transfer, or take the number.", kind: "long" },
   { key: "neverSay", label: "Never say or promise", hint: "One per line.", kind: "list" },
   { key: "transfer", label: "When to hand the call to a person", hint: "Who asks for it, what is urgent.", kind: "text" },
-  { key: "languages", label: "Languages", hint: "One per line.", kind: "list" },
+  { key: "languages", label: "Languages", hint: "One per line — every language your callers speak. The desk answers in them, and a call's written record is taken down in them.", kind: "list" },
 ];
 
 /** What JobFlex already knows about the company — the profile's starting point, and the facts in the prompt. */

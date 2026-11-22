@@ -54,7 +54,7 @@ import { finishCall, readCallOutcome, type CallOutcome } from "./liveCall";
 import { deskBalanceFor } from "./minutes";
 import { readDeskSettings } from "./numbers";
 import { deskInstructions, profileFromFacts, withFinancingAnswer } from "./profile";
-import { listenBrief, parseDeskSettings, prettyPhone } from "./shared";
+import { listenBrief, parseDeskSettings, prettyPhone, transcribeBrief, type TranscribeBrief } from "./shared";
 import { DEFAULT_LEAD_CALL_HOURS, inLeadCallHours, LEAD_CALL_WINDOW, zoneClock, type LeadCallHours } from "./answerHours";
 import { DESK_TOOLS } from "./testCall";
 import { signCallToken, voiceServerConfigured, voiceStreamUrl, type CallToken } from "./voiceToken";
@@ -453,7 +453,7 @@ function requestWords(lead: LeadForCall): string {
   return (lead.description ?? "").trim();
 }
 
-export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; greeting: string; listen: ReturnType<typeof listenBrief>; tools: unknown[] } | { ok: false; error: string }> {
+export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; greeting: string; listen: ReturnType<typeof listenBrief>; transcribe: TranscribeBrief; tools: unknown[] } | { ok: false; error: string }> {
   const lead = t.ref ? ((await db.lead.findFirst({ where: { id: t.ref, organizationId: t.organizationId }, select: LEAD_SELECT })) as LeadForCall | null) : null;
   if (!lead) return { ok: false, error: "no such lead" };
   const [facts, settings, balance, call, smart] = await Promise.all([companyFacts(t.organizationId), readDeskSettings(t.organizationId), deskBalanceFor(t.organizationId).catch(() => null), readLeadCall(lead.id), smartBookExtras(t.organizationId, lead.id)]);
@@ -479,7 +479,7 @@ export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructi
     .join("\n\n");
   const maxSeconds = balance ? Math.max(60, Math.min(600, balance.remainingSeconds)) : 600;
   // "ANSWER", whatever the desk's mode: FORWARD's words ("the company phone rang first…") describe a call coming in.
-  return { ok: true, instructions: `${deskInstructions(profile, facts, "ANSWER", settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting, listen: listenBrief(settings.listen), tools: [...DESK_TOOLS, DO_NOT_CALL_TOOL, ...(smart?.tools ?? [])] };
+  return { ok: true, instructions: `${deskInstructions(profile, facts, "ANSWER", settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting, listen: listenBrief(settings.listen), transcribe: transcribeBrief(profile.languages), tools: [...DESK_TOOLS, DO_NOT_CALL_TOOL, ...(smart?.tools ?? [])] };
 }
 
 /** A tool the lead call's brief brought (voice/call.mjs posts it to /api/desk/tool). */

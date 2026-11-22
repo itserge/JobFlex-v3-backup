@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WebSocket as WS, WebSocketServer } from "ws";
-import { Call, frameLevel, greetingOrder, listenFor, sessionUpdate, toolsFor, TOOLS, TURN, turnDetection } from "../call.mjs";
+import { Call, frameLevel, greetingOrder, listenFor, sessionUpdate, toolsFor, TOOLS, transcription, TURN, turnDetection, UNWRITTEN } from "../call.mjs";
 import { fakeApp, fakeRealtime, OUTREACH_TOOLS, SPEECH, twilioClient } from "./fakes.mjs";
 
 function serve({ app, realtime, api = "ga", quiet = undefined }) {
@@ -434,4 +434,46 @@ test("a question and end_call in one breath: the call is not ended on the answer
   await call2.tool("end_call", "c3", "{}");
   assert.equal(call2.pendingClose, "ended");
   for (const t of [...call.timers, ...call2.timers]) clearTimeout(t);
+});
+
+test("the note-taker is told the company's languages: one is written in that language, several are named, and the way back says nothing", () => {
+  const M = "gpt-4o-mini-transcribe";
+  // The owner's call of 2026-11-22: English, with "Иди" in the transcript. An English desk's brief says so.
+  assert.deepEqual(transcription({ transcribe: { languages: ["en"], prompt: "" } }), { model: M, language: "en" });
+  assert.deepEqual(transcription({ transcribe: { languages: ["es"], prompt: "" } }), { model: M, language: "es" });
+  // Two languages: this transcriber takes one `language` only, so none is forced — the line names them.
+  assert.deepEqual(transcription({ transcribe: { languages: ["en", "es"], prompt: "The caller speaks English or Spanish." } }), { model: M, prompt: "The caller speaks English or Spanish." });
+  // A language the app has no code for: the line alone.
+  assert.deepEqual(transcription({ transcribe: { languages: [], prompt: "The caller speaks Hmong." } }), { model: M, prompt: "The caller speaks Hmong." });
+  // The newer transcribers take a list.
+  assert.deepEqual(transcription({ transcribe: { languages: ["en", "es"], prompt: "x" } }, { model: "gpt-transcribe" }), { model: "gpt-transcribe", languages: ["en", "es"] });
+  assert.deepEqual(transcription({ transcribe: { languages: ["en"], prompt: "" } }, { model: "gpt-live-transcribe" }), { model: "gpt-live-transcribe", languages: ["en"] });
+  // No brief of it (an older app, an outreach call), junk, or switched off: the model alone, as before.
+  assert.deepEqual(transcription({}), { model: M });
+  assert.deepEqual(transcription(null), { model: M });
+  assert.deepEqual(transcription({ transcribe: "en" }), { model: M });
+  assert.deepEqual(transcription({ transcribe: { languages: ["english", "EN", 7, "e"], prompt: 5 } }), { model: M }, "only two-letter codes are sent on");
+  assert.deepEqual(transcription({ transcribe: { languages: ["en", "en"], prompt: "" } }), { model: M, language: "en" });
+  assert.deepEqual(transcription({ transcribe: { languages: ["en"], prompt: "" } }, { hint: false }), { model: M });
+  assert.equal(transcription({ transcribe: { languages: [], prompt: `a\n<b>${"x".repeat(400)}` } }).prompt.length, 200, "a prompt is one line, cut to size");
+  assert.ok(!/[\n<>]/.test(transcription({ transcribe: { languages: [], prompt: "a\n<b> c" } }).prompt));
+  // In the session, both shapes — and never in the session sent again after a refusal.
+  const brief = { instructions: "x", transcribe: { languages: ["en"], prompt: "" } };
+  assert.deepEqual(sessionUpdate(brief).session.audio.input.transcription, { model: M, language: "en" });
+  assert.deepEqual(sessionUpdate(brief, "beta").session.input_audio_transcription, { model: M, language: "en" });
+  assert.deepEqual(sessionUpdate(brief, "ga", { safe: true }).session.audio.input.transcription, { model: M });
+  assert.deepEqual(sessionUpdate({ instructions: "x" }).session.audio.input.transcription, { model: M }, "a brief without it changes nothing");
+});
+
+test("a turn the transcriber could not write down still stands in the record, and the log says why once", async () => {
+  const logs = [];
+  const call = new Call({ twilio: { on() {}, send() {}, close() {}, readyState: 1 }, openAI: async () => null, app: { post: async () => ({ ok: true }) }, log: (m) => logs.push(m), quiet: { firstMs: 0, nextMs: 0, asks: 0 } });
+  call.ai = { readyState: 1, send() {}, close() {} };
+  await call.onOpenAI(JSON.stringify({ type: "conversation.item.input_audio_transcription.failed", item_id: "i1", error: { message: "language not supported" } }));
+  await call.onOpenAI(JSON.stringify({ type: "conversation.item.input_audio_transcription.failed", item_id: "i2", error: { message: "language not supported" } }));
+  await call.onOpenAI(JSON.stringify({ type: "conversation.item.input_audio_transcription.completed", item_id: "i3", transcript: "The floor replacement." }));
+  assert.deepEqual(call.transcript, [{ role: "caller", text: UNWRITTEN }, { role: "caller", text: UNWRITTEN }, { role: "caller", text: "The floor replacement." }]);
+  assert.equal(logs.filter((l) => /not written down/.test(l)).length, 1);
+  assert.match(logs[0], /language not supported/);
+  for (const t of call.timers ?? []) clearTimeout(t);
 });

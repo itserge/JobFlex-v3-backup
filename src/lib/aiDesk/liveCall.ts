@@ -30,7 +30,7 @@ import { DESK_TOOLS } from "./testCall";
 import { bookedText, CONFIRM_BY_TEXT, NO_WRITTEN_CONFIRMATION } from "./confirm";
 import { companyFacts } from "./facts";
 import { readDeskSettings } from "./numbers";
-import { listenBrief } from "./shared";
+import { listenBrief, transcribeBrief, type TranscribeBrief } from "./shared";
 import { deskInstructions, profileFromFacts, withFinancingAnswer } from "./profile";
 import { deskFinancingAnswer } from "@/lib/financing/desk";
 import { noteDeskUse } from "./usage";
@@ -77,8 +77,9 @@ async function knownCaller(organizationId: string, from: string): Promise<{ name
 
 /** What the voice server is sent for a call. `greeting`: the hello, said word for word as the call opens; `listen`:
  *  how long an unfinished thought is waited for (both read by voice/call.mjs since its build 2 — an older server says
- *  the GREETING section of the instructions and listens by its own settings). */
-export type CallBrief = { ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; greeting: string; listen: ReturnType<typeof listenBrief>; tools?: unknown[] };
+ *  the GREETING section of the instructions and listens by its own settings). `transcribe`: the languages the call's
+ *  note-taker is told to expect (shared transcribeBrief; read since build 3 — an older server lets it guess). */
+export type CallBrief = { ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; greeting: string; listen: ReturnType<typeof listenBrief>; transcribe: TranscribeBrief; tools?: unknown[] };
 
 export async function callBrief(t: { callSid: string; organizationId: string; from: string }): Promise<CallBrief | { ok: false; error: string }> {
   const [facts, settings, caller, balance, smart] = await Promise.all([
@@ -110,7 +111,7 @@ export async function callBrief(t: { callSid: string; organizationId: string; fr
   ].filter(Boolean).join("\n");
   // A call is capped at ten minutes, or at what is left on the balance (a minute at least, so the desk can say so).
   const maxSeconds = balance ? Math.max(60, Math.min(600, balance.remainingSeconds)) : 600;
-  return { ok: true, instructions: `${deskInstructions(profile, facts, settings.mode, settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting: profile.greeting, listen: listenBrief(settings.listen), tools: smart ? smart.tools : deskCallTools() };
+  return { ok: true, instructions: `${deskInstructions(profile, facts, settings.mode, settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting: profile.greeting, listen: listenBrief(settings.listen), transcribe: transcribeBrief(profile.languages), tools: smart ? smart.tools : deskCallTools() };
 }
 
 /** SmartBook would text a caller who left a message (it is on, answers desk messages, and texts). */

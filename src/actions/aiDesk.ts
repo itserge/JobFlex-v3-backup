@@ -28,7 +28,7 @@ import { cleanWebsiteWords, pageWords, siteName, sitePages, WEBSITE_SYSTEM, webs
 import { siteUrl } from "@/lib/subFinder/email";
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
-import { cleanLeadCalls, clock, DESK_FORWARDING, DESK_LISTEN, DESK_MODES, DESK_PACK, dollars, LISTEN_WORDS, listenBrief, minutesLeftWords, minutesOf, validTimezone, VOICES, type DeskBalance, type DeskForwarding, type DeskLeadCalls, type DeskListen, type DeskMode, type DeskPackRecord, type DeskVoice } from "@/lib/aiDesk/shared";
+import { cleanLeadCalls, clock, DESK_FORWARDING, DESK_LISTEN, DESK_MODES, DESK_PACK, dollars, LISTEN_WORDS, listenBrief, minutesLeftWords, minutesOf, transcribeBrief, validTimezone, VOICES, type DeskBalance, type DeskForwarding, type DeskLeadCalls, type DeskListen, type DeskMode, type DeskPackRecord, type DeskVoice } from "@/lib/aiDesk/shared";
 import { leadCallReadiness } from "@/lib/aiDesk/leadCalls";
 import { answerHoursWords, checkAnswerHours, checkLeadCallHours, leadCallHoursWords, type DeskAnswerHours } from "@/lib/aiDesk/answerHours";
 import { deskBalanceFor, readDeskPacks, setAutoTopUp, settleDeskUse } from "@/lib/aiDesk/minutes";
@@ -366,10 +366,12 @@ export async function startDeskTest(): Promise<DeskActionResult<DeskTestStart>> 
   const api = realtimeApi();
   const model = voiceModel();
   const url = `${openAIBase()}/realtime/${api === "beta" ? "sessions" : "client_secrets"}`;
-  // The test listens the way the phone desk does (the company's choice); an API that will not take that is asked
-  // again with the pause rule the test ran on before — the test still happens.
-  const mint = (eagerness: "low" | "medium" | "high" | null) => {
-    const session = testSession({ instructions, voice: settings.voice, model, api, eagerness });
+  // The test listens the way the phone desk does (the company's choice) and its note-taker is told the company's
+  // languages; an API that will not take that is asked again with the pause rule and no language, as the test ran
+  // before — the test still happens.
+  const transcribe = transcribeBrief(profile.languages);
+  const mint = (eagerness: "low" | "medium" | "high" | null, plain = false) => {
+    const session = testSession({ instructions, voice: settings.voice, model, api, eagerness, transcribe: plain ? null : transcribe });
     return fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json", "OpenAI-Safety-Identifier": createHash("sha256").update(organizationId).digest("hex").slice(0, 40) },
@@ -378,9 +380,9 @@ export async function startDeskTest(): Promise<DeskActionResult<DeskTestStart>> 
   };
   try {
     let res = await mint(api === "beta" ? null : listenBrief(settings.listen).eagerness);
-    if (!res.ok && res.status === 400 && api !== "beta") {
-      console.warn("[aiDesk] the test's way of listening was refused, asking again with the pause rule:", (await res.text()).slice(0, 300));
-      res = await mint(null);
+    if (!res.ok && res.status === 400) {
+      console.warn("[aiDesk] the test's session was refused, asking again as it ran before:", (await res.text()).slice(0, 300));
+      res = await mint(null, true);
     }
     if (!res.ok) {
       console.error("[aiDesk] test key refused", res.status, (await res.text()).slice(0, 300));

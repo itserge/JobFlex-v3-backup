@@ -8,7 +8,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { defaultGreeting, deskInstructions, deskManner, EMPTY_PROFILE, factsFor, greetingAdvice, greetingChoices, greetingSays, helloFor, profileFromFacts, spokenName, upgradeGreeting, composePrompt } from "../../../src/lib/aiDesk/profile";
-import { DEFAULT_DESK, DESK_LISTEN, LISTEN_WORDS, listenBrief, parseDeskSettings } from "../../../src/lib/aiDesk/shared";
+import { DEFAULT_DESK, DESK_LISTEN, languagesIn, LISTEN_WORDS, listenBrief, parseDeskSettings, transcribeBrief } from "../../../src/lib/aiDesk/shared";
+import { testSession, testTranscription } from "../../../src/lib/aiDesk/testCall";
+import { olderBuildWords, VOICE_BUILD } from "../../../src/lib/aiDesk/readiness";
 import { cleanWebsiteWords, pageWords, siteName, sitePages, WEBSITE_SYSTEM, WEBSITE_WORDS_MAX, websitePrompt } from "../../../src/lib/aiDesk/website";
 import { recordingTwiml, SAY, SAY_VOICE, unavailableTwiml } from "../../../src/lib/sdk/twilioVoice";
 
@@ -151,6 +153,37 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
   check("…and no more of them than it can hold", websitePrompt("X", [{ url: "a", text: "x".repeat(20_000) }, { url: "b", text: "y".repeat(20_000) }]).length < 16_500);
   check("its answer is plain paragraphs, capped; nothing usable is nothing", cleanWebsiteWords({ description: "We replace roofs  and gutters.\n\n\n\nFree estimates;   leak calls are $149." }) === "We replace roofs and gutters.\n\nFree estimates; leak calls are $149." && cleanWebsiteWords({ description: "x".repeat(9000) }).length === WEBSITE_WORDS_MAX && cleanWebsiteWords({ description: "Coming soon" }) === "" && cleanWebsiteWords("nope") === "" && cleanWebsiteWords(null) === "");
   check("the site's name for the screen", siteName("https://www.ridgeline.test/about") === "ridgeline.test" && siteName("nope") === "nope");
+}
+
+// ── what the call's note-taker is told to expect (owner's test call, 2026-11-22: "Иди" in an English call) ──────
+{
+  const tb = (l: string[] | null) => JSON.stringify(transcribeBrief(l));
+  const EN = '{"languages":["en"],"prompt":""}';
+  check("a desk that names no language, or English, has its calls written down in English", tb(null) === EN && tb([]) === EN && tb(["English"]) === EN && tb(["english", "ENGLISH"]) === EN);
+  check("one language, as the owner typed it", tb(["Español"]) === '{"languages":["es"],"prompt":""}' && tb(["Spanish (Mexico)"]) === '{"languages":["es"],"prompt":""}' && tb(["русский"]) === '{"languages":["ru"],"prompt":""}' && tb(["Tiếng Việt"]) === '{"languages":["vi"],"prompt":""}' && tb(["한국어"]) === '{"languages":["ko"],"prompt":""}' && tb(["हिन्दी"]) === '{"languages":["hi"],"prompt":""}' && tb(["中文 (普通话)"]) === '{"languages":["zh"],"prompt":""}', [tb(["Español"]), tb(["русский"]), tb(["Tiếng Việt"]), tb(["한국어"]), tb(["हिन्दी"]), tb(["中文 (普通话)"])]);
+  check("two languages are named, never one forced — on two lines or on one", tb(["English", "Spanish"]) === '{"languages":["en","es"],"prompt":"The caller speaks English or Spanish."}' && tb(["English and Spanish"]) === tb(["English", "Spanish"]) && tb(["English (some Spanish)"]) === tb(["English", "Spanish"]) && tb(["English", "Русский", "Español"]) === '{"languages":["en","ru","es"],"prompt":"The caller speaks English, Russian or Spanish."}', [tb(["English and Spanish"]), tb(["English", "Русский", "Español"])]);
+  check("a language we have no code for is never written as another one", tb(["Hmong"]) === '{"languages":[],"prompt":"The caller speaks Hmong."}' && tb(["English", "Hmong"]) === '{"languages":[],"prompt":"The caller speaks English or Hmong."}' && tb(["English and Hmong"]) === '{"languages":[],"prompt":"The caller speaks English and Hmong."}', [tb(["Hmong"]), tb(["English", "Hmong"]), tb(["English and Hmong"])]);
+  check("what an owner types cannot break the line", !/[<>"\n]/.test(transcribeBrief(['Eng<lish>"\nx']).prompt) && transcribeBrief(Array(9).fill("Hmong " + "x".repeat(80))).prompt.length < 80);
+  const both = languagesIn("Bilingual: English/Spanish");
+  check("a line is read for every language it names, in the order written", both.found.map((f) => f.code).join() === "en,es" && !both.rest && languagesIn("Spanish, English").found.map((f) => f.code).join() === "es,en" && languagesIn("Klingon").found.length === 0 && languagesIn("Klingon").rest);
+  // The preset profile every desk starts from names English.
+  const fresh = profileFromFacts(factsFor({ name: "QA Co", phone: null, address: null, website: null, trades: [], hours: [], services: [], bookingUrl: null, timezone: null }));
+  check("a desk straight from the preset is written down in English", tb(fresh.languages) === EN && tb(EMPTY_PROFILE.languages) === EN, fresh.languages);
+  // The browser's test call says the same to its transcriber, and nothing when asked again after a refusal.
+  const M = "gpt-4o-mini-transcribe";
+  check("the test call's note-taker: one language written in it, several named, none = as before", JSON.stringify(testTranscription({ languages: ["en"], prompt: "" })) === `{"model":"${M}","language":"en"}` && JSON.stringify(testTranscription({ languages: ["en", "es"], prompt: "The caller speaks English or Spanish." })) === `{"model":"${M}","prompt":"The caller speaks English or Spanish."}` && JSON.stringify(testTranscription(null)) === `{"model":"${M}"}` && JSON.stringify(testTranscription({ languages: ["english"], prompt: "" })) === `{"model":"${M}"}`);
+  const ga = testSession({ instructions: "x", voice: "marin", model: "gpt-realtime-mini", api: "ga", eagerness: "medium", transcribe: transcribeBrief(["English"]) }) as { audio: { input: { transcription: unknown } } };
+  const beta = testSession({ instructions: "x", voice: "marin", model: "gpt-realtime-mini", api: "beta", transcribe: transcribeBrief(["English"]) }) as { input_audio_transcription: unknown };
+  const plain = testSession({ instructions: "x", voice: "marin", model: "gpt-realtime-mini", api: "ga", eagerness: null, transcribe: null }) as { audio: { input: { transcription: unknown } } };
+  check("…in the session it is minted with, both shapes", JSON.stringify(ga.audio.input.transcription) === `{"model":"${M}","language":"en"}` && JSON.stringify(beta.input_audio_transcription) === `{"model":"${M}","language":"en"}` && JSON.stringify(plain.audio.input.transcription) === `{"model":"${M}"}`);
+  const live = read("src/lib/aiDesk/liveCall.ts");
+  const leads = read("src/lib/aiDesk/leadCalls.ts");
+  const action = read("src/actions/aiDesk.ts");
+  check("every call's brief brings it: a call answered, a call the desk places, the test", /transcribe: transcribeBrief\(profile\.languages\)/.test(live) && /transcribe: transcribeBrief\(profile\.languages\)/.test(leads) && /transcribeBrief\(profile\.languages\)/.test(action) && /mint\(null, true\)/.test(action));
+  const call = read("voice/call.mjs");
+  check("the voice server passes it to its transcriber, not on the way back from a refusal, and keeps a turn it could not write", /export function transcription\(/.test(call) && /if \(safe\) return \{ model: "gpt-4o-mini-transcribe" \}/.test(call) && /transcription: transcription\(brief, \{ safe \}\)/.test(call) && /input_audio_transcription\.failed/.test(call) && /TRANSCRIBE_HINT/.test(call));
+  check("the go-live card says what an older server lacks, by build", VOICE_BUILD === 3 && /pause/.test(olderBuildWords(1)) && /language/.test(olderBuildWords(2)) && !/pause/.test(olderBuildWords(2)));
+  check("the Languages box says what it is for", /every language your callers speak/.test(read("src/lib/aiDesk/profile.ts")) && /written record/.test(read("src/lib/aiDesk/profile.ts")));
 }
 
 // ── the voice of a spoken line ───────────────────────────────────────────────

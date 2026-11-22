@@ -90,7 +90,7 @@ async function speak(text) {
       };
       switch (req.url) {
         case "/api/desk/call-brief":
-          return reply({ ok: true, instructions: INSTRUCTIONS, voice: process.env.LIVE_VOICE || "marin", maxSeconds: 150, callSid: "CAlive", greeting: GREETING, listen: { mode: "semantic", eagerness: EAGERNESS } });
+          return reply({ ok: true, instructions: INSTRUCTIONS, voice: process.env.LIVE_VOICE || "marin", maxSeconds: 150, callSid: "CAlive", greeting: GREETING, listen: { mode: "semantic", eagerness: EAGERNESS }, transcribe: { languages: ["en"], prompt: "" } });
         case "/api/desk/open-times":
           return reply({ ok: true, times: [{ id: "estimate|2026-10-15T15:00:00.000Z", label: "Thursday, October 15 · 8:00 AM", startsAt: "2026-10-15T15:00:00.000Z" }, { id: "estimate|2026-10-15T17:00:00.000Z", label: "Thursday, October 15 · 10:00 AM", startsAt: "2026-10-15T17:00:00.000Z" }], note: "Roof inspection and estimate — free, a 2-hour arrival window." });
         case "/api/desk/book":
