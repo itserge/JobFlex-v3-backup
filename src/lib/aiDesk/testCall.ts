@@ -18,16 +18,31 @@ export const DESK_TOOLS = [
   },
   {
     type: "function",
-    name: "book_visit",
-    description: "Book one of the open times for the caller. Only after the caller chose a time from open_times and gave their name and phone number.",
+    name: "check_time",
+    description: "Check the very day or time a caller asks for — \"Can you do Thursday at 2?\", \"Anything Friday morning?\". Call it whenever the caller names their own day or time, before you say whether it is open. Returns whether it is open (with its id for book_visit), or the nearest open times.",
     parameters: {
       type: "object",
       properties: {
-        time_id: { type: "string", description: "The id of the chosen time from open_times" },
+        day: { type: "string", description: "The day as the caller said it: a weekday (\"thursday\", \"next monday\"), \"today\", \"tomorrow\", or a date (\"november 26\")" },
+        time: { type: "string", description: "The time they asked for, when they named one: \"2 pm\", \"9:30 am\"" },
+        part: { type: "string", enum: ["morning", "afternoon", "evening"], description: "When they named only a part of the day" },
+        service: { type: "string", description: "What the visit is for, in the caller's words (estimate, repair, leak…)" },
+      },
+      required: ["day"],
+    },
+  },
+  {
+    type: "function",
+    name: "book_visit",
+    description: "Book one of the open times for the caller. Only after the caller chose a time from open_times or check_time and gave their name and phone number.",
+    parameters: {
+      type: "object",
+      properties: {
+        time_id: { type: "string", description: "The id of the chosen time from open_times or check_time" },
         name: { type: "string" },
         phone: { type: "string", description: "The caller's phone number; the number they are calling from if they say so" },
         address: { type: "string", description: "The job address, if given" },
-        notes: { type: "string", description: "Everything you learned for the team, as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access — only the ones you learned" },
+        notes: { type: "string", description: "Everything you learned for the team, as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access — only the ones you learned. Add a line \"Texts: yes\" or \"Texts: no\" when you asked whether the confirmation may be texted" },
       },
       required: ["time_id", "name", "phone"],
     },
@@ -36,7 +51,7 @@ export const DESK_TOOLS = [
     type: "function",
     name: "take_message",
     description: "Take a message for the company: who called, their number, what it is about. Use when you cannot help or the caller asks for a call back.",
-    parameters: { type: "object", properties: { name: { type: "string" }, phone: { type: "string" }, about: { type: "string", description: "What it is about, then everything you learned as short labelled lines: Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access" } }, required: ["name", "phone", "about"] },
+    parameters: { type: "object", properties: { name: { type: "string" }, phone: { type: "string" }, about: { type: "string", description: "What it is about, then everything you learned as short labelled lines: Job, Details, Address, Timeline, Budget, Decision, Email, Heard about us, Access" } }, required: ["name", "phone", "about"] },
   },
   {
     type: "function",
@@ -52,7 +67,7 @@ export const DESK_TOOLS = [
   },
 ] as const;
 
-export const TEST_TOOL_NAMES = ["open_times", "book_visit", "take_message", "transfer_call", "end_call"] as const;
+export const TEST_TOOL_NAMES = ["open_times", "check_time", "book_visit", "take_message", "transfer_call", "end_call"] as const;
 export type TestToolName = (typeof TEST_TOOL_NAMES)[number];
 
 /** Added to the desk's instructions for a test call. */

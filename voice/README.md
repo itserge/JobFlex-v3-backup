@@ -45,6 +45,8 @@ Until step 6 is done the app keeps its voicemail; the moment both variables are 
 
 A call's brief (the app's `/api/desk/call-brief`) may carry `tools` — JobFlex's own outreach calls to contractors do (the app's `lib/outreach/script.ts`: email the trial link, note how it went, never call again). The session then offers those instead of the desk's; `transfer_call` and `end_call` keep their meaning here, and any other of them is run by the app at `/api/desk/tool` with `{ token, name, args }`. A brief without tools gets the desk's own, as before.
 
+Since 2026-11-21 every desk call's brief carries the desk's own list too (the app's `lib/aiDesk/liveCall` `deskCallTools`), so a tool the app learns reaches a server that was not redeployed. `check_time` is the first: "Can you do Thursday at 2?" — the app answers it at `/api/desk/tool` (open or not, the nearest open times, who is coming). A server from before 2026-10-24 ignores a brief's tools and offers its five; the desk then offers what `open_times` returns, as before.
+
 ## How a call is heard and answered (build 2, 2026-11-21)
 
 - **The hello** is the brief's `greeting`, said word for word and nothing added (`greetingOrder`). The socket to OpenAI opens while the app answers with the brief, and the hello is sent the moment the API has taken the session — a caller no longer waits through that in silence.

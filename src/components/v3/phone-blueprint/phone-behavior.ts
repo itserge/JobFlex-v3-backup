@@ -457,9 +457,34 @@ export function initPhoneContent(
           esc(encodeURIComponent(a.id)) +
           '" data-desk-visit><svg class="ic"><use href="#i-ext"/></svg>Open the visit · ' +
           esc(a.when) +
+          (a.with ? " · with " + esc(a.with) : "") +
           "</a>"
         : "") +
       "</div></div>"
+    );
+  }
+  /** What the desk took down on the call, a row each with its tick (2026-11-21) — the job, who, where, how soon,
+   *  the visit — so the call reads as a filled-in lead, not one summary line and a transcript to dig through. */
+  function capturedHtml(c: Call) {
+    const rows = c.captured ?? [];
+    if (!rows.length) return "";
+    return (
+      '<div class="sh-sec" data-sheet-captured><div class="kpi-lbl">Details captured · ' +
+      rows.length +
+      '</div><dl class="sh-cap">' +
+      rows
+        .map(
+          (r) =>
+            '<div class="sh-cap-row" data-captured="' +
+            esc(r.key) +
+            '"><dt>' +
+            esc(r.label) +
+            "</dt><dd>" +
+            esc(r.value) +
+            '</dd><svg class="sh-cap-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></div>',
+        )
+        .join("") +
+      "</dl></div>"
     );
   }
   function transcriptHtml(c: Call) {
@@ -516,6 +541,7 @@ export function initPhoneContent(
           "</span></div></div>"
         : "") +
       deskHtml(c) +
+      capturedHtml(c) +
       '<div class="sh-sec"><div class="kpi-lbl">Call summary</div>' +
       (c.summary
         ? '<div class="sh-summary">' + esc(c.summary) + "</div>"

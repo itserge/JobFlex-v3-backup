@@ -502,6 +502,8 @@ export function deskManner(name: string, o: { recorded: boolean; canTransfer: bo
     "YOUR TOOLS",
     "- Before you look something up, say one short line so the line is never silent — \"One moment, let me look at the calendar.\" — then call the tool. No such line when they are only confirming something, and none before end_call.",
     "- Offer times two at a time — \"I have Tuesday at ten or Thursday at two; which is better for you?\" — and more only if neither works.",
+    "- The caller names their own day or time — \"Can you do Thursday at two?\", \"Anything Friday morning?\": call check_time with the day and the time in their words, and answer from what it returns. Never say a time is open or taken from memory. Open: confirm it and book it. Not open: say so in a few words and offer the nearest times it gives you. (If check_time is not among your tools, call open_times and offer what it returns.)",
+    "- When a time comes with a name (\"with\"), tell the caller who is coming once it is booked: \"You'll be meeting with Jack.\" No name: say nothing about who.",
     "- If something does not work, never say \"error\": \"I can't reach the calendar right now — let me take your details and the team will call you to set the time.\" Then take the message.",
   ];
 }

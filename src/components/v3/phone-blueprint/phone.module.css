@@ -1405,6 +1405,13 @@
 .bp :global(.content .desk-strip-m) { font-family: var(--font-mono); font-size: 11.5px; color: var(--muted); }
 .bp :global(.content .desk-strip-a) { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--blueprint); text-decoration: none; border-bottom: 1.5px solid currentColor; }
 .bp :global(.content .sh-desk) { display: grid; gap: 10px; justify-items: start; font-size: 13.5px; line-height: 1.5; }
+/* What the desk took down (2026-11-21): rows in one frame — the label in annotation type, the answer in ink, a tick. */
+.bp :global(.content .sh-cap) { margin: 0; border: 1.5px solid var(--hair-soft); border-radius: var(--radius); }
+.bp :global(.content .sh-cap-row) { display: grid; grid-template-columns: 118px minmax(0, 1fr) 16px; gap: 10px; align-items: start; padding: 8px 12px; border-bottom: 1px solid var(--hair-soft); }
+.bp :global(.content .sh-cap-row:last-child) { border-bottom: none; }
+.bp :global(.content .sh-cap-row dt) { padding-top: 2px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.bp :global(.content .sh-cap-row dd) { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.bp :global(.content .sh-cap-tick) { width: 16px; height: 16px; margin-top: 1px; fill: none; stroke: var(--success); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 
 /* transcript panel
    The donor keyed the arrival off `display: none` -> `display: flex` plus a

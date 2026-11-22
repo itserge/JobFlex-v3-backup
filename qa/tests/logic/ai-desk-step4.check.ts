@@ -37,14 +37,14 @@ const check = (name: string, ok: boolean, detail = "") => {
 
   // ── the session the key is minted for
   const ga = testSession({ instructions: "I", voice: "cedar", model: "gpt-realtime-mini", api: "ga" }) as { type: string; model: string; audio: { output: { voice: string }; input: { transcription: unknown; turn_detection: unknown } }; tools: unknown[]; output_modalities: string[] };
-  check("GA: a realtime session with the voice, the caller's words transcribed, server turn-taking, the five tools", ga.type === "realtime" && ga.model === "gpt-realtime-mini" && ga.audio.output.voice === "cedar" && !!ga.audio.input.transcription && !!ga.audio.input.turn_detection && ga.tools.length === 5 && ga.output_modalities[0] === "audio");
+  check("GA: a realtime session with the voice, the caller's words transcribed, server turn-taking, the six tools (check_time since 2026-11-21)", ga.type === "realtime" && ga.model === "gpt-realtime-mini" && ga.audio.output.voice === "cedar" && !!ga.audio.input.transcription && !!ga.audio.input.turn_detection && ga.tools.length === 6 && ga.output_modalities[0] === "audio");
   // How the test listens: as the phone desk — a turn ends when the thought does; the pause rule when asked for it.
   const gaTurn = (e: "low" | "medium" | "high" | null | undefined) => (testSession({ instructions: "I", voice: "cedar", model: "gpt-realtime-mini", api: "ga", ...(e === undefined ? {} : { eagerness: e }) }) as { audio: { input: { turn_detection: unknown } } }).audio.input.turn_detection;
   check("the test listens by meaning, as patient as the company chose", JSON.stringify(gaTurn("low")) === '{"type":"semantic_vad","eagerness":"low"}' && JSON.stringify(gaTurn("high")) === '{"type":"semantic_vad","eagerness":"high"}' && JSON.stringify(testTurn("medium")) === '{"type":"semantic_vad","eagerness":"medium"}');
   check("…and by the pause rule when the API will not take that (the second try)", JSON.stringify(gaTurn(null)) === JSON.stringify(TEST_TURN) && JSON.stringify(gaTurn(undefined)) === JSON.stringify(TEST_TURN) && TEST_TURN.silence_duration_ms === 800);
   const beta = testSession({ instructions: "I", voice: "marin", model: "m", api: "beta", eagerness: "low" }) as { modalities: string[]; voice: string; input_audio_transcription: unknown; tools: unknown[]; turn_detection: { type: string } };
   check("the beta shape keeps the pause rule", beta.turn_detection.type === "server_vad");
-  check("beta: the older shape", beta.modalities.length === 2 && beta.voice === "marin" && !!beta.input_audio_transcription && beta.tools.length === 5);
+  check("beta: the older shape", beta.modalities.length === 2 && beta.voice === "marin" && !!beta.input_audio_transcription && beta.tools.length === 6);
   check("the browser posts its offer to OpenAI's public endpoint, never a proxy", realtimeCallsUrl("ga", "x") === "https://api.openai.com/v1/realtime/calls" && realtimeCallsUrl("beta", "gpt-realtime-mini") === "https://api.openai.com/v1/realtime?model=gpt-realtime-mini");
   check("the test note: a test, nothing saved, no phone rings, no caller ID", /TEST/.test(TEST_NOTE) && /nothing is saved/.test(TEST_NOTE) && /no phone rings/.test(TEST_NOTE) && /no caller ID/i.test(TEST_NOTE));
   const when = timeIdWords("estimate|2026-10-15T17:00:00.000Z", "America/Los_Angeles");

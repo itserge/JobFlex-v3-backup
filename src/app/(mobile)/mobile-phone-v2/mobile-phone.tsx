@@ -117,6 +117,7 @@ function PhoneSprite() {
         <symbol id="i-phone-in" viewBox="0 0 24 24"><path d="M17 7 7 17" /><path d="M17 17H7V7" /></symbol>
         <symbol id="i-phone-missed" viewBox="0 0 24 24"><path d="m22 2-6 6" /><path d="m16 2 6 6" /><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.9.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" /></symbol>
         <symbol id="i-phone-play" viewBox="0 0 24 24"><path d="M6 3 20 12 6 21Z" /></symbol>
+        <symbol id="i-phone-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
         <symbol id="i-phone-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" /></symbol>
         <symbol id="i-phone-del" viewBox="0 0 24 24"><path d="M20 5H9l-7 7 7 7h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2Z" /><path d="m12 9 6 6" /><path d="m18 9-6 6" /></symbol>
       </defs>
@@ -898,7 +899,49 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                 ) : (
                   <span className={`${styles.badge} ${styles.isNoLead}`}>No lead</span>
                 )}
+                {/* what the AI desk did, as the desktop sheet says it (2026-11-21) */}
+                {detail.desk ? <span className={`${styles.badge} ${styles.isDesk}`}>AI desk · {detail.desk.label}</span> : null}
               </div>
+
+              {/* THE VISIT IT BOOKED — the first thing an owner wants to know about a call (2026-11-21): the day,
+                  the hour, who is going, and one tap onto the calendar. */}
+              {detail.desk?.appointment ? (
+                <div className={styles.dBooked} data-call-booked>
+                  <span className={styles.dBookedTick} aria-hidden="true"><Icon id="i-phone-check" /></span>
+                  <span className={styles.dBookedTxt}>
+                    <span className={styles.dBookedLbl}>Booked</span>
+                    <span className={styles.dBookedWhen}>{detail.desk.appointment.when}</span>
+                    {detail.desk.appointment.with ? <span className={styles.dBookedWith}>with {detail.desk.appointment.with}</span> : null}
+                  </span>
+                  <button
+                    className={styles.dBookedGo}
+                    type="button"
+                    onClick={() => {
+                      const a = detail.desk?.appointment;
+                      setOpenId(null);
+                      if (a) router.push(`/dashboard/calendar?date=${encodeURIComponent(a.date)}&ev=apt:${encodeURIComponent(a.id)}`);
+                    }}
+                  >
+                    Open visit
+                  </button>
+                </div>
+              ) : null}
+
+              {/* WHAT THE DESK TOOK DOWN, a row each with its tick — not one summary line and a wall of transcript. */}
+              {detail.captured?.length ? (
+                <div className={styles.dSec} data-call-captured>
+                  <div className={styles.dSecLbl}>Details captured · {detail.captured.length}</div>
+                  <dl className={styles.cap}>
+                    {detail.captured.map((r) => (
+                      <div className={styles.capRow} key={r.key} data-captured={r.key}>
+                        <dt className={styles.capLbl}>{r.label}</dt>
+                        <dd className={styles.capVal}>{r.value}</dd>
+                        <span className={styles.capTick} aria-hidden="true"><Icon id="i-phone-check" /></span>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              ) : null}
 
               {detail.rec ? (
                 <div className={styles.dSec}>
