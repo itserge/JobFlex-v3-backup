@@ -2,6 +2,7 @@
 // colour, black, so basic; get me something better, modern"). Pure: from what the settings page already loaded, the
 // overview's status line, the setup progress, each tab's state and the tab to open on. desk-steps.tsx draws it.
 import { minutesLeftWords } from "@/lib/aiDesk/shared";
+import { answerHoursWords } from "@/lib/aiDesk/answerHours";
 import type { DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 
 export type DeskTab = "numbers" | "business" | "booking" | "voice" | "minutes";
@@ -43,7 +44,7 @@ export function deskOverview(d: DeskSettingsData, number: string | null, toCheck
           ? { tone: "warn", words: "Answering its number — your forwarding isn't confirmed yet" }
           : !written
             ? { tone: "warn", words: "Answering — with your company details only, until you describe your business" }
-            : { tone: "live", words: d.mode === "FORWARD" || d.forwarding === "missed" ? "Live — taking the calls you miss" : "Live — answering every call" };
+            : { tone: "live", words: liveWords(d) };
   const minutesWords = minutesLeftWords(b);
   const tabs: Record<DeskTab, TabState> = {
     numbers: !number ? { tone: "todo", words: "To do" } : forwardingPending ? { tone: "check", words: "Forwarding to check" } : { tone: "done", words: "Done" },
@@ -53,6 +54,15 @@ export function deskOverview(d: DeskSettingsData, number: string | null, toCheck
     minutes: b.out ? { tone: "warn", words: "Out" } : b.low ? { tone: "check", words: minutesWords.replace(/ — running low$/, "") } : { tone: "info", words: minutesWords },
   };
   return { status, done, count, next, forwardingPending, tabs, minutesWords };
+}
+
+/** The desk is live: what it takes — and, when the owner set hours for it (2026-11-22), in which hours, and where a
+ *  call goes outside them (as while paused). */
+function liveWords(d: Pick<DeskSettingsData, "mode" | "forwarding" | "answerHours" | "businessPhone">): string {
+  const missed = d.mode === "FORWARD" || d.forwarding === "missed";
+  if (!d.answerHours.limited) return missed ? "Live — taking the calls you miss" : "Live — answering every call";
+  const when = answerHoursWords(d.answerHours);
+  return missed ? `Live — taking the calls you miss, ${when}` : `Live — answering ${when}; other times calls ${pausedTo(d)}`;
 }
 
 /** Where a call goes while the desk is paused (lib/aiDesk/calls): the company phone, unless it forwards every call to

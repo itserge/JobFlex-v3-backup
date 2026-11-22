@@ -30,6 +30,7 @@ import type { CompanyFacts, DeskProfile } from '@/lib/aiDesk/profile';
 import type { DeskReviewItem } from '@/lib/aiDesk/tradePresets';
 import type { ForwardCheck } from '@/lib/aiDesk/forwardCheck';
 import type { CallsGo, DeskBalance, DeskForwarding, DeskListen, DeskMode, DeskPackRecord, DeskUse, DeskVoice } from '@/lib/aiDesk/shared';
+import type { DeskAnswerHours, LeadCallHours } from '@/lib/aiDesk/answerHours';
 
 export type IconName =
   | 'i-arrow'
@@ -1103,9 +1104,27 @@ export const DESK_COPY = {
   notOnPlan: 'Your plan does not include AI phone answering, so calls ring your company phone. The desk picks up once the Phone page is on your plan.',
   whoAnswers: 'Who answers',
   modeAnswer: 'The desk answers every call',
-  modeAnswerSub: 'Callers get answers, visits booked and messages taken, around the clock. It hands the call to you when they ask.',
+  modeAnswerSub: 'Callers get answers, visits booked and messages taken. It hands the call to you when they ask.',
   modeForward: 'Ring my phone first',
   modeForwardSub: (phone: string) => `${phone ? `${phone} rings` : 'Your company phone rings'} for 25 seconds; the desk takes the calls nobody picks up.`,
+  // When the desk answers (owner, 2026-11-22; lib/aiDesk/answerHours).
+  whenAnswers: 'When the desk answers',
+  hoursAny: 'Any time (24 hours)',
+  hoursAnySub: 'Day and night, every day of the week.',
+  hoursSet: 'Only these hours',
+  hoursSetSub: (to: string) => `You pick the hours for each day. Outside them, calls ${to}.`,
+  hoursZone: (zone: string) => `Your company\u2019s time: ${zone}. The time zone is changed in the Booking step.`,
+  hoursOn: 'Answers',
+  hoursOff: 'Off',
+  hoursOvernight: (to: string) => `Until ${to} the next morning`,
+  hoursAllDay: 'All day and night',
+  hoursNextDay: (to: string) => `Until ${to} the next day`,
+  hoursTip: 'For the night, set a start later than the end: 6:00 PM to 8:00 AM runs until the next morning.',
+  hoursSave: 'Save hours',
+  hoursSaving: 'Saving\u2026',
+  hoursUnsaved: 'Not saved yet \u2014 press Save hours.',
+  hoursNowYes: (clock: string) => `It\u2019s ${clock} there now: the desk is answering.`,
+  hoursNowNo: (clock: string, to: string) => `It\u2019s ${clock} there now: outside the desk\u2019s hours, so calls ${to}.`,
   setupTitle: 'What the desk knows and says',
   setupSub: 'Tell it about your company the way you would brief a new receptionist — type it, or say it. JobFlex turns that into the desk\u2019s instructions, which you can edit line by line.',
   briefTitle: '1 · Tell us about your company',
@@ -1598,6 +1617,8 @@ export interface DeskSettingsData {
   };
   /** The owner paused the desk (2026-11-11): calls ring the company phone or take a message. */
   paused: boolean;
+  /** When the desk answers (2026-11-22, lib/aiDesk/answerHours): any time, or only the hours picked for each day. */
+  answerHours: DeskAnswerHours;
   /** Which of the four setup steps are done. */
   steps: { number: boolean; profile: boolean; booking: boolean; tested: boolean };
   /** This month's minutes: the desk's calls and the owner's browser tests. */
@@ -1619,7 +1640,7 @@ export interface DeskSettingsData {
   facts: CompanyFacts;
   /** Call new leads (2026-10-31, lib/aiDesk/leadCalls): the switch, the wait, and whether the desk could dial now —
    *  `why` says what is missing when it could not. */
-  leadCalls: { on: boolean; afterMinutes: number; ready: boolean; why: string | null };
+  leadCalls: { on: boolean; afterMinutes: number; hours: LeadCallHours; ready: boolean; why: string | null };
 }
 
 export interface DeskMinutesData {

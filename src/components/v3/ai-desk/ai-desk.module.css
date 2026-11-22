@@ -2257,6 +2257,65 @@
   background: var(--k-ink);
 }
 
+/* Call new leads · calling hours (2026-11-22): from and to side by side, then a square per day — ink when the desk
+   calls that day, 44px to the touch */
+.callHours {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 180px));
+  gap: 10px 12px;
+}
+.callHour {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.callDays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.desk .callDay.callDay {
+  appearance: none;
+  min-width: 52px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: var(--k-frame-thin);
+  border-radius: var(--k-r);
+  background: var(--k-sheet);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--k-ink);
+  cursor: pointer;
+  transition: transform 0.12s var(--k-ease), box-shadow 0.12s var(--k-ease), background 0.12s var(--k-ease);
+}
+.desk .callDay.callDay:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 2px 2px 0 var(--k-ink);
+}
+.desk .callDay.callDay[aria-pressed="true"] {
+  border-color: var(--k-ink);
+  background: var(--k-ink);
+  color: var(--k-sheet);
+}
+.desk .callDay.callDay:focus-visible {
+  outline: 2px solid var(--k-blue);
+  outline-offset: 2px;
+}
+.desk .callDay.callDay:disabled {
+  cursor: not-allowed;
+}
+.desk .callDay.callDay:disabled:not([aria-pressed="true"]) {
+  border-color: var(--k-line);
+  background: var(--k-paper);
+  color: var(--k-muted);
+}
+@media (max-width: 520px) {
+  .callHours {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* the step's one save bar (2026-11-11): sticks to the bottom of the screen only while something is unsaved */
 .saveBar[data-sticky="0"] {
   position: static;

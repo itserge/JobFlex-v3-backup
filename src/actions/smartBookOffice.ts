@@ -21,7 +21,8 @@ import { decideRequest, offerTimesByHand, pauseSmartBook, readSmartBookSettings,
 import { leadSmartBook, smartBookRequests, type LeadSmartBook, type RequestCard } from "@/lib/smartbook/office";
 import { FIRST_MESSAGE_MAX, type SmartBookSettings } from "@/lib/smartbook/settings";
 import { isTestLead, testLeadId } from "@/lib/smartbook/store";
-import { leadCallReadiness } from "@/lib/aiDesk/leadCalls";
+import { leadCallHoursFor, leadCallReadiness } from "@/lib/aiDesk/leadCalls";
+import { DEFAULT_LEAD_CALL_HOURS, leadCallHoursWords } from "@/lib/aiDesk/answerHours";
 import { deskBalanceFor } from "@/lib/aiDesk/minutes";
 import { pageLockedResult } from "@/lib/customPageAccess";
 
@@ -73,8 +74,9 @@ export interface SmartBookSettingsView {
   facebook: { connected: boolean; auto: boolean; forms: number | null; withTexts: number | null; withCalls: number | null };
   /** Where the test goes: the person's verified mobile and their email. */
   me: { phone: string | null; email: string | null };
-  /** The one AI call: why it can't go yet (null: it can), and the desk minutes left this month. */
-  call: { blocked: string | null; minutesLeft: number | null };
+  /** The one AI call: why it can't go yet (null: it can), the desk minutes left this month, and the hours the desk's
+   *  automatic calls keep to — "9 AM–7 PM, Monday to Saturday" until the company changes them (AI desk → Call new leads). */
+  call: { blocked: string | null; minutesLeft: number | null; hours: string };
 }
 
 export async function loadSmartBookSettings(): Promise<{ ok: true; view: SmartBookSettingsView } | { ok: false; error: string }> {
@@ -82,7 +84,7 @@ export async function loadSmartBookSettings(): Promise<{ ok: true; view: SmartBo
   if (!ctx) return { ok: false, error: DENIED };
   const paused = await pageLockedResult(ctx.organizationId, "smartbook");
   if (paused) return paused;
-  const [settings, preview, textsUsed, meta, consent, me, blocked, balance, org] = await Promise.all([
+  const [settings, preview, textsUsed, meta, consent, me, blocked, balance, org, callHours] = await Promise.all([
     readSmartBookSettings(ctx.organizationId),
     smartBookPreview(ctx.organizationId),
     smsAllowanceUsed(ctx.organizationId).catch(() => false),
@@ -94,8 +96,10 @@ export async function loadSmartBookSettings(): Promise<{ ok: true; view: SmartBo
     smartBookCallOnPlan(ctx.organizationId).then((onPlan) => (onPlan ? leadCallReadiness(ctx.organizationId).then((r) => (r.ok ? null : r.why)) : SMARTBOOK_CALL_PLAN_WORDS)).catch(() => "The AI desk can't be checked right now."),
     deskBalanceFor(ctx.organizationId).catch(() => null),
     db.organization.findUnique({ where: { id: ctx.organizationId }, select: { metaSettingsJson: true } }),
+    leadCallHoursFor(ctx.organizationId).catch(() => DEFAULT_LEAD_CALL_HOURS),
   ]);
   if (!preview) return { ok: false, error: DENIED };
+  const callWords = leadCallHoursWords(callHours);
   return {
     ok: true,
     view: {
@@ -104,7 +108,7 @@ export async function loadSmartBookSettings(): Promise<{ ok: true; view: SmartBo
       textsUsed,
       facebook: { connected: !!meta, auto: parseMetaSettings(org?.metaSettingsJson).autoCreate === true, forms: consent?.forms ?? null, withTexts: consent?.withTexts ?? null, withCalls: consent?.withCalls ?? null },
       me: { phone: me?.smsPhone && me.smsVerifiedAt ? prettyPhone(me.smsPhone) : null, email: me?.email ?? null },
-      call: { blocked, minutesLeft: balance ? Math.floor(balance.remainingSeconds / 60) : null },
+      call: { blocked, minutesLeft: balance ? Math.floor(balance.remainingSeconds / 60) : null, hours: `${callWords.hours}, ${callWords.days}` },
     },
   };
 }

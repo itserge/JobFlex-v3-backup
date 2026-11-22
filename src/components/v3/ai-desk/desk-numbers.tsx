@@ -1,7 +1,8 @@
 "use client";
 // STEP 1 · YOUR NUMBERS (2026-10-14): the desk's number, the business phone customers
 // already call, how the two meet (give out the desk's number, or forward the business
-// phone at the carrier — all calls, or only the missed ones), and who picks up.
+// phone at the carrier — all calls, or only the missed ones), who picks up, and when
+// the desk answers (2026-11-22, desk-answer-hours: any time, or only the hours picked).
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Phone } from "lucide-react";
@@ -12,6 +13,7 @@ import { callsGo, forwardingCodes, type DeskForwarding, type DeskMode } from "@/
 import type { SmsRegistrationView } from "@/lib/sms/registrationShared";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 import { useDeskNumber, type DeskNumberAsk } from "./use-desk-number";
+import { DeskAnswerHoursSection } from "./desk-answer-hours";
 import s from "./ai-desk.module.css";
 
 const TEXTING_NUMBER = "/dashboard/texting#texting-own-number";
@@ -436,6 +438,9 @@ export function DeskNumbers({ desk, registration, onNumber, ask }: { desk: DeskS
           </button>
         </div>
       </div>
+
+      {/* when the desk answers: any time, or only the hours picked */}
+      <DeskAnswerHoursSection desk={desk} businessPhone={savedPhone} forwarding={forwarding} />
 
       {note ? (
         <p className={`${s.note} ${s.noteOk}`} role="status">

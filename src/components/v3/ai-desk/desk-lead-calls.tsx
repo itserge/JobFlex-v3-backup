@@ -3,10 +3,13 @@
 // setup checklist, the same frame as Minutes: one switch, how long a new lead waits for a person, and the rules the
 // desk keeps — so the owner turns it on knowing exactly when it dials. The desk's own setup does the talking
 // (lib/aiDesk/leadCalls): its greeting turned around, the trade's questions, the open times, booking.
+// The calling hours (owner, 2026-11-22 — they were fixed at 9 AM–7 PM, Monday to Saturday): from, to and the days,
+// any hours inside 8 AM–8 PM (lib/aiDesk/answerHours); each change saves as it is made, like the rest of the card.
 import { useState } from "react";
 import { PhoneOutgoing } from "lucide-react";
 import { setDeskLeadCalls } from "@/actions/aiDesk";
 import { LEAD_CALL_DELAYS } from "@/lib/aiDesk/shared";
+import { DAY_NAMES, LEAD_CALL_TIMES, leadCallHoursWords, minuteWords, WEEK_ORDER, type LeadCallHours } from "@/lib/aiDesk/answerHours";
 import type { DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 import s from "./ai-desk.module.css";
 
@@ -14,34 +17,40 @@ export function DeskLeadCalls({ desk }: { desk: DeskSettingsData }) {
   const lc = desk.leadCalls;
   const [on, setOn] = useState(lc.on);
   const [after, setAfter] = useState(lc.afterMinutes);
+  const [hours, setHours] = useState<LeadCallHours>(lc.hours);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   // Off and not able to dial: the switch stays off and says what is missing.
   const blocked = !on && !lc.ready;
 
-  async function save(nextOn: boolean, nextAfter: number) {
+  async function save(nextOn: boolean, nextAfter: number, nextHours?: LeadCallHours) {
     if (busy) return;
-    const prev = { on, after };
+    const prev = { on, after, hours };
     setOn(nextOn);
     setAfter(nextAfter);
+    if (nextHours) setHours(nextHours);
     setBusy(true);
     setNote(null);
-    try {
-      const r = await setDeskLeadCalls(nextOn, nextAfter);
-      if (r.ok) setNote({ ok: true, text: r.note ?? "Saved." });
-      else {
-        setOn(prev.on);
-        setAfter(prev.after);
-        setNote({ ok: false, text: r.error });
-      }
-    } catch {
+    const back = (text: string) => {
       setOn(prev.on);
       setAfter(prev.after);
-      setNote({ ok: false, text: "Couldn't save. Check your connection and try again." });
+      setHours(prev.hours);
+      setNote({ ok: false, text });
+    };
+    try {
+      const r = nextHours ? await setDeskLeadCalls(nextOn, nextAfter, nextHours) : await setDeskLeadCalls(nextOn, nextAfter);
+      if (r.ok) {
+        setHours(r.leadCalls.hours);
+        setNote({ ok: true, text: r.note ?? "Saved." });
+      } else back(r.error);
+    } catch {
+      back("Couldn't save. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
   }
+  const words = leadCallHoursWords(hours);
+  const lastDay = hours.days.filter(Boolean).length === 1;
 
   return (
     <section className={s.panel} aria-labelledby="desk-lead-calls-t" id="desk-lead-calls" data-desk-lead-calls>
@@ -81,10 +90,56 @@ export function DeskLeadCalls({ desk }: { desk: DeskSettingsData }) {
             </select>
           </div>
 
+          <div className={s.sec} data-desk-lead-call-hours>
+            <span className={s.h}>Calling hours</span>
+            <p className={s.note}>When the desk may call a new lead by itself, in your company&rsquo;s time. Any hours between 8 AM and 8 PM &mdash; calling rules don&rsquo;t allow calls at night, so not around the clock.</p>
+            <div className={s.callHours}>
+              <label className={s.callHour}>
+                <span className={s.note}>From</span>
+                <select className={s.sel} value={hours.from} disabled={busy || !desk.canManage} onChange={(e) => void save(on, after, { ...hours, from: Number(e.target.value) })} data-lead-call-from>
+                  {LEAD_CALL_TIMES.filter((m) => m < hours.to).map((m) => (
+                    <option key={m} value={m}>
+                      {minuteWords(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className={s.callHour}>
+                <span className={s.note}>To</span>
+                <select className={s.sel} value={hours.to} disabled={busy || !desk.canManage} onChange={(e) => void save(on, after, { ...hours, to: Number(e.target.value) })} data-lead-call-to>
+                  {LEAD_CALL_TIMES.filter((m) => m > hours.from).map((m) => (
+                    <option key={m} value={m}>
+                      {minuteWords(m)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className={s.callDays} role="group" aria-label="Days the desk calls new leads">
+              {WEEK_ORDER.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={s.callDay}
+                  aria-pressed={hours.days[d]}
+                  aria-label={DAY_NAMES[d]}
+                  title={hours.days[d] && lastDay ? "Keep at least one day — or turn the switch off." : DAY_NAMES[d]}
+                  disabled={busy || !desk.canManage || (hours.days[d] && lastDay)}
+                  onClick={() => void save(on, after, { ...hours, days: hours.days.map((v, k) => (k === d ? !v : v)) })}
+                  data-lead-call-day={d}
+                >
+                  {DAY_NAMES[d].slice(0, 3)}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className={s.sec}>
             <span className={s.h}>What the desk keeps to</span>
             <ul className={s.rules}>
-              <li>Calls 9 AM–7 PM your time, Monday to Saturday. A lead that comes in later is called the next morning.</li>
+              <li data-lead-call-rule>
+                Calls {words.hours} your time, {words.days}. A lead that comes in outside those hours is called when they next start, if that is within 2 days.
+              </li>
               <li>Says it&rsquo;s your AI assistant on a recorded line, and asks for the person by name.</li>
               <li>Never calls a number that texted STOP, or anyone who asked not to be called again.</li>
               <li>No answer: a short voicemail with your number. A text follows only to people who agreed to your texts.</li>
