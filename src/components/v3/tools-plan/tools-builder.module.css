@@ -20,8 +20,8 @@
 .b.ink { --words: #f2f0eb; }
 /* The builder's own buttons only: the start button is the page's (the sign-up's .btn keeps its own ink). Two classes
    deep, so a page's blanket button reset (the sign-up's `.bp button`) doesn't strip their frames. */
-.b .size, .b .tile, .b .more, .b .betterBtn { font: inherit; color: var(--ink); cursor: pointer; }
-.b .size:focus-visible, .b .tile:focus-visible, .b .more:focus-visible, .b .betterBtn:focus-visible { outline: 2px solid #4a9eff; outline-offset: 2px; }
+.b .size, .b .tile, .b .more, .b .betterBtn, .b .makeMain { font: inherit; color: var(--ink); cursor: pointer; }
+.b .size:focus-visible, .b .tile:focus-visible, .b .more:focus-visible, .b .betterBtn:focus-visible, .b .makeMain:focus-visible { outline: 2px solid #4a9eff; outline-offset: 2px; }
 
 .b .termRow { display: flex; justify-content: flex-start; margin: 0 0 22px; }
 
@@ -155,6 +155,11 @@
 .b .row > span:last-child { flex: none; font-weight: 800; }
 .b .rowFree { color: var(--ok); }
 .b .rowNone { color: var(--mute); font-weight: 500; }
+/* The main tool is the one billed with the size (owner, 2026-11-21); the others are free tries, each can become it. */
+.b .rowLabel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.b .mainTag { padding: 2px 6px; border-radius: 2px; background: var(--blue); color: #fff; font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
+.b .makeMain { min-height: 24px; padding: 0; border: 0; background: none; color: var(--blue); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.b .makeMain:hover { color: var(--ink); }
 .b .total { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; font-weight: 700; }
 .b .total b { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
 .b .fine { margin: -6px 0 0; font-size: 12px; font-weight: 600; color: var(--ok); }

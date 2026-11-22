@@ -26,8 +26,16 @@
 // Classic shop answers it as before). It comes back as a tool here when it launches.
 //
 // NO LOCKS (owner, 2026-11-10): the menu shows only what the shop has. Everything else lives on the Subscription
-// page, reached from an "Upgrade your plan" button at the bottom of the menu, where one click starts a 3-day try or
+// page, reached from an "Upgrade your plan" button at the bottom of the menu, where one click starts a free try or
 // adds the tool — and it appears in the menu right away.
+//
+// ONLY WHAT THEY CAME FOR IS BILLED (owner, 2026-11-21: "They start paying what they came for as a main tool, and if
+// they set during the trial more tools to test and they forgot to disconnect before the trial is up, let's not charge
+// them … during the paying [period] give them more days to test it, like 7 days, per each tool"):
+//   · in the sign-up's free days every tool but the main one is a free try that ends WITH them and is NEVER billed —
+//     ticked in the builder, tried on the welcome page or on Subscription; none of them is ever a Stripe line;
+//   · after the free days (paying) a tool's free try runs 7 days, then goes on the bill unless removed — one such try
+//     per tool per company; a try in the free days doesn't use it up.
 
 // ── the tools ────────────────────────────────────────────────────────────────
 
@@ -246,18 +254,19 @@ export function toolPlanBySlug(slug: string | null | undefined): ToolPlanDef | n
 
 /** Yearly = ten months for twelve, the add-on lines' rule (lib/customPlan CUSTOM_YEAR_MULTIPLIER). */
 export const YEAR_MONTHS = 10;
-/** The main tool's free trial, and a tool's free try, in days. */
+/** The plan's free trial (the sign-up's free days), and a tool's free try once the shop is paying, in days. */
 export const PLAN_TRIAL_DAYS = 7;
-export const TOOL_TRY_DAYS = 3;
+/** Owner, 2026-11-21: "give them more days to test it, like 7 days, per each tool" (it was 3). */
+export const TOOL_TRY_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 
 /**
- * When a free try ends (owner, 2026-11-10). Inside the sign-up's 7 free days it ends WITH them, so everything picked
- * on the welcome page is billed on the same day as the plan: a try started on day 3 runs 4 days. After the free days
- * (and for a Classic shop) it runs 3 days. Either way, at the end it goes on the bill AUTOMATICALLY unless the shop
- * removed it — the owner's rule: "if they didn't cancel any add-ons, it should charge". The price and the date are on
- * the button, a reminder goes a day before, and Remove is one click.
+ * When a free try ends. Inside the sign-up's free days it ends WITH them (a try started on day 3 runs the 4 days left)
+ * and it is never billed — it simply closes (owner, 2026-11-21: "only charge what they came for"). Once the shop is
+ * paying it runs TOOL_TRY_DAYS (7) and then goes on the bill AUTOMATICALLY unless the shop removed it (owner,
+ * 2026-11-10: "if they didn't cancel any add-ons, it should charge"). The price and the date are on the button, a
+ * reminder goes a day before a paying try ends, and Remove is one click.
  */
 export function tryEndsAt(now: Date, planTrialEndsAt: Date | null): Date {
   if (planTrialEndsAt && planTrialEndsAt.getTime() > now.getTime()) return new Date(planTrialEndsAt.getTime());
@@ -270,9 +279,11 @@ export function tryReminderAt(now: Date, endsAt: Date): Date {
   return new Date(Math.max(now.getTime(), dayBefore));
 }
 
-/** The words on the try button and in the reminder: "Free until Nov 17, then $49/mo on your bill." */
-export function tryWords(tool: ToolId, endsAt: Date, timeZone?: string, cat: Catalog = DEFAULT_CATALOG): string {
+/** The words on the try button's line and in its answer. A try in the free days: "Free until Nov 17, then it closes.
+ *  It's never billed." A paying shop's try: "Free until Nov 28, then $49/mo on your bill. Remove it any time before." */
+export function tryWords(tool: ToolId, endsAt: Date, timeZone?: string, cat: Catalog = DEFAULT_CATALOG, opts: { trial?: boolean } = {}): string {
   const day = endsAt.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) });
+  if (opts.trial) return `Free until ${day}, then it closes. It's never billed.`;
   return `Free until ${day}, then ${money(catTool(cat, tool).cents)}/mo on your bill. Remove it any time before.`;
 }
 
@@ -496,8 +507,12 @@ export function kindName(kind: string): string {
 export interface ToolTry {
   startedAt: string;
   endsAt: string;
-  /** Put on the subscription at once (inside the sign-up's free days: it rides the trial and is billed with it). */
+  /** Put on the subscription at once. Only the old rule did it (before 2026-11-21 a try in the free days rode the trial
+   *  as a line and was billed with the plan), so a try with it set is a try of the free days (isTrialTry). */
   onLine: boolean;
+  /** A try in the sign-up's free days (owner, 2026-11-21): it ends with them and is NEVER billed — no line, no sweep, no
+   *  reminder. It doesn't use up the tool's one free try for a paying shop. */
+  trial?: boolean;
   removedAt?: string;
   billedAt?: string;
   /** The card was declined when the try ended: nothing was added, the tool closed. */
@@ -558,9 +573,20 @@ function parseTries(raw: Partial<Record<ToolId, unknown>>): Partial<Record<ToolI
     const t = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
     if (typeof t.startedAt !== "string" || typeof t.endsAt !== "string") continue;
     const stamp = (k: "removedAt" | "billedAt" | "failedAt" | "remindedAt") => (typeof t[k] === "string" ? { [k]: t[k] as string } : {});
-    out[id] = { startedAt: t.startedAt, endsAt: t.endsAt, onLine: t.onLine === true, ...stamp("removedAt"), ...stamp("billedAt"), ...stamp("failedAt"), ...stamp("remindedAt") };
+    out[id] = { startedAt: t.startedAt, endsAt: t.endsAt, onLine: t.onLine === true, ...(t.trial === true ? { trial: true } : {}), ...stamp("removedAt"), ...stamp("billedAt"), ...stamp("failedAt"), ...stamp("remindedAt") };
   }
   return out;
+}
+
+/** A try of the sign-up's free days — never billed (owner, 2026-11-21). One made before that day is told by its line:
+ *  only a try in the free days was ever put on the subscription. */
+export function isTrialTry(tr: ToolTry | null | undefined): boolean {
+  return !!tr && (tr.trial === true || tr.onLine === true);
+}
+
+/** The tool's one free try for a paying shop is still there: never tried, or tried only in the free days. */
+export function canTryPaying(tr: ToolTry | null | undefined): boolean {
+  return !tr || isTrialTry(tr);
 }
 
 /** What the shop can open right now: its plan, main tool, the tools on its bill, the ones closing at the month's end,
@@ -665,14 +691,14 @@ export const TOOLS_TEXT_ALLOWANCE = 1000;
 export const TOOLS_DESK_MINUTES_INCLUDED = 500;
 export const TOOLS_DESK_MINUTES_ADDED = 150;
 
-/** Tries whose time is up and that nobody removed: the sweep puts them on the bill (lib/toolPlans/billing). Never the
- *  main tool — a try that became the main tool (switched to in the free days) is billed as the main, not as a try —
- *  and never a tool the size includes. */
+/** Tries whose time is up and that nobody removed: the sweep puts them on the bill (lib/toolPlans/billing). Never a
+ *  try of the free days (owner, 2026-11-21: never billed), never the main tool — a try that became the main tool
+ *  (switched to in the free days) is billed as the main, not as a try — and never a tool the size includes. */
 export function triesToBill(record: ToolsRecord, now: Date): ToolId[] {
   // …nor a tool the size now includes (the shop moved up to a size that holds it while it was being tried).
   const sizeHolds = toolsOpen({ plan: record.plan, main: null, kept: [], chosenTrade: record.chosenTrade });
   return (Object.entries(record.tries) as Array<[ToolId, ToolTry]>)
-    .filter(([id, x]) => id !== record.main && !sizeHolds.has(id) && !x.removedAt && !x.billedAt && !x.failedAt && Date.parse(x.endsAt) <= now.getTime() && !record.lines[id])
+    .filter(([id, x]) => !isTrialTry(x) && id !== record.main && !sizeHolds.has(id) && !x.removedAt && !x.billedAt && !x.failedAt && Date.parse(x.endsAt) <= now.getTime() && !record.lines[id])
     .map(([id]) => id);
 }
 
@@ -725,8 +751,10 @@ export interface ToolsModelTool {
   /** What it bills a month: the line's own price when it is on the bill, else the price in force. */
   cents: number;
   state: ToolStateKind;
-  /** trying: when the free try ends (and, unless removed, goes on the bill). */
+  /** trying: when the free try ends (and, unless removed or a try of the free days, goes on the bill). */
   endsAt?: string;
+  /** trying: a try of the sign-up's free days — it closes at endsAt and is never billed (owner, 2026-11-21). */
+  trial?: boolean;
   /** trying: removed — it stays open until endsAt and isn't billed. */
   removed?: boolean;
   /** closing: removed from the bill, open until the paid month ends. */
@@ -745,13 +773,21 @@ export interface ToolsModelOffer {
   label: string;
   note: string;
   cents: number;
-  /** Never tried: one free try per tool per company. */
+  /** A free try can start: in the free days always (it ends with them, never billed); once paying, the tool's one free
+   *  try per company hasn't been used (a try in the free days doesn't use it up). */
   canTry: boolean;
-  /** "Free until Nov 17, then $49/mo on your bill. Remove it any time before." — null once tried. */
+  /** "Free until Nov 17, then it closes. It's never billed." in the free days; "Free until Nov 28, then $49/mo on your
+   *  bill. Remove it any time before." once paying — null when no try can start. */
   tryWords: string | null;
   tryEndsAt: string | null;
   /** "Nov 17" for the button. */
   tryDay: string | null;
+  /** The try would be one of the free days (never billed). */
+  trial: boolean;
+  /** Tried in the sign-up's free days and closed with them — the Subscription page puts these first once paying
+   *  (owner, 2026-11-21: "they will remember, hey, where is those tools … come back to this subscription and pick those
+   *  tools again"). */
+  triedInTrial: boolean;
   /** One of the main tool's "works well with". */
   pair: boolean;
 }
@@ -853,7 +889,11 @@ export function toolsSubscriptionModel(input: ToolsModelInput): ToolsSubscriptio
   for (const id of ids) if (included.has(id)) push(id, "included");
   for (const id of ids) {
     const tr = record.tries[id];
-    if (tr && !tr.billedAt && !tr.failedAt && Date.parse(tr.endsAt) > t) push(id, "trying", { endsAt: tr.endsAt, removed: !!tr.removedAt, day: shortDay(tr.endsAt, tz) });
+    if (tr && !tr.billedAt && !tr.failedAt && Date.parse(tr.endsAt) > t) {
+      // A try of the free days is never billed: "removed" means nothing for it, so it is never drawn as removed.
+      const trial = isTrialTry(tr);
+      push(id, "trying", { endsAt: tr.endsAt, trial, removed: !trial && !!tr.removedAt, day: shortDay(tr.endsAt, tz) });
+    }
   }
   for (const id of lineIds) push(id, "on-bill", { cents: record.lines[id]!.cents || catTool(cat, id).cents });
   for (const id of ids) {
@@ -865,16 +905,20 @@ export function toolsSubscriptionModel(input: ToolsModelInput): ToolsSubscriptio
   const pairs = new Set<ToolId>(main ? toolById(main).pairs : []);
   const offer: ToolsModelOffer[] = toolsInOfferOrder(main, [...seen]).map((d0) => {
     const d = catTool(cat, d0.id);
-    const canTry = !record.tries[d.id];
+    const tr = record.tries[d.id];
+    // In the free days any tool can be tried (it ends with them, never billed); once paying, one free try per tool.
+    const canTry = inTrial || canTryPaying(tr);
     return {
       id: d.id,
       label: d.label,
       note: d.note,
       cents: d.cents,
       canTry,
-      tryWords: canTry ? tryWords(d.id, tryEnd, tz, cat) : null,
+      tryWords: canTry ? tryWords(d.id, tryEnd, tz, cat, { trial: inTrial }) : null,
       tryEndsAt: canTry ? tryEnd.toISOString() : null,
       tryDay: canTry ? shortDay(tryEnd, tz) : null,
+      trial: inTrial,
+      triedInTrial: !inTrial && isTrialTry(tr),
       pair: pairs.has(d.id),
     };
   });

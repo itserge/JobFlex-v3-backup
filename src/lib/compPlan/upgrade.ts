@@ -87,7 +87,8 @@ const toolsOf = (raw: unknown): ToolId[] => (typeof raw === "string" ? [...new S
 
 /**
  * The return from Stripe's page (and safe to run twice — the webhook's mirror may have come first): the shop's tools
- * record with its main tool and the tries that ride the trial, then the subscription mirrored as Stripe holds it.
+ * record with its main tool and its free tries (lib/toolPlans/cards firstToolsRecord: in the free days never billed,
+ * with none 7 days), then the subscription mirrored as Stripe holds it.
  * Returns the plan's name for the page's notice, or null when the session is not this company's finished upgrade.
  */
 export async function finishCompUpgrade(organizationId: string, sessionOrId: string | Stripe.Checkout.Session): Promise<{ plan: string; trialEndsAt: string | null } | null> {

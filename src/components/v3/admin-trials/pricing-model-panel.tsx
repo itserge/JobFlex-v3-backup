@@ -59,7 +59,7 @@ export function PricingModelPanel({ initial, ready, parts }: { initial: PricingM
           {why} Shops already on a plan never change: their plan stays Classic whatever this says. The landing pages stay as
           they are; when this is on, only the plan cards change, and an ad&apos;s <code>?tool=</code> link prices them with its
           tool (&quot;Professional + Deck Studio&quot;). {TOOLS.length} tools from {money(Math.min(...TOOLS.map((x) => x.cents)))} to{" "}
-          {money(Math.max(...TOOLS.map((x) => x.cents)))} a month, each with a 3-day free try.{" "}
+          {money(Math.max(...TOOLS.map((x) => x.cents)))} a month. In the free trial only the plan and the main tool are billed: any other tool is free to try and closes with the trial. After it, each tool has a 7-day free try.{" "}
           {ladderOk ? "Every bundle costs less than its parts." : "Warning: a bundle costs more than its parts — check the prices."}
         </p>
         {!ready && todo.length > 0 && (

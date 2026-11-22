@@ -57,7 +57,7 @@ async function owner(): Promise<{ ok: true; organizationId: string; tz: string |
 
 const TRY_AGAIN = "Something went wrong. Try again in a minute.";
 
-/** Start a tool's free try (one per tool per company). */
+/** Start a tool's free try: any tool in the free days (never billed), one 7-day try per tool once paying. */
 export async function tryToolAction(tool: unknown): Promise<ToolActionResult> {
   if (!isToolId(tool)) return { ok: false, message: "That tool doesn't exist." };
   const who = await owner();
@@ -66,7 +66,7 @@ export async function tryToolAction(tool: unknown): Promise<ToolActionResult> {
     const res = await startToolTry(who.organizationId, tool);
     if (!res.ok) return { ok: false, message: res.error };
     const cat = await readToolCatalog();
-    return { ok: true, message: `${toolById(tool).label} is open. ${tryWords(tool, new Date(res.endsAt), who.tz, cat)}` };
+    return { ok: true, message: `${toolById(tool).label} is open. ${tryWords(tool, new Date(res.endsAt), who.tz, cat, { trial: res.trial })}` };
   } catch (err) {
     console.error("[toolPlans] try:", err);
     return { ok: false, message: TRY_AGAIN };
@@ -82,6 +82,8 @@ export async function addToolAction(tool: unknown): Promise<ToolActionResult> {
     const res = await addTool(who.organizationId, tool);
     if (!res.ok) return { ok: false, message: res.error };
     const label = toolById(tool).label;
+    // In the free days nothing goes on the bill: the tool is open as a free try of them (owner, 2026-11-21).
+    if (res.trial) return { ok: true, message: `${label} is open. ${tryWords(tool, new Date(res.trial.endsAt), who.tz, undefined, { trial: true })}` };
     if (res.backOnTry) return { ok: true, message: `${label} is back on. It goes on your bill when its free try ends.` };
     return { ok: true, message: res.chargedNow ? `${label} is on your plan. Today's charge covers the days left this month.` : `${label} is on your plan. It's billed with your next bill.` };
   } catch (err) {
@@ -149,7 +151,7 @@ export async function switchMainToolAction(tool: unknown): Promise<ToolActionRes
   try {
     const res = await switchMainTool(who.organizationId, tool);
     if (!res.ok) return { ok: false, message: res.error };
-    return { ok: true, message: `${toolById(tool).label} is your main tool now.` };
+    return { ok: true, message: `${toolById(tool).label} is your main tool now. It's the tool billed with your plan when your free days end.` };
   } catch (err) {
     console.error("[toolPlans] switch:", err);
     return { ok: false, message: TRY_AGAIN };

@@ -9,6 +9,10 @@
 //      a tool the size includes says so (Advanced: the office tools and the 2 dearest trade tools ticked);
 //   3. the plan as built: each line, the month (or the year), what the free days allow, a bigger size when it costs
 //      less for the same tools — and the start button the page hands in.
+// ONLY WHAT THEY CAME FOR IS BILLED (owner, 2026-11-21): the first tool ticked is the main tool, the one billed with
+// the size; every other ticked tool is a free try — in the free days it closes with them and is never billed (with
+// none, 7 days and then on the bill unless removed). The total is the size and the main tool; "Make main" moves a try
+// to the front.
 //
 // Every number is lib/toolPlans/cards toolsBuild over the prices in force (Admin → Plans) the server sent; the
 // checkout prices the same pick again itself (lib/signupPricing). An ad visit that narrows the trades (a roofer off
@@ -191,8 +195,8 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
             {everything
               ? `${size.name} opens all of them. Nothing to tick.`
               : noTrial
-                ? "Each tool you tick goes on your bill with the plan, from today. Add or remove tools any time from Subscription."
-                : `Ticked tools are free for your ${trialDays} days, like the plan. Keep what you use, remove the rest before the trial ends.`}
+                ? "The first tool you tick is your main tool, billed with the plan from today. Every other tool you tick is free for 7 days, then on your bill unless you remove it."
+                : `The first tool you tick is your main tool, billed with the plan after your ${trialDays} free days. Every other tool you tick is free to test until then and is never billed.`}
           </p>
           <div className={s.panel}>
             <p className={s.groupH}>Estimators and project tools</p>
@@ -229,17 +233,28 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
               </li>
               {build.picks.map((id) => {
                 const t = build.tools.find((x) => x.id === id)!;
+                const isMain = id === build.main;
+                // A ticked tool the size doesn't hold, other than the main tool: a free try, never on this bill.
+                const isTry = !isMain && build.tries.some((x) => x.id === id);
                 return (
-                  <li key={id} className={s.row} data-tools-sum-row={id}>
-                    <span>{`+ ${t.label}`}</span>
-                    <span className={t.included ? s.rowFree : undefined}>{t.included ? "Included" : <><Price cents={t.cents} />/mo</>}</span>
+                  <li key={id} className={s.row} data-tools-sum-row={id} data-tools-sum-kind={isMain ? "main" : isTry ? "try" : "included"}>
+                    <span className={s.rowLabel}>
+                      {`+ ${t.label}`}
+                      {isMain && build.picks.length > 1 ? <span className={s.mainTag}>Main tool</span> : null}
+                      {isTry ? (
+                        <button type="button" className={s.makeMain} onClick={() => !busy && onPicks([id, ...build.picks.filter((x) => x !== id)])} aria-label={`Make ${t.label} your main tool`} data-tools-make-main={id}>
+                          Make main
+                        </button>
+                      ) : null}
+                    </span>
+                    <span className={t.included || isTry ? s.rowFree : undefined}>{t.included ? "Included" : isTry ? (noTrial ? "7 days free" : "Free to try") : <><Price cents={t.cents} />/mo</>}</span>
                   </li>
                 );
               })}
               {!build.picks.length && !everything ? <li className={cx(s.row, s.rowNone)}>No tools ticked. You can try any of them later.</li> : null}
             </ul>
             <div className={s.total} data-tools-total={year ? totalYear : build.cents}>
-              <span>{year ? "Each year" : "Each month"}</span>
+              <span>{noTrial ? (year ? "Each year" : "Each month") : `After your ${trialDays} free days`}</span>
               <b>{year ? <><Price cents={totalYear} />/yr</> : <><Price cents={build.cents} />/mo</>}</b>
             </div>
             {year ? <p className={s.fine}>A year is 10 months: 2 months free.</p> : null}
@@ -256,7 +271,11 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
                 </li>
                 <li>
                   <Tick />
-                  <span>Add a tool, remove one or change your plan any time, from Subscription in the app.</span>
+                  <span>
+                    {build.tries.length
+                      ? `${build.tries.length === 1 ? "The other tool you ticked is" : "The other tools you ticked are"} free for 7 days, then on your bill unless you remove ${build.tries.length === 1 ? "it" : "them"}.`
+                      : "Add a tool, remove one or change your plan any time, from Subscription in the app."}
+                  </span>
                 </li>
                 <li>
                   <Tick />
@@ -273,11 +292,11 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
               </li>
               <li>
                 <Tick />
-                <span>{`In your ${trialDays} free days you can remove any tool, try another one or change your plan, any time, from Subscription in the app.`}</span>
+                <span>{`When the trial ends you pay only for your plan${build.billed.length ? " and your main tool" : ""}.${everything ? "" : " Every other tool you try is free and closes by itself then. It’s never billed."}`}</span>
               </li>
               <li>
                 <Tick />
-                <span>When the trial ends you pay only for what’s still on your plan. Cancel any time.</span>
+                <span>Want another tool after your trial? Add it from Subscription: 7 days free, then its price. Cancel any time.</span>
               </li>
             </ul>
             )}
@@ -331,7 +350,7 @@ export function VisitorToolsBuilder({
       {adLabel ? (
         <p className={cx(s.adLine, tone === "ink" && s.adLineInk)} data-tools-banner="" data-plan-spotlight={adTool ?? undefined}>
           <b>{adLabel}</b>
-          {`You came for ${adLabel}, so it's ticked for you. Add anything else you want to try, or take it off.`}
+          {`You came for ${adLabel}, so it's ticked for you as your main tool. Tick anything else to try it free in your trial. It's never billed.`}
         </p>
       ) : null}
       <ToolsBuilder
