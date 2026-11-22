@@ -20,8 +20,9 @@ async function recordNumbers() {
   }
 }
 
-// The saved read opens at once; a new one runs after the response (lib/revenueSaved) — this is its time.
-export const maxDuration = 300;
+// The saved read opens at once; a new one runs after the response (lib/revenueSaved) — this is its time. 300 s cut
+// every read off after Nov 16, 2026 (the page showed that day's figures for five days); 800 s is a function's longest.
+export const maxDuration = 800;
 export default async function RevenuePage() {
   await requirePlatformAdmin();
   let view;

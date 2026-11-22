@@ -80,6 +80,8 @@
 .pagination span { margin-right:auto; font-size:12px; }
 .empty { padding:24px; text-align:center; color:var(--ink-soft); }
 .warning { padding:12px 16px; border-left:3px solid var(--amber); background:var(--paper-deep); font-size:13px; }
+.stale { padding:14px 16px; border-left:4px solid var(--rose, var(--amber)); background:var(--paper-deep); font-size:14px; line-height:1.45; }
+.stale b { font-weight:800; }
 .mobile { padding:20px 16px; }
 .mobile .header { flex-direction:column; gap:16px; margin-bottom:20px; }
 .mobile h1 { font-size:30px; }
