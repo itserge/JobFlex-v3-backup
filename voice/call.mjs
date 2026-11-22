@@ -108,7 +108,139 @@ export const TURN = {
   /** This much quieter sound in a turn interrupts too, when the loud measure missed it (a quiet caller). */
   bargeFallbackMs: envNum(process.env.BARGE_FALLBACK_MS, 1000),
   noiseReduction: process.env.NOISE_REDUCTION === "off" ? null : process.env.NOISE_REDUCTION === "far_field" ? "far_field" : "near_field",
+  /** How long a finished turn is held before it is answered: a caller who goes on in that time is not cut in on. */
+  holdMs: envNum(process.env.HOLD_MS, 0),
+  /** …and this much more each time this call has answered into the caller's pause (twice at most). */
+  holdStepMs: envNum(process.env.HOLD_STEP_MS, 450),
+  /** While the caller gives an address, a number, a name: the quiet that ends their turn — people pause between the
+   *  parts ("one two one zero three … two hundred second street … Snohomish"). 0 = the call's usual way of listening. */
+  detailSilenceMs: envNum(process.env.DETAIL_SILENCE_MS, 1200),
+  /** …and how long the written version of those words is waited for before the desk answers them. 0 = never. */
+  noteWaitMs: envNum(process.env.NOTE_WAIT_MS, 800),
+  /** A piece that is plainly not the whole thing ("It's one two one zero three." to "What's the address?"): how much
+   *  longer the caller is given to go on before the desk asks for the rest. */
+  moreMs: envNum(process.env.DETAIL_MORE_MS, 3000),
+  /** How long a sound over the desk waits for its written version before it is taken out of the conversation. */
+  overWaitMs: envNum(process.env.OVER_WAIT_MS, 4000),
 };
+
+/** The desk has just asked for something people say in pieces — or read one back to be corrected. */
+const DETAIL_ASK = /\b(address|street|avenue|house number|zip|postal|phone|number to reach|best number|good number|callback number|digits?|e-?mail|spell|your (full |first |last )?name|say (it|that) again|one more time|piece by piece|slowly)\b/i;
+export const asksDetail = (text) => DETAIL_ASK.test(String(text || ""));
+const NUMBER_WORD = { zero: "0", oh: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
+const SMALL_WORDS = new Set(["it", "its", "it's", "is", "the", "my", "our", "number", "house", "address", "phone", "at", "um", "uh", "okay", "ok", "so", "and", "yes", "yeah", "sure", "that's", "thats"]);
+/**
+ * Whether what the caller said is plainly a piece of what the desk asked for, with more to come:
+ * to "the address?" — a number and nothing else ("It's 12103."); to "your phone number?" — fewer than ten digits;
+ * to anything — words that trail off ("and", "at", a comma).
+ */
+export function looksUnfinished(asked, said) {
+  const text = String(said || "").trim();
+  if (!text) return false;
+  if (/(,|\.\.\.|…|-)$/.test(text) || /\b(and|at|on|in|the|its|it's|is|my|to)[.]?$/i.test(text)) return true;
+  const tokens = text.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean).map((w) => NUMBER_WORD[w] ?? w);
+  const digits = tokens.filter((w) => /^\d+$/.test(w)).join("").length;
+  const words = tokens.filter((w) => !/^\d+(st|nd|rd|th)?$/.test(w) && !SMALL_WORDS.has(w)).length;
+  const q = String(asked || "");
+  if (/\b(phone|number to reach|best number|good number|callback number)\b/i.test(q) && digits > 0 && digits < 10 && words <= 1) return true;
+  // (asked for the house number alone, digits are the whole answer)
+  if (/\b(address|street|avenue)\b/i.test(q) && digits > 0 && words === 0) return true;
+  return false;
+}
+/** A caller's words over the desk that are only a listener's noise — the desk goes on talking through them. */
+const BACKCHANNEL = /^(m+h?m+|mm+ ?h+m+|uh+ ?huh|mhm+|h+m+|u+h+|u+m+|a+h+|oh+|ok(ay)?|yeah|yep|yup|yes|right|sure|got it|i see|thanks?( you)?|all ?right)( (ok(ay)?|yeah|yes|right|sure))?$/;
+/** One word said over the desk that is plainly meant to stop it. Any other single word is as likely a cough the
+ *  transcriber made a word of ("Kindion.", "ChatGPT" — the owner's calls of 2026-11-22) as something said. */
+const STOP_WORD = /^(no|nope|nah|wait|stop|hello|what|pardon|sorry|wrong|incorrect|excuse me|hold on|hang on|one moment|one second|not right|not correct)$/;
+/** What a caller said over the desk without stopping it at once: "words" to answer, a "nod" the desk talks through, or "noise". */
+export function overDeskSays(text) {
+  const words = String(text || "").toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (!words) return "noise";
+  if (BACKCHANNEL.test(words) || /^(bye|goodbye|bye bye)$/.test(words)) return "nod";
+  if (STOP_WORD.test(words) || /\d/.test(words)) return "words";
+  return words.split(" ").length >= 2 ? "words" : "noise";
+}
+// ── numbers as figures ──────────────────────────────────────────────────────────────────────────────────────
+// "Three hundred Second Street Southeast" is what the transcriber writes for 302nd Street — and what the model, in
+// the rehearsals of 2026-11-22, read back as "300 Second Street" three times running (the owner's own address is
+// 12103 202nd St SE: "two hundred second"). The written version goes to the model with its numbers as figures.
+const ONES = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
+const TEENS = { ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const ORDINALS = {
+  first: 1, second: 2, seconds: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, eleventh: 11, twelfth: 12,
+  thirteenth: 13, fourteenth: 14, fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19, twentieth: 20, thirtieth: 30,
+  fortieth: 40, fiftieth: 50, sixtieth: 60, seventieth: 70, eightieth: 80, ninetieth: 90, hundredth: 100,
+};
+const CARDINAL_WORD = `(?:${[...Object.keys(ONES), ...Object.keys(TEENS), ...Object.keys(TENS), "zero", "oh", "hundred", "and"].join("|")})`;
+const STREET_WORD = "(?:street|st|avenue|ave|place|pl|drive|dr|road|rd|way|court|ct|lane|ln|boulevard|blvd|circle|terrace|parkway)";
+const ORDINAL_PHRASE = new RegExp(`\\b((?:${CARDINAL_WORD}[\\s-]+)*)(${Object.keys(ORDINALS).join("|")})\\b(?=(\\s+${STREET_WORD}\\b)?)`, "gi");
+const suffix = (n) => (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th");
+/** "three hundred" + "second" → 302; "one sixty" + "fourth" → 164; "two" + "twelfth" → 212. null = not a street number. */
+function ordinalValue(words, ordinal) {
+  const last = ORDINALS[ordinal.toLowerCase()];
+  if (last === 100) return words.length === 1 && ONES[words[0]] ? ONES[words[0]] * 100 : null; // "nine hundredth"
+  let hundreds = 0;
+  let rest = words;
+  const at = words.indexOf("hundred");
+  if (at >= 0) {
+    if (at > 1 || (at === 1 && !ONES[words[0]])) return null;
+    hundreds = (at === 1 ? ONES[words[0]] : 1) * 100;
+    rest = words.slice(at + 1);
+  } else if (words.length && ONES[words[0]] && (words.length > 1 || last >= 10)) {
+    // "one sixty-fourth", "two twelfth", "three oh second": the first figure is the hundreds.
+    hundreds = ONES[words[0]] * 100;
+    rest = words.slice(1);
+  }
+  let tens = 0;
+  if (rest.length === 1 && TENS[rest[0]] && last < 10) tens = TENS[rest[0]];
+  else if (rest.length === 1 && (rest[0] === "oh" || rest[0] === "zero") && last < 10) tens = 0;
+  else if (rest.length) return null;
+  return hundreds + tens + last;
+}
+/** A caller's written words with their numbers as figures: numbered streets ("302nd Street"), and digits said one by one ("14103"). */
+export function figures(text) {
+  let out = String(text || "").replace(ORDINAL_PHRASE, (whole, before, ordinal, street) => {
+    // The number words before the ordinal, each with where it starts: a house number said just before the street
+    // ("one two one zero three two hundred second street") is not part of the street's number — the longest run that
+    // reads as one is taken, and what stands before it is left as it was.
+    const found = [...before.matchAll(/[a-z]+/gi)].map((m) => ({ word: m[0].toLowerCase(), at: m.index }));
+    for (let k = 0; k <= found.length; k++) {
+      const words = found.slice(k).map((f) => f.word).filter((w) => w !== "and");
+      const n = ordinalValue(words, ordinal);
+      // A lone "second" or "first" is a word, not a street — unless a street follows it, or hundreds come before it.
+      if (n === null || (!street && n < 100)) continue;
+      return `${before.slice(0, k < found.length ? found[k].at : before.length)}${n}${suffix(n)}`;
+    }
+    return whole;
+  });
+  // "one-four-one-zero-three", "1-4-1-0-3", "three, zero, two": figures said one at a time are one number.
+  out = out.replace(/\b(?:(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d)(?:[\s,-]+|\b(?=\W|$))){3,}/gi, (run) => {
+    const tail = /[\s,-]+$/.exec(run)?.[0] ?? "";
+    const digits = run.toLowerCase().split(/[\s,-]+/).filter(Boolean).map((w) => (w === "oh" || w === "zero" ? "0" : (ONES[w] ?? w))).join("");
+    return digits + tail;
+  });
+  return out;
+}
+
+/** Digits or number words in a row: what a second, written reading is worth having for. */
+const HAS_NUMBERS = /\d{3,}|\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b[\s,.-]+\b(zero|oh|one|two|three|four|five|six|seven|eight|nine|hundred)\b/i;
+export const LISTEN_EVENT = "desk_listen";
+
+/** The desk telling a caller that a visit exists ("the visit is set for Tuesday", "you're all set", "the team will be there"). */
+const BOOKED_CLAIM = new RegExp(
+  [
+    "\\b(?:visit|appointment|estimate|booking|consultation)\\s+(?:is|'s)\\s+(?:all\\s+)?(?:set|booked|scheduled|confirmed)\\b",
+    "\\byou(?:'re| are)\\s+(?:all\\s+set|booked|scheduled|confirmed|on the (?:calendar|schedule))\\b",
+    "\\b(?:we|i)(?:'ve| have)\\s+(?:got\\s+)?(?:you|your (?:appointment|visit|estimate))\\s+(?:down|booked|scheduled|set|for|on)\\b",
+    "\\b(?:i|we)(?:'ve| have)\\s+(?:booked|scheduled)\\b",
+    "\\bthe team will (?:be there|meet you|see you then|come out)\\b",
+  ].join("|"),
+  "i",
+);
+export const claimsBooked = (text) => BOOKED_CLAIM.test(String(text || "").replace(/\u2019/g, "'"));
+/** The desk winding the call up ("Is there anything else I can help you with?"). */
+export const wrapsUp = (text) => /\banything else\b/i.test(String(text || ""));
 const FRAME_MS = 20;
 /** How long the hello waits for the API to say it took the session. */
 const SESSION_WAIT_MS = envNum(process.env.SESSION_WAIT_MS, 1500);
@@ -214,7 +346,31 @@ export class Call {
     this.quiet = { timer: null, asked: 0 };
     /** Tools in flight (the app is looking something up): the line is not "quiet" while the desk works. */
     this.working = 0;
-    this.stats = { interruptions: 0, ignored: 0, nudges: 0 };
+    this.stats = { interruptions: 0, ignored: 0, nudges: 0, continued: 0, late: 0, notes: 0 };
+    /** The desk's last line asked for an address, a number, a name: the caller's turn ends on a longer quiet. */
+    this.detail = false;
+    /** …that line itself (what was asked for decides whether an answer is plainly unfinished). */
+    this.asked = "";
+    /** Times were looked up on this call (a visit was on the table). */
+    this.timesOffered = false;
+    this.endHeld = false;
+    this.addressAsked = false;
+    this.nameAsked = false;
+    /** The desk just told the caller a visit is set, and none is booked: put right when its turn is done (twice at most). */
+    this.claimPending = false;
+    this.claimFixes = 0;
+    /** The API would not change the way of listening mid-call: not asked again on this call. */
+    this.noRetune = false;
+    /** A finished turn waiting to be answered: { seq, itemId, readyAt }. */
+    this.hold = null;
+    this.holdSeq = 0;
+    /** How many times this call answered into the caller's pause — each one makes it wait longer. */
+    this.cutShort = 0;
+    this.lastTurnAt = 0;
+    /** Caller words written down and not yet shown to the model: [{ itemId, text }]. */
+    this.unnoted = [];
+    /** Turns over the desk that did not stop it, waiting for their written version: itemId → when. */
+    this.over = new Map();
     this.twilio.on("message", (data) => this.onTwilio(data));
     this.twilio.on("close", () => void this.finish("twilio-closed"));
     this.twilio.on("error", (e) => this.log(`twilio socket error: ${e.message}`));
@@ -453,12 +609,112 @@ export class Call {
     this.turn = null;
     if (t && t.overDesk && !t.interrupted && this.deskSpeaking()) {
       this.stats.ignored += 1;
-      if (itemId) this.aiSend({ type: "conversation.item.delete", item_id: itemId });
+      // Not loud or long enough to stop the desk at once: a cough — or a short word ("No."). What was said decides,
+      // once it is written down (overWords): a sound is taken out, words are answered.
+      if (itemId) {
+        this.over.set(itemId, now());
+        this.timers.push(setTimeout(() => {
+          if (!this.over.delete(itemId) || this.ended) return;
+          this.aiSend({ type: "conversation.item.delete", item_id: itemId });
+        }, TURN.overWaitMs));
+      }
       return;
     }
     // The caller is there.
     this.quiet.asked = 0;
+    this.answer(itemId);
+  }
+
+  /** Answer the caller's turn: after the hold — and, while details are being taken, once their written version is in. */
+  answer(itemId) {
+    this.lastTurnAt = now();
+    const hold = TURN.holdMs + Math.min(2, this.cutShort) * TURN.holdStepMs;
+    const waitNote = this.detail && TURN.noteWaitMs > 0 && itemId && !this.unnoted.some((u) => u.itemId === itemId);
+    if (hold <= 0 && !waitNote) return this.noteThenRespond();
+    const seq = ++this.holdSeq;
+    this.hold = { seq, itemId: waitNote ? itemId : null, readyAt: now() + hold };
+    this.timers.push(setTimeout(() => this.release(seq), Math.max(hold, waitNote ? TURN.noteWaitMs : 0)));
+  }
+
+  /** The hold is over (or what it waited for has come): answer, unless the caller went on meanwhile. */
+  release(seq) {
+    if (!this.hold || this.hold.seq !== seq || this.ended) return;
+    this.hold = null;
+    this.noteThenRespond();
+  }
+
+  /** Show the model the written version of what the caller just said, when it is worth a second reading, then answer. */
+  noteThenRespond() {
+    this.note();
     this.respond();
+  }
+
+  note() {
+    const lines = this.unnoted.splice(0).map((u) => u.text).filter(Boolean);
+    if (!lines.length) return;
+    if (!this.detail && !lines.some((l) => HAS_NUMBERS.test(l))) return;
+    this.stats.notes += 1;
+    const said = lines.join(" ").slice(0, 400);
+    const asFigures = figures(said);
+    const text = `NOTE-TAKER — the caller's last words, as a second listener wrote them down: "${said}"${asFigures !== said ? ` — with the numbers as figures: "${asFigures}"` : ""}`;
+    this.aiSend({ type: "conversation.item.create", item: { type: "message", role: "system", content: [{ type: "input_text", text }] } });
+  }
+
+  /** The written version of a caller's turn (the transcriber's): kept for the model's second reading. */
+  written(itemId, text) {
+    if (itemId && this.over.has(itemId)) {
+      this.over.delete(itemId);
+      return this.overWords(itemId, text);
+    }
+    if (text) this.unnoted.push({ itemId, text });
+    if (this.unnoted.length > 6) this.unnoted.shift();
+    // A held answer that was waiting for exactly this goes ahead (not before its hold is over).
+    if (this.hold && this.hold.itemId && this.hold.itemId === itemId) {
+      const { seq, readyAt } = this.hold;
+      // Half of what was asked for: the caller is given time to go on (their next word calls the answer off; nothing
+      // more from them, and the desk asks for the rest).
+      const more = this.detail && looksUnfinished(this.asked, this.unnoted.map((u) => u.text).join(" ")) ? TURN.moreMs : 0;
+      const left = Math.max(readyAt - now(), more);
+      this.hold.itemId = null;
+      if (left <= 0) this.release(seq);
+      else this.timers.push(setTimeout(() => this.release(seq), left));
+      return;
+    }
+    // Written after the answer began: still shown, for the next turn (a read-back the caller is about to correct).
+    if (!this.hold && !this.turn && (this.responding || this.creating)) this.note();
+  }
+
+  /** Words said over the desk that did not stop it at once. A sound or "mm-hm": the desk goes on. Real words: answered. */
+  overWords(itemId, text) {
+    const kind = overDeskSays(text);
+    if (kind === "noise") {
+      this.aiSend({ type: "conversation.item.delete", item_id: itemId });
+      return;
+    }
+    if (kind === "nod") return;
+    this.stats.ignored = Math.max(0, this.stats.ignored - 1);
+    this.stats.late += 1;
+    this.unnoted.push({ itemId, text });
+    // They are speaking again: that turn will be answered, with this one before it.
+    if (this.turn || this.hold) return;
+    if (this.deskSpeaking()) this.interrupt();
+    this.quiet.asked = 0;
+    this.noteThenRespond();
+  }
+
+  /** The desk asked for an address, a number, a name (or read one back): the caller's turn ends on a longer quiet. */
+  setDetail(on) {
+    if (on === this.detail) return;
+    this.detail = on;
+    if (this.noRetune || !TURN.detailSilenceMs) return;
+    const usual = this.fellBack ? SAFE_LISTEN : listenFor(this.brief);
+    const listen = on ? { mode: "server", eagerness: usual.eagerness, silenceMs: TURN.detailSilenceMs } : usual;
+    const session = sessionUpdate(this.brief, this.api, { safe: !!this.fellBack }).session;
+    this.aiSend({
+      type: "session.update",
+      event_id: LISTEN_EVENT,
+      session: this.api === "beta" ? { turn_detection: turnDetection(listen) } : { type: "realtime", audio: { input: { ...session.audio.input, turn_detection: turnDetection(listen) } } },
+    });
   }
 
   aiSend(obj) {
@@ -497,6 +753,15 @@ export class Call {
     }
     if (t === "input_audio_buffer.speech_started") {
       // A turn opens. Whether it interrupts the desk is decided frame by frame (hear) — not on the first sound.
+      // The caller goes on after a pause that ended their turn: a held answer is called off (nothing was said over
+      // them); an answer already begun was a cut-in, and the call waits longer from here.
+      if (this.hold) {
+        this.hold = null;
+        this.holdSeq += 1;
+        this.stats.continued += 1;
+      } else if (this.lastTurnAt && now() - this.lastTurnAt < 3000 && (this.creating || this.responding || (this.item && now() - this.item.startedAt < 1500))) {
+        this.cutShort += 1;
+      }
       this.turn = { overDesk: this.deskSpeaking(), loud: 0, audible: 0, frames: 0, interrupted: false };
       this.unwatchQuiet();
       return;
@@ -505,24 +770,37 @@ export class Call {
       this.turnDone(ev.item_id ?? null);
       return;
     }
-    if (USER_TEXT.has(t) && ev.transcript) {
-      this.transcript.push({ role: "caller", text: String(ev.transcript).trim() });
+    if (USER_TEXT.has(t)) {
+      const text = String(ev.transcript ?? "").trim();
+      if (text) this.transcript.push({ role: "caller", text });
+      this.written(ev.item_id ?? null, text);
       return;
     }
     // The transcriber could not write a turn down (the desk heard it all the same): the record says somebody spoke —
     // so the app still makes a lead of the call — and the log says why, once.
     if (t === "conversation.item.input_audio_transcription.failed") {
       this.transcript.push({ role: "caller", text: UNWRITTEN });
+      if (ev.item_id && this.over.delete(ev.item_id)) this.aiSend({ type: "conversation.item.delete", item_id: ev.item_id });
+      if (this.hold && this.hold.itemId === ev.item_id) this.release(this.hold.seq);
       if (!this.unwritten) this.log(`a caller's words were not written down: ${String(ev.error?.message ?? "no reason given").slice(0, 200)}`);
       this.unwritten = (this.unwritten ?? 0) + 1;
       return;
     }
     if (ASSISTANT_TEXT.has(t) && ev.transcript) {
-      this.transcript.push({ role: "desk", text: String(ev.transcript).trim() });
+      const text = String(ev.transcript).trim();
+      this.transcript.push({ role: "desk", text });
+      this.asked = text;
+      this.setDetail(asksDetail(text));
+      // "The visit is set for Tuesday — the team has it", or "anything else?", with times offered and book_visit
+      // never called (the mini model, in four rehearsals of 2026-11-22 — once for want of a name it never asked
+      // for again): the caller would wait for a visit nobody knows about.
+      if (this.timesOffered && !this.booked && !this.messageTaken && this.claimFixes < 2 && (claimsBooked(text) || wrapsUp(text))) this.claimPending = true;
       return;
     }
     if (t === "response.function_call_arguments.done") {
       this.creating = 0;
+      // The booking (or the message) is being made in this very turn: what the desk said is being made true.
+      if (ev.name === "book_visit" || ev.name === "take_message") this.claimPending = false;
       this.working += 1;
       try {
         await this.tool(ev.name, ev.call_id, ev.arguments);
@@ -541,6 +819,18 @@ export class Call {
         this.closeWhenPlayed();
         return;
       }
+      if (this.claimPending && !this.booked && !this.messageTaken && !this.pendingClose) {
+        this.claimPending = false;
+        this.claimFixes += 1;
+        this.queued = null;
+        this.aiSend({
+          type: "conversation.item.create",
+          item: { type: "message", role: "system", content: [{ type: "input_text", text: "CHECK — times were offered on this call and nothing is booked: book_visit has not answered. If the caller chose a time, book it now — you need their name, their phone number and the job's address: ask for whichever you do not have, then call book_visit. Do not say or imply that the visit is set before it answers. If they did not want a time after all, carry on." }] },
+        });
+        this.respond();
+        return;
+      }
+      this.claimPending = false;
       if (this.queued) {
         const next = this.queued;
         this.queued = null;
@@ -559,6 +849,12 @@ export class Call {
         this.fellBack = msg;
         this.log(`session refused, falling back to the settings from before: ${msg}`);
         this.aiSend(sessionUpdate(this.brief, this.api, { safe: true }));
+        return;
+      }
+      // The way of listening could not be changed mid-call: the call keeps the one it has, and does not ask again.
+      if (ev.error?.event_id === LISTEN_EVENT) {
+        if (!this.noRetune) this.log(`the way of listening could not be changed mid-call: ${msg}`);
+        this.noRetune = true;
         return;
       }
       // Even the settings from before were refused: a session with no instructions must not answer a customer — the
@@ -593,9 +889,29 @@ export class Call {
         case "open_times": {
           const r = await this.app.post("/api/desk/open-times", { token: this.token, service: args.service ?? null, days: args.days ?? 7 });
           output = r.ok === false ? { error: r.error } : { times: r.times, note: r.note };
+          if (r.ok !== false && Array.isArray(r.times) && r.times.length) this.timesOffered = true;
           break;
         }
         case "book_visit": {
+          // A visit with no address is one the estimator cannot drive to: the first time, the desk is sent back for
+          // it (the mini model books as soon as it has a name and a number). Asked once — a second call without one
+          // goes through (a showroom visit, a caller who will not say).
+          // The time the caller chose travels as its id, and a visit has a person's name on it: the mini model has
+          // sent neither (a rehearsal of 2026-11-22 booked "425-555-0142" as the name, with no time at all).
+          if (!String(args.time_id ?? "").trim()) {
+            output = { error: "Not booked: time_id is missing. Send the id of the time the caller chose, exactly as open_times or check_time gave it." };
+            break;
+          }
+          if (!/\p{L}{2,}/u.test(String(args.name ?? "")) && !this.nameAsked) {
+            this.nameAsked = true;
+            output = { error: "Not booked yet: the caller's name is missing. Ask for it, then call book_visit again." };
+            break;
+          }
+          if (!String(args.address ?? "").trim() && !this.addressAsked) {
+            this.addressAsked = true;
+            output = { error: "Not booked yet: the address of the job is missing. Ask for it, say it back to confirm, then call book_visit again with it. (If this visit needs no address, call book_visit again as it is.)" };
+            break;
+          }
           const r = await this.app.post("/api/desk/book", { token: this.token, timeId: args.time_id, name: args.name, phone: args.phone, address: args.address ?? null, notes: args.notes ?? null });
           if (r.ok) {
             this.booked = { appointmentId: r.appointmentId, when: r.when };
@@ -628,6 +944,13 @@ export class Call {
             hold = true;
             break;
           }
+          // Times were offered and nothing was booked or taken down: a desk that says "you're all set" without
+          // book_visit leaves the caller waiting for a visit nobody knows about. Once, the end is held for it.
+          if (this.timesOffered && !this.booked && !this.messageTaken && !this.endHeld) {
+            this.endHeld = true;
+            output = { ended: false, say: "Nothing is booked: you offered times on this call but book_visit was never called, so no visit exists. If the caller chose a time, ask for their name and phone number if you do not have them, and call book_visit now. If they did not want a time after all, call end_call again." };
+            break;
+          }
           if (this.outcome === "voicemail") this.outcome = "done";
           this.pendingClose = "ended";
           output = { ending: true, say: "If you have not said goodbye yet, say it now in one short, warm sentence. Nothing else." };
@@ -641,6 +964,7 @@ export class Call {
             break;
           }
           const r = await this.app.post("/api/desk/tool", { token: this.token, name, args });
+          if (name === "check_time" && r.ok !== false) this.timesOffered = true;
           if (r.ok !== false && r.outcome === "done" && this.outcome === "voicemail") this.outcome = "done";
           output = r.ok === false ? { error: r.error } : (r.output ?? { done: true });
         }
@@ -688,7 +1012,7 @@ export class Call {
       this.outcome = "failed";
       this.lastError = this.lastError ?? `the realtime session ended (${why}) before the desk spoke`;
     }
-    this.log(`call ${this.callSid ?? "?"} ended (${why}) · ${this.outcome} · ${seconds}s · ${this.transcript.length} lines · ${this.stats.interruptions} interrupted · ${this.stats.ignored} sounds ignored · ${this.stats.nudges} asked into silence${this.lastError ? ` · ${this.lastError}` : ""}`);
+    this.log(`call ${this.callSid ?? "?"} ended (${why}) · ${this.outcome} · ${seconds}s · ${this.transcript.length} lines · ${this.stats.interruptions} interrupted · ${this.stats.ignored} sounds ignored · ${this.stats.late} words over the desk answered · ${this.stats.continued} pauses waited through · ${this.stats.notes} notes · ${this.stats.nudges} asked into silence${this.lastError ? ` · ${this.lastError}` : ""}`);
     if (this.token && this.brief) {
       try {
         await this.app.post("/api/desk/call-end", { token: this.token, outcome: this.outcome, transcript: this.transcript, seconds, booked: this.booked, messageTaken: this.messageTaken, why, error: this.lastError, fellBack: this.fellBack, heard: this.stats });

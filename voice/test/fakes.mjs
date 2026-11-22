@@ -16,7 +16,7 @@ export const SPEECH = Buffer.from(mulawEncode(new Int16Array(160).map((_, i) => 
  * "quiet" — greeting, then the caller never speaks. "refuse" — the API refuses the new way of listening.
  */
 export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO || "book", commitAt = 55 } = {}) {
-  const seen = { sessions: [], items: [], responses: 0, creates: [], cancels: 0, truncates: [], deletes: [] };
+  const seen = { sessions: [], retunes: [], items: [], responses: 0, creates: [], cancels: 0, truncates: [], deletes: [] };
   const wss = new WebSocketServer({ port });
   wss.on("connection", (ws) => {
     const session = { steps: 0, timesId: null };
@@ -30,7 +30,8 @@ export function fakeRealtime({ port = 0, scenario = process.env.FAKE_SCENARIO ||
     ws.on("message", (raw) => {
       const ev = JSON.parse(String(raw));
       if (session.dead) return;
-      if (ev.type === "session.update") seen.sessions.push(ev.session);
+      // The way of listening changed mid-call (call.mjs setDetail) is not the session being set up.
+      if (ev.type === "session.update") (ev.event_id === "desk_listen" ? seen.retunes : seen.sessions).push(ev.session);
       // "refuse": an account or model that does not take the new way of listening — the API says so about that event.
       if (ev.type === "session.update" && scenario === "refuse" && ev.session?.audio?.input?.turn_detection?.type === "semantic_vad") {
         send({ type: "error", event_id: "evt_refused", error: { type: "invalid_request_error", code: "invalid_value", message: "Invalid value: 'semantic_vad'. Supported values are: 'server_vad'.", param: "session.audio.input.turn_detection.type", event_id: ev.event_id ?? null } });

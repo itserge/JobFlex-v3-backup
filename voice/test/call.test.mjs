@@ -190,7 +190,7 @@ test("check_time — the caller's own day and hour: the app answers it, with or 
     assert.deepEqual(posts[0], { path: "/api/desk/tool", body: { token: "tok", name: "check_time", args: { day: "thursday", time: "2 pm" } } });
     assert.equal(outputs()[0].open, true);
     assert.equal(outputs()[0].time.with, "Jack", "whose time it is reaches the model");
-    await call.tool("book_visit", "c2", JSON.stringify({ time_id: "estimate|2026-11-26T22:00:00.000Z", name: "Tom Savage", phone: "+14075550142", notes: "Job: exterior painting\nTexts: yes" }));
+    await call.tool("book_visit", "c2", JSON.stringify({ time_id: "estimate|2026-11-26T22:00:00.000Z", name: "Tom Savage", phone: "+14075550142", address: "12 Oak St, Orlando", notes: "Job: exterior painting\nTexts: yes" }));
     assert.equal(posts[1].path, "/api/desk/book");
     assert.equal(posts[1].body.notes, "Job: exterior painting\nTexts: yes", "the caller's yes to a text rides in the notes");
     assert.deepEqual(outputs()[1], { booked: true, when: "Thu, Nov 26 · 2:00 PM", service: "Free estimate", with: "Jack", texted: true });
@@ -213,6 +213,9 @@ test("a cough over the desk: it keeps talking, nothing is cleared, and the sound
   const app = fakeApp();
   const realtime = fakeRealtime({ scenario: "talkover" });
   const srv = serve({ app, realtime });
+  // No written version comes for a cough: it is taken out of the conversation after a moment (TURN.overWaitMs).
+  const overWaitMs = TURN.overWaitMs;
+  TURN.overWaitMs = 60;
   try {
     // 6 frames (120 ms) of sound while the 2-second greeting plays.
     const got = await twilioClient({ url: srv.url, token: "tok-c", WS, frames: 80, speech: [32, 38], markDelay: 2500, hangUpAfter: 200 });
@@ -222,6 +225,7 @@ test("a cough over the desk: it keeps talking, nothing is cleared, and the sound
     assert.deepEqual(realtime.seen.deletes, ["item_caller"], "the sound was dropped from the conversation");
     assert.equal(realtime.seen.responses, 1, "only the greeting — nothing answered the cough");
   } finally {
+    TURN.overWaitMs = overWaitMs;
     srv.close();
     app.close();
     realtime.close();
@@ -233,6 +237,9 @@ test("a cough over the desk, its turn kept open for seconds by a detector that w
   // The turn opens at 0.6 s and is only closed at 2.1 s — the desk is still speaking the whole time.
   const realtime = fakeRealtime({ scenario: "talkover", commitAt: 105 });
   const srv = serve({ app, realtime });
+  // No written version comes for a cough: it is taken out of the conversation after a moment (TURN.overWaitMs).
+  const overWaitMs = TURN.overWaitMs;
+  TURN.overWaitMs = 60;
   try {
     const got = await twilioClient({ url: srv.url, token: "tok-c2", WS, frames: 125, speech: [32, 38], markDelay: 3200, hangUpAfter: 200 });
     assert.equal(got.clears, 0, "time alone did not cut the desk off");
@@ -241,6 +248,7 @@ test("a cough over the desk, its turn kept open for seconds by a detector that w
     assert.deepEqual(realtime.seen.deletes, ["item_caller"]);
     assert.equal(realtime.seen.responses, 1);
   } finally {
+    TURN.overWaitMs = overWaitMs;
     srv.close();
     app.close();
     realtime.close();
