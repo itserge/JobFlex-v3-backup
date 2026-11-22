@@ -192,7 +192,7 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
               <span className={styles.checkT}>
                 <span className={styles.checkN}>One AI call if there&rsquo;s no answer in 2 business hours</span>
                 <span className={styles.checkS}>
-                  Your AI desk calls once from your number, 9 AM–7 PM Monday to Saturday, only people who agreed to calls — and never someone the desk already called. It offers the times and books one. A voicemail gets a short message, nothing booked. Uses your desk minutes
+                  Your AI desk calls once from your number, in the hours it calls new leads ({view.call.hours} — set on the AI desk page, under Call new leads), only people who agreed to calls — and never someone the desk already called. It offers the times and books one. A voicemail gets a short message, nothing booked. Uses your desk minutes
                   {view.call.minutesLeft !== null ? ` (${view.call.minutesLeft} left this month)` : ""}.
                 </span>
               </span>

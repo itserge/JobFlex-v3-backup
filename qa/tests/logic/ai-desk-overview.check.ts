@@ -15,6 +15,7 @@ const base = {
   assistantOnPlan: true, mode: "ANSWER", forwarding: "none", businessPhone: "(425) 555-0100", forwardCheck: null,
   steps: { number: true, profile: true, booking: true, tested: false },
   minutes: { balance }, use: { calls: 3 }, voice: "marin",
+  answerHours: { limited: false, days: Array.from({ length: 7 }, () => ({ from: "08:00", to: "18:00" })) },
 } as unknown as DeskSettingsData;
 const with_ = (p: Partial<Record<string, unknown>>) => ({ ...base, ...p }) as unknown as DeskSettingsData;
 
@@ -37,6 +38,22 @@ o = deskOverview(with_({ minutes: { balance: { ...balance, out: true, remainingS
 check("out of minutes: warn, the minutes tab says Out", o.status.tone === "warn" && /Out of minutes/.test(o.status.words) && o.tabs.minutes.words === "Out" && o.tabs.minutes.tone === "warn");
 o = deskOverview(with_({ mode: "FORWARD" }), "(866) 897-5760", 0, true);
 check("ring my phone first: live, taking the calls you miss", /taking the calls you miss/.test(o.status.words));
+
+// The hours the owner set the desk to answer in (2026-11-22, lib/aiDesk/answerHours): the live line says them, and
+// where a call goes outside them.
+const office = { limited: true, days: [null, ...Array.from({ length: 5 }, () => ({ from: "08:00", to: "18:00" })), null] };
+o = deskOverview(with_({ answerHours: office }), "(866) 897-5760", 0, true);
+check("answering hours set: live, with the hours and where other calls go", o.status.tone === "live" && o.status.words === "Live — answering Mon–Fri 8 AM – 6 PM; other times calls ring (425) 555-0100", o.status.words);
+o = deskOverview(with_({ answerHours: office, forwarding: "all", forwardCheck: { status: "works" } }), "(866) 897-5760", 0, true);
+check("…a phone that forwards every call to the desk can't be rung: other times a message", /other times calls take a message$/.test(o.status.words), o.status.words);
+o = deskOverview(with_({ answerHours: office, businessPhone: null }), "(866) 897-5760", 0, true);
+check("…no business phone: other times a message", /other times calls take a message$/.test(o.status.words), o.status.words);
+o = deskOverview(with_({ answerHours: office, mode: "FORWARD" }), "(866) 897-5760", 0, true);
+check("…ring my phone first: the calls you miss, in those hours", o.status.words === "Live — taking the calls you miss, Mon–Fri 8 AM – 6 PM", o.status.words);
+o = deskOverview(with_({ answerHours: { ...office, limited: false } }), "(866) 897-5760", 0, true);
+check("…switched back to any time: answering every call", o.status.words === "Live — answering every call", o.status.words);
+o = deskOverview(with_({ answerHours: office, paused: true }), "(866) 897-5760", 0, true);
+check("…paused wins over the hours", o.status.tone === "off" && /^Paused/.test(o.status.words), o.status.words);
 
 const seven = deskOverview(base, "(866) 897-5760", 0, true);
 check("opens on the address's tab", firstTab(seven, "?pane=desk&step=minutes") === "minutes" && firstTab(seven, "?step=booking&pane=desk") === "booking");

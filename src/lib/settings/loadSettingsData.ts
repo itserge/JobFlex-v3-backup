@@ -666,6 +666,7 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
       visits: (bookingSettings?.services ?? []).map((v) => ({ key: v.key, label: v.label, minutes: v.minutes, priceText: v.priceText })),
     },
     paused: d.paused,
+    answerHours: d.answerHours,
     steps: {
       number: Boolean(registration?.number || assignedNumbers[0]),
       profile: Boolean(d.profile),

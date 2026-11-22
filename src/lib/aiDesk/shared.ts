@@ -11,6 +11,7 @@
 
 import { cleanProfile, EMPTY_PROFILE, upgradeGreeting, type DeskProfile } from "./profile";
 import { cleanReview, type DeskReviewItem } from "./tradeCore";
+import { cleanAnswerHours, cleanLeadCallHours, DEFAULT_ANSWER_HOURS, DEFAULT_LEAD_CALL_HOURS, type DeskAnswerHours, type LeadCallHours } from "./answerHours";
 
 export const DESK_MODES = ["ANSWER", "FORWARD"] as const;
 export type DeskMode = (typeof DESK_MODES)[number];
@@ -89,12 +90,17 @@ export type DeskSettings = {
   /** Paused by the owner (2026-11-11): calls go as when the minutes are out — the company phone, else a message —
    *  and the desk calls no leads, until it is turned back on. Nothing else changes. */
   paused: boolean;
+  /** When the desk answers (owner, 2026-11-22; lib/aiDesk/answerHours): any time, or only the hours picked for each
+   *  day — outside them a call goes as when the desk is paused. */
+  answerHours: DeskAnswerHours;
 };
 
-export type DeskLeadCalls = { on: boolean; afterMinutes: number };
+/** `hours`: when the automatic call may be placed (lib/aiDesk/answerHours LeadCallHours) — 9 AM–7 PM, Monday to
+ *  Saturday, until the owner changes it. */
+export type DeskLeadCalls = { on: boolean; afterMinutes: number; hours: LeadCallHours };
 /** How long a new lead waits for a person before the desk calls it — the choices on the settings card. */
 export const LEAD_CALL_DELAYS = [5, 10, 15, 30, 60] as const;
-export const DEFAULT_LEAD_CALLS: DeskLeadCalls = { on: false, afterMinutes: 10 };
+export const DEFAULT_LEAD_CALLS: DeskLeadCalls = { on: false, afterMinutes: 10, hours: DEFAULT_LEAD_CALL_HOURS };
 
 export function cleanLeadCalls(raw: unknown): DeskLeadCalls {
   const o = raw && typeof raw === "object" ? (raw as Partial<DeskLeadCalls>) : {};
@@ -102,10 +108,11 @@ export function cleanLeadCalls(raw: unknown): DeskLeadCalls {
   return {
     on: o.on === true,
     afterMinutes: (LEAD_CALL_DELAYS as readonly number[]).includes(minutes) ? minutes : DEFAULT_LEAD_CALLS.afterMinutes,
+    hours: cleanLeadCallHours(o.hours),
   };
 }
 
-export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", listen: "balanced", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, paused: false };
+export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", listen: "balanced", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, paused: false, answerHours: DEFAULT_ANSWER_HOURS };
 
 /** The zones a US/Canadian contractor picks from; any IANA zone is accepted on save. */
 export const US_TIMEZONES: ReadonlyArray<{ id: string; label: string }> = [
@@ -167,6 +174,7 @@ export function parseDeskSettings(json: string | null | undefined): DeskSettings
       review: cleanReview(raw.review),
       leadCalls: cleanLeadCalls(raw.leadCalls),
       paused: raw.paused === true,
+      answerHours: cleanAnswerHours(raw.answerHours),
     };
   } catch {
     return { ...DEFAULT_DESK };

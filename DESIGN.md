@@ -137,6 +137,18 @@ the address, "Read my website", and one line under them that becomes the
 result. "How it listens" is a select like the voice's, each choice saying in
 words how long it waits. No new colours; the note's line "Not legal advice"
 is always there.
+The desk's hours (owner, 2026-11-22: "can't find where to set … from what time
+to what time or 24 hours any time"). **When the desk answers** sits under
+"Who answers" as the same two tiles — "Any time (24 hours)" / "Only these
+hours" — and, for the second, a row per day in the booking editor's frame
+(the day, a tick "Answers"/"Off", from–to; a window that runs past midnight
+says so under its times: "Until 8 AM the next morning"), one "Save hours"
+button, and a line that says what a call would get right now on the company's
+own clock. "Any time" saves as it is picked; the hours only with their button.
+**Call new leads** has "Calling hours": From and To as two selects that offer
+8 AM to 8 PM only (calling rules — never round the clock, and the card says
+so), then a 44px square per day, Monday first, ink when the desk calls that
+day; the card's first rule is written from them. No new colours.
 A call the desk took (owner, 2026-11-21, shown another company's call screen:
 "if our AI desk work like this, that's the way I want it") opens with what it
 did, before the summary and the transcript. On a phone: a status band in the

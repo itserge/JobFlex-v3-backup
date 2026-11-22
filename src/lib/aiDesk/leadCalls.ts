@@ -18,7 +18,8 @@
 //   leadCallAfter      after the stream: a transfer rings the company phone; anything else hangs up
 //   leadCallStatus     Twilio's word on how it ended; no answer, busy or a voicemail → the one text, if allowed
 //   sweepLeadCalls     the automatic calls (the cron, every 5 minutes): new leads nobody reached within the
-//                      company's minutes, once each, inside the automatic hours
+//                      company's minutes, once each, inside the hours and days the company set for them
+//                      (lib/aiDesk/answerHours LeadCallHours — 9 AM–7 PM, Monday to Saturday, until it changes them)
 //
 // A lead SmartBook is scheduling (lib/smartbook/phone leadCallExtras): the brief adds what SmartBook sent them and its
 // request_time / not_interested tools, the voicemail points at those times, no text follows a missed call (they have
@@ -54,6 +55,7 @@ import { deskBalanceFor } from "./minutes";
 import { readDeskSettings } from "./numbers";
 import { deskInstructions, profileFromFacts, withFinancingAnswer } from "./profile";
 import { listenBrief, parseDeskSettings, prettyPhone } from "./shared";
+import { DEFAULT_LEAD_CALL_HOURS, inLeadCallHours, LEAD_CALL_WINDOW, zoneClock, type LeadCallHours } from "./answerHours";
 import { DESK_TOOLS } from "./testCall";
 import { signCallToken, voiceServerConfigured, voiceStreamUrl, type CallToken } from "./voiceToken";
 import { SAY } from "@/lib/sdk/twilioVoice";
@@ -192,27 +194,21 @@ export async function leadCallReadiness(organizationId: string): Promise<LeadCal
   return { ok: true, from };
 }
 
-/** The company's clock: day of the week (0 = Sunday) and minutes past midnight. */
-function clock(now: Date, timeZone: string): { day: number; minutes: number } {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
-    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-    const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get("weekday"));
-    return { day: day < 0 ? now.getUTCDay() : day, minutes: Number(get("hour")) * 60 + Number(get("minute")) };
-  } catch {
-    return { day: now.getUTCDay(), minutes: now.getUTCHours() * 60 + now.getUTCMinutes() };
-  }
+/**
+ * When the desk calls, in the company's time. A person's press of the button: 8 AM–8 PM, any day (what calling rules
+ * allow). The automatic call: the hours and days the company set under Call new leads (owner, 2026-11-22 — they were
+ * fixed at 9 AM–7 PM, Monday to Saturday, which is still what a company that set nothing gets), always inside that
+ * 8 AM–8 PM window.
+ */
+export function inCallingHours(now: Date, timeZone: string, auto: boolean, own?: LeadCallHours | null): boolean {
+  if (auto) return inLeadCallHours(own ?? DEFAULT_LEAD_CALL_HOURS, now, timeZone);
+  const c = zoneClock(now, timeZone);
+  return c.minutes >= LEAD_CALL_WINDOW.from && c.minutes < LEAD_CALL_WINDOW.to;
 }
 
-/** When the desk calls, in the company's time: a person's press 8 AM–8 PM any day; the automatic call 9 AM–7 PM,
- *  Monday to Saturday — inside the stricter state calling-hour rules, and never a Sunday surprise. */
-export const CALL_HOURS = { button: { from: 8 * 60, to: 20 * 60, sunday: true }, auto: { from: 9 * 60, to: 19 * 60, sunday: false } } as const;
-
-export function inCallingHours(now: Date, timeZone: string, auto: boolean): boolean {
-  const h = auto ? CALL_HOURS.auto : CALL_HOURS.button;
-  const c = clock(now, timeZone);
-  if (c.day === 0 && !h.sunday) return false;
-  return c.minutes >= h.from && c.minutes < h.to;
+/** The hours a company's automatic calls keep to — for a caller that has no desk settings in hand (SmartBook). */
+export async function leadCallHoursFor(organizationId: string): Promise<LeadCallHours> {
+  return (await readDeskSettings(organizationId)).leadCalls.hours;
 }
 
 /** Why this lead cannot be called by the desk, or null. */
@@ -233,6 +229,7 @@ async function leadBlock(lead: LeadForCall, call: LeadCall | null, now: Date): P
 }
 
 const OUT_OF_HOURS = "The desk calls leads between 8 AM and 8 PM your time — try again then.";
+const OUT_OF_AUTO_HOURS = "It is outside the hours the desk calls new leads in (AI desk → Call new leads).";
 
 /** For the lead page: may the desk call this lead now — and if not, why (null when it may). */
 export async function leadCallBlocker(organizationId: string, leadId: string, timeZone: string, now = new Date()): Promise<string | null> {
@@ -287,13 +284,18 @@ export async function callLead(
   const now = opts.now ?? new Date();
   const lead = (await db.lead.findFirst({ where: { id: leadId, organizationId }, select: LEAD_SELECT })) as LeadForCall | null;
   if (!lead) return { ok: false, error: "That lead isn't here any more." };
-  const [ready, prior, facts] = await Promise.all([leadCallReadiness(organizationId), readLeadCall(leadId), companyFacts(organizationId).catch(() => null)]);
+  const [ready, prior, facts, hours] = await Promise.all([
+    leadCallReadiness(organizationId),
+    readLeadCall(leadId),
+    companyFacts(organizationId).catch(() => null),
+    opts.auto ? leadCallHoursFor(organizationId).catch(() => null) : null,
+  ]);
   if (!ready.ok) return { ok: false, error: ready.why };
   if (opts.auto && prior) return { ok: false, error: "The desk already called this lead." };
   const blocked = await leadBlock(lead, prior, now);
   if (blocked) return { ok: false, error: blocked };
   const tz = facts?.timezone || "America/New_York";
-  if (!inCallingHours(now, tz, opts.auto)) return { ok: false, error: OUT_OF_HOURS };
+  if (!inCallingHours(now, tz, opts.auto, hours)) return { ok: false, error: opts.auto ? OUT_OF_AUTO_HOURS : OUT_OF_HOURS };
 
   const phone = toE164(lead.phone ?? "")!;
   const times = [...(prior?.times ?? []).filter((t) => now.getTime() - Date.parse(t) < DAY_MS), now.toISOString()];
@@ -542,7 +544,7 @@ export async function sweepLeadCalls(now = new Date(), budgetMs = 45_000): Promi
     if (!desk.leadCalls.on || desk.paused) continue;
     out.companies++;
     const facts = await companyFacts(organizationId).catch(() => null);
-    if (!facts || !inCallingHours(now, facts.timezone || "America/New_York", true)) continue;
+    if (!facts || !inCallingHours(now, facts.timezone || "America/New_York", true, desk.leadCalls.hours)) continue;
     if (!(await leadCallReadiness(organizationId)).ok) continue;
     const leads = await db.lead.findMany({
       where: {

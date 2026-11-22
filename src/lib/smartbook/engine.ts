@@ -1244,11 +1244,14 @@ async function step(ctx: Ctx, conv: Conversation, now: Date): Promise<void> {
         await trail(ctx, `SmartBook didn't call ${conv.name} — the call is on the Advanced plan; the text and email carry on`, { dir: "none", channel: "call" });
         return;
       }
-      const { callLead, inCallingHours } = await import("@/lib/aiDesk/leadCalls");
-      if (!inCallingHours(now, ctx.tz, true)) {
-        // Outside the desk's automatic hours (9 AM–7 PM, Monday to Saturday): the call waits for them, unless that is
-        // more than 16 hours away (a Sunday) — then the text and email carry on alone.
-        const at = nextCallHour(now, (d) => inCallingHours(d, ctx.tz, true));
+      const { callLead, inCallingHours, leadCallHoursFor } = await import("@/lib/aiDesk/leadCalls");
+      // The hours and days the company set for the desk's automatic calls (AI desk → Call new leads; 9 AM–7 PM, Monday
+      // to Saturday, until it changes them).
+      const callHours = await leadCallHoursFor(ctx.org.id).catch(() => null);
+      if (!inCallingHours(now, ctx.tz, true, callHours)) {
+        // Outside them: the call waits for them, unless that is more than 16 hours away (a day off) — then the text
+        // and email carry on alone.
+        const at = nextCallHour(now, (d) => inCallingHours(d, ctx.tz, true, callHours));
         if (at && at.getTime() - now.getTime() <= 16 * 3600_000) {
           conv.next = { at: at.toISOString(), what: "call" };
           return;

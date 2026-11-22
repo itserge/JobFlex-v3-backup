@@ -8,6 +8,7 @@
 //                       it still has, and three sample answers (lib/aiDesk/profile)
 //   saveDeskProfile     the profile as edited on the page
 //   setDeskMode         who answers: the desk, or the company phone first
+//   setDeskAnswerHours  when it answers: any time, or only the hours picked for each day (lib/aiDesk/answerHours)
 //   askDesk             "try it" — what the desk would say to a caller's question
 //   setDeskVoice        the voice the live desk speaks with; previewDeskVoice says the greeting in it
 //   startDeskTest       "test it here": a one-session key for the browser to call the desk over
@@ -29,6 +30,7 @@ import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
 import { cleanLeadCalls, clock, DESK_FORWARDING, DESK_LISTEN, DESK_MODES, DESK_PACK, dollars, LISTEN_WORDS, listenBrief, minutesLeftWords, minutesOf, validTimezone, VOICES, type DeskBalance, type DeskForwarding, type DeskLeadCalls, type DeskListen, type DeskMode, type DeskPackRecord, type DeskVoice } from "@/lib/aiDesk/shared";
 import { leadCallReadiness } from "@/lib/aiDesk/leadCalls";
+import { answerHoursWords, checkAnswerHours, checkLeadCallHours, leadCallHoursWords, type DeskAnswerHours } from "@/lib/aiDesk/answerHours";
 import { deskBalanceFor, readDeskPacks, setAutoTopUp, settleDeskUse } from "@/lib/aiDesk/minutes";
 import { chargePackOnFile, finishPackCheckout, startPackPurchase, type PackStep } from "@/lib/aiDesk/packs";
 import { ASK_FORMAT, cleanCompose, cleanProfile, COMPOSE_SYSTEM, composePrompt, deskInstructions, EMPTY_PROFILE, gapQuestions, helloFor, profileFromFacts, withFinancingAnswer, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
@@ -241,6 +243,24 @@ export async function setDeskMode(mode: DeskMode): Promise<DeskActionResult> {
   await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: mode === "ANSWER" ? "The AI desk answers every call" : "Calls ring the company phone first; the AI desk takes what is missed" });
   revalidatePath(SETTINGS_PATH);
   return { ok: true, note: mode === "ANSWER" ? "The desk answers every call." : "Your phone rings first. The desk takes the calls nobody picks up." };
+}
+
+/**
+ * When the desk answers (owner, 2026-11-22: "can't find where to set in the AI desk time to call to AI desk from what
+ * time to what time or 24 hours any time"): any time, or only the hours picked for each day, on the company's clock.
+ * Outside them a call goes as when the desk is paused (lib/aiDesk/calls): the company phone, else a message.
+ */
+export async function setDeskAnswerHours(raw: unknown): Promise<DeskActionResult<{ answerHours: DeskAnswerHours }>> {
+  const { organizationId, user } = await requireManager();
+  const checked = checkAnswerHours(raw);
+  if (!checked.ok) return checked;
+  const answerHours = checked.hours;
+  const current = await readDeskSettings(organizationId);
+  await saveDeskSettings(organizationId, { ...current, answerHours });
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: answerHours.limited ? `The AI desk answers only in these hours: ${answerHoursWords(answerHours)}` : "The AI desk answers at any time (24 hours)" });
+  revalidatePath(SETTINGS_PATH);
+  revalidatePath("/dashboard/phone");
+  return { ok: true, answerHours, note: answerHours.limited ? "Saved. The desk answers only in these hours." : "Saved. The desk answers any time, day and night." };
 }
 
 /** "Try it": what the desk would say to this question, from its instructions as saved. */
@@ -643,18 +663,26 @@ export async function setDeskAutoTopUp(on: boolean): Promise<DeskActionResult<{ 
 /**
  * "Call new leads" (owner, 2026-10-31; lib/aiDesk/leadCalls): on or off, and how long a new lead waits for a person
  * before the desk calls it. Turning it on asks the same things a call needs — a live desk with its number, the
- * business written, minutes — so it is never "on" for a desk that cannot dial.
+ * business written, minutes — so it is never "on" for a desk that cannot dial. `hoursRaw` (owner, 2026-11-22): the
+ * hours and days the automatic call keeps to, inside 8 AM–8 PM; left out, they stay as they are.
  */
-export async function setDeskLeadCalls(onRaw: boolean, afterMinutesRaw: number): Promise<DeskActionResult<{ leadCalls: DeskLeadCalls }>> {
+export async function setDeskLeadCalls(onRaw: boolean, afterMinutesRaw: number, hoursRaw?: unknown): Promise<DeskActionResult<{ leadCalls: DeskLeadCalls }>> {
   const { organizationId, user } = await requireManager();
-  const leadCalls = cleanLeadCalls({ on: onRaw === true, afterMinutes: afterMinutesRaw });
+  const current = await readDeskSettings(organizationId);
+  let hours = current.leadCalls.hours;
+  if (hoursRaw !== undefined) {
+    const checked = checkLeadCallHours(hoursRaw);
+    if (!checked.ok) return checked;
+    hours = checked.hours;
+  }
+  const leadCalls = cleanLeadCalls({ on: onRaw === true, afterMinutes: afterMinutesRaw, hours });
   if (leadCalls.on) {
     const ready = await leadCallReadiness(organizationId);
     if (!ready.ok) return { ok: false, error: ready.why };
   }
-  const current = await readDeskSettings(organizationId);
   await saveDeskSettings(organizationId, { ...current, leadCalls });
-  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: leadCalls.on ? `The AI desk calls new leads nobody reached within ${leadCalls.afterMinutes} minutes` : "The AI desk no longer calls new leads by itself" });
+  const w = leadCallHoursWords(leadCalls.hours);
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: leadCalls.on ? `The AI desk calls new leads nobody reached within ${leadCalls.afterMinutes} minutes (${w.hours}, ${w.days})` : "The AI desk no longer calls new leads by itself" });
   revalidatePath(SETTINGS_PATH);
-  return { ok: true, leadCalls, note: leadCalls.on ? `On. A new lead nobody reached in ${leadCalls.afterMinutes} minutes gets one call from the desk.` : "Off. The desk calls a lead only when someone presses the button on its page." };
+  return { ok: true, leadCalls, note: leadCalls.on ? `On. A new lead nobody reached in ${leadCalls.afterMinutes} minutes gets one call from the desk, ${w.hours}, ${w.days}.` : hoursRaw !== undefined ? `Saved: ${w.hours}, ${w.days}. The switch is off, so the desk calls a lead only when someone presses the button on its page.` : "Off. The desk calls a lead only when someone presses the button on its page." };
 }
