@@ -16,6 +16,7 @@ import { relative } from "@/lib/format";
 import type { CallOutcome } from "@/lib/aiDesk/liveCall";
 import { DESK_OUTCOME_LABEL, deskOutcomeWord, minutesOf, prettyPhone } from "@/lib/aiDesk/shared";
 import { deskStripFor } from "@/lib/aiDesk/strip";
+import { recordingPath } from "@/lib/aiDesk/recording";
 import { capturedRows, type CapturedRow } from "@/lib/aiDesk/intakeNotes";
 import { readDeskUse } from "@/lib/aiDesk/usage";
 import type { PhoneContentProps } from "@/components/v3/phone-blueprint/phone-content";
@@ -162,7 +163,8 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
     dir: c.direction,
     status: c.status,
     dur: c.durationSeconds,
-    rec: c.recordingUrl,
+    // The page's own address for the recording (lib/aiDesk/recording) — never Twilio's, which asks for a sign-in.
+    rec: c.recordingUrl ? recordingPath(c.id) : null,
     lead: c.leadId,
     when: relative(c.startedAt),
     summary: c.summary,

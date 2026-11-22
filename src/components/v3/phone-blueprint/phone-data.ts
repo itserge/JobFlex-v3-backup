@@ -30,8 +30,8 @@ export type Call = {
   status: string;
   /** Duration in seconds; null while a call is still in progress. */
   dur: number | null;
-  /** `AiPhoneCall.recordingUrl` — the audio the sheet's player streams, or
-   *  null when Twilio has not posted a recording yet. */
+  /** The address the sheet's player plays: JobFlex's own `/api/phone/recording/<call>` (lib/aiDesk/recording), never
+   *  Twilio's — that one asks the browser for the account's sign-in. Null when Twilio has not posted a recording yet. */
   rec: string | null;
   /** `AiPhoneCall.leadId` — a real Lead cuid once the call has been converted,
    *  null otherwise. Non-null is what flips the sheet from "Create lead" to a

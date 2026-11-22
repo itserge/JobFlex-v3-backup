@@ -171,8 +171,9 @@ export function initPhoneContent(
 
   function fmtDur(sec: number | null) {
     if (sec == null) return "—";
+    // Whole seconds: a recording's own length is a fraction ("0:2.006813" once a recording really loaded).
     const m = Math.floor(sec / 60),
-      s2 = sec % 60;
+      s2 = Math.floor(sec % 60);
     return m + ":" + String(s2).padStart(2, "0");
   }
   function statusLabel(v: string) {
@@ -384,8 +385,8 @@ export function initPhoneContent(
     el.addEventListener("error", () => {
       setPlayingUi(false);
       const time = $("#playTime");
-      // The URL is Twilio's and can expire or 404; say so where the clock was
-      // rather than leaving a button that silently does nothing.
+      // JobFlex fetches the recording from Twilio (lib/aiDesk/recording), and it can be gone or out of reach; say
+      // so where the clock was rather than leaving a button that silently does nothing.
       if (time) time.textContent = "Recording unavailable";
     });
   }
