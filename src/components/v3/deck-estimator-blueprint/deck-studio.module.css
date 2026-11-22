@@ -774,3 +774,7 @@
 .wallOpeningText { fill: var(--ink-muted); font-family: var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; pointer-events: none; }
 .wallWin { stroke: var(--blueprint); stroke-width: 4; vector-effect: non-scaling-stroke; stroke-linecap: butt; }
 .wallDoor { stroke: var(--ink); stroke-width: 7; vector-effect: non-scaling-stroke; stroke-linecap: butt; }
+
+/* ROUND THE HOUSE'S CORNER (2026-11-21): the handle's word, where the deck reaches a corner of the house. */
+.wallWrapLabel { fill: var(--blueprint, #2b55a5); font-family: var(--font-mono, monospace); font-weight: 700; letter-spacing: 0.02em; }
+.wallWrap { cursor: ns-resize; }

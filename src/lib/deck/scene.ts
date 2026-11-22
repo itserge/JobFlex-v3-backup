@@ -40,7 +40,7 @@ import { SKIRT_BOARD_IN, SKIRT_BORDER_IN, SKIRT_CLEAR_IN, SKIRT_GAP_IN, SKIRT_TH
 import { BENCH_BACK_IN, BENCH_SEAT_IN, BUILT_IN_LABEL, SCREEN_GAP_IN, type BuiltInMember } from "./builtins";
 import { accessoryPose } from "./accessories";
 import { finishProduct, type PartFinish } from "./finish";
-import { HOUSE_MATERIALS, HOUSE_ROOFS, OPENING_LABEL, houseHandles, houseScene, openingPanels, settleSceneOpenings, type DrawnOpening, type HouseMaterial, type HouseRoof } from "./house";
+import { HOUSE_MATERIALS, HOUSE_ROOFS, OPENING_LABEL, deckPast, houseHandles, houseScene, openingPanels, settleSceneOpenings, type DrawnOpening, type HouseMaterial, type HouseRoof } from "./house";
 import { houseDrawn } from "./wallOpenings";
 import { railColorOf, speciesWords } from "./catalog";
 
@@ -135,7 +135,7 @@ export const SCENE_MAX_GLOWS = 120;
 
 /** A handle: dragging it along `axis` (scene feet) changes `kind` from `value` by the distance dragged. */
 export interface SceneHandle {
-  kind: "width" | "width-left" | "depth" | "bow" | "height" | "eave" | "stair" | "stair-width" | "lower-depth" | "roof-width" | "roof-depth" | "pitch" | "jog" | "house-left" | "house-right" | "post" | "beam" | "roof-post" | "builtin" | "opening";
+  kind: "width" | "width-left" | "wrap" | "depth" | "bow" | "height" | "eave" | "stair" | "stair-width" | "lower-depth" | "roof-width" | "roof-depth" | "pitch" | "jog" | "house-left" | "house-right" | "post" | "beam" | "roof-post" | "builtin" | "opening";
   id: string;
   x: number;
   y: number;
@@ -1225,6 +1225,21 @@ export function deckScene(s: DeckStructure): DeckScene {
       const X0 = Math.min(...frame.zones.map((z) => z.zone.x0));
       const sideD = Math.max(...frame.zones.filter((z) => z.zone.x0 <= X0 + 0.5).map((z) => z.zone.y1));
       handles.push({ kind: "width-left", id: "width-left", x: r3(X0), y: r3(sideD / 2), z: r3(frame.surfaceIn + 1), axis: "x", value: design.shape.widthFt, perUnit: 1, follow: -1, label: "Width — the deck's left end" });
+    }
+    // ROUND THE HOUSE'S CORNER (2026-11-21 — owner: "make me the option to go on the side of the wall, kind of walk
+    // around the house"): where the deck reaches a corner of the house, a knob on its end there — the strip past the
+    // corner, or just beside the corner — that pulls the deck back along the house's side (lib/deck/house wrapRound).
+    // It travels toward the house's back as the wrap grows (`follow` −1).
+    if (design.placement !== "detached" && design.shape.kind !== "L") {
+      const past = deckPast(design.house);
+      for (const side of ["left", "right"] as const) {
+        if ((side === "left" ? design.house.leftFt : design.house.rightFt) > 0.25) continue;
+        const pastFt = side === "left" ? past.leftFt : past.rightFt;
+        const wrapFt = side === "left" ? past.wrapLeftFt : past.wrapRightFt;
+        // (Placed in the frame's inches, as the knobs round it.)
+        const x = pastFt > 0 ? (side === "left" ? (pastFt * 12) / 2 : Wd - (pastFt * 12) / 2) : side === "left" ? -18 : Wd + 18;
+        handles.push({ kind: "wrap", id: side, x: r3(x), y: r3(-wrapFt * 12 + (wrapFt > 0 ? 6 : 0)), z: r3(frame.surfaceIn + 1), axis: "y", value: wrapFt, perUnit: 1, follow: -1, label: `Round the house — back along its ${side} side` });
+      }
     }
     handles.push({ kind: "depth", id: "depth", x: r3(Wd / 2), y: r3(Dd), z: r3(frame.surfaceIn + 1), axis: "y", value: design.shape.depthFt, perUnit: 1, label: "Depth out from the house" });
     // THE BOW (2026-11-15 — the owner: "I click on the radius — make me a toggle to move out and move in, to make a
