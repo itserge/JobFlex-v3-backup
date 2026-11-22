@@ -87,6 +87,12 @@ export interface PhotoDeckHost {
   design: DeckDesign;
   /** This user may have a photo read (an admin's for now): without it the review shows and confirms, and reads nothing. */
   canRead: boolean;
+  /**
+   * This user is told WHICH AI read the photo, and why it was not Claude — a platform admin only (lib/deck/access
+   * canSeePhotoDeckReader). Owner, 2026-11-21, of "Read by gpt-6.1-sol, not Claude." above the 3D: "Don't show it to
+   * users." Everyone else is told what to check on the deck, and nothing of the model.
+   */
+  showReader: boolean;
   /** The studio's own code checks that fail on the deck as it stands (lib/deck/checks) — shown in the review. */
   failing: string[];
   /** Builds the deck and opens it (the studio's own: lib/deck/photoDeck through its one door). */
@@ -528,8 +534,9 @@ export function PhotoDeckDialog({ pd }: { pd: PhotoDeck }) {
                   <Lines title="Could not tell — check these" list={read.missing} tone="warn" />
                 </div>
                 <div className="v1-pd-side">
-                  {/* WHICH AI READ IT (2026-11-22): said here, before anything is built — and loudly when it was not Claude. */}
-                  {pd.result?.notClaude ? (
+                  {/* WHICH AI READ IT (2026-11-22): said here, before anything is built — and loudly when it was not Claude.
+                      To a platform admin only (2026-11-21, owner: "Don't show it to users"). */}
+                  {!pd.host.showReader ? null : pd.result?.notClaude ? (
                     <p className="v1-call v1-call-bad" role="alert" data-photo-deck-not-claude>
                       {pd.result.notClaude}
                     </p>
@@ -591,7 +598,7 @@ export function PhotoDeckStrip({ pd }: { pd: PhotoDeck }) {
         <Sparkles size={15} aria-hidden="true" />
         <b>Made from a photo</b>
         <span>{fp.confirmed ? "Confirmed by you." : n ? `Not confirmed yet — ${n} ${n === 1 ? "thing" : "things"} to check.` : "Not confirmed yet."}</span>
-        {readerCaution(fp.by) ? <span className="v1-pd-strip-warn" data-photo-deck-strip-reader>Read by {fp.by}, not Claude.</span> : null}
+        {pd.host.showReader && readerCaution(fp.by) ? <span className="v1-pd-strip-warn" data-photo-deck-strip-reader>Read by {fp.by}, not Claude.</span> : null}
       </span>
       <span className="v1-pd-strip-acts">
         {pd.host.onUndo ? (
@@ -673,7 +680,7 @@ export function PhotoDeckReview({ pd }: { pd: PhotoDeck }) {
                 <Sparkles size={18} aria-hidden="true" /> Made from a photo
               </h3>
               <span className="v1-meta">
-                {feetText(design.shape.widthFt)} × {feetText(design.shape.depthFt)} ft, {design.heightIn} in. high{fp.by ? ` · read by ${fp.by}` : ""}
+                {feetText(design.shape.widthFt)} × {feetText(design.shape.depthFt)} ft, {design.heightIn} in. high{pd.host.showReader && fp.by ? ` · read by ${fp.by}` : ""}
                 {fp.confirmed ? " · confirmed by you" : " · not confirmed yet"}
               </span>
             </div>
@@ -704,7 +711,7 @@ export function PhotoDeckReview({ pd }: { pd: PhotoDeck }) {
               <Lines title="Plain in the photo" list={fp.notes.seen} tone="ok" />
             </div>
             <div className="v1-pd-side">
-              {readerCaution(fp.by) ? (
+              {pd.host.showReader && readerCaution(fp.by) ? (
                 <p className="v1-call v1-call-bad" role="alert" data-photo-deck-review-reader>
                   {readerCaution(fp.by)}
                 </p>

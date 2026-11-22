@@ -301,7 +301,7 @@ export interface OpenedDesign {
 
 const DeckKindPickerView = React.memo(DeckKindPicker);
 
-export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId, clientContact = null, opened = null, preview = false, trialEndsAt = null, addonInterval = "MONTH", photoToDeck = false }: { initialBook: DeckRateBook; homeState: string | null; initialAddress?: string; clientId?: string; /** The client the page was opened for (the filing cookie's, a client record's): Send to client starts filled. */ clientContact?: SendPrefill | null; adminPreview?: boolean; opened?: OpenedDesign | null; preview?: boolean; trialEndsAt?: string | null; addonInterval?: AddonInterval; /** AI Photo to Deck (lib/deck/photoDeck) is open to this user — an admin's while it is tried (lib/deck/access canUsePhotoToDeck). */ photoToDeck?: boolean }) {
+export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId, clientContact = null, opened = null, preview = false, trialEndsAt = null, addonInterval = "MONTH", photoToDeck = false, photoReader = false }: { initialBook: DeckRateBook; homeState: string | null; initialAddress?: string; clientId?: string; /** The client the page was opened for (the filing cookie's, a client record's): Send to client starts filled. */ clientContact?: SendPrefill | null; adminPreview?: boolean; opened?: OpenedDesign | null; preview?: boolean; trialEndsAt?: string | null; addonInterval?: AddonInterval; /** AI Photo to Deck (lib/deck/photoDeck) is open to this user — an admin's while it is tried (lib/deck/access canUsePhotoToDeck). */ photoToDeck?: boolean; /** This user is told which AI read a deck's photo — a platform admin only (lib/deck/access canSeePhotoDeckReader). */ photoReader?: boolean }) {
   const router = useRouter();
   // THE PREVIEW (owner, 2026-10-19): an account whose plan runs without Deck Studio designs here freely; every save,
   // send and print opens the add-on's dialog instead (components/v3/deck-addon; the server refuses them too —
@@ -1196,6 +1196,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
   const pd = usePhotoDeck({
     design,
     canRead: photoToDeck && !viewOnly,
+    showReader: photoReader,
     failing: design.fromPhoto ? checks.filter((c) => c.level === "fail").map((c) => c.text) : [],
     onBuild: buildFromPhoto,
     onConfirm: () => {

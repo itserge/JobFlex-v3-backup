@@ -18,7 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import { NoOrgError, UnauthorizedError, isEstimatorRole, isSalesRole, requireEstimatorOrManager } from "@/lib/orgContext";
-import { canUsePhotoToDeck, deckStudioAccess } from "@/lib/deck/access";
+import { canSeePhotoDeckReader, canUsePhotoToDeck, deckStudioAccess } from "@/lib/deck/access";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE, type LimitKey } from "@/lib/planLimits";
 import { clearFilingContext, readFilingContext } from "@/lib/filingContext";
@@ -241,7 +241,12 @@ export async function readDeckFromPhoto(form: FormData): Promise<PhotoDeckResult
     if (err instanceof RateLimitError) return { ok: false, error: err.message, configured: true, reason: "busy" };
     throw err;
   }
-  return readDeckFromPhotoImage(form, { organizationId: g.organizationId });
+  const res = await readDeckFromPhotoImage(form, { organizationId: g.organizationId });
+  // Why it was not Claude ("the Claude key is not set on this server…") is a platform admin's to read: it never leaves
+  // the server for anyone else (owner 2026-11-21: "Don't show it to users"). The model's name stays on the deck, for the
+  // admin who opens it later.
+  if (res.ok && res.fallback && !(await canSeePhotoDeckReader({ id: g.userId }, g.organizationId))) return { ...res, fallback: null };
+  return res;
 }
 
 /** A fresh read link for a photo the design already holds (the stored URL never goes to the browser as is). */

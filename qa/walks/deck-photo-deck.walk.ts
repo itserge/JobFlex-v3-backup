@@ -8,7 +8,10 @@
 // its corner, the line above the picture saying it is not confirmed; "Back to my deck" and the photo's deck opened again
 // from the drafts; a proposal asked for before the design is confirmed opens the review instead; the review (its
 // lists, Confirm); a size changed by hand and the price following; the window on a phone with no sideways scroll.
-// WALK_ROLE=member: the same studio for an account that is not a platform admin — no button.
+// WHICH AI READ THE PHOTO is said to a platform admin only (owner, 2026-11-21: "Don't show it to users"): the admin
+// sees it on the size step and in the review.
+// WALK_ROLE=member: the same studio for an account that is not a platform admin — no button; and a deck made from a
+// photo (the admin walk's, run first on the same stand) opens with its strip and its review, and nothing of the reader.
 //
 // THE READ IS REAL: the stand's server needs an Anthropic key (ANTHROPIC_API_KEY) — two reads a walk, a few cents each.
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test a platform admin for the default role), PD_PHOTO = a
@@ -85,6 +88,30 @@ async function member(browser: Browser) {
   await goto(page, "/dashboard/deck-estimator");
   check("not a platform admin: the studio opens with no AI Photo to Deck button", (await page.locator("[data-photo-deck-open]").count()) === 0);
   await shot(page, "pd-member-1440");
+  // A deck an admin made from a photo, opened by the shop's own user: the strip and the review, and not a word of
+  // which AI read it (the admin walk leaves that deck first among the drafts).
+  await page.locator("[data-deck-drafts]").click();
+  const drafts = page.locator("[data-deck-draft]");
+  await drafts.first().waitFor({ timeout: 30_000 }).catch(() => {});
+  const ids = await drafts.evaluateAll((els) => els.map((e) => e.getAttribute("data-deck-draft") ?? ""));
+  let found = false;
+  for (const id of ids.slice(0, 6)) {
+    await goto(page, `/dashboard/deck-estimator?draft=${id}`);
+    found = await page.locator("[data-photo-deck-strip]").waitFor({ timeout: 8000 }).then(() => true).catch(() => false);
+    if (found) break;
+  }
+  check("a deck made from a photo is among the drafts (run the admin walk first on this stand)", found, ids.length);
+  if (found) {
+    await page.waitForTimeout(1500);
+    const stripWords = await text(page, "[data-photo-deck-strip]");
+    check("…its strip says Made from a photo, and nothing of which AI read it", /Made from a photo/.test(stripWords) && !/read by|claude|gpt|openai/i.test(stripWords) && (await page.locator("[data-photo-deck-strip-reader]").count()) === 0, stripWords);
+    await page.locator("[data-photo-deck-review-open]").click();
+    const review = page.locator("[data-photo-deck-review]");
+    await review.waitFor({ timeout: 10_000 });
+    const reviewWords = ((await review.textContent()) ?? "").replace(/\s+/g, " ");
+    check("…and its review names no model and no server key", (await page.locator("[data-photo-deck-review-reader]").count()) === 0 && !/read by|not Claude|gpt-|claude-|OpenAI|ANTHROPIC/i.test(reviewWords), reviewWords.slice(0, 200));
+    await shot(page, "pd-member-review-1440");
+  }
   await ctx.close();
 }
 
@@ -126,6 +153,8 @@ async function admin(browser: Browser) {
   await page.locator("[data-photo-deck-sizes]").waitFor({ timeout: 240_000 });
   console.log(`     (read in ${Math.round((Date.now() - t0) / 1000)} s)`);
   check("read: the size step, with what was seen", (await dlg.getAttribute("data-photo-deck-step")) === "sizes" && (await text(page, "[data-photo-deck-saw]")).length > 20);
+  const readBy = await text(page, "[data-photo-deck-read-by], [data-photo-deck-not-claude]");
+  check("an admin is told which AI read it, on the size step", /Read by |Claude/.test(readBy), readBy);
   const w = page.locator("[data-photo-deck-size='width']");
   const d = page.locator("[data-photo-deck-size='depth']");
   const h = page.locator("[data-photo-deck-size='height']");
@@ -177,6 +206,7 @@ async function admin(browser: Browser) {
   check("Save as proposal before the design is confirmed opens the review, asking for it", /confirm the design first/.test(await text(page, "[data-photo-deck-ask-confirm]")) && /deck-estimator/.test(page.url()));
   const lists = await review.locator(".v1-pd-list-title").allTextContents();
   check("the review lists what was seen, assumed and what to check", lists.some((l) => /Plain in the photo/.test(l)) && lists.some((l) => /Assumed/.test(l)), lists);
+  check("…and tells an admin which AI read the photo", /read by \S+/.test(await text(page, "[data-photo-deck-review] .v1-hp-head .v1-meta")), await text(page, "[data-photo-deck-review] .v1-hp-head .v1-meta"));
   await shot(page, "pd-5-review-1440");
   await page.locator("[data-photo-deck-confirm]").click();
   await review.waitFor({ state: "detached" });

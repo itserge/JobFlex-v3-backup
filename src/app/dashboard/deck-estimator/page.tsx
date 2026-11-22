@@ -20,7 +20,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { readFilingContext } from "@/lib/filingContext";
-import { canUsePhotoToDeck, deckStudioAccess } from "@/lib/deck/access";
+import { canSeePhotoDeckReader, canUsePhotoToDeck, deckStudioAccess } from "@/lib/deck/access";
 import { editionFacts } from "@/lib/editionAccess";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 import { hasEdition, type EditionLevel } from "@/lib/editions";
@@ -56,6 +56,8 @@ export default async function DeckEstimatorPage({ searchParams }: { searchParams
   let addonInterval: AddonInterval = "MONTH";
   // AI Photo to Deck (lib/deck/photoDeck): an admin's while it is tried.
   let photoToDeck = false;
+  // …and which AI read a deck's photo is said to a platform admin only (owner 2026-11-21: "Don't show it to users").
+  let photoReader = false;
   try {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
@@ -63,6 +65,7 @@ export default async function DeckEstimatorPage({ searchParams }: { searchParams
     // Full, a preview (no trial, add-on, grant or admin: designs, saves nothing — owner-locked 2026-10-20), or closed.
     level = await deckStudioAccess(ctx.user, ctx.organizationId);
     photoToDeck = level === "full" && (await canUsePhotoToDeck(ctx.user, ctx.organizationId));
+    photoReader = await canSeePhotoDeckReader(ctx.user, ctx.organizationId);
     const [facts, sub] = await Promise.all([editionFacts(ctx.organizationId, ctx.user.id).catch(() => null), readAccessSubscription(ctx.organizationId).catch(() => null)]);
     // Held by the account itself, not by an admin's own access: no admin notice.
     viaEdition = !!facts && hasEdition({ ...facts, fullAccess: false }, "deck");
@@ -115,5 +118,5 @@ export default async function DeckEstimatorPage({ searchParams }: { searchParams
   }
   // Keyed by what was opened: a client-side push to another draft or proposal (the studio's own Open links) mounts a
   // fresh studio on it, as the old studio's full page loads did.
-  return <DeckV1Studio key={opened ? `${opened.from}:${opened.draftId ?? proposalId}` : `new:${clientId ?? ""}`} initialBook={book} homeState={homeState} initialAddress={opened?.address ?? initialAddress} clientId={clientId} clientContact={clientContact} adminPreview={level === "full" && !viaEdition} opened={opened} preview={level === "preview"} trialEndsAt={trialEndsAt} addonInterval={addonInterval} photoToDeck={photoToDeck} />;
+  return <DeckV1Studio key={opened ? `${opened.from}:${opened.draftId ?? proposalId}` : `new:${clientId ?? ""}`} initialBook={book} homeState={homeState} initialAddress={opened?.address ?? initialAddress} clientId={clientId} clientContact={clientContact} adminPreview={level === "full" && !viaEdition} opened={opened} preview={level === "preview"} trialEndsAt={trialEndsAt} addonInterval={addonInterval} photoToDeck={photoToDeck} photoReader={photoReader} />;
 }
