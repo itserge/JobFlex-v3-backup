@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { appBaseUrl } from "@/lib/appUrl";
 import type { NextRequest } from "next/server";
 import { requireManager } from "@/lib/orgContext";
 import { db } from "@/lib/db";
@@ -8,7 +9,7 @@ import { parseGmailSettings } from "@/lib/settings";
 // Handles the Google redirect: verifies the signed state, exchanges the code for
 // tokens, and stores them (+ the connected address) on the org.
 export async function GET(req: NextRequest) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
+  const appUrl = await appBaseUrl();
   const back = (status: string) =>
     NextResponse.redirect(new URL(`/dashboard/settings?tab=integrations&sub=gmail&gmail=${status}`, appUrl));
 

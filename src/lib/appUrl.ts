@@ -1,27 +1,23 @@
-// Resolve the app's public base URL for links we put in emails, SMS, share
-// links, and payment redirects. Header-first: links point at the SAME domain the
-// triggering request came from (localhost in dev, jobflex-v3.vercel.app or a
-// custom domain in prod) instead of a hardcoded env value — the fix for invite
-// emails linking to localhost when NEXT_PUBLIC_APP_URL is unset in prod.
-// On Vercel, x-forwarded-host/-proto are platform-set (not caller-forgeable), so
-// this is safe for sensitive links (password reset, invites).
-// Env/localhost fallbacks cover contexts with no request scope.
+// The base address for links in emails, SMS, share links and payment redirects, read in a request. On the live site
+// it is always lib/publicUrl PUBLIC_ORIGIN, whatever host the request or the cron came in on (2026-11-22: a cron
+// comes in on the deployment's *.vercel.app address, and that host went into the letters). Off the live site
+// (localhost, a stand, a preview) links point at the host the request came to. Never a trailing slash.
 import { headers } from "next/headers";
+import { isLiveSite, publicOrigin } from "@/lib/publicUrl";
 
 export async function appBaseUrl(): Promise<string> {
+  if (isLiveSite()) return publicOrigin();
+  let origin: string | null = null;
   try {
     const h = await headers();
     const host = h.get("x-forwarded-host") ?? h.get("host");
     if (host) {
       const proto =
         h.get("x-forwarded-proto") ?? (/^(localhost|127\.)/.test(host) ? "http" : "https");
-      return `${proto}://${host}`;
+      origin = `${proto}://${host}`;
     }
   } catch {
-    // No request scope (e.g. build-time or background work) — fall through to env.
+    // No request scope (build-time or background work): publicOrigin's env answers.
   }
-  if (process.env.NEXT_PUBLIC_APP_URL) return process.env.NEXT_PUBLIC_APP_URL;
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
-  if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
-  return "http://localhost:3000";
+  return publicOrigin(origin);
 }

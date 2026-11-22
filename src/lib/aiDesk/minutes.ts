@@ -9,6 +9,7 @@
 //                        month when the desk is out
 //   tellOwner            the three emails (out of minutes, pack added by auto top-up, its card refused)
 import { db } from "@/lib/db";
+import { publicOrigin } from "@/lib/publicUrl";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { getOrgPlanById } from "@/lib/orgPlan";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
@@ -114,7 +115,7 @@ export async function settleDeskUse(organizationId: string): Promise<DeskBalance
   }
 }
 
-const appUrl = () => (process.env.NEXT_PUBLIC_APP_URL ?? "https://www.jobflex.app").replace(/\/+$/, "");
+const appUrl = () => publicOrigin();
 
 /** The owner's address: the first OWNER member, else the billing email. */
 export async function ownerOf(organizationId: string): Promise<{ userId: string | null; email: string | null; name: string }> {

@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import localFont from "next/font/local";
 import Script from "next/script";
 import "./globals.css";
+import { publicOrigin } from "@/lib/publicUrl";
 import { ToastHostLazy } from "@/components/ui/toast-host-lazy";
 import { AttributionCapture } from "@/components/attribution-capture";
 import { FirstTouchCapture } from "@/components/first-touch-capture";
@@ -43,7 +44,7 @@ export const metadata: Metadata = {
   title: "JobFlex — CRM · AI Estimating · Proposals for contractors",
   description:
     "The modern operating system for contractors. AI-powered proposals, lead pipelines, scheduling, and client portals.",
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000"),
+  metadataBase: new URL(publicOrigin()),
   // The icons are files (2026-10-01, scripts/brand-icons.mjs): app/favicon.ico,
   // app/icon.png 512², app/icon1.png 192², app/apple-icon.png 180² — Next writes their <link>s
   // with type and sizes; app/manifest.ts lists the home-screen set.

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { appBaseUrl } from "@/lib/appUrl";
 import type { NextRequest } from "next/server";
 import { requireManager } from "@/lib/orgContext";
 import { getGmailAuthUrl, signGmailState, isGmailOAuthConfigured } from "@/lib/sdk/gmail";
@@ -6,7 +7,7 @@ import { getGmailAuthUrl, signGmailState, isGmailOAuthConfigured } from "@/lib/s
 // Kicks off the Gmail OAuth consent flow. Manager-only; binds the org into a
 // signed state so the callback can't be replayed for another org.
 export async function GET(req: NextRequest) {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? req.nextUrl.origin;
+  const appUrl = await appBaseUrl();
 
   if (!isGmailOAuthConfigured()) {
     return NextResponse.redirect(new URL("/dashboard/settings?tab=integrations&sub=gmail&gmail=unconfigured", appUrl));

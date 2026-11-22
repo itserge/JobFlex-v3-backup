@@ -3,6 +3,7 @@
 // the file is the owner's to send. `?figures=0` leaves the live numbers out (lib/pdf/PitchDeckPdf). Made fresh on
 // every request — the figures are the moment's, and the day is in the file's name.
 import { createElement } from "react";
+import { appBaseUrl } from "@/lib/appUrl";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { buildPitchPdfData } from "@/lib/pitchDeckPdfData";
@@ -24,10 +25,8 @@ export async function GET(req: Request) {
   }
   const url = new URL(req.url);
   const figures = url.searchParams.get("figures") !== "0";
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  const proto = req.headers.get("x-forwarded-proto") ?? (host?.startsWith("localhost") || host?.startsWith("127.0.0.1") ? "http" : "https");
   try {
-    const data = await buildPitchPdfData({ figures, origin: host ? `${proto}://${host}` : null });
+    const data = await buildPitchPdfData({ figures, origin: await appBaseUrl() });
     // The renderer wants a <Document> element; the component returns one (as the investor figures' route does).
     const pdf = await renderToBuffer(createElement(PitchDeckPdfDocument, { data }) as unknown as Parameters<typeof renderToBuffer>[0]);
     return new Response(new Uint8Array(pdf), {

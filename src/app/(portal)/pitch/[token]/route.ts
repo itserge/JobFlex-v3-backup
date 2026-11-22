@@ -4,6 +4,7 @@
 // at that moment, with the live figures only when the link was made with them. A closed or unknown link gets a plain
 // "not active". Search engines are told to stay out, and each address may ask 30 times an hour.
 import { createElement } from "react";
+import { appBaseUrl } from "@/lib/appUrl";
 import { after } from "next/server";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { livePitchLink, notePitchOpen } from "@/lib/pitchDeckLinks";
@@ -25,11 +26,9 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
   if (!gate.ok) return plain("Too many requests. Try again in an hour.", 429);
   const link = await livePitchLink(token);
   if (!link) return plain("This pitch deck link is not active. Ask JobFlex for a new one — jobflex.app", 404);
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
-  const proto = req.headers.get("x-forwarded-proto") ?? (host?.startsWith("localhost") || host?.startsWith("127.0.0.1") ? "http" : "https");
   try {
     // A reader's open reads the figures as they are kept; only an admin's own download asks Meta again.
-    const data = await buildPitchPdfData({ figures: link.figures, origin: host ? `${proto}://${host}` : null, refresh: false });
+    const data = await buildPitchPdfData({ figures: link.figures, origin: await appBaseUrl(), refresh: false });
     const pdf = await renderToBuffer(createElement(PitchDeckPdfDocument, { data }) as unknown as Parameters<typeof renderToBuffer>[0]);
     after(() => notePitchOpen(link.token));
     return new Response(new Uint8Array(pdf), {

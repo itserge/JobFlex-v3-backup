@@ -7,6 +7,7 @@ import { isPartnerPublic, principalRedirect } from "@/lib/principalRoutes";
 import { REGION_COOKIE, REGION_MAX_AGE_S, consentModeFor } from "@/lib/consent";
 import { TRIAL_OFFER_COOKIE, TRIAL_OFFER_MAX_AGE, TRIAL_TEST_ENDED } from "@/lib/trialOffer";
 import { movedPricePath } from "@/lib/home/portalPrice";
+import { deploymentHostRedirect } from "@/lib/publicUrl";
 
 // The standalone handheld URLs (/mobile-*, /trade-services) are protected too:
 // they render the same org data as their /dashboard twins and the (mobile)
@@ -109,6 +110,13 @@ function trailingSlashTarget(req: NextRequest): URL | null {
    request header read there rendered every page per request, /pricing's
    catalogue read included. No header (localhost) is the US: notice. */
 export async function middleware(req: NextRequest) {
+  // A LINK TO THE DEPLOYMENT'S OWN ADDRESS (2026-11-22, lib/publicUrl). Letters sent from a cron before the fix name
+  // jobflex-v3-<hash>-….vercel.app: on the live site it is 308 to the same path on www, query kept. Previews never.
+  // First here: no cookie is set on that host. Deployment Protection answers before the middleware does.
+  const moved = deploymentHostRedirect({ host: req.headers.get("host"), pathname: req.nextUrl.pathname, search: req.nextUrl.search, method: req.method });
+  if (moved) return NextResponse.redirect(moved, 308);
+  // An API call that came in on that host and stays (a cron, a webhook's POST) meets none of the page rules below.
+  if (req.nextUrl.pathname.startsWith("/api/")) return NextResponse.next();
   const slashless = trailingSlashTarget(req);
   if (slashless) return NextResponse.redirect(slashless, 308);
   const offerPath = req.nextUrl.pathname === "/" || req.nextUrl.pathname === "/pricing" || req.nextUrl.pathname.startsWith("/auth/register");
@@ -326,5 +334,10 @@ export const config = {
   // rules inside still apply only to the paths they name. API routes, Next's
   // own files and anything with a file extension (images, fonts, robots.txt)
   // never come through here.
-  matcher: ["/((?!api/|_next/|_vercel/|.*\\.[\\w]+$).*)"],
+  // The second entry is the *.vercel.app hosts alone (deploymentHostRedirect): there an API link in an old letter and
+  // a file need the redirect too. The crons are left out by path as well: nothing may come between Vercel and them.
+  matcher: [
+    "/((?!api/|_next/|_vercel/|.*\\.[\\w]+$).*)",
+    { source: "/((?!api/cron/|_next/|_vercel/).*)", has: [{ type: "host", value: "(?<deployment>.*)\\.vercel\\.app" }] },
+  ],
 };

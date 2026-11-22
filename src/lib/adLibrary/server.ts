@@ -20,6 +20,7 @@ import "server-only";
 // Budgets, ad sets and campaigns are never created or changed here (the owner's brief, 2026-11-16).
 
 import { randomUUID } from "node:crypto";
+import { publicOrigin } from "@/lib/publicUrl";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { db } from "@/lib/db";
@@ -128,7 +129,7 @@ async function linkForMeta(storedUrl: string): Promise<string> {
   const kind = kindOfUrl(storedUrl);
   if (kind === "private-blob") return presignedGet(storedUrl, 60 * 60_000);
   if (kind === "local") {
-    const origin = (process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || process.env.NEXTAUTH_URL || "http://localhost:3000").replace(/\/+$/, "");
+    const origin = publicOrigin(process.env.NEXT_PUBLIC_APP_URL || process.env.AUTH_URL || process.env.NEXTAUTH_URL);
     return `${origin}${mediaHref(storedUrl)}`;
   }
   return storedUrl;

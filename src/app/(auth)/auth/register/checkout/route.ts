@@ -19,6 +19,7 @@
 // time the cards are drawn without being asked for. The switch off ("pick") or a trial without a card: the plan step
 // as built (`checkout=pick`). Every answer is a 303 — never a page.
 import { NextResponse, after } from "next/server";
+import { appBaseUrl } from "@/lib/appUrl";
 import { cookies } from "next/headers";
 import { db } from "@/lib/db";
 import { readSignupPlan, signupTrialMode } from "@/lib/trialPolicyServer";
@@ -93,7 +94,7 @@ async function handOff(
   }
 
   // The new plans' main tool rides with the pick; lib/signupPricing validates and prices it (a Classic plan ignores it).
-  const res = await createSignupCheckout({ token, planSlug, interval, origin: new URL(req.url).origin, mainTool: ask.tool ?? null });
+  const res = await createSignupCheckout({ token, planSlug, interval, origin: await appBaseUrl(), mainTool: ask.tool ?? null });
   const identity = pending.analytics ?? identityFromCookie((await cookies()).get(`ph_${process.env.NEXT_PUBLIC_POSTHOG_KEY}_posthog`)?.value, new URL(req.url).hostname);
   const tracked = !isQaEmail(pending.email) && !isQaPhone(pending.phone);
   if (!res.ok) {

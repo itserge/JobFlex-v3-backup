@@ -10,6 +10,7 @@
 //   · the token must resolve to a live pending intent (lib/signupCheckoutSession has the rules);
 //   · the customer email is taken from the INTENT, never from the request body.
 import { NextResponse } from "next/server";
+import { appBaseUrl } from "@/lib/appUrl";
 import { isStripeEnabled } from "@/lib/sdk/stripe";
 import { signupTrialMode } from "@/lib/trialPolicyServer";
 import { createSignupCheckout } from "@/lib/signupCheckoutSession";
@@ -49,7 +50,7 @@ export async function POST(req: Request) {
     token: String(token),
     planSlug: String(planSlug),
     interval,
-    origin: new URL(req.url).origin,
+    origin: await appBaseUrl(),
     mainTool: typeof mainTool === "string" ? mainTool : null,
   });
   return res.ok ? NextResponse.json({ url: res.url }) : NextResponse.json({ error: res.error }, { status: res.status });

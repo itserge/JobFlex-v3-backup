@@ -15,6 +15,7 @@ import { toE164 } from "@/lib/phone";
 import { startInboundCall } from "@/lib/aiPhoneCalls";
 import { forwardTwiml, hangupTwiml, recordingTwiml, streamTwiml, unavailableTwiml } from "@/lib/sdk/twilioVoice";
 import { organizationForCall, readDeskSettings } from "./numbers";
+import { publicOrigin } from "@/lib/publicUrl";
 import { callsGo, greetingFor, type DeskSettings } from "./shared";
 import { deskAnswersAt } from "./answerHours";
 import { readCallOutcome } from "./liveCall";
@@ -30,7 +31,7 @@ const inAnswerHours = (org: Company, desk: DeskSettings, now: Date): boolean => 
 
 /** The public origin Twilio calls back to. */
 export function twilioBase(reqUrl: string): string {
-  return process.env.TWILIO_APP_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? new URL(reqUrl).origin;
+  return process.env.TWILIO_APP_URL ?? publicOrigin(process.env.NEXT_PUBLIC_APP_URL ?? new URL(reqUrl).origin);
 }
 
 /**
