@@ -31,12 +31,28 @@ import { HOUSE_MODEL_DEFAULT, PHOTO_MAX_BYTES } from "@/lib/deck/housePhotoServe
 import { PD_PHOTO_TYPES, PHOTO_DECK_PROMPT, cleanAsk, parsePhotoDeckRead, photoDeckUserPrompt, refusedPhotoDeck, sniffImage, type PdPhotoType, type PhotoDeckRead } from "@/lib/deck/photoDeckRead";
 import { photoDeckIssues, photoDeckJsonSchema, photoDeckSchema, unquote, type PhotoDeckStructured } from "@/lib/deck/photoDeckSchema";
 
+/** OpenAI's models for the read, the strongest first, when OPENAI_DECK_PHOTO_MODEL says nothing — each asked of the
+ *  key's project before it is used (ensureModel). */
+export const DECK_PHOTO_OPENAI_MODELS = ["gpt-6.1-sol", "gpt-6-astra"] as const;
+
 /** Claude's model for the read when ANTHROPIC_DECK_PHOTO_MODEL says nothing. */
 export const DECK_PHOTO_CLAUDE_DEFAULT = "claude-opus-5-5";
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export type PhotoDeckResult =
-  | { ok: true; read: PhotoDeckRead; /** The model that answered. */ by: string }
+  | {
+      ok: true;
+      read: PhotoDeckRead;
+      /** The model that answered. */
+      by: string;
+      /**
+       * NOT READ BY CLAUDE, AND WHY (2026-11-22). The owner's decks kept coming back wrong on production while every test
+       * read them right: production had no Anthropic key, so OpenAI's cheapest model was reading — and nothing said so.
+       * Null when Claude read it. Otherwise the words to show (the studio's size step and review): the key is not set
+       * on the server, or Claude failed and why.
+       */
+      fallback: null | { why: "no-claude-key" | "claude-failed"; words: string };
+    }
   | {
       ok: false;
       error: string;
@@ -137,11 +153,19 @@ async function askClaude(pic: { type: PdPhotoType; bytes: Buffer }, ask: string,
 }
 
 async function askOpenAI(pic: { type: PdPhotoType; bytes: Buffer }, ask: string): Promise<Asked | { stop: string }> {
-  const wanted = process.env.OPENAI_DECK_PHOTO_MODEL?.trim() || process.env.OPENAI_HOUSE_MODEL?.trim() || HOUSE_MODEL_DEFAULT;
-  const fallback = getVisionModel();
-  const model = (await ensureModel(wanted)) ? wanted : fallback;
+  // The strongest the key's project has, asked in order (2026-11-22: the house photo's own model, the cheapest one,
+  // read the owner's deck with its cut corner on the wrong side): OPENAI_DECK_PHOTO_MODEL, then the larger GPT-6
+  // models, then the house photo's, then the estimators' vision model, which every project has.
+  const wanted = [process.env.OPENAI_DECK_PHOTO_MODEL?.trim(), ...DECK_PHOTO_OPENAI_MODELS, process.env.OPENAI_HOUSE_MODEL?.trim() || HOUSE_MODEL_DEFAULT].filter((m): m is string => !!m);
+  let model = getVisionModel();
+  for (const m of wanted) {
+    if (await ensureModel(m)) {
+      model = m;
+      break;
+    }
+  }
   const e = process.env.OPENAI_DECK_PHOTO_EFFORT?.trim();
-  const effort: VisionEffort = e === "low" || e === "high" ? e : "medium";
+  const effort: VisionEffort = e === "low" || e === "medium" ? e : "high";
   const raw = await runVisionStructured<PhotoDeckStructured>({
     // (One schema for both models, written in zod 4, which this helper reads at run time; its type still names zod 3's.)
     schema: photoDeckSchema as unknown as ZodType<PhotoDeckStructured>,
@@ -166,6 +190,23 @@ function failureWords(err: unknown): { error: string; reason: "busy" | "unreadab
   return { error: "The photo could not be read. Try again.", reason: "unreadable" };
 }
 
+/** Why Claude's call failed, in a few words for the person who can fix it (the feature is an admin's). */
+function claudeFailure(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  if (status === 401 || status === 403) return "the Anthropic key on the server was not accepted";
+  if (status === 400 && /credit|billing|quota/i.test(err instanceof Error ? err.message : "")) return "the Anthropic account is out of credit";
+  if (err instanceof Anthropic.APIConnectionTimeoutError) return "it took too long";
+  if (status === 429 || (typeof status === "number" && status >= 500)) return "Anthropic was busy";
+  return "its call failed";
+}
+
+/** What is said when a model other than Claude read the photo: which one, and why Claude did not. */
+function notClaudeWords(by: string, claudeSaid: string | null): { why: "no-claude-key" | "claude-failed"; words: string } {
+  return claudeSaid
+    ? { why: "claude-failed", words: `Claude could not read this photo (${claudeSaid}), so OpenAI's ${by} read it instead. It reads a deck's shape less accurately — check the outline against the photo, or Regenerate in a minute.` }
+    : { why: "no-claude-key", words: `Read by OpenAI's ${by}: the Claude key is not set on this server (ANTHROPIC_API_KEY in Vercel). Claude reads a deck's shape, its angles and its stairs much more accurately — add the key, redeploy, then Regenerate.` };
+}
+
 /**
  * THE DECK READ OFF ITS PHOTO. The form carries the picture (`file`, shrunk by the browser), its pixels (`w`, `h`) and
  * the builder's note (`ask`). Back comes the reading, or why there is none — always returned, never thrown.
@@ -177,6 +218,8 @@ export async function readDeckFromPhotoImage(form: FormData, logAs: { organizati
   const providers = photoDeckProviders();
   if (!providers.length) return { ok: false, error: "Reading a photo needs the AI key on the server.", configured: false, reason: "no-key" };
   let last: { error: string; reason: "busy" | "unreadable" | "no-key" } = { error: "The photo could not be read. Try again.", reason: "unreadable" };
+  /** Why Claude did not answer, once it is known: for the words shown when OpenAI read it instead. */
+  let claudeSaid: string | null = null;
   for (const provider of providers) {
     try {
       const answer = provider === "claude" ? await askClaude(pic, ask, logAs.organizationId) : await askOpenAI(pic, ask);
@@ -184,20 +227,23 @@ export async function readDeckFromPhotoImage(form: FormData, logAs: { organizati
         // The model answered, but not with a reading: it declined the picture, or ran out of room. The other model may still read it.
         console.warn(`[deck-photo-deck] ${provider} gave no reading (${answer.stop})`);
         last = answer.stop === "refusal" ? { error: "The AI would not read that picture. Try another photo of the deck.", reason: "unreadable" } : { error: "The photo could not be read. Try again, or use a clearer photo.", reason: "unreadable" };
+        if (provider === "claude") claudeSaid = answer.stop === "refusal" ? "it declined the picture" : "its answer could not be used";
         continue;
       }
       const read = parsePhotoDeckRead(answer.raw);
       if (!read) {
         console.warn(`[deck-photo-deck] ${provider} answered outside the reading's shape`);
         last = { error: "The photo could not be read. Try again, or use a clearer photo.", reason: "unreadable" };
+        if (provider === "claude") claudeSaid = "its answer could not be used";
         continue;
       }
       const refused = refusedPhotoDeck(read);
       if (refused) return { ok: false, error: refused, configured: true, reason: "not-a-deck" };
-      return { ok: true, read, by: answer.by };
+      return { ok: true, read, by: answer.by, fallback: provider === "claude" ? null : notClaudeWords(answer.by, claudeSaid) };
     } catch (err) {
       logServerError(`deck-photo-deck-${provider}`, err, { kind: "action", organizationId: logAs.organizationId });
       last = failureWords(err);
+      if (provider === "claude") claudeSaid = claudeFailure(err);
     }
   }
   return { ok: false, error: last.error, configured: true, reason: last.reason };

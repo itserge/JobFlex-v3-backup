@@ -11,7 +11,7 @@ import "../_lib/_server-only";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { defaultDeckDesign, normalizeDeckDesign, type DeckDesign } from "../../../src/lib/deck/design";
-import { PD_LIMITS, cleanAsk, normalizeFromPhoto, parsePhotoDeckRead, refusedPhotoDeck, refusedPick, sniffImage, type PhotoDeckRead, type PhotoDeckSizes } from "../../../src/lib/deck/photoDeckRead";
+import { PD_LIMITS, cleanAsk, normalizeFromPhoto, parsePhotoDeckRead, readByClaude, readerCaution, refusedPhotoDeck, refusedPick, sniffImage, type PhotoDeckRead, type PhotoDeckSizes } from "../../../src/lib/deck/photoDeckRead";
 import { checkPhotoDeckSizes, colourGap, estimateLines, nearestColour, photoDeckDesign, photoDeckSizeOffers, photoDeckUnconfirmed } from "../../../src/lib/deck/photoDeck";
 import { photoDeckIssues, photoDeckJsonSchema, photoDeckSchema, unquote } from "../../../src/lib/deck/photoDeckSchema";
 import { outlineParts, parseOutline, snapHeading, type PdEdge } from "../../../src/lib/deck/photoDeckOutline";
@@ -325,10 +325,28 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     // THE READ, against a stand-in for Anthropic's API on this machine: what it answers is set per test.
     let plan: Array<(body: Record<string, unknown>) => { status: number; sse?: unknown[]; json?: unknown }> = [];
     const seenBodies: Array<Record<string, unknown>> = [];
+    // (The same stand-in answers as OpenAI's API too: which models the key's project has, and one structured response.)
+    const openaiMissing = new Set<string>();
+    const openaiBodies: Array<Record<string, unknown>> = [];
+    let openaiAnswer: unknown = null;
     const server = http.createServer((req, res) => {
       let raw = "";
       req.on("data", (c) => (raw += c));
       req.on("end", () => {
+        const model = /\/models\/([^/?]+)/.exec(req.url ?? "")?.[1];
+        if (req.method === "GET" && model) {
+          const gone = openaiMissing.has(decodeURIComponent(model));
+          res.writeHead(gone ? 404 : 200, { "content-type": "application/json" });
+          res.end(JSON.stringify(gone ? { error: { message: "no such model", type: "invalid_request_error", code: "model_not_found" } } : { id: model, object: "model", created: 0, owned_by: "openai" }));
+          return;
+        }
+        if (/\/responses$/.test(req.url ?? "")) {
+          const sent = JSON.parse(raw || "{}") as Record<string, unknown>;
+          openaiBodies.push(sent);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "resp_1", object: "response", created_at: 0, status: "completed", model: sent.model, output: [{ id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(openaiAnswer), annotations: [] }] }], usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } }));
+          return;
+        }
         const body = JSON.parse(raw || "{}") as Record<string, unknown>;
         seenBodies.push(body);
         const step = plan.shift();
@@ -387,7 +405,7 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     plan = [toolAnswer(answer({ size: { statedWidthFt: 16 } }))];
     let r = await ask(form());
     const sent = seenBodies.at(-1) as { messages: Array<{ content: Array<{ type: string; source?: { media_type: string; data: string }; text?: string }> }>; tools: Array<{ name: string; strict?: boolean }>; output_config: { effort: string } };
-    check("the read: the picture sent as bytes, the note with it, the tool to record with — and the reading back", r.ok && r.read.size.statedWidthFt === 16 && r.by === "claude-opus-5-5" && sent.messages[0].content[0].source?.media_type === "image/jpeg" && sent.messages[0].content[0].source.data === jpeg.toString("base64") && /Make it 16 feet wide/.test(sent.messages[0].content[1].text ?? "") && sent.tools[0].name === "record_deck_reading" && !sent.tools[0].strict && sent.output_config.effort === "medium", r);
+    check("the read: the picture sent as bytes, the note with it, the tool to record with — and the reading back, read by Claude", r.ok && r.fallback === null && r.read.size.statedWidthFt === 16 && r.by === "claude-opus-5-5" && sent.messages[0].content[0].source?.media_type === "image/jpeg" && sent.messages[0].content[0].source.data === jpeg.toString("base64") && /Make it 16 feet wide/.test(sent.messages[0].content[1].text ?? "") && sent.tools[0].name === "record_deck_reading" && !sent.tools[0].strict && sent.output_config.effort === "medium", r);
 
     plan = [toolAnswer({ ...answer(), railing: { ...(answer().railing as object), system: "bamboo" } }), toolAnswer(answer({ summary: "corrected" }))];
     seenBodies.length = 0;
@@ -444,6 +462,34 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     delete process.env.ANTHROPIC_API_KEY;
     r = await ask(form());
     check("no AI key on the server: said, nothing to try again", !r.ok && r.reason === "no-key" && r.configured === false, r);
+
+    // WHICH MODEL READ IT (2026-11-22 — production had no Anthropic key: OpenAI's cheapest model read the owner's decks, and nothing said so).
+    check("a deck says when it was not Claude that read it — and says nothing when it was, or when it is not known", readByClaude("claude-opus-5-5") && !readByClaude("gpt-6-luna") && readerCaution("claude-opus-5-5") === null && readerCaution("") === null && /Read by gpt-6-luna, not Claude/.test(readerCaution("gpt-6-luna") ?? ""));
+    process.env.OPENAI_API_KEY = "stand-in";
+    process.env.OPENAI_BASE_URL = `${process.env.ANTHROPIC_BASE_URL}/v1`;
+    delete process.env.OPENAI_DECK_PHOTO_MODEL;
+    delete process.env.OPENAI_DECK_PHOTO_EFFORT;
+    openaiAnswer = answer({ summary: "read by the other one" });
+    r = await ask(form());
+    const oa = openaiBodies.at(-1) as { model: string; reasoning?: { effort: string }; input: Array<{ content: Array<{ type: string; image_url?: string }> | string }>; text: { format: { type: string; strict?: boolean } } } | undefined;
+    const img = Array.isArray(oa?.input[1]?.content) ? oa?.input[1].content.find((c) => c.type === "input_image") : undefined;
+    check("no Claude key on the server: OpenAI reads it — its larger model, thinking hard, held to the schema — and the reading SAYS so", r.ok && r.read.summary === "read by the other one" && r.by === "gpt-6.1-sol" && r.fallback?.why === "no-claude-key" && /Claude key is not set on this server \(ANTHROPIC_API_KEY/.test(r.fallback.words) && /gpt-6\.1-sol/.test(r.fallback.words) && oa?.model === "gpt-6.1-sol" && oa.reasoning?.effort === "high" && /^data:image\/jpeg;base64,/.test(img?.image_url ?? "") && oa.text.format.type === "json_schema" && oa.text.format.strict === true, r.ok ? { by: r.by, fallback: r.fallback, model: oa?.model, effort: oa?.reasoning } : r);
+
+    // (Whether a model is the project's is asked once and remembered: a model named in the environment that it has not
+    // got is passed over for the next in line.)
+    openaiMissing.add("gpt-9-none");
+    process.env.OPENAI_DECK_PHOTO_MODEL = "gpt-9-none";
+    r = await ask(form());
+    check("a model the key's project does not have is passed over for the next one", r.ok && r.by === "gpt-6.1-sol" && (openaiBodies.at(-1) as { model?: string }).model === "gpt-6.1-sol", r.ok ? r.by : r);
+    delete process.env.OPENAI_DECK_PHOTO_MODEL;
+
+    process.env.ANTHROPIC_API_KEY = "stand-in";
+    plan = [() => ({ status: 401, json: { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } } })];
+    r = await ask(form());
+    check("Claude's key refused: OpenAI reads it, and the reading says Claude failed and why", r.ok && r.fallback?.why === "claude-failed" && /Anthropic key on the server was not accepted/.test(r.fallback.words), r.ok ? r.fallback : r);
+    plan = [toolAnswer(answer())];
+    r = await ask(form());
+    check("…and with Claude answering again, nothing is said", r.ok && r.fallback === null && r.by === "claude-opus-5-5");
     server.close();
   }
 
