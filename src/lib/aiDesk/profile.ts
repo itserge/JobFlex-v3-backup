@@ -226,6 +226,23 @@ const AI_HELLO_STATES = new Set(["ME"]);
 /** What a new desk's hello says: recorded always (callers ring from every state), an AI where the company's own state asks for it. */
 export const helloFor = (f: Pick<CompanyFacts, "name" | "state">): string => defaultGreeting(f.name, { recorded: true, ai: AI_HELLO_STATES.has((f.state ?? "").toUpperCase()) });
 
+/**
+ * The hello after the name callers hear has changed. A hello that was one of ours for the old name is made again for
+ * the new one, saying what it said (recorded line, AI). One the owner wrote keeps their words: the old name in it is
+ * replaced where it stands as a whole word and is long enough to be a name (three letters) — otherwise it is left as
+ * written, and the screen offers the ready hellos.
+ */
+export function renameGreeting(greeting: string, oldName: string, newName: string): string {
+  const g = (greeting || "").trim();
+  if (!g) return defaultGreeting(newName);
+  const says = greetingSays(g);
+  if (g === defaultGreeting(oldName, says) || g === defaultGreeting(oldName, { recorded: says.recorded })) return defaultGreeting(newName, says);
+  const old = spokenName(oldName).replace(/\.+$/, "");
+  if (old.replace(/[^\p{L}\p{N}]+/gu, "").length < 3) return g;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
+  return g.replace(re, spokenName(newName).replace(/\.+$/, ""));
+}
+
 /** The hellos one click away on the screen, for this company. */
 export function greetingChoices(companyName: string): Array<{ key: string; label: string; text: string; note: string }> {
   return [

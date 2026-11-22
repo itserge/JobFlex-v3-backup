@@ -1245,6 +1245,27 @@ export const DESK_COPY = {
   describeTitle: 'Describe your business',
   describeSub: 'Talk or type the way you\u2019d brief a new office manager — what you do, how you work, your area, prices, warranty, what makes you different. JobFlex corrects it and writes it up professionally; the desk answers callers\u2019 questions from it.',
   // read it off the company's own website (2026-11-21)
+  quickTitle: 'Quick setup',
+  quickSub: 'Two answers and the desk is ready to take calls: the name callers hear, and your website. No website? Type what you do in the next box instead.',
+  nameLabel: 'The name callers hear',
+  namePlaceholder: 'Smart Space Closet',
+  nameSave: 'Save the name',
+  nameSaving: 'Saving\u2026',
+  nameHears: (hello: string) => `Callers hear: \u201c${hello}\u201d`,
+  nameShort: (account: string) => `Your account\u2019s business name is \u201c${account}\u201d \u2014 not a name to answer the phone with. Type the name callers should hear.`,
+  helloOff: (name: string) => `Your hello doesn\u2019t say \u201c${name}\u201d.`,
+  helloFix: 'Use the standard hello',
+  helloFixing: 'Saving\u2026',
+  setupSiteLabel: 'Your website',
+  setupSite: 'Set up my desk from my website',
+  setupSiteBusy: 'Reading your site and setting up\u2026',
+  setupSiteSub: 'JobFlex reads your site and fills in everything the desk needs to answer a call and win the job \u2014 what you do, where, your hours, the prices you publish, the questions callers ask \u2014 then shows you the parts to check. It replaces what the desk knows now, and it is on your calls at once.',
+  setupSiteAsk: 'This replaces what the desk knows now with what your website says.',
+  setupSiteYes: 'Yes, set it up from my website',
+  liveNow: (kind: string, when: string) => `On your calls now: ${kind}${when ? ` \u00b7 saved ${when}` : ''}`,
+  liveNone: 'No setup saved yet \u2014 the desk answers from your company details only.',
+  notLiveKind: (saved: string) => `Not on your calls yet \u2014 calls still answer as ${saved}. Press Preset the desk to switch.`,
+  notLiveBrief: 'Not on your calls yet \u2014 press Write it professionally and the desk answers from this.',
   siteTitle: 'Have a website? Start from it',
   siteSub: 'JobFlex reads your site and writes what it says into the box below — then you check it, add what\u2019s missing and press Write it professionally.',
   sitePlaceholder: 'yourcompany.com',
@@ -1633,6 +1654,11 @@ export interface DeskSettingsData {
   questions: string[];
   /** What the desk was preset for, as typed — or the trades on file before anything was typed. */
   business: string;
+  /** The kind of business the saved setup was made for — what calls answer as now ('' = no setup saved yet). */
+  savedBusiness: string;
+  /** The name callers hear when the desk has its own ('' = the account's business name), and the account's name. */
+  sayName: string;
+  accountName: string;
   /** The parts still to check, highlighted (lib/aiDesk/tradePresets). */
   review: DeskReviewItem[];
   /** Whether the business phone really forwards to the desk, for the forwarding chosen (lib/aiDesk/forwardCheck). */

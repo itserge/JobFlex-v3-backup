@@ -112,7 +112,7 @@ export function websitePrompt(companyName: string, pages: ReadonlyArray<{ url: s
     "ITS WEBSITE (menus and footers included — read past them):",
     blocks.join("\n\n"),
     "",
-    'Answer with JSON: {"description": ""}',
+    'Answer with JSON: {"description": "", "name": "", "kind": ""}',
     "",
     "RULES:",
     `1. description: what this company would tell a new receptionist about itself, in its own voice ("We…"), as short plain paragraphs — at most ${WEBSITE_WORDS_MAX} characters.`,
@@ -120,6 +120,8 @@ export function websitePrompt(companyName: string, pages: ReadonlyArray<{ url: s
     "3. Keep every specific as written — numbers, prices, years, brand names, town names. Never round, never add, never guess.",
     "4. No slogans, no praise, no customer reviews, no \"best in town\". No phone number, address or email (those are on file).",
     "5. If the pages say almost nothing about the business (a parked page, an error, a login), the description is empty.",
+    "6. name: the business's name as the site itself writes it and as a person would say it answering the phone (\"Smart Space Closet\") — no slogan, no \"LLC\", no web address. Empty if the pages never name it.",
+    "7. kind: what kind of business it is, in two to five plain words a customer would use (\"custom closets\", \"roofing and gutters\", \"kitchen and bath remodeling\"). Empty if the pages do not say.",
   ].join("\n");
 }
 
@@ -135,6 +137,16 @@ export function cleanWebsiteWords(raw: unknown): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   return out.length < 40 ? "" : out.slice(0, WEBSITE_WORDS_MAX);
+}
+
+/** The model's whole answer: the description, plus the business's name and kind when the site states them. */
+export function cleanWebsiteRead(raw: unknown): { text: string; name: string; kind: string } {
+  const o = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[<>"\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const name = line(o.name, 60);
+  // A web address or a sentence is not a name to answer the phone with.
+  const named = /https?:|www\.|\.(com|net|org|co)\b/i.test(name) || name.split(" ").length > 7 ? "" : name;
+  return { text: cleanWebsiteWords(raw), name: named, kind: line(o.kind, 80).replace(/[.]+$/, "") };
 }
 
 /** The site's name for a line on the screen: "ridgelineroofing.com". */
