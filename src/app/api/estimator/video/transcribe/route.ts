@@ -1,21 +1,29 @@
 // VIDEO ESTIMATOR — one chunk of the audio track, transcribed.
 //
 // The browser renders the clip's audio to 16kHz mono PCM and posts it here in
-// ≤100-second WAV chunks (components/v3/video-estimator-blueprint/video-ingest
-// .ts); each chunk comes back as timestamped segments, offset to its place in
-// the clip, and the client re-joins them. Chunked because a Vercel function
-// accepts at most 4.5MB per request and 100s of 16-bit 16kHz mono is 3.2MB —
-// a 5-minute walkthrough is three or four of these, run in parallel.
+// ≤105-second WAV chunks, cut where the talking pauses (components/v3/
+// video-estimator-blueprint/video-ingest.ts); each chunk comes back as
+// timestamped segments, offset to its place in the clip, and the client
+// re-joins them. Chunked because a Vercel function accepts at most 4.5MB per
+// request and 105s of 16-bit 16kHz mono is 3.4MB — a 5-minute walkthrough is
+// three of these, run in parallel.
 //
 // A route handler, not a server action, because server actions serialise a
 // Blob through the RSC payload; a multipart body is what a file upload is for.
 // It carries its own auth — the middleware matches /dashboard and /admin only.
+//
+// What counts as speech, which model is asked and what happens the day
+// whisper-1 is retired live in lib/estimate/video-speech (2026-11-21), where
+// they are checked on their own. Here: a busy service is asked once more, a
+// model that is gone hands over to the next, and a failure goes back in words
+// for a contractor with the trial's run returned.
 
 import { NextResponse } from "next/server";
 import { toFile } from "openai";
 import { requireEstimatorOrManager } from "@/lib/orgContext";
 import { trialEndedResponse } from "@/lib/trialState";
-import { getOpenAI, isOpenAIEnabled } from "@/lib/sdk/openai";
+import { friendlyAIError, getOpenAI, isOpenAIEnabled, isTransientAIError } from "@/lib/sdk/openai";
+import { SPEECH_DECODER_PROMPT, isModelGone, isPromptEcho, isSpeech, returnsTimes, speechModels, spreadSentences, wavSeconds, type TimedSegment } from "@/lib/estimate/video-speech";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE } from "@/lib/planLimits";
 import { rateLimitShared, HOUR } from "@/lib/rateLimit";
@@ -29,57 +37,8 @@ export const maxDuration = 60;
 /** Below Vercel's 4.5MB request cap, with room for the multipart envelope. */
 const MAX_BYTES = 4 * 1024 * 1024;
 
-/** Biases the decoder toward the vocabulary it will hear. It is NOT a
- *  transcript of anything — Whisper treats it as style, not content. */
-const DECODER_PROMPT =
-  "Contractor walkthrough of a jobsite. Measurements in feet and inches, e.g. 128 feet, 6 foot, 2 by 4, 5/4 deck board, cedar, pressure treated.";
-
-/** Whisper's own decoder treats this as a failed decode; the API hands us the
- *  ratio but applies no threshold of its own. A looped hallucination
- *  ("5 by 4, 5 by 4, 5 by 4, …") compresses far better than speech does. */
-const MAX_COMPRESSION_RATIO = 2.4;
-
-/** Lower-case, punctuation-free word list — the shape both the echo guard and
- *  its n-grams are built from. */
-function words(text: string): string[] {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
-function ngrams(list: string[], n: number): Set<string> {
-  const out = new Set<string>();
-  for (let i = 0; i + n <= list.length; i++) out.add(list.slice(i, i + n).join(" "));
-  return out;
-}
-
-/** The prompt's own 5-word runs. Built once. */
-const PROMPT_GRAMS = ngrams(words(DECODER_PROMPT), 5);
-
-/**
- * ON SILENCE, WHISPER SAYS THE PROMPT BACK.
- *
- * Given a clip with music or room tone and no speech, it returns the biasing
- * prompt almost verbatim — an eight-second ad came back as "Measurements in
- * feet and inches, e.g. 112 feet, 6 foot, 2 by 4, 5 by 4, 5 by 4, …", which
- * then reached the reader as something the contractor had said and produced a
- * clarify question about "the '5 by 4' measurements". `no_speech_prob` did not
- * catch it: the model was confident, it was simply confidently wrong.
- *
- * The test is a shared FIVE-word run with the prompt. An echo reproduces the
- * prompt's own phrasing; real speech about a jobsite shares its vocabulary
- * ("feet", "cedar", "pressure treated") but not five consecutive words of it,
- * which is why this is a 5-gram test and not a word-overlap score — the latter
- * throws away the genuine "128 feet, 6 foot cedar, pressure treated posts"
- * along with the fake.
- */
-function isPromptEcho(text: string): boolean {
-  const grams = ngrams(words(text), 5);
-  for (const g of grams) if (PROMPT_GRAMS.has(g)) return true;
-  return false;
-}
+/** A busy service is asked once more, after this long. */
+const BUSY_WAIT_MS = 1_500;
 
 export async function POST(req: Request) {
   let organizationId: string;
@@ -129,41 +88,53 @@ export async function POST(req: Request) {
   const trial = await takeTrialCap(organizationId, "aiCalls");
   if (!trial.ok) return NextResponse.json(trial.failure, { status: 402 });
 
-  try {
-    const client = getOpenAI();
-    const file = await toFile(Buffer.from(await audio.arrayBuffer()), "walkthrough.wav", {
-      type: "audio/wav",
-    });
-    const res = await client.audio.transcriptions.create({
-      file,
-      model: "whisper-1",
-      response_format: "verbose_json",
-      prompt: DECODER_PROMPT,
-    });
-    // Whisper HALLUCINATES on non-speech: a 440Hz test tone came back as "For
-    // more information visit www.FEMA.gov". It also reports, per segment, how
-    // sure it was that anyone was speaking — so a segment it flags as probably
-    // not speech, or decoded with very low confidence, is dropped here rather
-    // than fed to the reader as something the contractor said.
-    const segments = (res.segments ?? [])
-      .filter(
-        (s) =>
-          s.no_speech_prob < 0.6 &&
-          s.avg_logprob > -1.2 &&
-          s.compression_ratio < MAX_COMPRESSION_RATIO &&
-          !isPromptEcho(s.text),
-      )
-      .map((s) => ({
-        start: s.start + offset,
-        end: s.end + offset,
-        text: s.text.trim(),
-      }))
-      .filter((s) => s.text);
-    return NextResponse.json({ text: segments.map((s) => s.text).join(" "), segments });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Transcription failed";
-    console.error(`[videoEstimator] transcription failed: ${msg}`);
-    if (typeof (err as { status?: unknown })?.status === "number") await trial.refund();
-    return NextResponse.json({ error: msg }, { status: 502 });
+  const bytes = Buffer.from(await audio.arrayBuffer());
+  const client = getOpenAI();
+  const models = speechModels(process.env.OPENAI_TRANSCRIBE_MODEL);
+  let lastErr: unknown = null;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        // A fresh file each ask: the upload reads it to the end.
+        const file = await toFile(bytes, "walkthrough.wav", { type: "audio/wav" });
+        let segments: Array<{ start: number; end: number; text: string }>;
+        let language: string | null = null;
+        if (returnsTimes(model)) {
+          const res = await client.audio.transcriptions.create({ file, model, response_format: "verbose_json", prompt: SPEECH_DECODER_PROMPT });
+          language = res.language ?? null;
+          // Whisper HALLUCINATES on non-speech: a 440Hz test tone came back as "For more information visit
+          // www.FEMA.gov". It also reports, per segment, how sure it was that anyone was speaking — so a segment
+          // it flags as probably not speech, or decoded with very low confidence, is dropped here rather than fed
+          // to the reader as something the contractor said (lib/estimate/video-speech isSpeech).
+          segments = ((res.segments ?? []) as TimedSegment[])
+            .filter(isSpeech)
+            .map((s) => ({ start: s.start + offset, end: s.end + offset, text: s.text.trim() }));
+        } else {
+          // The words alone (gpt-transcribe and its kin return no times): spread over the chunk by sentence.
+          const res = await client.audio.transcriptions.create({ file, model, response_format: "json", prompt: SPEECH_DECODER_PROMPT });
+          const text = typeof res.text === "string" ? res.text.trim() : "";
+          segments = text && !isPromptEcho(text) ? spreadSentences(text, offset, wavSeconds(bytes.length)) : [];
+        }
+        segments = segments.filter((s) => s.text);
+        return NextResponse.json({ text: segments.map((s) => s.text).join(" "), segments, language, model });
+      } catch (err) {
+        lastErr = err;
+        if (isModelGone(err)) {
+          console.warn(`[videoEstimator] speech model ${model} is not available — asking the next`);
+          break;
+        }
+        if (isTransientAIError(err) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, BUSY_WAIT_MS));
+          continue;
+        }
+        // Its own answer (a bad key, a refused file): no other model will say otherwise.
+        console.error(`[videoEstimator] transcription failed: ${err instanceof Error ? err.message : err}`);
+        await trial.refund();
+        return NextResponse.json({ error: friendlyAIError(err, "videoEstimator.transcribe") }, { status: 502 });
+      }
+    }
   }
+  console.error(`[videoEstimator] transcription failed on every model: ${lastErr instanceof Error ? lastErr.message : lastErr}`);
+  await trial.refund();
+  return NextResponse.json({ error: "The speech could not be transcribed. The video is read without it." }, { status: 502 });
 }

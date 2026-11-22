@@ -12,13 +12,19 @@ import { clientErrorText } from "@/lib/staleDeploy";
 // THE FLOW
 //   pickFile     → openClip (reject > 5 min / undecodable) → its still pass
 //                  in the background; the intake strip fills as stills land.
+//                  Then the SOUND is decoded and cut, still in the background
+//                  (2026-11-21) — so Analyze starts on the speech at once
+//                  instead of on a decode the contractor has to watch.
 //   retryFrames  → the still pass again, from a tap — iOS decodes for a user
 //                  gesture where it would not for a script.
 //   A pull the browser refused for want of a gesture (iOS in Low Power Mode:
 //   NotAllowedError, nothing else wrong) is not an error: the stills are
 //   DEFERRED to the Analyze tap, and analyze() opens the clip synchronously
 //   inside that tap before anything else.
-//   analyze      → extractAudioChunks → transcribe (route, chunked)
+//   analyze      → the sound prepared at pick time → transcribe (route, chunked)
+//                → the stills the reader gets are PICKED from the ones pulled
+//                  (lib/estimate/video-stills: the sharpest of each stretch
+//                  of the clip, and the ones a size was being said over)
 //                → analyzeWalkthrough (the reading)
 //                → [clarify dialog, when the reading says the clip is thin]
 //                → generateAdvancedEstimate (the Smart Proposal's planner +
@@ -53,9 +59,10 @@ import type { ClarifyQuestion, GeneratedEstimate, PricingSnapshotWire } from "@/
 import {
   briefFromAnalysis,
   openQuestionsAsAssumptions,
-  type VideoProjectType,
   type WalkthroughAnalysis,
 } from "@/lib/estimate/video-schema";
+import { chooseStills, sendCountFor, speechCues } from "@/lib/estimate/video-stills";
+import { pricingProjectType } from "@/lib/estimate/video-settle";
 import {
   NO_DISCOUNT,
   blankLine,
@@ -85,6 +92,7 @@ import {
   stripFrames,
   transcribeChunks,
   transcriptText,
+  type AudioChunk,
   type ClipReader,
   type VideoFrame,
   type VideoProbe,
@@ -152,8 +160,14 @@ export function confidenceTone(n: number): "high" | "mid" | "low" {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** The six stills the pricing call sees: the captioned evidence first, then
- *  an even spread of the rest. generateAdvancedEstimate caps photos at six. */
-function pickPhotos(frames: VideoFrame[], read: WalkthroughAnalysis["frames"]): string[] {
+ *  an even spread of the rest. generateAdvancedEstimate caps photos at six.
+ *  `frames` are the stills the READER was sent — `read` indexes into them.
+ *  Each rides in its own object: React's server-action decoder refuses an
+ *  ARRAY whose strings add up past a million characters ("Maximum array
+ *  nesting exceeded"), and six busy stills do (lib/estimate/smartRun
+ *  SitePhoto) — the estimate then failed at the pricing step, after the
+ *  whole reading had been done. */
+function pickPhotos(frames: VideoFrame[], read: WalkthroughAnalysis["frames"]): Array<{ url: string }> {
   const chosen: VideoFrame[] = [];
   for (const r of read) {
     const f = frames[r.index];
@@ -166,7 +180,21 @@ function pickPhotos(frames: VideoFrame[], read: WalkthroughAnalysis["frames"]): 
       if (chosen.length === 6) break;
     }
   }
-  return chosen.map((f) => f.dataUrl);
+  return chosen.map((f) => ({ url: f.dataUrl }));
+}
+
+/** What the reading understood, in a few words — shown beside the stage while the price is worked out. The job's
+ *  short name, not its whole title: the line sits in a narrow column and on a phone's thumb bar. */
+function readingNote(a: WalkthroughAnalysis): string {
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const name = (a.jobKind || a.title).trim();
+  return [
+    name.length > 36 ? `${name.slice(0, 35).trimEnd()}…` : name,
+    a.work.length ? count(a.work.length, "task", "tasks") : "",
+    a.measurements.length ? count(a.measurements.length, "size", "sizes") : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function useVideoEstimator(opts: {
@@ -183,6 +211,8 @@ export function useVideoEstimator(opts: {
   const [probe, setProbe] = useState<VideoProbe | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [frames, setFrames] = useState<VideoFrame[]>([]);
+  /** The stills the reader was SENT — picked from `frames`; the reading's frame indexes point into these. */
+  const [sentFrames, setSentFrames] = useState<VideoFrame[]>([]);
   const [framesProgress, setFramesProgress] = useState<{ done: number; total: number } | null>(null);
   /** The still pass came back empty — the error line says why and offers Retry. */
   const [framesFailed, setFramesFailed] = useState(false);
@@ -217,7 +247,8 @@ export function useVideoEstimator(opts: {
    *  with, when its switch is on — kept through refine, save and convert so the
    *  proposal keeps the company's prices and sales-tax rule. */
   const [pricing, setPricing] = useState<PricingSnapshotWire | null>(null);
-  const [projectType, setProjectType] = useState<VideoProjectType>("other");
+  /** The job's kind as the pricing engine heard it: one of its own five, else the reader's words for the job. */
+  const [projectType, setProjectType] = useState<string>("other");
   /** The pricing market ("City, ST"), from the reading. Not the site address. */
   const [locationUsed, setLocationUsed] = useState("");
   const [briefUsed, setBriefUsed] = useState("");
@@ -242,6 +273,21 @@ export function useVideoEstimator(opts: {
   const previewRef = useRef<string | null>(null);
   /** The clip open for the still pass; closed on a new pick, on remove and on unmount. */
   const readerRef = useRef<ClipReader | null>(null);
+  /** The clip's sound, decoded and cut in the background once its stills are in — Analyze awaits this instead of
+   *  starting the decode. `failed` = the decoder threw (the reading goes on from the pictures). */
+  const audioPrep = useRef<{ file: File; chunks: Promise<{ chunks: AudioChunk[] | null; failed: boolean }> } | null>(null);
+  const prepareAudio = useCallback((f: File) => {
+    if (audioPrep.current?.file === f) return audioPrep.current.chunks;
+    const chunks = extractAudioChunks(f).then(
+      (c) => ({ chunks: c, failed: false }),
+      (err: unknown) => {
+        console.warn("[videoEstimator] the sound could not be decoded", err);
+        return { chunks: null, failed: true };
+      },
+    );
+    audioPrep.current = { file: f, chunks };
+    return chunks;
+  }, []);
 
   useEffect(() => {
     // Set after mount — a server-rendered date can straddle midnight against the
@@ -297,12 +343,14 @@ export function useVideoEstimator(opts: {
     setSavedId(null);
     setSaveState("idle");
     setAudioState("pending");
+    setSentFrames([]);
   }, []);
 
   const removeFile = useCallback(() => {
     pickSeq.current += 1;
     readerRef.current?.close();
     readerRef.current = null;
+    audioPrep.current = null;
     if (previewRef.current) URL.revokeObjectURL(previewRef.current);
     previewRef.current = null;
     setPreviewUrl(null);
@@ -400,8 +448,11 @@ export function useVideoEstimator(opts: {
       setStep("intake");
       clearResult();
       await pullFrames(reader, token, p.duration, false);
+      // The sound next, while the ticket is being typed — after the stills, never beside them: two decoders on
+      // one clip is one more than a phone has to give.
+      if (pickSeq.current === token) void prepareAudio(f);
     },
-    [clearResult, pullFrames],
+    [clearResult, pullFrames, prepareAudio],
   );
 
   /** The still pass again, from a tap. */
@@ -482,17 +533,23 @@ export function useVideoEstimator(opts: {
         if (stills.length === 0) return;
         setStage("audio");
       }
-      // 1 · the audio track
+      // 1 · the audio track — decoded at pick time (prepareAudio); awaited here when it is still going
+      const t0 = performance.now();
       let transcript = "";
       let audio: "ok" | "none" | "failed" = "none";
       let partial = false;
-      const chunks = await extractAudioChunks(file, (d, t) => setStageNote(`decoding ${d} / ${t}`));
+      let spoken: Array<{ start: number; end: number; text: string }> = [];
+      setStageNote("getting the sound ready");
+      const prepared = await prepareAudio(file);
+      const chunks = prepared.chunks;
+      if (prepared.failed) audio = "failed";
       if (chunks) {
         try {
           const { segments, failed } = await transcribeChunks(chunks, (d, t) =>
             setStageNote(`${d} / ${t}`),
           );
           if (segments.length) {
+            spoken = segments;
             transcript = transcriptText(segments);
             audio = "ok";
             partial = failed > 0;
@@ -510,12 +567,20 @@ export function useVideoEstimator(opts: {
         }
       }
       setAudioState(partial ? "partial" : audio);
+      const tHeard = performance.now();
 
-      // 2 · the reading
+      // 2 · the reading — of the stills that show the most: the sharpest of each stretch of the clip, and the
+      //     ones taken as a size or a "this one here" was being said (lib/estimate/video-stills)
       setStage("read");
       setStageNote("");
+      const pick = chooseStills(
+        stills.map((f) => ({ t: f.t, sharp: f.sharp, print: f.print, chars: f.dataUrl.length })),
+        { count: sendCountFor(probe.duration), duration: probe.duration, cues: speechCues(spoken) },
+      );
+      const sent = pick.picked.map((i) => stills[i]);
+      setSentFrames(sent);
       const read = await analyzeWalkthrough({
-        frames: stills,
+        frames: sent.map((f) => ({ t: f.t, dataUrl: f.dataUrl })),
         transcript,
         audioState: audio,
         duration: probe.duration,
@@ -523,6 +588,9 @@ export function useVideoEstimator(opts: {
         address: addr,
         notes,
       });
+      console.info(
+        `[videoEstimator] ${stills.length} stills pulled, ${sent.length} read (${pick.forSpeech} for what was said, ${pick.skippedSame} look-alikes passed over, ${pick.droppedForSize} dropped for size) · speech ${Math.round(tHeard - t0)} ms · reading ${Math.round(performance.now() - tHeard)} ms`,
+      );
       if (!read.ok) {
         fail(read, "Couldn't read the walkthrough");
         return;
@@ -544,14 +612,19 @@ export function useVideoEstimator(opts: {
         setBusy(true);
       }
 
-      // 4 · pricing — the Smart Proposal's own engine
+      // 4 · pricing — the Smart Proposal's own engine. What was understood rides beside the stage, so the wait
+      //     on the price is not a wait on a blank line.
       setStage("plan");
+      setStageNote(readingNote(a));
       const market = a.location ?? undefined;
+      const kind = pricingProjectType(a);
       const res = await generateAdvancedEstimate({
-        projectType: a.projectType,
+        projectType: kind,
         description: brief,
         location: market,
-        photos: pickPhotos(stills, a.frames),
+        photos: pickPhotos(sent, a.frames),
+        // The trade the reader named (and the action checked): pricing is pinned to it, not guessed from words.
+        ...(a.trade ? { specialtyId: a.trade } : {}),
       });
       if (!res.ok) {
         fail(res, "Pricing failed");
@@ -572,7 +645,7 @@ export function useVideoEstimator(opts: {
       setTimelineDays(est.estimatedTimelineDays ?? null);
       setDiscount(NO_DISCOUNT);
       setPricing(est.pricing ?? null);
-      setProjectType(a.projectType);
+      setProjectType(kind);
       setLocationUsed(market ?? "");
       setBriefUsed(brief);
       setHistory([]);
@@ -594,7 +667,7 @@ export function useVideoEstimator(opts: {
       setStage(null);
       setStageNote("");
     }
-  }, [canAnalyze, file, probe, aiEnabled, frames, framesDeferred, pullFrames, job, addr, notes, fail]);
+  }, [canAnalyze, file, probe, aiEnabled, frames, framesDeferred, pullFrames, prepareAudio, job, addr, notes, fail]);
 
   // ── The estimate as the actions want it ─────────────────────────────────
   const cleanAssumptions = useMemo(
@@ -847,12 +920,14 @@ export function useVideoEstimator(opts: {
   // ── Derived, for the renderers ──────────────────────────────────────────
   const framesRead: FrameRead[] = useMemo(() => {
     if (!analysis) return [];
+    // The reading's indexes point into the stills it was SENT, not into everything pulled.
+    const shown = sentFrames.length ? sentFrames : frames;
     const out = analysis.frames
-      .map((f) => ({ frame: frames[f.index], label: f.label }))
+      .map((f) => ({ frame: shown[f.index], label: f.label }))
       .filter((x): x is FrameRead => Boolean(x.frame));
     if (out.length) return out;
-    return stripFrames(frames, 4).map((frame) => ({ frame, label: fmtClock(frame.t) }));
-  }, [analysis, frames]);
+    return stripFrames(shown, 4).map((frame) => ({ frame, label: fmtClock(frame.t) }));
+  }, [analysis, frames, sentFrames]);
 
   /** The look-ahead part of the reading — the work, what it brings with it,
    *  the procedure — or null for a reading in the old shape, so the cards
@@ -862,6 +937,17 @@ export function useVideoEstimator(opts: {
       analysis && (analysis.work.length || analysis.behind.length || analysis.steps.length) ? analysis : null,
     [analysis],
   );
+
+  /** The four stills the intake strip shows: the sharpest of each quarter of the clip — a smear caught mid-pan is
+   *  not what a contractor should see of their own walkthrough. An even spread while fewer have landed. */
+  const strip = useMemo(() => {
+    if (frames.length <= 4) return frames;
+    const pick = chooseStills(
+      frames.map((f) => ({ t: f.t, sharp: f.sharp, print: f.print, chars: 0 })),
+      { count: 4, duration: probe?.duration ?? frames[frames.length - 1].t },
+    );
+    return pick.picked.length === 4 ? pick.picked.map((i) => frames[i]) : stripFrames(frames, 4);
+  }, [frames, probe]);
 
   const sourceLabel = probe ? `Walkthrough · ${fmtClock(probe.duration)}` : "—";
   const fileMeta =
@@ -882,7 +968,7 @@ export function useVideoEstimator(opts: {
     probe,
     previewUrl,
     frames,
-    stripFrames: stripFrames(frames, 4),
+    stripFrames: strip,
     framesProgress,
     framesReady,
     framesFailed,

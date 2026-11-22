@@ -1001,6 +1001,16 @@ body:has(.jf-mobile-video-estimator)::before { content: none; }
 }
 .jf-mobile-video-estimator .mve-m-tag[data-c="high"] { color: var(--success); }
 .jf-mobile-video-estimator .mve-m-tag[data-c="low"] { color: var(--danger); }
+/* What the size was measured against ("entry door, 80 in tall") or where it was said ("said at 00:42"). */
+.jf-mobile-video-estimator .mve-m-basis {
+  display: block;
+  margin-top: 4px;
+  font-style: normal;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 
 /* THE LOOK-AHEAD (2026-10-14): the work list, what it brings with it and the
    procedure, under the site notes. Handling tags as the desktop's: green when a

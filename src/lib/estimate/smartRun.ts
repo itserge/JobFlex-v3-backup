@@ -13,6 +13,7 @@ import { applyRepairs, repairInstruction, validateEstimate } from "@/lib/estimat
 import { computeLines, computedPromptBlock, mergeComputed } from "@/lib/estimate/computed-lines";
 import { detectTrade, GENERAL_TRADE, TRADES, type TradeProfile } from "@/lib/estimate/trade-knowledge";
 import { buildLegacyEstimatePrompt, effectiveProcedure, legacyEstimateFromText, LEGACY_SYSTEM_MESSAGE } from "@/lib/estimate/legacy-estimate";
+import { getAiSpecialtyByIdSync } from "@/lib/estimate/legacy/specialties";
 import { loadPromptOverrides } from "@/lib/estimate/promptOverrides";
 import { floorNote, floorToRange, fullerAnswer, linesTotal, retryReasons } from "@/lib/estimate/remodel-sanity";
 import { bindLinesToBrief, bindTextToBrief, scrubUnaskedText, scrubUnaskedWork } from "@/lib/estimate/brief";
@@ -29,6 +30,11 @@ import { GENERAL_CONDITIONS_PROCEDURE, newBuildPhases, newBuildProcedure, type P
 export function projectLine(projectType: string | null | undefined): string {
   const t = (projectType ?? "").trim();
   return t ? `Project type: ${t}` : "Project type: infer it from the description";
+}
+
+/** A trade the intake named (GenerateInput.specialtyId), kept only when the catalog has it. */
+function pinnedSpecialty(id: unknown): string | undefined {
+  return typeof id === "string" && /^[a-z0-9-]{2,60}$/.test(id) && getAiSpecialtyByIdSync(id) ? id : undefined;
 }
 
 /** How long to wait before the single retry of a busy model call. */
@@ -74,6 +80,14 @@ export interface GenerateInput {
   photos?: SitePhoto[];
   /** "Ask for a fresh estimate": price it again even when this exact brief was priced before (lib/estimate/sameBrief). */
   fresh?: boolean;
+  /**
+   * The job's trade, as an id of the specialty catalog, when the intake KNOWS it (2026-11-21, the video
+   * estimator: its reader names the trade). Pricing is then pinned to that trade's procedure and price book
+   * instead of detecting one from the brief's words — a video brief names the outlets a kitchen moves and the
+   * plumbing under a sink, and word-voting filed trim jobs under "electrical" and a repaint under tile. An id the catalog
+   * does not have is ignored.
+   */
+  specialtyId?: string;
 }
 
 /**
@@ -225,7 +239,7 @@ export async function runSmartEstimate(organizationId: string, input: GenerateIn
         // a blueprint trade has its takeoff block instead.
         withTradeRules: !reasoningModel && !plan,
         overrides: promptOverrides,
-        specialtyId: plan?.setup.specialtyId,
+        specialtyId: plan?.setup.specialtyId ?? pinnedSpecialty(input.specialtyId),
         newBuild: plan ? { permit: plan.setup.permit, benchmarkQty: plan.benchmarkQty } : null,
       },
     );
