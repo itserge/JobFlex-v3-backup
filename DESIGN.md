@@ -1290,7 +1290,10 @@ reference photo sits over the 3D's lower-left corner in an ink frame (bigger,
 smaller, hide). The review's lists are left-ruled blocks: blue for what was
 seen, amber for what to check (code checks, estimates, differences, what could
 not be told), ink for what was assumed — each title with its count in an ink
-plate.
+plate. Which AI read the photo — a small grey line on the size step, a rose
+plate in the strip and a rose call in the review when it was not Claude — is a
+platform admin's to see (2026-11-21, owner: "Don't show it to users"); a shop's
+own users see none of it.
 
 Use one Job address field, with its label above and a 520px maximum width.
 Keep the compact icon-and-label Drafts menu beside
