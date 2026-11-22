@@ -38,6 +38,7 @@ import { isUsCanadaNumber, toE164 } from "@/lib/phone";
 import { twilioSettings } from "@/lib/sdk/twilio";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { isPageLocked } from "@/lib/customPageAccess";
+import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
 import { appBaseUrl } from "@/lib/appUrl";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { sendText } from "@/lib/sms/send";
@@ -168,17 +169,22 @@ export type LeadCallReady = { ok: true; from: string } | { ok: false; why: strin
 /** The company's side: everything a call from its desk needs, in the order the owner would fix it. */
 export async function leadCallReadiness(organizationId: string): Promise<LeadCallReady> {
   if (!voiceServerConfigured() || !voiceStreamUrl()) return { ok: false, why: "The live AI desk isn't switched on yet." };
-  const [twilio, from, desk, quota, locked, balance] = await Promise.all([
+  const [twilio, from, desk, quota, locked, balance, adminCompany] = await Promise.all([
     twilioSettings().catch(() => null),
     deskNumberFor(organizationId).catch(() => null),
     readDeskSettings(organizationId),
     checkPlanLimit(organizationId, "aiPhoneCalls").catch(() => null),
     isPageLocked(organizationId, "phone").catch(() => true),
     deskBalanceFor(organizationId).catch(() => null),
+    // A company a JobFlex admin works in has the desk whatever its plan says (lib/aiDesk/calls assistantOnPlan): the
+    // automatic call runs from a cron, with nobody signed in.
+    companyHasPlatformAdmin(organizationId),
   ]);
   if (!twilio) return { ok: false, why: "Phone calls aren't connected yet." };
-  if (locked || !quota) return { ok: false, why: "The AI desk isn't on your plan." };
-  if (!quota.allowed) return { ok: false, why: "The AI desk has used this month's calls." };
+  if (!adminCompany) {
+    if (locked || !quota) return { ok: false, why: "The AI desk isn't on your plan." };
+    if (!quota.allowed) return { ok: false, why: "The AI desk has used this month's calls." };
+  }
   if (desk.paused) return { ok: false, why: "The AI desk is paused — turn it back on at the top of AI desk setup." };
   if (!from) return { ok: false, why: "The desk needs its phone number first (AI desk → Phone & forwarding)." };
   if (!desk.profile) return { ok: false, why: "Set up what the desk knows about your business first (AI desk → Your business)." };

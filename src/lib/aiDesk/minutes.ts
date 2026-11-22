@@ -13,6 +13,7 @@ import { checkPlanLimit } from "@/lib/limitsEngine";
 import { getOrgPlanById } from "@/lib/orgPlan";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { isPageLocked } from "@/lib/customPageAccess";
+import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
 import { toolsDeskMinutes } from "@/lib/toolPlans/allowances";
 import { sendEmail } from "@/lib/sdk/resend";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
@@ -21,8 +22,20 @@ import { patchDeskUse, readDeskUse } from "./usage";
 
 const packsKey = (organizationId: string) => `deskpacks:${organizationId}`;
 
-/** The plan's limit when the plan row sets one (0 counts); else the tier's default. */
+/**
+ * The minutes a month the company's desk has before packs. A company a JobFlex admin works in
+ * (lib/platformAdminSeat) never has fewer than the top tier's: the admin's own session reads the top tier inside
+ * (lib/orgPlan), and a call — which has no session — must find the same minutes, not the Free plan's none
+ * (owner, 2026-11-22: his own Free company's desk told every caller it could not take the call).
+ */
 export async function includedDeskMinutes(organizationId: string): Promise<number> {
+  const plan = await planDeskMinutes(organizationId);
+  if (plan < DESK_MINUTES_DEFAULT.ENTERPRISE && (await companyHasPlatformAdmin(organizationId))) return DESK_MINUTES_DEFAULT.ENTERPRISE;
+  return plan;
+}
+
+/** The plan's limit when the plan row sets one (0 counts); else the tier's default. */
+async function planDeskMinutes(organizationId: string): Promise<number> {
   const status = await checkPlanLimit(organizationId, "deskMinutes", 0, { actorId: null }).catch(() => null);
   if (status && !status.exempt && status.limit !== null && Number.isFinite(status.limit) && status.limit >= 0) return status.limit;
   // The new plans (Base + Tools): Advanced/Complete include the desk, a smaller size that adds it gets fewer, none

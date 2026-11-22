@@ -9,6 +9,7 @@
 import { db } from "@/lib/db";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { isPageLocked } from "@/lib/customPageAccess";
+import { companyHasPlatformAdmin } from "@/lib/platformAdminSeat";
 import { toE164 } from "@/lib/phone";
 import { startInboundCall } from "@/lib/aiPhoneCalls";
 import { forwardTwiml, hangupTwiml, recordingTwiml, streamTwiml, unavailableTwiml } from "@/lib/sdk/twilioVoice";
@@ -76,7 +77,15 @@ export async function afterStreamTwiml(input: { to: string; from: string; callSi
   return recordingTwiml({ baseUrl: input.base, greeting: `${greetingFor(org.name).replace(/^Thanks for calling ([^.]+)\./, "Thanks for calling $1. Our assistant can't take the call right now.")}`, maxLengthSec: 180 });
 }
 
+/**
+ * The phone assistant answers this company's calls. A call arrives with nobody signed in, so the COMPANY is asked.
+ * A company a JobFlex admin works in (lib/platformAdminSeat) has the desk whatever its plan says: inside it the admin
+ * sees the desk set up and live (lib/fullAccess), so a call from outside must be answered too. Owner, 2026-11-22, of
+ * his own Free company: "I was trying to call now this number AI desk and says can't take call now" — every call got
+ * the "can't take your call" line while the page said the desk was answering.
+ */
 export async function assistantOnPlan(organizationId: string): Promise<boolean> {
+  if (await companyHasPlatformAdmin(organizationId)) return true;
   const [quota, locked] = await Promise.all([checkPlanLimit(organizationId, "aiPhoneCalls"), isPageLocked(organizationId, "phone")]);
   return quota.allowed && !locked;
 }
