@@ -18,7 +18,7 @@
 import { z } from "zod/v4";
 import {
   PD_ALIGN, PD_BALUSTERS, PD_BOARDS, PD_CERTAINTY, PD_CORNERS, PD_DIRECTIONS, PD_FEATURES, PD_FEATURE_SIDES, PD_HEIGHTS, PD_LOWER, PD_PLACEMENTS, PD_RAIL_INFILLS,
-  PD_HOUSE_ROOFS, PD_RAIL_SYSTEMS, PD_RAIL_WHERE, PD_ROOFS, PD_SHAPES, PD_SKIRTS, PD_STAIR_SHAPES, PD_STAIR_SIDES, PD_SUBJECTS, PD_YES_NO,
+  PD_EDGE_KINDS, PD_EDGE_SEEN, PD_HOUSE_ROOFS, PD_RAIL_SYSTEMS, PD_RAIL_WHERE, PD_ROOFS, PD_SHAPES, PD_SKIRTS, PD_STAIR_SHAPES, PD_STAIR_SIDES, PD_SUBJECTS, PD_YES_NO,
 } from "./photoDeckRead";
 
 const certainty = z.enum(PD_CERTAINTY);
@@ -31,6 +31,7 @@ export const photoDeckSchema = z.object({
   shape: z.object({
     kind: z.enum(PD_SHAPES), widthToDepth: z.number(), notchCorner: z.enum(PD_CORNERS), notchWidthShare: z.number(), notchDepthShare: z.number(), other: z.string(), certainty,
     sections: z.array(z.object({ from: z.number(), to: z.number(), depthShare: z.number(), clipLeft: z.boolean(), clipRight: z.boolean() })),
+    outline: z.array(z.object({ heading: z.number(), length: z.number(), kind: z.enum(PD_EDGE_KINDS), seen: z.enum(PD_EDGE_SEEN) })),
   }),
   size: z.object({ statedWidthFt: z.number(), statedDepthFt: z.number(), statedHeightIn: z.number(), estWidthFt: z.number(), estDepthFt: z.number(), estHeightIn: z.number(), basis: z.string(), heightClass: z.enum(PD_HEIGHTS) }),
   levels: z.object({ count: z.number(), lower: z.enum(PD_LOWER), widthShare: z.number(), depthShare: z.number(), align: z.enum(PD_ALIGN), stepsDown: z.number(), certainty }),
