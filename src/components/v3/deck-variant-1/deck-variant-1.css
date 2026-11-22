@@ -1188,6 +1188,7 @@
 .jf-deck-v1 .v1-pd-strip-words { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 14px; line-height: 1.35; }
 .jf-deck-v1 .v1-pd-strip-words svg { flex: none; }
 .jf-deck-v1 .v1-pd-strip-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.jf-deck-v1 .v1-pd-strip-warn { padding: 1px 6px; background: var(--rose); color: #fff; border-radius: var(--r-sm); font-size: 12.5px; font-weight: 800; }
 .jf-deck-v1 .v1-pd-strip-acts .v1-btn { display: inline-flex; align-items: center; gap: 6px; }
 .jf-deck-v1 .v1-pd-pip { position: absolute; left: 10px; bottom: 10px; z-index: 3; display: grid; width: min(30%, 260px); margin: 0; background: var(--paper); border: 2px solid var(--ink); border-radius: var(--r-sm); box-shadow: 4px 4px 0 rgba(10, 10, 10, 0.18); overflow: hidden; }
 .jf-deck-v1 .v1-pd-pip.is-large { width: min(48%, 560px); }

@@ -521,3 +521,19 @@ export function refusedPick(file: { type: string; name: string; size: number }):
   if (file.size > PD_PICK_MAX_BYTES) return "That picture is over 25 MB. Use a smaller one.";
   return null;
 }
+
+/* ------------------------------------------------------------------ */
+/*  Which model read it                                                 */
+/* ------------------------------------------------------------------ */
+
+/** The photo was read by Claude — the reader the feature was built and tried on. */
+export const readByClaude = (by: string | null | undefined): boolean => /^claude/i.test((by ?? "").trim());
+
+/**
+ * What a deck made from a photo says about its reader wherever it is shown (2026-11-22): nothing to add when Claude
+ * read it or the reader is not known (a deck saved before this); a plain caution when another model did.
+ */
+export function readerCaution(by: string | null | undefined): string | null {
+  const name = (by ?? "").trim();
+  return !name || readByClaude(name) ? null : `Read by ${name}, not Claude — the shape, the angles and the stairs may be off. Check them against the photo.`;
+}
