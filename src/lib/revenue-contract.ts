@@ -2,13 +2,21 @@ import type { ToolPlansReport } from "@/lib/toolPlans/numbers";
 import type { PlanParts } from "@/lib/planParts";
 
 export type RevenuePoint = { date: string; mrr: number | null; arr: number | null; collected: number | null; daily: number | null; forecastMrr: number | null; forecastArr: number | null; forecastCollected: number | null };
-export type RevenueCustomer = { id: string; name: string; email: string; plans: string; /** Each plan as parts (lib/planParts) for the plan cell; absent on a report saved before 2026-11-18. */ planList?: PlanParts[]; status: string; paymentMethod: string; monthly: number; collected: number; refunded: number; overdue: number; nextDate: string | null; nextAmount: number | null; forecast: string };
+export type RevenueCustomer = { id: string; name: string; email: string; plans: string; /** Each plan as parts (lib/planParts) for the plan cell; absent on a report saved before 2026-11-18. */ planList?: PlanParts[]; status: string; paymentMethod: string; monthly: number; collected: number; refunded: number; overdue: number; /** Bills recorded as paid outside Stripe (not in collected); absent before 2026-11-22. */ outside?: number; nextDate: string | null; nextAmount: number | null; forecast: string };
 export type RevenueReport = {
   asOf: string; currency: string; live: boolean; mrr: number; arr: number; collected: number; gross: number; refunds: number;
   projectedMrr: number; projectedCollected: number; eligibleTrials: number; excludedTrials: number; overdue: number;
   points: RevenuePoint[]; customers: RevenueCustomer[]; warnings: string[];
+  /** Paid plan bills counted from the bill itself — no charge in the read could be tied to them (lib/revenueCollect).
+   *  Absent on a read saved before 2026-11-22. */
+  fromBills?: { count: number; cents: number };
+  /** Plan bills recorded as paid outside Stripe (payment records only): not in collected, told apart. */
+  outsideStripe?: { count: number; cents: number };
   /** The page shows a saved read while a new one runs behind it (lib/revenueSaved). */
   updating?: boolean;
+  /** Set when the saved read is old because the newer ones did not finish: when the last one began and the part it
+   *  was in when it stopped (lib/revenueSaved). */
+  stalled?: { triedAt: string; stoppedIn: string[] };
   /** The new plans' numbers (Base + Tools, part 5 — lib/toolPlans/numbers), from the same subscriber rows as the MRR.
    *  Absent on a read saved before part 5 (the next read adds it) and when that part of the read failed. */
   toolPlans?: ToolPlansReport;

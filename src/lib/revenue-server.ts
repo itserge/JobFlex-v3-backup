@@ -1,5 +1,4 @@
 import "server-only";
-import type Stripe from "stripe";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { readSubscribersData } from "@/lib/subscribersRead";
 import { namedPlanParts, planPartsLabel } from "@/lib/planParts";
@@ -9,16 +8,23 @@ import { CARD_EXPAND } from "@/lib/paymentCard";
 import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
 import { revenueDate, type RevenueCustomer, type RevenuePoint, type RevenueReport } from "./revenue-contract";
 import { readToolPlansNumbers } from "@/lib/toolPlans/numbersServer";
+import { collectRevenue } from "@/lib/revenueCollect";
 
 const idOf = (v: string | { id: string } | null | undefined) => typeof v === "string" ? v : v?.id ?? null;
 const CAP = 10000;
 /** Each Stripe request gives up after this long (Stripe's own default is 80 s, retried twice — one slow call could
  *  outlast the page). The read runs behind a saved copy (lib/revenueSaved), so a slow one only delays the next figures. */
 const REQ = { timeout: 30_000 } as const;
-/** How long each part of the read took, in the server log: a slow read says which part was slow. */
-async function timed<T>(name: string, work: Promise<T>): Promise<T> {
-  const t = Date.now();
-  try { return await work; } finally { console.info(`[revenue] ${name} ${Date.now() - t}ms`); }
+/** Each part of the read as it starts (ms null) and ends (its ms) — lib/revenueSaved keeps it on the read's mark, so a
+ *  read that dies says where it was (2026-11-22: every read after Nov 16 was cut off at the time limit, unseen). */
+export type ReadProgress = (part: string, ms: number | null) => void;
+/** How long each part of the read took, in the server log and on the read's mark: a slow read says which part was slow. */
+function timer(progress?: ReadProgress) {
+  return async function timed<T>(name: string, work: Promise<T>): Promise<T> {
+    const t = Date.now();
+    progress?.(name, null);
+    try { return await work; } finally { const ms = Date.now() - t; console.info(`[revenue] ${name} ${ms}ms`); progress?.(name, ms); }
+  };
 }
 async function collect<T>(list: AsyncIterable<T>): Promise<T[]> {
   const result: T[] = [];
@@ -46,13 +52,15 @@ export async function getRevenueReport(): Promise<RevenueReport> {
 
 /** The read itself, unguarded: the page checks the platform admin first, then this runs — inline or after the
  *  response (lib/revenueSaved), where the request's cookies are gone. */
-export async function readRevenueReport(): Promise<RevenueReport> {
+export async function readRevenueReport(progress?: ReadProgress): Promise<RevenueReport> {
   const started = Date.now();
+  const timed = timer(progress);
   const stripe = getStripe();
   const [billing, subscriptions, invoices, payments, charges, refunds, disputes] = await Promise.all([
     timed("subscribers", readSubscribersData()),
     timed("subscriptions", collect(stripe.subscriptions.list({ status: "all", limit: 100, expand: [...CARD_EXPAND, "data.default_source"] }, REQ))),
-    timed("invoices", collect(stripe.invoices.list({ limit: 100 }, REQ))),
+    // Each bill with its own payments too: a charge is tied to its bill through them (lib/revenueCollect).
+    timed("invoices", collect(stripe.invoices.list({ limit: 100, expand: ["data.payments"] }, REQ))),
     timed("invoice payments", collect(stripe.invoicePayments.list({ limit: 100 }, REQ))),
     timed("charges", collect(stripe.charges.list({ limit: 100 }, REQ))),
     timed("refunds", collect(stripe.refunds.list({ limit: 100 }, REQ))),
@@ -76,37 +84,13 @@ export async function readRevenueReport(): Promise<RevenueReport> {
     const statuses = new Set(row.status ? row.status.split(" / ") : []); statuses.add(s.status); row.status = [...statuses].join(" / ");
     if (f?.countsTowardMrr) row.monthly += f.amountCents;
   }
-  // Match actual successful charges to subscription invoices, including split
-  // payments. This excludes proposals, one-off payments and marked-paid invoices.
-  const byIntent = new Map<string, string>(), byCharge = new Map<string, string>();
-  for (const p of payments) {
-    const inv = idOf(p.invoice); if (!inv || !invoiceById.has(inv) || p.status !== "paid") continue;
-    if (p.payment.type === "payment_intent") { const pi = idOf(p.payment.payment_intent); if (pi) byIntent.set(pi, inv); }
-    if (p.payment.type === "charge") { const ch = idOf(p.payment.charge); if (ch) byCharge.set(ch, inv); }
-  }
-  type Movement = { at: number; amount: number; customer: string };
-  const movements: Movement[] = []; const matchedCharges = new Map<string, string>(); let gross = 0, refunded = 0;
-  for (const ch of charges) {
-    const legacy = (ch as Stripe.Charge & { invoice?: string | null }).invoice;
-    const invoiceId = byCharge.get(ch.id) || byIntent.get(idOf(ch.payment_intent) || "") || legacy;
-    if (!invoiceId || !invoiceById.has(invoiceId) || !ch.paid || !ch.captured) continue;
-    if (ch.currency !== currency) { warnings.add("Other-currency payments are excluded; no exchange rates are assumed."); continue; }
-    const customer = idOf(invoiceById.get(invoiceId)!.customer)!;
-    const amount = ch.amount_captured; matchedCharges.set(ch.id, customer); gross += amount;
-    movements.push({ at: ch.created, amount, customer });
-  }
-  for (const r of refunds) {
-    const customer = matchedCharges.get(idOf(r.charge) || "");
-    if (!customer || r.status !== "succeeded" || r.currency !== currency) continue;
-    refunded += r.amount; movements.push({ at: r.created, amount: -r.amount, customer });
-    const row = customerBook.get(customer); if (row) row.refunded += r.amount;
-  }
-  for (const d of disputes) {
-    const customer = matchedCharges.get(idOf(d.charge) || ""); if (!customer) continue;
-    for (const tx of d.balance_transactions) {
-      if (tx.currency === currency) movements.push({ at: tx.created, amount: tx.amount, customer });
-    }
-  }
+  // What came in: each captured charge on its plan bill, a paid bill no charge could be tied to from the bill itself,
+  // refunds and disputes taken off; bills paid outside Stripe told apart (lib/revenueCollect).
+  const money = collectRevenue({ currency, invoices: [...invoiceById.values()], payments, charges, refunds, disputes });
+  const { movements, gross, refunded } = money;
+  if (money.otherCurrency) warnings.add("Other-currency payments are excluded; no exchange rates are assumed.");
+  for (const [customer, cents] of money.refundedBy) { const row = customerBook.get(customer); if (row) row.refunded += cents; }
+  for (const [customer, cents] of money.outside.byCustomer) { const row = customerBook.get(customer); if (row) row.outside = (row.outside ?? 0) + cents; }
   for (const m of movements) { const row = customerBook.get(m.customer); if (row) row.collected += m.amount; }
   let overdue = 0;
   for (const inv of invoiceById.values()) if (inv.currency === currency && inv.status === "open" && inv.amount_remaining > 0 && (inv.attempted || (inv.due_date && inv.due_date < now))) {
@@ -194,5 +178,5 @@ export async function readRevenueReport(): Promise<RevenueReport> {
     return undefined;
   });
   console.info(`[revenue] read ${Date.now() - started}ms — ${subscriptions.length} subscriptions, ${invoices.length} invoices, ${charges.length} charges, ${points.length} days`);
-  return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, points, customers: [...customerBook.values()].sort((a, b) => b.collected - a.collected), warnings: [...warnings], ...(toolPlans ? { toolPlans } : {}) };
+  return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, fromBills: money.fromBills, outsideStripe: { count: money.outside.count, cents: money.outside.cents }, points, customers: [...customerBook.values()].sort((a, b) => b.collected - a.collected), warnings: [...warnings], ...(toolPlans ? { toolPlans } : {}) };
 }
