@@ -6,6 +6,10 @@
 // field's message); this only moves to it.
 //
 // Called inside the tap or the Enter that sent the form, so a phone raises its keyboard for the focused field.
+//
+// What must stay in sight with the field is named by its scroller: the phone sign-up's sheet body says Start
+// (data-reveal-keep, a selector; owner, 2026-11-21). When the middle would leave it under the keyboard, the field goes
+// up by as much as that takes and it can stay in sight itself. Nothing names one on a desk.
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -18,6 +22,12 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
+/** What its scroller says must stay in sight with the field (data-reveal-keep), or null. */
+function keepOf(scroller: HTMLElement | null): HTMLElement | null {
+  const sel = scroller?.dataset.revealKeep;
+  return scroller && sel ? scroller.querySelector<HTMLElement>(sel) : null;
+}
+
 /** The field (its label box with the line under it) to the middle of what can be seen, once. */
 function centre(box: HTMLElement, smooth: boolean) {
   const scroller = scrollerOf(box);
@@ -26,7 +36,17 @@ function centre(box: HTMLElement, smooth: boolean) {
   const seenBottom = Math.min(scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight, vv ? vv.offsetTop + vv.height : window.innerHeight);
   const r = box.getBoundingClientRect();
   // Taller than what can be seen (a small phone with the keyboard up): its top, a little under the edge.
-  const delta = r.height <= seenBottom - seenTop ? (r.top + r.bottom) / 2 - (seenTop + seenBottom) / 2 : r.top - seenTop - 8;
+  let delta = r.height <= seenBottom - seenTop ? (r.top + r.bottom) / 2 - (seenTop + seenBottom) / 2 : r.top - seenTop - 8;
+  const keep = keepOf(scroller);
+  if (keep) {
+    // Where it stands in the flow, not where a sticky rule may be holding it.
+    const held = keep.style.position;
+    keep.style.position = "static";
+    const k = keep.getBoundingClientRect();
+    keep.style.position = held;
+    const under = k.bottom - delta - (seenBottom - 8);
+    if (under > 0) delta += Math.min(under, Math.max(0, r.top - delta - (seenTop + 8)));
+  }
   if (Math.abs(delta) < 4) return;
   const behavior: ScrollBehavior = smooth ? "smooth" : "auto";
   if (scroller) scroller.scrollBy({ top: delta, behavior });

@@ -16,16 +16,25 @@
 // the whole form in it, the company name included, so step 1 posts to ./checkout without JavaScript (app/(auth)/auth/register/
 // page.tsx STEP1_PRELUDE). Once live it settles to rest — unless something was typed or a field holds the focus.
 //
-// AT REST about 45% of the screen: the handle, "7-day free trial", Google, the email and Start, measured to the
-// bottom of Start. It rests only while step 1's form is on screen with no refusal showing: the code screen, a
-// restored draft, the plan step or an error open it, because what matters would be under the fold. It opens on a tap
-// into a field, the keyboard's focus, a swipe up anywhere on it, or the handle; it closes with a swipe down on the
-// handle, the handle, or Escape.
+// AT REST (owner, 2026-11-21) the handle, "7-day free trial" and the whole form — Company name, the Email | Phone
+// switch, the email or the number, Start — measured to the bottom of Start; Start's lines, Google, the price plate
+// and Sign in wait under it. A short phone gives up room and the heading's size so the app keeps a third of the
+// screen (./register-sheet.module.css). It rests only while step 1's form is on screen with no refusal showing: the
+// code screen, a restored draft, the plan step or an error open it, because what matters would be under the fold.
+// It opens on a tap into a field, the keyboard's focus, a swipe up anywhere on it, or the handle; it closes with a
+// swipe down on the handle, the handle, or Escape.
+//
+// THE KEYBOARD. Open, the field in hand and Start stay above the keyboard. Once the sheet and the keyboard have
+// settled, the body scrolls by the least that shows the field and Start where it stands (keepInSight); where the
+// whole form fits above the keyboard it is all shown at once, so going from one field to the next moves nothing.
+// Where it cannot (a short phone in Instagram's or Facebook's browser), Start rides on the keyboard's top edge
+// (sticky, --kb: the keyboard's height over the sheet) and the field in hand is kept clear of it. A box refused by
+// the form's check is brought to the middle by components/auth/reveal-field, which keeps Start in sight with it
+// (the body's data-reveal-keep).
 //
 // MOTION. The sheet moves by transform only (300ms); `prefers-reduced-motion` snaps it.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
 import css from "./register-sheet.module.css";
 
 /** Travel before a finger is taken from the page and given to the sheet. */
@@ -39,6 +48,11 @@ const FLICK = 0.5;
 const SETTLE_MS = 340;
 
 const STEP1_FORM = "#step1:not(.is-hidden) #step1Form";
+/** Room kept between the field / Start and the edge of what can be seen (the keyboard's top, the sheet's top). */
+const KEEP_ROOM = 6;
+/** The keyboard and the sheet are let to settle this long (no new focus, resize or scroll) before the body moves. */
+const KEEP_MS = 160;
+const START = `${STEP1_FORM} [type="submit"]`;
 const PEEK_TRANSFORM = "translateY(calc(100% - var(--peek-h) - var(--msheet-foot-pad-y) - var(--msheet-safe-b)))";
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -49,6 +63,49 @@ function startedBeforeLive(): boolean {
   const pre = (window as Window & { __jfStep1?: { typedAt: number } }).__jfStep1;
   const active = document.activeElement;
   return Boolean(pre?.typedAt) || Boolean(active instanceof HTMLElement && active.closest("#step1Form"));
+}
+
+/** How much of the sheet the keyboard covers: the layout's bottom less the bottom of what can be seen. 0 where the
+ *  browser shrinks the page for the keyboard instead (Android's in-app web views). */
+function keyboardOver(): number {
+  const vv = window.visualViewport;
+  return vv ? Math.max(0, Math.round(window.innerHeight - vv.offsetTop - vv.height)) : 0;
+}
+
+/** Where Start stands in the form's flow, not where the sticky rule may be holding it (read with that rule off). */
+function inFlow(el: HTMLElement): DOMRect {
+  const held = el.style.position;
+  el.style.position = "static";
+  const r = el.getBoundingClientRect();
+  el.style.position = held;
+  return r;
+}
+
+/** The focused field of step 1 and Start in what can be seen above the keyboard, by the least scroll of the body.
+ *  Start is read where it stands in the form (not where it rides): when it fits there, the whole form is put in
+ *  sight at once; when it does not, it rides on the keyboard and the field is kept clear of it. */
+function keepInSight(body: HTMLElement, smooth: boolean): void {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLInputElement) || !body.contains(field) || !field.closest(STEP1_FORM)) return;
+  const start = body.querySelector<HTMLElement>(START);
+  const vv = window.visualViewport;
+  const b = body.getBoundingClientRect();
+  const top = Math.max(b.top, vv ? vv.offsetTop : 0) + KEEP_ROOM;
+  const bottom = Math.min(b.bottom, vv ? vv.offsetTop + vv.height : window.innerHeight) - KEEP_ROOM;
+  const f = (field.closest<HTMLElement>(".fld") ?? field).getBoundingClientRect();
+  let s = { top: f.bottom, bottom: f.bottom };
+  if (start) {
+    const r = inFlow(start);
+    s = { top: r.top, bottom: r.bottom };
+  }
+  let delta = f.top < top ? f.top - top : Math.min(Math.max(0, s.bottom - bottom, f.bottom - bottom), f.top - top);
+  // Start still under the line rides on it: the field must clear it as well.
+  if (s.bottom - delta > bottom) {
+    const line = bottom - (s.bottom - s.top) - KEEP_ROOM;
+    if (f.bottom - delta > line) delta = Math.min(f.bottom - line, f.top - top);
+  }
+  if (Math.abs(delta) < 2) return;
+  body.scrollBy({ top: delta, behavior: smooth ? "smooth" : "auto" });
 }
 
 type Drag = { id: number; startY: number; lastY: number; lastT: number; velocity: number; from: "peek" | "open"; active: boolean; travel: number };
@@ -112,6 +169,56 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
     if (settle.current !== null) window.clearTimeout(settle.current);
   }, []);
 
+  /* ── the keyboard: the field in hand and Start above it, once things have settled ─────────────────────────── */
+  useEffect(() => {
+    const body = bodyRef.current;
+    const sheet = sheetRef.current;
+    if (!live || shown !== "open" || !body || !sheet) return;
+    const vv = window.visualViewport;
+    let t: number | null = null;
+    const run = () => {
+      t = null;
+      keepInSight(body, !reducedMotion());
+    };
+    // The keyboard's height for the sticky rule, and whether Start is riding on it now (the stylesheet backs it then).
+    const ride = () => {
+      sheet.style.setProperty("--kb", `${keyboardOver()}px`);
+      const start = body.querySelector<HTMLElement>(START);
+      const riding = Boolean(start) && Math.abs(start!.getBoundingClientRect().top - inFlow(start!).top) > 1;
+      if (riding) sheet.dataset.riding = "";
+      else delete sheet.dataset.riding;
+    };
+    const soon = () => {
+      ride();
+      if (t !== null) window.clearTimeout(t);
+      t = window.setTimeout(run, KEEP_MS);
+    };
+    // A scroll (the browser's own, a reveal's, ours) only puts off a pending look; one the person makes is theirs.
+    const later = () => {
+      ride();
+      if (t !== null) soon();
+    };
+    const moved = (e: TransitionEvent) => {
+      if (e.target === sheet && e.propertyName === "transform") soon();
+    };
+    body.addEventListener("focusin", soon);
+    body.addEventListener("scroll", later, { passive: true });
+    sheet.addEventListener("transitionend", moved);
+    vv?.addEventListener("resize", soon);
+    vv?.addEventListener("scroll", later);
+    soon();
+    return () => {
+      if (t !== null) window.clearTimeout(t);
+      body.removeEventListener("focusin", soon);
+      body.removeEventListener("scroll", later);
+      sheet.removeEventListener("transitionend", moved);
+      vv?.removeEventListener("resize", soon);
+      vv?.removeEventListener("scroll", later);
+      sheet.style.removeProperty("--kb");
+      delete sheet.dataset.riding;
+    };
+  }, [live, shown]);
+
   const open = useCallback(() => setState("open"), []);
   const rest = useCallback(() => {
     const active = document.activeElement;
@@ -120,7 +227,7 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
     setState("peek");
   }, []);
 
-  /* ── a tap into a field, the keyboard's focus, the handle, Escape, an early Start ────────────────────────── */
+  /* ── a tap into a field, the keyboard's focus, the handle, Escape ──────────────────────────────────────────── */
   const onFocusCapture = useCallback(
     (e: React.FocusEvent) => {
       if (!live || shown !== "peek") return;
@@ -137,19 +244,13 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
         dragged.current = false;
         e.preventDefault();
         e.stopPropagation();
-        return;
       }
-      if (!live || shown !== "peek") return;
-      const t = e.target instanceof Element ? e.target : null;
-      const submit = t?.closest<HTMLElement>(`${STEP1_FORM} [type="submit"]`);
-      if (!submit) return;
-      /* Start before the company name (it is hidden at rest): open — now, so the field is drawn — and let the press
-         go on to the form, whose check (passwordless-step checkFields, 2026-11-18) frames an empty or wrong box in red,
-         brings it to the middle of the sheet above the keyboard and gives it the caret, inside this tap so a phone
-         raises its keyboard. A form that is right goes on as pressed. */
-      flushSync(open);
+      /* Start at rest goes to the form as pressed: every box is in sight. A box left empty or wrong is the form's
+         check's (passwordless-step checkFields): framed red, its line under it, the caret — the focus opens the sheet
+         (above) and reveal-field brings the box to the middle above the keyboard, Start kept in sight. A form that is
+         right goes on without the sheet moving. */
     },
-    [live, shown, open],
+    [],
   );
 
   useEffect(() => {
@@ -269,7 +370,7 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
             disabled={!live || !canPeek}
             onClick={() => (shown === "open" ? rest() : open())}
           />
-          <div ref={bodyRef} className={css.body}>
+          <div ref={bodyRef} className={css.body} data-reveal-keep={START}>
             {children}
           </div>
         </section>
