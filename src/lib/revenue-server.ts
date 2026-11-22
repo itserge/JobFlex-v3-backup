@@ -15,6 +15,18 @@ const CAP = 10000;
 /** Each Stripe request gives up after this long (Stripe's own default is 80 s, retried twice — one slow call could
  *  outlast the page). The read runs behind a saved copy (lib/revenueSaved), so a slow one only delays the next figures. */
 const REQ = { timeout: 30_000 } as const;
+/** THE NEXT-BILL PREVIEWS (the 30-day forecast only) get this long all together, each one this long, and no retry.
+ *  2026-11-22: with each part of the read on its mark, the read that died sat in "upcoming invoices" — every part
+ *  before it took 0.2–21 s — while a read an hour earlier finished whole in 33 s: Stripe answered the previews slowly
+ *  or not at all, and one stuck preview cost the whole read (MRR, Collected, the customers), so nothing was saved.
+ *  Previews not done in time are left out of the forecast, and the page says so. */
+const PREVIEW_BUDGET_MS = 120_000;
+const PREVIEW_ONE = { timeout: 15_000, maxNetworkRetries: 0 } as const;
+/** A promise given up on after `ms` (the request's own timeout, should it ever not fire). */
+const within = <T>(work: Promise<T>, ms: number): Promise<T> => new Promise<T>((resolve, reject) => {
+  const t = setTimeout(() => reject(new Error(`no answer in ${ms} ms`)), ms);
+  work.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+});
 /** Each part of the read as it starts (ms null) and ends (its ms) — lib/revenueSaved keeps it on the read's mark, so a
  *  read that dies says where it was (2026-11-22: every read after Nov 16 was cut off at the time limit, unseen). */
 export type ReadProgress = (part: string, ms: number | null) => void;
@@ -117,6 +129,7 @@ export async function readRevenueReport(progress?: ReadProgress): Promise<Revenu
   const horizon = now + 30 * 86400;
   type Future = { at: number; mrrDelta: number; cash: number };
   const future: Future[] = []; let eligibleTrials = 0, excludedTrials = 0;
+  const previewsUntil = Date.now() + PREVIEW_BUDGET_MS; let previewsLate = 0, previewsDone = 0;
   await timed("upcoming invoices", pool(subscriptions, async s => {
     const f = facts.get(s.id); const row = customerBook.get(idOf(s.customer)!)!;
     const trial = s.status === "trialing";
@@ -133,8 +146,10 @@ export async function readRevenueReport(progress?: ReadProgress): Promise<Revenu
     const hasMethod = Boolean(pm || source) && (!cardExpiry || cardExpiry > (date || now)) && (!card || !("checks" in card) || card.checks?.cvc_check !== "fail");
     const eligible = f && f.currency === currency && !f.paused && !f.comped && hasMethod && s.collection_method === "charge_automatically" && (s.status === "active" || trial) && date && (!stop || stop > date);
     if (!eligible) { if (trial) excludedTrials++; return; }
+    if (Date.now() > previewsUntil) { previewsLate++; if (trial) excludedTrials++; return; }
     try {
-      const p = await stripe.invoices.createPreview({ subscription: s.id }, REQ);
+      const p = await within(stripe.invoices.createPreview({ subscription: s.id }, PREVIEW_ONE), PREVIEW_ONE.timeout + 5_000);
+      if (++previewsDone % 10 === 0) progress?.("previews done (count)", previewsDone);
       if (p.currency !== currency) { if (trial) excludedTrials++; return; }
       const at = Math.max(date, p.next_payment_attempt || date);
       if (trial) {
@@ -150,6 +165,7 @@ export async function readRevenueReport(progress?: ReadProgress): Promise<Revenu
       warnings.add("Some upcoming invoices could not be previewed and are excluded from the forecast.");
     }
   }));
+  if (previewsLate) warnings.add(`Stripe was slow to preview the next bills: ${previewsLate} of them are left out of the 30-day forecast this time (MRR, Collected and the customers are complete).`);
   const metrics = computeMetrics(billing.rows, currency), mrr = metrics.mrrCents;
   if (metrics.mrrUnpriced || metrics.mrrPartlyPriced || metrics.mrrRestrictedDiscount) warnings.add("Some recurring prices or restricted discounts are incomplete; MRR is a floor. See Subscribers.");
   const collected = movements.reduce((a, m) => a + m.amount, 0);
