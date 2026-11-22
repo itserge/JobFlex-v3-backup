@@ -7,11 +7,18 @@
 // a while (slice 3) answers "On it…" first — that reply comes back at once, to be
 // spoken — then runs (/api/assistant/run) while the conversation is read every
 // few seconds (the sheet's trace moves), and lands as `landed` when it is done.
+//
+// 2026-11-22 (owner: "so slow … make it responsive as it shows on this video"): a request is told as it happens
+// (/api/assistant/turn, lib/assistant/stream) — `turn` holds its look-ups as they start and end, the answer's words
+// as they are written and a read-back the moment it is planned; the reply's words arrive before the conversation is
+// read again (`onReply`: the voice starts then). The panel's own action stays as the way back when the route is not
+// there.
 
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { answerAssistant, askAssistant, loadAssistantFeed, loadAssistantTasks } from "@/actions/assistant";
 import { DEFAULT_SPEECH_LANG, isSpeechLang, type AssistantFeed, type FeedAction, type FeedMessage, type SpeechLang } from "@/lib/assistant/shared";
-import type { SpeedReadout } from "@/lib/assistant/words";
+import type { SpeedReadout, TurnSpeed } from "@/lib/assistant/words";
+import { EMPTY_TURN, readLines, takeEvent, type LiveTurn, type TurnEvent } from "@/lib/assistant/stream";
 
 /** What the ears say as they hand a spoken request on (use-deck-speech, onHandOn). */
 type HandOn = { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean };
@@ -24,6 +31,9 @@ export type AssistantState = {
   /** Whether a request or an answer is out right now — read at the moment, not as of the last render (the ears hear
    *  between renders: a sentence heard then is queued, never sent into a refusal and lost). */
   isBusy: () => boolean;
+  /** The request that is out, as it happens: its look-ups, the answer so far, a read-back just planned. Null when
+   *  none is out — or when this one is not told as it goes (the way back). */
+  turn: LiveTurn | null;
   /** A build is running (an estimate): its answer is on the way. */
   building: boolean;
   /** The last build's words when it landed, for the voice (a new object each time). */
@@ -46,15 +56,25 @@ export type AssistantState = {
   noteHandOn: (t: HandOn) => void;
   noteVoiceStart: () => void;
   load: () => void;
+  /** The sheet opened or the microphone came on: the server gets ready for the first request (a few minutes apart). */
+  warm: () => void;
   loadTasks: () => void;
   /** Sends a request; the reply's words, or null when it didn't go through. A build's first words come back at once.
-   *  `spoken`: it was said aloud and the reply is read aloud — the Operator answers in a sentence. */
-  ask: (text: string, opts?: { spoken?: boolean }) => Promise<string | null>;
+   *  `spoken`: it was said aloud and the reply is read aloud — the Operator answers in a sentence.
+   *  `onEvent`: each thing the turn says as it runs; `onReply`: the reply's words, the moment they exist (before the
+   *  conversation is read again) — at most once, and not at all on the way back. */
+  ask: (text: string, opts?: { spoken?: boolean; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }) => Promise<string | null>;
   /** Do it / Cancel on a read-back; the reply's words, or null. `pin`: the four digits a money card asks for. */
   answer: (actionId: string, yes: boolean, pin?: string) => Promise<string | null>;
 };
 
 const FAILED = "That didn't go through. Check your connection and try again.";
+const TURN_URL = "/api/assistant/turn";
+const WARM_EVERY_MS = 3 * 60_000;
+const LIVE_EVENTS = new Set(["step", "stepDone", "stepGone", "words", "clear", "card"]);
+type Told = { ok: true; reply: string; feed: AssistantFeed; running: string | null; speed: TurnSpeed | null; repliedAt: number } | { ok: false; error: string };
+/** `gone`: the route is not there (the way back is safe: nothing began). `unsure`: it may have begun. */
+type ToldOrNot = Told | "gone" | "unsure";
 const MUTED_KEY = "jf-operator-muted";
 
 function readMuted(): boolean {
@@ -133,6 +153,7 @@ export function useAssistant(): AssistantState {
   const [feed, setFeed] = useState<AssistantFeed | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [turn, setTurn] = useState<LiveTurn | null>(null);
   const [building, setBuilding] = useState(false);
   const [landed, setLanded] = useState<{ id: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +165,8 @@ export function useAssistant(): AssistantState {
   /** The ears' last hand-on (and when), and when the last answer arrived — the readout's two ends. */
   const handOn = useRef<(HandOn & { at: number }) | null>(null);
   const answeredAt = useRef(0);
+  /** How long after its words the last reply's sound started, when that was before the turn's own readout existed. */
+  const voiceEarly = useRef<number | null>(null);
   const noteHandOn = useCallback((t: HandOn) => {
     handOn.current = { ...t, at: Date.now() };
   }, []);
@@ -151,9 +174,13 @@ export function useAssistant(): AssistantState {
     if (!answeredAt.current) return;
     const voiceMs = Date.now() - answeredAt.current;
     answeredAt.current = 0;
+    // The voice may start before the turn's own readout exists (the reply is said while the conversation is read).
+    voiceEarly.current = voiceMs;
     setSpeed((s) => (s && s.voiceMs === null ? { ...s, voiceMs } : s));
   }, []);
   const loading = useRef(false);
+  /** The conversation as last read (what `ask` compares against when a line dropped mid-answer). */
+  const feedNow = useRef<AssistantFeed | null>(null);
   const runs = useRef(0);
   const out = useRef(false);
   const isBusy = useCallback(() => out.current, []);
@@ -169,6 +196,7 @@ export function useAssistant(): AssistantState {
 
   /** A conversation that arrived: shown, and its language setting kept on the device. */
   const takeFeed = useCallback((f: AssistantFeed) => {
+    feedNow.current = f;
     setFeed(f);
     rememberLang(f.lang);
     rememberFast(f.fast === true);
@@ -187,6 +215,49 @@ export function useAssistant(): AssistantState {
         loading.current = false;
       });
   }, [takeFeed]);
+
+  const warmedAt = useRef(0);
+  const warm = useCallback(() => {
+    if (Date.now() - warmedAt.current < WARM_EVERY_MS) return;
+    warmedAt.current = Date.now();
+    void fetch(TURN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ warm: true }) }).catch(() => undefined);
+  }, []);
+
+  /** One request through the route that tells it as it happens. */
+  const askTold = useCallback(async (text: string, opts: { spoken?: boolean; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }): Promise<ToldOrNot> => {
+    let res: Response;
+    try {
+      res = await fetch(TURN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...(opts.spoken ? { spoken: true } : {}) }) });
+    } catch {
+      return "unsure";
+    }
+    if (res.status === 404 || res.status === 405) return "gone";
+    if (!res.ok || !res.body) {
+      if (res.status >= 500) return "unsure";
+      const said = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      return { ok: false, error: typeof said?.error === "string" ? said.error : FAILED };
+    }
+    setTurn(EMPTY_TURN);
+    let done: Told | null = null;
+    let repliedAt = 0;
+    await readLines(res.body, (value) => {
+      const ev = value as { t?: unknown; ok?: unknown; reply?: unknown; error?: unknown; feed?: unknown; running?: unknown; speed?: unknown };
+      if (ev.t === "reply" && typeof ev.reply === "string") {
+        if (repliedAt) return;
+        repliedAt = Date.now();
+        const reply = ev.reply;
+        // On the screen at once (a read-back's card is there already and says it).
+        setTurn((cur) => (cur && !cur.cards.length ? { ...cur, words: reply } : cur));
+        opts.onReply?.(reply);
+      } else if (ev.t === "done") {
+        done = ev.ok === true && typeof ev.reply === "string" && ev.feed ? { ok: true, reply: ev.reply, feed: ev.feed as AssistantFeed, running: typeof ev.running === "string" ? ev.running : null, speed: (ev.speed as TurnSpeed | null) ?? null, repliedAt: repliedAt || Date.now() } : { ok: false, error: typeof ev.error === "string" ? ev.error : FAILED };
+      } else if (typeof ev.t === "string" && LIVE_EVENTS.has(ev.t)) {
+        setTurn((cur) => takeEvent(cur ?? EMPTY_TURN, ev as TurnEvent));
+        opts.onEvent?.(ev as TurnEvent);
+      }
+    }).catch(() => undefined);
+    return done ?? "unsure";
+  }, []);
 
   const loadTasks = useCallback(() => {
     loadAssistantTasks()
@@ -230,7 +301,7 @@ export function useAssistant(): AssistantState {
   }, [takeFeed]);
 
   const ask = useCallback(
-    async (text: string, opts?: { spoken?: boolean }) => {
+    async (text: string, opts?: { spoken?: boolean; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }) => {
       const t = text.trim();
       if (!t || out.current) return null;
       out.current = true;
@@ -242,26 +313,57 @@ export function useAssistant(): AssistantState {
         // The ears handed this on a moment ago (a spoken turn): their timing belongs to it.
         const ears = opts?.spoken && handOn.current && asked - handOn.current.at < 4000 ? handOn.current : null;
         handOn.current = null;
-        const r = await askAssistant({ text: t, ...(opts?.spoken ? { spoken: true } : {}) });
-        if (!r.ok) {
-          setError(r.error);
+        voiceEarly.current = null;
+        const newestOf = (f: AssistantFeed | null) => f?.messages[f.messages.length - 1]?.id ?? null;
+        const before = newestOf(feedNow.current);
+        let told = await askTold(t, {
+          spoken: opts?.spoken,
+          onEvent: opts?.onEvent,
+          onReply: (reply) => {
+            // The voice is timed from here: the words exist, the conversation is still being read.
+            answeredAt.current = Date.now();
+            opts?.onReply?.(reply);
+          },
+        });
+        if (told === "unsure") {
+          // It may have reached the server (the line dropped mid-answer): never asked twice — a change could be planned
+          // twice. The conversation says whether it was answered.
+          await new Promise((res) => setTimeout(res, 1500));
+          const after = await loadAssistantFeed().catch(() => null);
+          const last = after?.messages[after.messages.length - 1];
+          if (after && last && last.direction === "OUT" && last.id !== before) told = { ok: true, reply: last.body, feed: after, running: null, speed: null, repliedAt: Date.now() };
+          else {
+            if (after) takeFeed(after);
+            setError(FAILED);
+            return null;
+          }
+        }
+        if (told === "gone") {
+          // The route is not on this server (an older deployment answered): the panel's own action, as before.
+          const r = await askAssistant({ text: t, ...(opts?.spoken ? { spoken: true } : {}) });
+          told = r.ok ? { ok: true, reply: r.reply, feed: r.feed, running: r.running ?? null, speed: r.speed ?? null, repliedAt: Date.now() } : { ok: false, error: r.error };
+          if (told.ok) answeredAt.current = told.speed ? Date.now() : 0;
+        }
+        if (!told.ok) {
+          setError(told.error);
           return null;
         }
-        takeFeed(r.feed);
-        answeredAt.current = r.speed ? Date.now() : 0;
-        setSpeed(r.speed ? { sentMs: ears?.sinceVoiceMs ?? null, heardMs: ears?.heardMs ?? null, answeredMs: Date.now() - asked, voiceMs: null, ears: ears?.ears, rest: ears?.rest, server: r.speed } : null);
-        if (r.running) void runBuild(r.running, r.feed);
-        return r.reply;
+        takeFeed(told.feed);
+        if (!told.speed) answeredAt.current = 0;
+        setSpeed(told.speed ? { sentMs: ears?.sinceVoiceMs ?? null, heardMs: ears?.heardMs ?? null, answeredMs: told.repliedAt - asked, voiceMs: voiceEarly.current, ears: ears?.ears, rest: ears?.rest, server: told.speed } : null);
+        if (told.running) void runBuild(told.running, told.feed);
+        return told.reply;
       } catch {
         setError(FAILED);
         return null;
       } finally {
         out.current = false;
+        setTurn(null);
         setPending(null);
         setBusy(false);
       }
     },
-    [runBuild, takeFeed],
+    [askTold, runBuild, takeFeed],
   );
 
   const answer = useCallback(
@@ -288,7 +390,7 @@ export function useAssistant(): AssistantState {
     [takeFeed],
   );
 
-  return { feed, pending, busy, isBusy, building, landed, error, tasks, muted, setMuted, lang, fast, speed, noteHandOn, noteVoiceStart, load, loadTasks, ask, answer };
+  return { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, speed, noteHandOn, noteVoiceStart, load, warm, loadTasks, ask, answer };
 }
 
 /** A reply as it is read out: the read-back's tap prompt becomes a spoken one, a dash range "to", money in whole

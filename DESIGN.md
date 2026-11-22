@@ -382,6 +382,19 @@ monthly" is one 12px line (weight 600) under the price.
   "Remove PIN" once set; 1234-style runs and one digit four times are refused. Batch 3: a "Morning briefing and alerts" section of
   ruled rows — the words left, the time select (44px, 1.5px ink) and the one
   button right; "Turn on" is the blue button, "Turn off" the white one.
+- The AI Operator answers as it works (owner, 2026-11-22, with a competitor's ad of
+  an AI on a live call: "make it responsive as it shows on this video";
+  [live-turn.tsx](src/components/v3/assistant/live-turn.tsx)). Under the person's own
+  words, where "Working on it…" stood alone until the whole answer was in: one 13px
+  600 line a step — a 12px ring turning (2px, the accent on its top edge; a still
+  dot under reduced motion) beside "Checking · <the tool's own short name>", which
+  becomes a 14px green tick and "Checked · …" in the soft ink when it ends
+  ("Getting it ready · …" for a change, "Starting · …" for a build); a change's
+  read-back the moment it is planned, in a dashed 1.5px frame (the real card, with
+  its buttons, replaces it when the turn ends); then the answer's own words in an
+  answer's bubble as they are written. On the phone's sheet the same lines in white
+  on the blueprint, the tick mint. Spoken turns say "One sec." / "Let me check." /
+  "Checking." the moment a look-up starts (English only), then the answer.
 - The AI Operator on a phone, Rev 2 (owner, 2026-11-05 — THE ONE WRITTEN
   EXCEPTION to the handheld's light paper;
   [operator.css](src/components/v3/assistant/operator.css)). While the Operator

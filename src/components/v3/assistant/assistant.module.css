@@ -206,6 +206,70 @@
   width: 13px;
   height: 13px;
 }
+/* A request as it happens (2026-11-22, ./live-turn): each look-up as it starts, a tick as it ends, the answer as it
+   is written. */
+.root .live {
+  align-self: flex-start;
+  display: grid;
+  gap: 6px;
+  max-width: 92%;
+  justify-items: start;
+}
+.root .step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.root .stepDone {
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+.root .step svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--emerald);
+}
+.root .working svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--accent);
+}
+.root .spin {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, #fff);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: assistantTurn 0.7s linear infinite;
+}
+@keyframes assistantTurn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.root .early {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1.5px dashed var(--ink);
+  border-radius: var(--r-sm);
+  background: var(--paper, #fff);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .root .spin {
+    animation: none;
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+}
 .root .error {
   margin: 0;
   padding: 8px 10px;

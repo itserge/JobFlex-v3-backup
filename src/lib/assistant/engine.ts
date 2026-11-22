@@ -29,9 +29,10 @@ import { chainOf, clearChain, noteWorkset, recallWorkset, setChain } from "@/lib
 import { checkPin } from "@/lib/assistant/pin";
 import { readPrefs } from "@/lib/assistant/prefs";
 import { reportProgress } from "@/lib/assistant/progress";
+import { newAssembler, type StepKind, type StreamChunk, type TurnEvent } from "@/lib/assistant/stream";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
-import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt } from "@/lib/assistant/shared";
+import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt } from "@/lib/assistant/shared";
 
 const MAX_ROUNDS = 4;
 const HISTORY = 12;
@@ -45,6 +46,10 @@ export interface TurnInput {
   externalId?: string | null;
   /** Said aloud in the app and read back aloud (2026-11-06): the reply is kept to a sentence. */
   spoken?: boolean;
+  /** The turn told as it happens (2026-11-22, lib/assistant/stream): each look-up as it starts and ends, the answer's
+   *  words as the model writes them, a read-back the moment it is planned. With it the model's rounds are streamed;
+   *  without it (a text message, the panel's own action) a turn runs as it always has. */
+  onEvent?: (ev: TurnEvent) => void;
 }
 
 export interface TurnResult {
@@ -120,11 +125,28 @@ function openAiToolsFor(tools: readonly AnyTool[]): ChatCompletionTool[] {
 const NEW_BRAIN_REST_MS = 10 * 60_000;
 let newBrainParallel = true;
 let newBrainOffUntil = 0;
+// Streaming the rounds (a turn told as it happens): left alone for ten minutes after the API refused a streamed
+// request it then answered whole.
+let streamOffUntil = 0;
+/** When this server last asked OpenAI to keep the prompt's unchanged opening ready (warmTurn). */
+let primedAt = 0;
+const PRIME_EVERY_MS = 4 * 60_000;
 /** The API said no to the request itself (not a network blip or a rate limit, which say nothing about the model). */
 const apiRefused = (err: unknown): boolean => {
   const status = (err as { status?: unknown })?.status;
   return status === 400 || status === 403 || status === 404;
 };
+
+/** A tool call's arguments as one spelling, whatever the spacing or the order of the keys the model wrote them in. */
+function sameArgs(raw: string): string {
+  const sorted = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => [k, sorted(x)])) : v;
+  try {
+    return JSON.stringify(sorted(JSON.parse(raw || "{}")));
+  } catch {
+    return raw;
+  }
+}
 
 // ── keeping it ──────────────────────────────────────────────────────────────
 
@@ -393,6 +415,29 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   /** The prompt's tokens over the turn's rounds, and how many of them OpenAI had kept ready (its prompt cache). */
   let promptTokens = 0;
   let cachedTokens = 0;
+  /** Streamed rounds: how long the model was waited for before its first piece, over the rounds (null: not streamed). */
+  let firstMs: number | null = null;
+  // The turn told as it happens. A page that went away never stops the turn.
+  const emit = input.onEvent
+    ? (ev: TurnEvent) => {
+        try {
+          input.onEvent?.(ev);
+        } catch {
+          /* nobody is listening any more */
+        }
+      }
+    : null;
+  const shown = new Set<string>();
+  const stepId = (round: number, i: number) => `${round}:${i}`;
+  /** A look-up, a change or a build is starting: said once, in the tool's own short name. */
+  const step = (round: number, i: number, name: string) => {
+    if (!emit || shown.has(stepId(round, i))) return;
+    const tool = toolNamed(name);
+    if (!tool) return;
+    shown.add(stepId(round, i));
+    const kind: StepKind = tool.kind === "read" ? "read" : tool.instant ? "build" : "write";
+    emit({ t: "step", id: stepId(round, i), tool: tool.name, label: TOOL_LABEL[tool.name] ?? tool.name, kind });
+  };
   /** The request counted toward the plan's limit — written while the model reads, finished before the reply is kept. */
   let marked: Promise<unknown> = Promise.resolve();
 
@@ -406,7 +451,7 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
     if (rounds) console.info(`[assistant] turn ${turnMs} ms · model ${modelMs} ms in ${rounds} round${rounds === 1 ? "" : "s"}${answeredBy ? ` · ${answeredBy}` : ""}${cachedPct === null ? "" : ` · cache ${cachedPct}% of ${promptTokens}`}${input.spoken ? " · spoken" : ""}`);
-    return { reply, proposed, speed: { turnMs, modelMs, rounds, model: answeredBy, engine, cachedPct } };
+    return { reply, proposed, speed: { turnMs, modelMs, rounds, model: answeredBy, engine, cachedPct, firstMs } };
   };
 
   let quick = quickReply(text);
@@ -527,18 +572,68 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
     return say(`${planned.length} things to do:\n${lines.join("\n")}\n${confirmPrompt(actor.channel, pin)} One yes does all ${planned.length}, in order.`, last);
   };
 
+  /** The changes this turn has planned, by tool and arguments. */
+  const plannedAlready = new Set<string>();
+  /** One round's answer, asked whole or as a stream. */
+  type Round = { message: { content: string | null; tool_calls: StreamedCallLike[]; indexes: number[] } | null; promptTokens: number; cachedTokens: number; firstMs: number | null };
+  type StreamedCallLike = { id: string; type: "function"; function: { name: string; arguments: string } };
+
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    let message;
+    let message: NonNullable<Round["message"]> | null;
     try {
       const m0 = Date.now();
       const tools = openAiToolsFor(live);
-      const askModel = (m: string, parallel: boolean) =>
-        client.chat.completions.create({ model: m, ...(fast ? brainOptions(m) : classicOptions), messages, tools, tool_choice: "auto", parallel_tool_calls: parallel });
-      let completion;
-      if (model === resolved) completion = await askModel(resolved, false);
+      const request = (m: string, parallel: boolean) => ({ model: m, ...(fast ? brainOptions(m) : classicOptions), messages, tools, tool_choice: "auto" as const, parallel_tool_calls: parallel });
+      const whole = async (m: string, parallel: boolean): Promise<Round> => {
+        const completion = await client.chat.completions.create(request(m, parallel));
+        const msg = completion.choices[0]?.message;
+        const fns = (msg?.tool_calls ?? []).filter((c) => c.type === "function");
+        return {
+          message: msg ? { content: msg.content ?? null, tool_calls: fns.map((c) => ({ id: c.id, type: "function", function: { name: c.function.name, arguments: c.function.arguments } })), indexes: fns.map((_c, i) => i) } : null,
+          promptTokens: completion.usage?.prompt_tokens ?? 0,
+          cachedTokens: completion.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+          firstMs: null,
+        };
+      };
+      // Streamed (2026-11-22): a look-up shows the moment the model names it, the answer's words as they are written.
+      // The sentence the model adds after a planned change is never the reply (the read-back is), so it is not shown.
+      const piecewise = async (m: string, parallel: boolean): Promise<Round> => {
+        const t = Date.now();
+        const stream = await client.chat.completions.create({ ...request(m, parallel), stream: true, stream_options: { include_usage: true } });
+        let first: number | null = null;
+        const asm = newAssembler({
+          onCall: (i, name) => step(round, i, name),
+          onWords: (text) => {
+            if (!chain.length) emit?.({ t: "words", text });
+          },
+          onClear: () => emit?.({ t: "clear" }),
+        });
+        for await (const chunk of stream) {
+          if (first === null) first = Date.now() - t;
+          asm.push(chunk as StreamChunk);
+        }
+        const msg = asm.done();
+        return { message: msg.content || msg.tool_calls.length ? { content: msg.content, tool_calls: msg.tool_calls, indexes: msg.indexes } : null, promptTokens: msg.usage?.prompt_tokens ?? 0, cachedTokens: msg.usage?.cached_tokens ?? 0, firstMs: first };
+      };
+      const askModel = async (m: string, parallel: boolean): Promise<Round> => {
+        if (!emit || Date.now() < streamOffUntil) return whole(m, parallel);
+        try {
+          return await piecewise(m, parallel);
+        } catch (err) {
+          // "No such model" says nothing about streaming: the ladder below takes it from there, at once.
+          if (!apiRefused(err) || (err as { status?: unknown })?.status === 404) throw err;
+          // Refused as a stream: asked whole. Answered so, streaming rests; refused again, the ladder below decides.
+          const plain = await whole(m, parallel);
+          streamOffUntil = Date.now() + NEW_BRAIN_REST_MS;
+          console.warn(`[assistant] ${m} refused a streamed request (${(err as { status?: unknown })?.status}) and answered it whole: ${err instanceof Error ? err.message.slice(0, 200) : ""}`);
+          return plain;
+        }
+      };
+      let got: Round;
+      if (model === resolved) got = await askModel(resolved, false);
       else {
         try {
-          completion = await askModel(model, newBrainParallel);
+          got = await askModel(model, newBrainParallel);
         } catch (err) {
           if (!apiRefused(err)) throw err;
           // Refused as asked: once more without the several-at-once, then the model before.
@@ -546,35 +641,54 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
           const plain = newBrainParallel ? await askModel(model, false).catch((again) => (apiRefused(again) ? null : Promise.reject(again))) : null;
           if (plain) {
             newBrainParallel = false;
-            completion = plain;
+            got = plain;
           } else {
             newBrainOffUntil = Date.now() + NEW_BRAIN_REST_MS;
             model = resolved;
-            completion = await askModel(resolved, false);
+            got = await askModel(resolved, false);
           }
         }
       }
       modelMs += Date.now() - m0;
       rounds++;
-      promptTokens += completion.usage?.prompt_tokens ?? 0;
-      cachedTokens += completion.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+      promptTokens += got.promptTokens;
+      cachedTokens += got.cachedTokens;
+      if (got.firstMs !== null) firstMs = (firstMs ?? 0) + got.firstMs;
       answeredBy = model;
-      message = completion.choices[0]?.message;
+      message = got.message;
     } catch (err) {
       console.warn(`[assistant] model call failed: ${err instanceof Error ? err.message : String(err)}`);
       return say("I couldn't reach the AI just now. Try again in a minute.");
     }
     if (!message) return say("I couldn't work that out. Try saying it another way.");
-    const calls = (message.tool_calls ?? []).filter((c) => c.type === "function");
+    const calls = message.tool_calls;
     if (!calls.length) {
       if (chain.length) return finishChain(chain);
       const reply = (message.content ?? "").trim();
       return say(reply || "I couldn't work that out. Try saying it another way.");
     }
     messages.push({ role: "assistant", content: message.content ?? null, tool_calls: calls });
-    for (const call of calls) {
+    const idOf = (i: number) => message.indexes[i] ?? i;
+    const runCall = async (i: number): Promise<Awaited<ReturnType<typeof callTool>>> => {
+      const call = calls[i];
       const tool = toolNamed(call.function.name);
+      // The very same change asked for again in one turn (a model that repeats itself — the stand's own did, and
+      // read one proposal back as "3 things to do"): once it is read back it is never planned a second time.
+      const key = tool?.kind === "write" && !tool.instant ? `${tool.name}:${sameArgs(call.function.arguments)}` : null;
+      if (key && plannedAlready.has(key)) {
+        if (shown.delete(stepId(round, idOf(i)))) emit?.({ t: "stepGone", id: stepId(round, idOf(i)) });
+        return { data: { planned: true, already: true, note: "That exact change is already read back and waiting for the person's yes. Do not plan it again — answer with a short sentence." } };
+      }
+      step(round, idOf(i), call.function.name);
       const result = await callTool(tool, call.function.arguments, ctx);
+      if (key && result.proposed) plannedAlready.add(key);
+      emit?.({ t: "stepDone", id: stepId(round, idOf(i)) });
+      return result;
+    };
+    // Several look-ups asked for at once are made at once (a change is planned in its turn, never beside another).
+    const together = calls.length > 1 && calls.every((c) => toolNamed(c.function.name)?.kind === "read") ? await Promise.all(calls.map((_c, i) => runCall(i))) : null;
+    for (const [i, call] of calls.entries()) {
+      const result = together ? together[i] : await runCall(i);
       if (result.queued) {
         // A build: a minute's estimate runs after the reply; a deck is drawn and priced now by text. In the app every
         // build runs after the reply, in the panel's own call with room for it (/api/assistant/run).
@@ -590,6 +704,8 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
         // Several changes in one request (spec §11): the read-back waits, the model goes on to the next one; at the
         // end the chain is read back as one and one yes does them all, in order.
         chain.push(result.proposed);
+        // On the screen as soon as it exists (its buttons wait for the turn to end, as every button does).
+        emit?.({ t: "card", action: result.proposed });
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ planned: true, step: chain.length, readback: result.proposed.readback, note: "Read back and waiting for the person's yes. If they asked for more, plan the next change now with its tool; if not, answer with a short sentence — the read-backs are shown to them." }) });
         continue;
       }
@@ -600,6 +716,51 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   }
   if (chain.length) return finishChain(chain);
   return say("That took too many steps. Try asking for one thing at a time.");
+}
+
+/**
+ * THE SHEET OPENED, OR THE MICROPHONE CAME ON (2026-11-22): get ready before the first request. The first turn of a
+ * visit was the slow one (9 s on production against 3–5 s for the next): a cold server, and a prompt of some 35,000
+ * tokens — the tools and the rules, the same for everyone — that OpenAI had to read from its first word. So the
+ * server's own parts are read now (the live tools and their definitions, the model), and on the new engine OpenAI is
+ * asked one small question with the very same opening, which it then keeps ready for the minutes that follow (its
+ * prompt cache) — at most once every four minutes a server. Nothing is kept in the conversation; never throws.
+ */
+export async function warmTurn(actor: AssistantActor): Promise<{ primed: boolean }> {
+  try {
+    const [engine, live, resolved, prefs] = await Promise.all([
+      operatorEngine(actor.organizationId, actor.userId),
+      modelTools(),
+      isOpenAIEnabled() ? resolveOpenAIModel().catch(() => null) : Promise.resolve(null),
+      readPrefs(actor.organizationId, actor.userId).catch(() => null),
+    ]);
+    const tools = openAiToolsFor(live);
+    if (engine !== "new" || !resolved || Date.now() < newBrainOffUntil || Date.now() - primedAt < PRIME_EVERY_MS) return { primed: false };
+    const wanted = process.env.ASSISTANT_MODEL?.trim() || NEW_BRAIN_MODEL;
+    const model = wanted !== resolved && (await ensureModel(wanted)) ? wanted : null;
+    if (!model) return { primed: false };
+    primedAt = Date.now();
+    const t0 = Date.now();
+    const done = await getOpenAI().chat.completions.create({
+      model,
+      ...brainOptions(model),
+      messages: [
+        { role: "system", content: systemPrompt(actor, new Date(), null, [], live, "", true, { words: prefs?.words ?? [] }) },
+        { role: "user", content: "Hello." },
+      ],
+      tools,
+      tool_choice: "auto",
+      parallel_tool_calls: newBrainParallel,
+      max_completion_tokens: 16,
+    });
+    const asked = done.usage?.prompt_tokens ?? 0;
+    const kept = done.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+    console.info(`[assistant] ready in ${Date.now() - t0} ms · ${model} · ${asked} prompt tokens, ${asked ? Math.round((kept / asked) * 100) : 0}% already kept`);
+    return { primed: true };
+  } catch (err) {
+    console.warn(`[assistant] getting ready failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
+    return { primed: false };
+  }
 }
 
 async function callTool(

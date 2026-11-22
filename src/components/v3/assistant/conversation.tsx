@@ -22,7 +22,13 @@ import { useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
 import { isBuild, PIN_TOOLS, SCHEDULED_TOOLS, TOOL_LABEL, type ActionStatus, type FeedAction, type FeedMessage } from "@/lib/assistant/shared";
 import { forSpeech, shownBody, type AssistantState } from "./use-assistant";
 import { speedLine } from "@/lib/assistant/words";
+import { wantsAck } from "@/lib/assistant/stream";
+import { nextAck, prepareAcks } from "./ack";
+import { LiveTurnLines, type LiveTurnClasses } from "./live-turn";
 import s from "./assistant.module.css";
+
+/** A request as it happens, in the panel's own lines (./live-turn). */
+const LIVE_CLASSES: LiveTurnClasses = { live: s.live, step: s.step, stepDone: s.stepDone, spin: s.spin, early: s.early, words: `${s.bubble} ${s.theirs}`, working: s.working };
 
 const EXAMPLES: Array<{ label: string; text: string; fill?: boolean }> = [
   { label: "What's on tomorrow?", text: "What's on tomorrow?" },
@@ -63,7 +69,7 @@ export function Conversation({
   autoFocus?: boolean;
   variant: "panel" | "page";
 }) {
-  const { feed, pending, busy, isBusy, building, landed, error, lang, fast, speed, noteHandOn, noteVoiceStart, ask, answer } = state;
+  const { feed, pending, busy, isBusy, turn, building, landed, error, lang, fast, speed, noteHandOn, noteVoiceStart, warm, ask, answer } = state;
   const [text, setText] = useState("");
   const [talk, setTalk] = useState(false);
   const [heard, setHeard] = useState("");
@@ -72,16 +78,34 @@ export function Conversation({
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const boxId = useId();
   const talkRef = useRef(false);
-  const sayRef = useRef<(words: string) => void>(() => {});
+  const sayRef = useRef<(words: string, opts?: { more?: boolean; clip?: string | null }) => void>(() => {});
+  const langRef = useRef(lang);
   /** Said while the last one was still being answered: it goes right after (2026-11-07 — never dropped). */
   const queued = useRef<string | null>(null);
 
   /** One spoken turn: what was said goes out, the answer is read back (and it listens on). */
   const talkTurn = async (said: string) => {
-    const reply = await ask(said, { spoken: true });
+    // The wait is never silent (2026-11-22): "One sec." the moment a look-up starts, and the answer said the moment
+    // its words exist, while the conversation is still being read.
+    let acked = false;
+    let spoke = false;
+    const reply = await ask(said, {
+      spoken: true,
+      onEvent: (ev) => {
+        if (acked || !talkRef.current || !wantsAck(ev, langRef.current)) return;
+        acked = true;
+        const ack = nextAck();
+        sayRef.current(ack.text, { more: true, clip: ack.clip });
+      },
+      onReply: (words) => {
+        if (!talkRef.current) return;
+        spoke = true;
+        sayRef.current(forSpeech(words));
+      },
+    });
     const then = queued.current;
     queued.current = null;
-    if (talkRef.current) sayRef.current(forSpeech(reply ?? "That didn't go through. Try again."));
+    if (talkRef.current && !spoke) sayRef.current(forSpeech(reply ?? "That didn't go through. Try again."));
     if (then) void talkTurn(then);
   };
 
@@ -123,6 +147,7 @@ export function Conversation({
 
   useEffect(() => {
     sayRef.current = speech.say;
+    langRef.current = lang;
   });
   // A build that ran after its "On it…" lands later: in a spoken conversation it is read out when it does.
   useEffect(() => {
@@ -134,6 +159,9 @@ export function Conversation({
     setHeard("");
     talkRef.current = true;
     setTalk(true);
+    // The microphone is coming on: the server gets ready for the request, and the "one sec" clips are made.
+    warm();
+    prepareAcks();
     speech.start("live");
   }
   function endTalk() {
@@ -170,7 +198,7 @@ export function Conversation({
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [feed?.messages.length, pending, error]);
+  }, [feed?.messages.length, pending, error, turn]);
 
   // The box grows with what is typed, up to five lines.
   useEffect(() => {
@@ -257,12 +285,7 @@ export function Conversation({
         {pending ? (
           <>
             <p className={`${s.bubble} ${s.mine}`}>{pending}</p>
-            <p className={s.working} role="status">
-              <span className={s.workingMark} aria-hidden="true">
-                <AudioLines />
-              </span>
-              Working on it…
-            </p>
+            <LiveTurnLines turn={turn} classes={LIVE_CLASSES} />
           </>
         ) : building ? (
           <p className={s.working} role="status">

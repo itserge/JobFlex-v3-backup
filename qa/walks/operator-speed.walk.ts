@@ -116,7 +116,7 @@ async function main() {
   const line = page.locator(SPEED).first();
   await line.waitFor({ timeout: 30_000 });
   const lineText = await line.innerText();
-  check("desk: the answer shows how long it took, and on which model", /^Speed test · answered in \d+\.\d s \(model \d+\.\d s, \d rounds?, gpt-6-luna\)/.test(lineText), lineText);
+  check("desk: the answer shows how long it took, and on which model", /^Speed test · answered in \d+\.\d s \(model \d+\.\d s(?:, \d+\.\d s of it before its first word)?, \d rounds?, gpt-6-luna\)/.test(lineText), lineText);
   let f = await fake();
   const chat = f.chats[f.chats.length - 1];
   check("desk: the turn was thought on gpt-6-luna with its thinking off, several look-ups allowed, no temperature", !!chat && chat.model === "gpt-6-luna" && chat.effort === "none" && chat.parallel === true && chat.temperature === null, chat);
@@ -218,7 +218,7 @@ async function main() {
   await fake({ reset: true, refuseParallel: true });
   await typed(page, "How many proposals are waiting?");
   f = await fake();
-  check("brain: the several-at-once refused → the same model, one at a time", f.chats.slice(0, 2).map((c) => `${c.model}:${c.parallel}`).join() === "gpt-6-luna:true,gpt-6-luna:false" && /gpt-6-luna/.test(await page.locator(SPEED).first().innerText()), f.chats.slice(0, 3));
+  check("brain: the several-at-once refused → the same model, one at a time", f.chats.every((c) => c.model === "gpt-6-luna") && [...new Set(f.chats.map((c) => String(c.parallel)))].join() === "true,false" && /gpt-6-luna/.test(await page.locator(SPEED).first().innerText()), f.chats.slice(0, 3));
   await fake({ reset: true, refuseChat: ["gpt-6-luna"] });
   await typed(page, "How many proposals are waiting?");
   f = await fake();
