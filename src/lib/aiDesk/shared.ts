@@ -56,6 +56,83 @@ const LISTEN_EAGERNESS: Record<DeskListen, "low" | "medium" | "high"> = { patien
 export const listenBrief = (listen: DeskListen): { mode: "semantic"; eagerness: "low" | "medium" | "high" } => ({ mode: "semantic", eagerness: LISTEN_EAGERNESS[listen] ?? "medium" });
 
 /**
+ * WHAT THE CALL'S NOTE-TAKER IS TOLD TO EXPECT (owner's test call, 2026-11-22: "Иди" and "Kindion." in the transcript
+ * of a call spoken in English). The desk hears the caller's audio itself; a second model writes the caller's words
+ * down for the Phone page, and left to guess the language it writes a short or unclear sound in whichever language it
+ * resembles. So it is told the languages the company named (the profile's Languages; none named = English):
+ *   one language, one we know the code of   → that code, and the words are written in that language
+ *   several, or one we do not know the code of → a line naming them, no language forced
+ * A caller who speaks a language the company did not name is still answered by the desk; only the written record of
+ * their side suffers — which is why the Languages box says to name every language callers speak.
+ * The voice server shapes it for its transcriber (voice/call.mjs transcription, build 3); the browser's test call
+ * does the same (lib/aiDesk/testCall).
+ */
+const LANGUAGES: ReadonlyArray<{ code: string; name: string; said: readonly string[] }> = [
+  { code: "en", name: "English", said: ["english", "ingles", "английский"] },
+  { code: "es", name: "Spanish", said: ["spanish", "espanol", "castellano", "испанский"] },
+  { code: "ru", name: "Russian", said: ["russian", "русский"] },
+  { code: "uk", name: "Ukrainian", said: ["ukrainian", "украинский", "українська"] },
+  { code: "pt", name: "Portuguese", said: ["portuguese", "portugues"] },
+  { code: "fr", name: "French", said: ["french", "francais"] },
+  { code: "de", name: "German", said: ["german", "deutsch"] },
+  { code: "it", name: "Italian", said: ["italian", "italiano"] },
+  { code: "pl", name: "Polish", said: ["polish", "polski"] },
+  { code: "zh", name: "Chinese", said: ["chinese", "mandarin", "cantonese", "中文", "普通话", "粤语"] },
+  { code: "vi", name: "Vietnamese", said: ["vietnamese", "tieng viet"] },
+  { code: "ko", name: "Korean", said: ["korean", "한국어"] },
+  { code: "tl", name: "Tagalog", said: ["tagalog", "filipino"] },
+  { code: "ar", name: "Arabic", said: ["arabic", "العربية"] },
+  { code: "hi", name: "Hindi", said: ["hindi", "हिन्दी", "हिंदी"] },
+  { code: "ja", name: "Japanese", said: ["japanese", "日本語"] },
+];
+/** Words an owner puts beside a language that name no other language ("Spanish (Mexico)", "some Spanish"). */
+const LANGUAGE_FILLER = new Set("and or y e и some a little bit of basic fluent native only also we speak spoken bilingual both language languages limited conversational mexico mexican latin american us usa brazilian brazil simplified traditional".split(" "));
+/** Lower case, accents off Latin letters only ("Español" → "espanol"; "русский" and "한국어" stay whole), punctuation to spaces. */
+const languageKey = (line: string): string =>
+  line
+    .normalize("NFD")
+    .replace(/([a-zA-Z])[\u0300-\u036f]+/g, "$1")
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N} ]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+/** The languages one line names, in the order written, and whether the line says anything else we cannot read
+ *  ("English and Hmong" → English, rest: true — a language we have no code for must not be written as English). */
+export function languagesIn(line: string): { found: Array<{ code: string; name: string }>; rest: boolean } {
+  let left = ` ${languageKey(line)} `;
+  const hits: Array<{ at: number; code: string; name: string }> = [];
+  for (const l of LANGUAGES) {
+    for (const said of l.said) {
+      const at = left.indexOf(` ${said} `);
+      if (at < 0) continue;
+      if (!hits.some((h) => h.code === l.code)) hits.push({ at, code: l.code, name: l.name });
+      left = left.split(` ${said} `).join("  ");
+    }
+  }
+  const rest = left.split(" ").some((w) => w && !LANGUAGE_FILLER.has(w));
+  return { found: hits.sort((x, y) => x.at - y.at).map(({ code, name }) => ({ code, name })), rest };
+}
+/** What the voice server is sent with a call's brief: `languages` — the codes, when every language named is one we
+ *  know the code of; `prompt` — the line for the transcriber when there is more than one language, or one without a code. */
+export type TranscribeBrief = { languages: string[]; prompt: string };
+export function transcribeBrief(languages: readonly string[] | null | undefined): TranscribeBrief {
+  const typed = (languages ?? [])
+    .map((l) => String(l ?? "").replace(/[\r\n<>"]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40))
+    .filter(Boolean)
+    .slice(0, 5);
+  const lines = typed.length ? typed : ["English"];
+  const read = lines.map(languagesIn);
+  const whole = read.every((r) => r.found.length > 0 && !r.rest);
+  const codes = whole ? [...new Set(read.flatMap((r) => r.found.map((f) => f.code)))] : [];
+  if (codes.length === 1) return { languages: codes, prompt: "" };
+  // The names as English says them where we know them, the owner's own words where we do not.
+  const names = [...new Set(read.flatMap((r, i) => (r.found.length > 0 && !r.rest ? r.found.map((f) => f.name) : [lines[i]])))];
+  const words = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}` : names[0];
+  return { languages: codes, prompt: `The caller speaks ${words}.` };
+}
+
+/**
  * Whether the company's own phone forwards to the desk's number — set at the carrier, not
  * here; the desk only needs to know, because with "all" a transfer back to that phone would
  * ring the desk again.

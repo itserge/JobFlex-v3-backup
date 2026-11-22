@@ -56,6 +56,16 @@ Since 2026-11-21 every desk call's brief carries the desk's own list too (the ap
 - **A silent line is hung up.** After the desk finishes speaking and the caller says nothing for `QUIET_FIRST_MS` (10 s) it asks into the silence; after `QUIET_ASKS` (3) of those unanswered, `QUIET_NEXT_MS` (15 s) apart, it says goodbye and ends the call — about a minute instead of the ten-minute cap. A caller who talks over the goodbye ("oh, one more thing") is not hung up on: the close is called off and they are answered. `QUIET_FIRST_MS=0` turns it off.
 - `/health` says `build`; the app's go-live card (`/admin/health`) says when the server on Fly is older than the app expects.
 
+## What is written down of a call (build 3, 2026-11-22)
+
+The desk hears the caller's audio itself; a second model (`TRANSCRIBE_MODEL`) writes the caller's words down for the Phone page. Left to guess the language, it wrote a short or unclear sound in whichever language it resembled — the owner's own call, spoken in English, had "Иди" in it. So a call's brief now brings `transcribe` (the app's `lib/aiDesk/shared` `transcribeBrief`, from the company's Languages; none named = English):
+
+- one language the app knows the code of → `language: "en"` — the words are written in that language;
+- several → no language is forced; a `prompt` names them ("The caller speaks English or Spanish.") — or `languages: [...]` on a transcriber that takes a list (`gpt-transcribe`, `gpt-live-transcribe`);
+- a brief without it (an older app, JobFlex's own outreach calls) → the model alone, as before.
+
+If the API refuses a session over it, the session is sent again as it ran before (`fellBack`, said on `/admin/health`), without it. A turn the transcriber fails on stays in the record as "(the caller spoke here — the words could not be written down)", so the app still makes a lead of the call, and the log says why once. `TRANSCRIBE_HINT=off` leaves the transcriber to guess again. A caller who speaks a language the company did not name is still answered by the desk; only the written record of their side suffers.
+
 ## Models with an end date
 
 OpenAI has announced shut-down dates for what this server runs on today: **`gpt-realtime-mini` on 20 January 2027** (its replacement is `gpt-realtime-2.1-mini`, same price) and **`gpt-4o-mini-transcribe` on 26 February 2027** (`gpt-transcribe`). Neither is switched here yet because neither has been rehearsed against the real API. To try them: `VOICE_MODEL=gpt-realtime-2.1-mini TRANSCRIBE_MODEL=gpt-transcribe OPENAI_API_KEY=… node test/live.mjs` — the server already sends a reasoning model `reasoning: { effort: "minimal" }` (`REASONING_EFFORT`). When the rehearsal passes, set both in `fly.toml` (and `VOICE_MODEL` on Vercel for "Test it here"), then `fly deploy`.
@@ -64,5 +74,5 @@ OpenAI has announced shut-down dates for what this server runs on today: **`gpt-
 
 - `VOICE_MODEL` (default `gpt-realtime-mini`; `gpt-realtime` for the full model, about three times the cost). The app's "Test it here" (Settings → AI desk) reads the same variable on Vercel — set both to change the model everywhere.
 - `REALTIME_API` — `ga` (default) or `beta` for an account still on the older session shape.
-- `TURN_MODE` (`semantic` default, `server` = the pause rule), `VAD_EAGERNESS` (`medium`; a brief's own choice wins), `VAD_THRESHOLD` / `VAD_PREFIX_MS` / `VAD_SILENCE_MS` (the pause rule's numbers), `BARGE_IN_MS`, `NOISE_REDUCTION`, `QUIET_FIRST_MS` / `QUIET_NEXT_MS` / `QUIET_ASKS`, `TRANSCRIBE_MODEL`, `REASONING_EFFORT`, `SESSION_WAIT_MS`.
+- `TURN_MODE` (`semantic` default, `server` = the pause rule), `VAD_EAGERNESS` (`medium`; a brief's own choice wins), `VAD_THRESHOLD` / `VAD_PREFIX_MS` / `VAD_SILENCE_MS` (the pause rule's numbers), `BARGE_IN_MS`, `NOISE_REDUCTION`, `TRANSCRIBE_HINT` (`off` = the transcriber guesses the language), `QUIET_FIRST_MS` / `QUIET_NEXT_MS` / `QUIET_ASKS`, `TRANSCRIBE_MODEL`, `REASONING_EFFORT`, `SESSION_WAIT_MS`.
 - A call is capped at the `maxSeconds` the app sends (10 minutes by default); the desk is told to wrap up 30 s before.

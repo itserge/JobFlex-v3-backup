@@ -94,17 +94,28 @@ export function testTurn(eagerness: "low" | "medium" | "high" | null): Record<st
   return eagerness ? { type: "semantic_vad", eagerness } : { ...TEST_TURN };
 }
 
+/** The model that writes the caller's words down in a test, told what the phone desk's is told (voice/call.mjs
+ *  transcription): one language we know the code of → written in it; several → a line naming them. `null` = left to
+ *  guess, as every test ran until 2026-11-22 (and the way a refused session is asked for again). */
+export function testTranscription(transcribe: { languages: string[]; prompt: string } | null | undefined): Record<string, unknown> {
+  const codes = (transcribe?.languages ?? []).filter((c) => /^[a-z]{2}$/.test(c));
+  if (codes.length === 1) return { model: "gpt-4o-mini-transcribe", language: codes[0] };
+  const prompt = (transcribe?.prompt ?? "").trim().slice(0, 200);
+  return prompt ? { model: "gpt-4o-mini-transcribe", prompt } : { model: "gpt-4o-mini-transcribe" };
+}
+
 /** The session the ephemeral key is minted for — GA shape, or the beta shape when REALTIME_API=beta (as voice/call.mjs).
  *  `eagerness` null = the pause rule (the beta shape always: it never learned the other). */
-export function testSession(input: { instructions: string; voice: string; model: string; api: RealtimeApi; eagerness?: "low" | "medium" | "high" | null }): Record<string, unknown> {
+export function testSession(input: { instructions: string; voice: string; model: string; api: RealtimeApi; eagerness?: "low" | "medium" | "high" | null; transcribe?: { languages: string[]; prompt: string } | null }): Record<string, unknown> {
   const turn = testTurn(input.api === "beta" ? null : (input.eagerness ?? null));
+  const transcription = testTranscription(input.transcribe);
   if (input.api === "beta") {
     return {
       model: input.model,
       modalities: ["audio", "text"],
       instructions: input.instructions,
       voice: input.voice,
-      input_audio_transcription: { model: "gpt-4o-mini-transcribe" },
+      input_audio_transcription: transcription,
       input_audio_noise_reduction: { type: "far_field" },
       turn_detection: TEST_TURN,
       tools: DESK_TOOLS,
@@ -117,7 +128,7 @@ export function testSession(input: { instructions: string; voice: string; model:
     instructions: input.instructions,
     output_modalities: ["audio"],
     audio: {
-      input: { transcription: { model: "gpt-4o-mini-transcribe" }, noise_reduction: { type: "far_field" }, turn_detection: turn },
+      input: { transcription, noise_reduction: { type: "far_field" }, turn_detection: turn },
       output: { voice: input.voice },
     },
     tools: DESK_TOOLS,
