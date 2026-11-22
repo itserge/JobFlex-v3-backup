@@ -54,6 +54,14 @@ export async function voiceWebhookBase(): Promise<string> {
 }
 
 const voiceModel = () => process.env.VOICE_MODEL?.trim() || DEFAULT_VOICE_MODEL;
+
+/**
+ * The voice server build this app is written for (voice/server.mjs BUILD, said on its /health). An older server still
+ * takes every call — it only lacks what the newer build learned: build 2 (2026-11-21) says the brief's own greeting,
+ * ends a caller's turn when the thought does, opens the line faster, says one goodbye and hangs up on a silent line.
+ */
+export const VOICE_BUILD = 2;
+const OLD_BUILD = /older build/;
 const healthUrlOf = (ws: string) => ws.trim().replace(/^wss:/, "https:").replace(/^ws:/, "http:").replace(/\/+$/, "") + "/health";
 
 async function probeVoiceServer(): Promise<ReadinessItem> {
@@ -75,7 +83,7 @@ async function probeVoiceServer(): Promise<ReadinessItem> {
       const t2 = setTimeout(() => ctl2.abort(), 5000);
       r = await fetch(url, { signal: ctl2.signal, cache: "no-store" }).finally(() => clearTimeout(t2));
     }
-    const j = (await r.json().catch(() => null)) as { ok?: boolean; model?: string; api?: string; proof?: string } | null;
+    const j = (await r.json().catch(() => null)) as { ok?: boolean; model?: string; api?: string; proof?: string; build?: number } | null;
     if (!r.ok || !j?.ok) return { key: "voice", label: "Voice server", state: "warn", detail: `${url} answered ${r.status} — is the Fly app up (fly status)?` };
     const sameModel = !j.model || j.model === voiceModel();
     const secret = j.proof ? (j.proof === expected ? "matches" : "mismatch") : "unchecked";
@@ -84,7 +92,10 @@ async function probeVoiceServer(): Promise<ReadinessItem> {
     if (secret === "mismatch") words.push("SECRET MISMATCH — VOICE_SERVER_SECRET on Vercel is not the value on Fly: set the same on both (fly secrets set … / Vercel → redeploy)");
     if (secret === "unchecked") words.push("secret not checked yet — the server on Fly is from before this check: `git pull`, then `fly deploy` in voice/, and it will be");
     if (!sameModel) words.push(`the app's VOICE_MODEL is ${voiceModel()}: set the same on both`);
-    return { key: "voice", label: "Voice server", state: sameModel && secret !== "mismatch" ? "ok" : "warn", detail: words.join(" · ") };
+    const build = typeof j.build === "number" && j.build > 0 ? j.build : 1;
+    if (build < VOICE_BUILD) words.push(`the server on Fly is an older build (${build}; the app is written for ${VOICE_BUILD}) — calls are answered, but it still ends a caller's turn on a pause, starts the hello later and never hangs up on a silent line: update it with \`bash go-live.sh\` in voice/`);
+    else words.push(`build ${build}`);
+    return { key: "voice", label: "Voice server", state: sameModel && secret !== "mismatch" && build >= VOICE_BUILD ? "ok" : "warn", detail: words.join(" · ") };
   } catch (err) {
     return { key: "voice", label: "Voice server", state: "warn", detail: `${url} did not answer (${err instanceof Error ? err.message : "error"}) — the DNS for voice.jobflex.app, or the Fly app is down.` };
   }
@@ -99,16 +110,17 @@ export async function deskReadiness(adminUserId: string | null = null): Promise<
   const [voice, twilioOn] = await Promise.all([probeVoiceServer(), isTwilioEnabled()]);
   // The last call the desk could not take, in the last day — OpenAI's own words come back with the call (voice/call.mjs lastError).
   let lastFailure: { at: Date; error: string } | null = null;
+  // …and the last call whose session the API refused as sent (it ran on the settings from before — voice/call.mjs fellBack).
+  let lastFellBack: { at: Date; why: string } | null = null;
   if (voice.state !== "off") {
     const recent = await db.syncState.findMany({ where: { key: { startsWith: "callout:" }, updatedAt: { gte: new Date(Date.now() - 86_400_000) } }, orderBy: { updatedAt: "desc" }, take: 30, select: { cursor: true, updatedAt: true } }).catch(() => []);
     for (const r of recent) {
       try {
-        const o = JSON.parse(r.cursor) as { outcome?: string; error?: string | null };
+        const o = JSON.parse(r.cursor) as { outcome?: string; error?: string | null; fellBack?: string | null };
+        if (o.fellBack && !lastFellBack) lastFellBack = { at: r.updatedAt, why: o.fellBack };
         // Only a call the desk could not take: an error on a call it handled is a note, not a failure.
-        if (o.error && o.outcome === "failed") {
-          lastFailure = { at: r.updatedAt, error: o.error };
-          break;
-        }
+        if (o.error && o.outcome === "failed" && !lastFailure) lastFailure = { at: r.updatedAt, error: o.error };
+        if (lastFailure && lastFellBack) break;
       } catch {
         /* an unreadable row is no failure */
       }
@@ -116,6 +128,10 @@ export async function deskReadiness(adminUserId: string | null = null): Promise<
     if (lastFailure) {
       voice.state = "warn";
       voice.detail += ` · the last call the desk could not take (${lastFailure.at.toISOString().slice(11, 16)} UTC): ${lastFailure.error}`;
+    }
+    if (lastFellBack) {
+      voice.state = "warn";
+      voice.detail += ` · OpenAI refused the desk's new way of listening on a call at ${lastFellBack.at.toISOString().slice(11, 16)} UTC — that call ran on the pause rule instead, as calls did before: ${lastFellBack.why}`;
     }
   }
   const items: ReadinessItem[] = [
@@ -229,6 +245,8 @@ export async function deskReadiness(adminUserId: string | null = null): Promise<
     else if (lastFailure && /api key/i.test(lastFailure.error)) steps.push("OpenAI refuses the key on Fly: set it again in voice/ — `fly secrets set OPENAI_API_KEY='sk-…'` (a fresh key from platform.openai.com/api-keys, pasted with nothing before or after it) — then call once more.");
     else if (lastFailure && /model/i.test(lastFailure.error)) steps.push(`OpenAI refuses the model: ${lastFailure.error} — set VOICE_MODEL on Fly (fly.toml) and Vercel to one your account has, e.g. gpt-realtime.`);
     else if (lastFailure) steps.push(`The last call failed — ${lastFailure.error}. Fix that, then call once more; \`fly logs -a jobflex-voice\` has the server's side.`);
+    else if (OLD_BUILD.test(voice.detail)) steps.push("Update the voice server so callers get the new listening and the faster hello: in voice/, `fly auth login` if it asks, then `bash go-live.sh` (it only re-deploys; the secrets stay). /health then says the new build.");
+    else if (lastFellBack) steps.push("OpenAI would not take the desk's new way of listening, so calls run on the pause rule (nothing is broken). Tell the developer the words above; `fly secrets set TURN_MODE=server -a jobflex-voice` stops it trying on every call.");
     else steps.push("The voice server is set but not right: check `fly status`, the DNS name in VOICE_SERVER_URL, and VOICE_MODEL on both sides.");
   }
   for (const n of numbers.filter((x) => x.webhook === "wrong")) steps.push(`Point ${n.number} (${n.company}) at the voice webhook — the button below.`);

@@ -23,13 +23,15 @@ import { friendlyAIError, getOpenAI, isOpenAIEnabled, resolveOpenAIModel, sampli
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { notePaidCall } from "@/lib/trialMeter";
 import { readDeskSettings, saveDeskSettings } from "@/lib/aiDesk/numbers";
+import { cleanWebsiteWords, pageWords, siteName, sitePages, WEBSITE_SYSTEM, websitePrompt } from "@/lib/aiDesk/website";
+import { siteUrl } from "@/lib/subFinder/email";
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
-import { cleanLeadCalls, clock, DESK_FORWARDING, DESK_MODES, DESK_PACK, dollars, minutesLeftWords, minutesOf, validTimezone, VOICES, type DeskBalance, type DeskForwarding, type DeskLeadCalls, type DeskMode, type DeskPackRecord, type DeskVoice } from "@/lib/aiDesk/shared";
+import { cleanLeadCalls, clock, DESK_FORWARDING, DESK_LISTEN, DESK_MODES, DESK_PACK, dollars, LISTEN_WORDS, listenBrief, minutesLeftWords, minutesOf, validTimezone, VOICES, type DeskBalance, type DeskForwarding, type DeskLeadCalls, type DeskListen, type DeskMode, type DeskPackRecord, type DeskVoice } from "@/lib/aiDesk/shared";
 import { leadCallReadiness } from "@/lib/aiDesk/leadCalls";
 import { deskBalanceFor, readDeskPacks, setAutoTopUp, settleDeskUse } from "@/lib/aiDesk/minutes";
 import { chargePackOnFile, finishPackCheckout, startPackPurchase, type PackStep } from "@/lib/aiDesk/packs";
-import { ASK_FORMAT, cleanCompose, cleanProfile, COMPOSE_SYSTEM, composePrompt, deskInstructions, EMPTY_PROFILE, gapQuestions, profileFromFacts, withFinancingAnswer, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
+import { ASK_FORMAT, cleanCompose, cleanProfile, COMPOSE_SYSTEM, composePrompt, deskInstructions, EMPTY_PROFILE, gapQuestions, helloFor, profileFromFacts, withFinancingAnswer, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
 import { deskFinancingAnswer } from "@/lib/financing/desk";
 import { companyFacts } from "@/lib/aiDesk/facts";
 import { currentForwardCheck, deskNumberFor, noteForwardCheck, startForwardTest } from "@/lib/aiDesk/forwardTest";
@@ -79,6 +81,43 @@ async function askJson(system: string, user: string, temperature: number): Promi
 }
 
 const uniq = (xs: string[]) => Array.from(new Set(xs.map((x) => x.trim()).filter(Boolean)));
+
+/**
+ * "READ MY WEBSITE" (2026-11-21 — lib/aiDesk/website): the company's own site → the description for the box. The home
+ * page and up to three of its own pages (services, about, FAQ, prices, area) are opened the narrow way a stranger's
+ * address is opened from the server (lib/subFinder/emailServer pageText), and the model writes down only what they
+ * state. Nothing is saved and nothing reaches the desk: the owner reads it in the box and presses Write it
+ * professionally. `websiteRaw` is the address typed on the screen; without one, the company's own (Company settings).
+ */
+export async function readDeskWebsite(websiteRaw?: string): Promise<DeskActionResult<{ text: string; site: string; pages: number }>> {
+  const { organizationId, user } = await requireManager();
+  if (!isOpenAIEnabled()) return { ok: false, error: "Reading your website needs the AI service, which is not set up on this workspace." };
+  const facts = await companyFacts(organizationId);
+  if (!facts) return { ok: false, error: "Not found." };
+  const typed = (websiteRaw ?? "").trim().slice(0, 200);
+  const start = siteUrl(typed || facts.website);
+  if (!start) return { ok: false, error: typed ? "That doesn't look like a website address — try yourcompany.com. (A Facebook or Yelp page can't be read.)" : "Type your website's address — yourcompany.com." };
+  try {
+    await enforceRateLimit(`aidesk-site:${organizationId}`, 12, HOUR, "website reads");
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Too many tries. Wait a little." };
+  }
+  const { pageText } = await import("@/lib/subFinder/emailServer");
+  const home = await pageText(start);
+  if (!home) return { ok: false, error: `${siteName(start)} didn't open from here — check the address, or describe your business in the box instead.` };
+  const more = (await Promise.all(sitePages(home.html, home.url, 3).map((u) => pageText(u)))).filter((x): x is { url: string; html: string } => !!x);
+  const pages = [home, ...more].map((x) => ({ url: x.url, text: pageWords(x.html) })).filter((x) => x.text.length > 80);
+  if (!pages.length) return { ok: false, error: `${siteName(start)} opened, but there were no words on it to read — describe your business in the box instead.` };
+  try {
+    const text = cleanWebsiteWords(await askJson(WEBSITE_SYSTEM, websitePrompt(facts.name, pages), 0.2));
+    if (!text) return { ok: false, error: `${siteName(start)} doesn't say much about the business — describe it in the box instead.` };
+    void notePaidCall("openai", "desk-website", { orgId: organizationId }).catch(() => null);
+    await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Read ${siteName(home.url)} for the AI desk's description (${pages.length} page${pages.length === 1 ? "" : "s"})` });
+    return { ok: true, text, site: siteName(home.url), pages: pages.length };
+  } catch (err) {
+    return { ok: false, error: friendlyAIError(err, "reading your website") };
+  }
+}
 
 /**
  * The owner's words about the company → the desk's profile. With nothing said, the
@@ -242,6 +281,18 @@ export async function setDeskVoice(voice: DeskVoice): Promise<DeskActionResult> 
 }
 
 /** The greeting said in a voice — an MP3 (base64) for the page to play. */
+/** How long the desk waits on a caller's unfinished thought (lib/aiDesk/shared DESK_LISTEN). */
+export async function setDeskListen(listen: DeskListen): Promise<DeskActionResult> {
+  const { organizationId, user } = await requireManager();
+  if (!(DESK_LISTEN as readonly string[]).includes(listen)) return { ok: false, error: "Unknown choice." };
+  const current = await readDeskSettings(organizationId);
+  if (current.listen === listen) return { ok: true };
+  await saveDeskSettings(organizationId, { ...current, listen });
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Set how the AI desk listens to "${LISTEN_WORDS[listen].label}"` });
+  revalidatePath(SETTINGS_PATH);
+  return { ok: true };
+}
+
 export async function previewDeskVoice(voice: DeskVoice): Promise<DeskActionResult<{ mp3: string }>> {
   const { organizationId } = await requireManager();
   if (!(VOICES as readonly string[]).includes(voice)) return { ok: false, error: "Unknown voice." };
@@ -253,9 +304,9 @@ export async function previewDeskVoice(voice: DeskVoice): Promise<DeskActionResu
   }
   const [facts, settings] = await Promise.all([companyFacts(organizationId), readDeskSettings(organizationId)]);
   if (!facts) return { ok: false, error: "Not found." };
-  const greeting = (settings.profile ?? profileFromFacts(facts)).greeting.trim().slice(0, 300) || `Thanks for calling ${facts.name}. How can I help?`;
+  const greeting = (settings.profile ?? profileFromFacts(facts)).greeting.trim().slice(0, 300) || helloFor(facts);
   try {
-    const res = await getOpenAI().audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: greeting, response_format: "mp3", instructions: "A friendly, unhurried receptionist answering the company phone." });
+    const res = await getOpenAI().audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: greeting, response_format: "mp3", instructions: "A warm, confident front-desk person answering the company phone — natural, unhurried, a smile in the voice." });
     const mp3 = Buffer.from(await res.arrayBuffer()).toString("base64");
     if (!mp3) return { ok: false, error: "No audio came back — try again." };
     void notePaidCall("openai", "tts-preview", { orgId: organizationId }).catch(() => null);
@@ -267,7 +318,8 @@ export async function previewDeskVoice(voice: DeskVoice): Promise<DeskActionResu
 
 /* ── test it here ───────────────────────────────────────────────────────────── */
 
-export type DeskTestStart = { key: string; expiresAt: number; callsUrl: string; model: string; maxSeconds: number };
+/** `greeting`: the hello the browser has the desk say first, word for word (lib/aiDesk/testCall greetFirst). */
+export type DeskTestStart = { key: string; expiresAt: number; callsUrl: string; model: string; maxSeconds: number; greeting: string };
 
 const openAIBase = () => (process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
 const realtimeApi = (): RealtimeApi => (process.env.REALTIME_API === "beta" ? "beta" : "ga");
@@ -293,15 +345,23 @@ export async function startDeskTest(): Promise<DeskActionResult<DeskTestStart>> 
   const instructions = [deskInstructions(profile, facts, settings.mode, settings.forwarding), "", `THIS CALL: it is ${nowWords} (${facts.timezone}). ${TEST_NOTE}`, "Offer only times that open_times returns, and book only with book_visit."].join("\n");
   const api = realtimeApi();
   const model = voiceModel();
-  const session = testSession({ instructions, voice: settings.voice, model, api });
   const url = `${openAIBase()}/realtime/${api === "beta" ? "sessions" : "client_secrets"}`;
-  const body = api === "beta" ? session : { expires_after: { anchor: "created_at", seconds: 600 }, session };
-  try {
-    const res = await fetch(url, {
+  // The test listens the way the phone desk does (the company's choice); an API that will not take that is asked
+  // again with the pause rule the test ran on before — the test still happens.
+  const mint = (eagerness: "low" | "medium" | "high" | null) => {
+    const session = testSession({ instructions, voice: settings.voice, model, api, eagerness });
+    return fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json", "OpenAI-Safety-Identifier": createHash("sha256").update(organizationId).digest("hex").slice(0, 40) },
-      body: JSON.stringify(body),
+      body: JSON.stringify(api === "beta" ? session : { expires_after: { anchor: "created_at", seconds: 600 }, session }),
     });
+  };
+  try {
+    let res = await mint(api === "beta" ? null : listenBrief(settings.listen).eagerness);
+    if (!res.ok && res.status === 400 && api !== "beta") {
+      console.warn("[aiDesk] the test's way of listening was refused, asking again with the pause rule:", (await res.text()).slice(0, 300));
+      res = await mint(null);
+    }
     if (!res.ok) {
       console.error("[aiDesk] test key refused", res.status, (await res.text()).slice(0, 300));
       return { ok: false, error: "The call could not be set up right now. Try again in a minute." };
@@ -310,7 +370,7 @@ export async function startDeskTest(): Promise<DeskActionResult<DeskTestStart>> 
     const key = j.value ?? j.client_secret?.value;
     if (!key) return { ok: false, error: "The call could not be set up right now." };
     await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: "Called the AI desk from the browser to test it" });
-    return { ok: true, key, expiresAt: j.expires_at ?? j.client_secret?.expires_at ?? 0, callsUrl: realtimeCallsUrl(api, model), model, maxSeconds: Math.max(60, Math.min(300, balance.remainingSeconds)) };
+    return { ok: true, key, expiresAt: j.expires_at ?? j.client_secret?.expires_at ?? 0, callsUrl: realtimeCallsUrl(api, model), model, maxSeconds: Math.max(60, Math.min(300, balance.remainingSeconds)), greeting: profile.greeting };
   } catch (err) {
     return { ok: false, error: friendlyAIError(err, "setting up the test call") };
   }

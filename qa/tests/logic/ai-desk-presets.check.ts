@@ -54,7 +54,7 @@ const { packs } = matchBusiness("roofing, gutters");
 const pr = presetProfile(packs, facts);
 const p = pr.profile;
 const rk = pr.review.map((r) => r.key);
-check("greeting: the company, a virtual assistant, recorded", /^Thanks for calling Ridgeline Roofing Co\. This is the company's virtual assistant, and this call is recorded\./.test(p.greeting), p.greeting);
+check("greeting: hello, the company, a recorded line — the way a person answers", p.greeting === "Hello, it's Ridgeline Roofing Co. on a recorded line. How can I help you?", p.greeting);
 const roof = TRADE_PACKS.find((t) => t.key === "roofing")!;
 const gut = TRADE_PACKS.find((t) => t.key === "gutters")!;
 check("about: the trades and the city on file, then what each trade does", p.about.startsWith("Ridgeline Roofing Co. is a roofing and gutter company serving Bellevue and the area around it. It ") && p.about.includes(roof.does) && p.about.includes(gut.does), p.about);

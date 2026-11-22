@@ -133,7 +133,7 @@ const withArticle = (words: string) => `${/^[aeiou]/i.test(words) ? "an" : "a"} 
 /** The short voicemail: who, why, and where the times are — nothing booked. */
 export function voicemailWords(v: { first: string; company: string; visit: string; channel: "text" | "email" | null }): string {
   const where = v.channel === "email" ? "an email" : "a text";
-  return `Hi${v.first ? ` ${v.first}` : ""}, this is the virtual assistant for ${v.company}, calling about your request for ${withArticle(v.visit.toLowerCase())}. We sent you ${where} with a few open times — just reply or tap the link to pick one. Thanks, and talk soon.`;
+  return `Hi${v.first ? ` ${v.first}` : ""}, this is the AI assistant for ${v.company}, calling about your request for ${withArticle(v.visit.toLowerCase())}. We sent you ${where} with a few open times — just reply or tap the link to pick one. Thanks, and talk soon.`;
 }
 
 /**

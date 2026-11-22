@@ -11,8 +11,11 @@
 // test/out/desk-<time>.wav so you can listen.
 //
 // Costs a few cents (one or two minutes on the mini model, a few seconds of speech).
+//   LIVE_COMPANY="Smart Space Closet" rehearses in that company's name (the hello and the instructions).
 //   VOICE_MODEL / REALTIME_API are honoured as on the server; LIVE_INSTRUCTIONS_FILE points
-//   at a file with a company's real instructions instead of the sample ones.
+//   at a file with a company's real instructions instead of the sample ones; LIVE_GREETING is the
+//   hello to hear (a company's own); LIVE_EAGERNESS (low | medium | high) is how long an unfinished
+//   thought is waited for, and TURN_MODE=server rehearses the old pause rule.
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -35,15 +38,22 @@ const check = (name, ok, detail = "") => {
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** The company whose desk is rehearsed (LIVE_COMPANY="Smart Space Closet" — the hello and the instructions carry it). */
+const COMPANY = (process.env.LIVE_COMPANY || "Ridgeline Roofing").replace(/\s+/g, " ").trim();
+
 const INSTRUCTIONS = process.env.LIVE_INSTRUCTIONS_FILE
   ? readFileSync(process.env.LIVE_INSTRUCTIONS_FILE, "utf8")
   : [
-      "You are the phone assistant for Ridgeline Roofing, a roofing and gutter company on Seattle's Eastside. Speak naturally and briefly, like a good receptionist. Every call is recorded.",
-      "GREETING: Thanks for calling Ridgeline Roofing. This is the company's virtual assistant, and this call is recorded. How can I help?",
+      `You answer the phone for ${COMPANY}, a roofing and gutter company on Seattle's Eastside. You are its front desk: warm, plain, brief — one or two sentences a turn, one question at a time. Let the caller finish; show you heard them before you ask anything. The line is recorded.`,
       "SERVICES: roof repair, roof replacement, gutters. Free estimates; a leak diagnosis is $149. Hours Mon–Fri 7 AM–5 PM. Licensed and insured, 10-year workmanship warranty.",
       "BOOKING: when a caller wants a visit, call open_times, offer two of the times it returns, then ask for their name and phone number, then call book_visit with the time's id. Confirm the time back to them.",
       "NEVER quote a price for a job sight unseen, never promise a specific crew. Say goodbye and call end_call once the caller is done.",
     ].join("\n");
+
+const GREETING = process.env.LIVE_GREETING || `Hello, it's ${COMPANY} on a recorded line. How can I help you?`;
+const EAGERNESS = ["low", "medium", "high"].includes(process.env.LIVE_EAGERNESS) ? process.env.LIVE_EAGERNESS : "medium";
+/** Letters and digits only, for comparing what was said with what was written. */
+const plain = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 const CALLER_LINES = [
   "Hi there. I'd like someone to come take a look at my roof this week — it's been leaking a little when it rains.",
@@ -80,7 +90,7 @@ async function speak(text) {
       };
       switch (req.url) {
         case "/api/desk/call-brief":
-          return reply({ ok: true, instructions: INSTRUCTIONS, voice: process.env.LIVE_VOICE || "marin", maxSeconds: 150, callSid: "CAlive" });
+          return reply({ ok: true, instructions: INSTRUCTIONS, voice: process.env.LIVE_VOICE || "marin", maxSeconds: 150, callSid: "CAlive", greeting: GREETING, listen: { mode: "semantic", eagerness: EAGERNESS } });
         case "/api/desk/open-times":
           return reply({ ok: true, times: [{ id: "estimate|2026-10-15T15:00:00.000Z", label: "Thursday, October 15 · 8:00 AM", startsAt: "2026-10-15T15:00:00.000Z" }, { id: "estimate|2026-10-15T17:00:00.000Z", label: "Thursday, October 15 · 10:00 AM", startsAt: "2026-10-15T17:00:00.000Z" }], note: "Roof inspection and estimate — free, a 2-hour arrival window." });
         case "/api/desk/book":
@@ -114,6 +124,8 @@ async function speak(text) {
   const got = { media: 0, clears: 0, marks: [], closed: false, bytes: [] };
   const startedAt = Date.now();
   let lastDeskAudioAt = 0;
+  /** When the desk's first sound arrived, from the moment the call's stream started. */
+  let firstDeskAudioMs = 0;
   let deskFramesThisTurn = 0;
   let closedAt = 0;
   ws.on("message", (raw) => {
@@ -122,6 +134,7 @@ async function speak(text) {
       got.media++;
       deskFramesThisTurn++;
       lastDeskAudioAt = Date.now();
+      if (!firstDeskAudioMs) firstDeskAudioMs = lastDeskAudioAt - startedAt;
       got.bytes.push(Buffer.from(m.media.payload, "base64"));
     } else if (m.event === "clear") got.clears++;
     else if (m.event === "mark") {
@@ -193,7 +206,9 @@ async function speak(text) {
   writeFileSync(outFile, writeWav(pcm, 8000));
 
   check("the realtime session opened and the desk spoke first (audio came back before the caller said a word)", got.media > 25 && (said[0]?.at ?? 0) > 500 && transcript[0]?.role === "desk", `${got.media} frames, first line at ${said[0]?.at ?? "-"} ms`);
-  check("…the greeting named the company and said it is a recorded virtual assistant", /virtual assistant/i.test(transcript[0]?.text ?? "") && /recorded/i.test(transcript[0]?.text ?? ""), transcript[0]?.text ?? "-");
+  check("…the hello was the greeting's own words, nothing added", plain(transcript[0]?.text) === plain(GREETING), `said "${transcript[0]?.text ?? "-"}" · written "${GREETING}"`);
+  check("…and it came quickly (the desk's first sound within two seconds of the call connecting)", firstDeskAudioMs > 0 && firstDeskAudioMs < 2000, `${firstDeskAudioMs || "-"} ms`);
+  check("the API took the way of listening as sent — a turn ended by meaning, no fallback to the pause rule", !end?.fellBack, end?.fellBack ?? `semantic, ${EAGERNESS}`);
   check("the desk's audio is real speech, not silence", rms(pcm) > 0.01, `rms ${rms(pcm).toFixed(3)} · ${(pcm.length / 8000).toFixed(1)} s → ${path.relative(process.cwd(), outFile)}`);
   check("the caller was heard: the roof and the leak reached the transcript", transcript.some((l) => l.role === "caller" && /roof/i.test(l.text)), transcript.filter((l) => l.role === "caller").map((l) => l.text).join(" | ").slice(0, 200));
   check("the desk looked up open times, then booked the visit for Sam Rivera", tools.includes("/api/desk/open-times") && tools.includes("/api/desk/book") && /rivera/i.test(JSON.stringify(app.log.find((l) => l.path === "/api/desk/book")?.body ?? {})), tools.join(" → "));

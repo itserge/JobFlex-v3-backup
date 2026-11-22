@@ -1215,6 +1215,84 @@
   color: var(--k-ok-dark);
 }
 
+/* "read my website": the address and its button on one line, the word about it under them */
+.site {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--k-ink);
+  border-radius: var(--k-r);
+  background: var(--k-sheet);
+}
+.siteHead {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+.siteLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+@media (max-width: 560px) {
+  .siteLine {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* the hello: three ready greetings, each a row — the words, what it is for, and the button that puts it in the box */
+.hello {
+  display: grid;
+  gap: 8px;
+}
+.helloHead {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--k-soft);
+}
+.helloRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 9px 11px;
+  border: var(--k-frame-thin);
+  border-radius: var(--k-r);
+  background: var(--k-sheet);
+}
+.helloRow[data-on="1"] {
+  border-color: var(--k-ok);
+}
+.helloTxt {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.helloTxt b {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.helloTxt small {
+  font-size: 12px;
+  color: var(--k-soft);
+}
+.desk .helloWarn.helloWarn {
+  padding: 8px 10px;
+  border: 1.5px solid var(--k-warn);
+  border-radius: var(--k-r);
+  background: var(--k-warn-soft);
+  color: var(--k-ink);
+}
+@media (max-width: 560px) {
+  .helloRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* questions callers ask: one block each — the question, the answer under it */
 .faqs {
   display: grid;

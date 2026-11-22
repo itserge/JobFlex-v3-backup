@@ -7,8 +7,8 @@
 // REALTIME_API (ga | beta), OPENAI_REALTIME_URL (the test harness points it at a fake).
 import http from "node:http";
 import { createHmac } from "node:crypto";
-import { WebSocketServer } from "ws";
-import { Call, sessionUpdate } from "./call.mjs";
+import { WebSocket as NodeWs, WebSocketServer } from "ws";
+import { Call } from "./call.mjs";
 
 const PORT = Number(process.env.PORT) || 8080;
 const APP_URL = (process.env.APP_URL || "").replace(/\/$/, "");
@@ -16,6 +16,19 @@ const SECRET = process.env.VOICE_SERVER_SECRET || "";
 const MODEL = process.env.VOICE_MODEL || "gpt-realtime-mini";
 const API = process.env.REALTIME_API === "beta" ? "beta" : "ga";
 const REALTIME_URL = process.env.OPENAI_REALTIME_URL || `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(MODEL)}`;
+
+/**
+ * WHICH BUILD THIS IS — a number that goes up when the server learns something the app relies on; /health says it, and
+ * the app's go-live card (lib/aiDesk/readiness VOICE_BUILD) says when the server on Fly is older than the app.
+ *   1  until 2026-11-21 (no number on /health)
+ *   2  2026-11-21: the brief's own greeting and listening settings, the socket opened while the brief loads, one
+ *      goodbye, a silent line hung up
+ */
+export const BUILD = 2;
+
+/** The socket to OpenAI: Node's own (22 and newer — what runs on Fly); the `ws` package's on an older Node, so the
+ *  rehearsal (test/live.mjs) runs on a laptop that has not been updated. Both take the headers and speak the same events. */
+const RealtimeSocket = globalThis.WebSocket ?? NodeWs;
 
 const log = (line) => console.log(`${new Date().toISOString()} ${line}`);
 
@@ -46,14 +59,15 @@ export const app = {
   },
 };
 
-/** The realtime socket for a call, with its session set up before any audio flows. */
-export function openOpenAI(brief) {
+/** The realtime socket for a call. It opens while the app answers with the call's brief; the Call sets the session up
+ *  (session.update) once it has both. */
+export function openOpenAI() {
   return new Promise((resolve, reject) => {
     const headers = { Authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` };
     if (API === "beta") headers["OpenAI-Beta"] = "realtime=v1";
     let ws;
     try {
-      ws = new WebSocket(REALTIME_URL, { headers });
+      ws = new RealtimeSocket(REALTIME_URL, { headers });
     } catch (e) {
       reject(e);
       return;
@@ -68,7 +82,6 @@ export function openOpenAI(brief) {
     }, 8000);
     ws.addEventListener("open", () => {
       clearTimeout(t);
-      ws.send(JSON.stringify(sessionUpdate(brief, API)));
       resolve(ws);
     });
     ws.addEventListener("error", (e) => {
@@ -80,7 +93,7 @@ export function openOpenAI(brief) {
 
 const server = http.createServer((req, res) => {
   if (req.method === "GET" && req.url?.startsWith("/health")) {
-    const body = { ok: true, model: MODEL, api: API };
+    const body = { ok: true, model: MODEL, api: API, build: BUILD };
     // The app proves the shared secret matches without either side sending it: an HMAC of its challenge.
     const challenge = new URL(req.url, "http://x").searchParams.get("challenge");
     if (challenge && /^[a-f0-9]{8,64}$/.test(challenge)) body.proof = createHmac("sha256", SECRET).update(challenge).digest("hex");
@@ -99,8 +112,8 @@ server.on("upgrade", (req, socket, head) => {
     return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
-    new Call({ twilio: ws, openAI: openOpenAI, app, log });
+    new Call({ twilio: ws, openAI: openOpenAI, app, log, api: API });
   });
 });
 
-server.listen(PORT, () => log(`voice server on :${PORT} → ${APP_URL} · model ${MODEL} (${API})`));
+server.listen(PORT, () => log(`voice server (build ${BUILD}) on :${PORT} → ${APP_URL} · model ${MODEL} (${API})`));

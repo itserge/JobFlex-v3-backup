@@ -4,17 +4,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WebSocket as WS, WebSocketServer } from "ws";
-import { Call, frameLevel, sessionUpdate, toolsFor, TOOLS, TURN } from "../call.mjs";
+import { Call, frameLevel, greetingOrder, listenFor, sessionUpdate, toolsFor, TOOLS, TURN, turnDetection } from "../call.mjs";
 import { fakeApp, fakeRealtime, OUTREACH_TOOLS, SPEECH, twilioClient } from "./fakes.mjs";
 
-function serve({ app, realtime, api = "ga" }) {
+function serve({ app, realtime, api = "ga", quiet = undefined }) {
   const wss = new WebSocketServer({ port: 0 });
-  const openAI = (brief) =>
+  const openAI = () =>
     new Promise((resolve, reject) => {
       const ws = new WS(`ws://127.0.0.1:${realtime.port}`);
       ws.on("open", () => {
-        ws.send(JSON.stringify(sessionUpdate(brief, api)));
-        // node's ws → the EventTarget shape call.mjs uses
+        // node's ws → the EventTarget shape call.mjs uses (the Call sends session.update itself, once it has the brief)
         resolve({ send: (d) => ws.send(d), close: () => ws.close(), get readyState() { return ws.readyState; }, addEventListener: (ev, fn) => ws.on(ev, (a) => fn(ev === "message" ? { data: a } : a)) });
       });
       ws.on("error", reject);
@@ -25,7 +24,7 @@ function serve({ app, realtime, api = "ga" }) {
       return r.json();
     },
   };
-  wss.on("connection", (ws) => new Call({ twilio: ws, openAI, app: appApi, log: () => {} }));
+  wss.on("connection", (ws) => new Call({ twilio: ws, openAI, app: appApi, log: () => {}, api, ...(quiet ? { quiet } : {}) }));
   return { url: `ws://127.0.0.1:${wss.address().port}/twilio/stream`, close: () => wss.close() };
 }
 
@@ -51,9 +50,14 @@ test("a booked call: greeting, open times, the booking, goodbye, the wrap-up", a
     assert.equal(session.audio.input.format.type, "audio/pcmu");
     assert.equal(session.audio.output.voice, "marin");
     assert.deepEqual(session.tools.map((t) => t.name), TOOLS.map((t) => t.name));
-    // How it listens: a cleaned line, a strict and patient detector that neither answers nor interrupts by itself.
+    // How it listens: a cleaned line, and a turn that ends when the caller's thought does — the detector neither
+    // answers nor interrupts by itself.
     assert.deepEqual(session.audio.input.noise_reduction, { type: "near_field" });
-    assert.deepEqual(session.audio.input.turn_detection, { type: "server_vad", threshold: 0.7, prefix_padding_ms: 300, silence_duration_ms: 800, create_response: false, interrupt_response: false });
+    assert.deepEqual(session.audio.input.turn_detection, { type: "semantic_vad", eagerness: "medium", create_response: false, interrupt_response: false });
+    assert.equal(realtime.seen.sessions.length, 1, "the session was taken as sent: no fallback");
+    assert.equal(end.fellBack, null);
+    // The goodbye was said in the same turn that ended the call: nothing asked for a second one.
+    assert.equal(realtime.seen.responses, 3, "the greeting, the offer, the booked-and-goodbye — no fourth turn");
   } finally {
     srv.close();
     app.close();
@@ -190,6 +194,25 @@ test("a cough over the desk: it keeps talking, nothing is cleared, and the sound
   }
 });
 
+test("a cough over the desk, its turn kept open for seconds by a detector that waits for more: still not an interruption", async () => {
+  const app = fakeApp();
+  // The turn opens at 0.6 s and is only closed at 2.1 s — the desk is still speaking the whole time.
+  const realtime = fakeRealtime({ scenario: "talkover", commitAt: 105 });
+  const srv = serve({ app, realtime });
+  try {
+    const got = await twilioClient({ url: srv.url, token: "tok-c2", WS, frames: 125, speech: [32, 38], markDelay: 3200, hangUpAfter: 200 });
+    assert.equal(got.clears, 0, "time alone did not cut the desk off");
+    assert.equal(realtime.seen.truncates.length, 0);
+    assert.equal(realtime.seen.cancels, 0);
+    assert.deepEqual(realtime.seen.deletes, ["item_caller"]);
+    assert.equal(realtime.seen.responses, 1);
+  } finally {
+    srv.close();
+    app.close();
+    realtime.close();
+  }
+});
+
 test("real words over the desk: it stops where it was, the model is told how much was heard, and it answers", async () => {
   const app = fakeApp();
   const realtime = fakeRealtime({ scenario: "talkover" });
@@ -209,4 +232,172 @@ test("real words over the desk: it stops where it was, the model is told how muc
     app.close();
     realtime.close();
   }
+});
+
+test("the hello: the brief's own words, said exactly; an older brief's GREETING section otherwise", async () => {
+  assert.match(greetingOrder({ greeting: "Hello, it's Smart Space Closet. How can I help you?" }), /Say exactly these words.*"Hello, it's Smart Space Closet\. How can I help you\?"/);
+  assert.match(greetingOrder({ greeting: 'Hello, it\'s "Ace" Roofing.' }), /"Hello, it's 'Ace' Roofing\."/, "a quote in the name cannot end the words early");
+  assert.match(greetingOrder({}), /your GREETING exactly as written/);
+  assert.ok(!/recorded|\bAI\b|assistant/i.test(greetingOrder({ greeting: "Hello." }) + greetingOrder({})), "nothing is added to the greeting's own words");
+  const app = fakeApp({ brief: { greeting: "Hello, it's Smart Space Closet. How can I help you?" } });
+  const realtime = fakeRealtime({ scenario: "message" });
+  const srv = serve({ app, realtime });
+  try {
+    await twilioClient({ url: srv.url, token: "tok-hello", WS });
+    assert.match(realtime.seen.creates[0].instructions, /"Hello, it's Smart Space Closet\. How can I help you\?"/);
+    const end = app.log.find((x) => x.path === "/api/desk/call-end").body;
+    assert.equal(end.transcript[0].text, "Hello, it's Smart Space Closet. How can I help you?", JSON.stringify(end.transcript[0]));
+  } finally {
+    srv.close();
+    app.close();
+    realtime.close();
+  }
+});
+
+test("how a call listens: the brief's choice, the server's default, and the pause rule as the way back", () => {
+  assert.deepEqual(listenFor(null), { mode: "semantic", eagerness: "medium", silenceMs: 800 });
+  assert.deepEqual(listenFor({ listen: { mode: "semantic", eagerness: "low" } }), { mode: "semantic", eagerness: "low", silenceMs: 800 });
+  assert.deepEqual(listenFor({ listen: { mode: "server", silenceMs: 600 } }), { mode: "server", eagerness: "medium", silenceMs: 600 });
+  assert.deepEqual(listenFor({ listen: { mode: "psychic", eagerness: "now", silenceMs: 5 } }), { mode: "semantic", eagerness: "medium", silenceMs: 800 }, "junk is the default");
+  assert.deepEqual(turnDetection({ mode: "semantic", eagerness: "low", silenceMs: 800 }), { type: "semantic_vad", eagerness: "low", create_response: false, interrupt_response: false });
+  assert.deepEqual(turnDetection({ mode: "server", eagerness: "medium", silenceMs: 600 }), { type: "server_vad", threshold: 0.7, prefix_padding_ms: 300, silence_duration_ms: 600, create_response: false, interrupt_response: false });
+  // The session every call ran on before, for an API that refuses the new one.
+  const safe = sessionUpdate({ instructions: "x", listen: { mode: "semantic", eagerness: "low" } }, "ga", { safe: true });
+  assert.deepEqual(safe.session.audio.input.turn_detection, { type: "server_vad", threshold: 0.7, prefix_padding_ms: 300, silence_duration_ms: 800, create_response: false, interrupt_response: false });
+  assert.equal(safe.session.audio.input.transcription.model, "gpt-4o-mini-transcribe");
+  assert.notEqual(safe.event_id, sessionUpdate({ instructions: "x" }).event_id);
+  // A reasoning model is told to think the least; the model in use today is sent nothing about it.
+  assert.deepEqual(sessionUpdate({ instructions: "x" }, "ga", { model: "gpt-realtime-2.1-mini" }).session.reasoning, { effort: "minimal" });
+  assert.equal(sessionUpdate({ instructions: "x" }, "ga", { model: "gpt-realtime-mini" }).session.reasoning, undefined);
+  assert.equal(sessionUpdate({ instructions: "x" }, "ga", { model: "gpt-realtime-2.1-mini", safe: true }).session.reasoning, undefined);
+});
+
+test("an API that refuses the new way of listening: the session is sent again as it ran before, and the call goes on", async () => {
+  const app = fakeApp();
+  const realtime = fakeRealtime({ scenario: "refuse" });
+  const srv = serve({ app, realtime });
+  try {
+    const got = await twilioClient({ url: srv.url, token: "tok-r", WS });
+    assert.ok(got.closed && got.media >= 2, "the desk spoke and the call ran");
+    assert.equal(realtime.seen.sessions.length, 2);
+    assert.equal(realtime.seen.sessions[0].audio.input.turn_detection.type, "semantic_vad");
+    assert.equal(realtime.seen.sessions[1].audio.input.turn_detection.type, "server_vad");
+    assert.equal(realtime.seen.sessions[1].audio.input.turn_detection.silence_duration_ms, 800);
+    const end = app.log.find((x) => x.path === "/api/desk/call-end").body;
+    assert.equal(end.outcome, "done", "a refused setting is not a failed call");
+    assert.match(end.fellBack, /semantic_vad/);
+    assert.equal(end.error, null);
+  } finally {
+    srv.close();
+    app.close();
+    realtime.close();
+  }
+});
+
+test("end_call without a word: the goodbye is asked for, said, and only then the line closes", async () => {
+  const app = fakeApp();
+  const realtime = fakeRealtime({ scenario: "silentbye" });
+  const srv = serve({ app, realtime });
+  try {
+    const got = await twilioClient({ url: srv.url, token: "tok-s", WS });
+    assert.ok(got.closed);
+    const end = app.log.find((x) => x.path === "/api/desk/call-end").body;
+    assert.equal(end.outcome, "done");
+    assert.equal(end.transcript[end.transcript.length - 1].text, "Thanks for calling — goodbye.", JSON.stringify(end.transcript));
+    assert.equal(realtime.seen.responses, 3, "the greeting, the silent end_call, the goodbye");
+  } finally {
+    srv.close();
+    app.close();
+    realtime.close();
+  }
+});
+
+test("a quiet line: the desk asks into the silence, then says goodbye and hangs up — not ten minutes of nobody", async () => {
+  const app = fakeApp();
+  const realtime = fakeRealtime({ scenario: "quiet" });
+  const srv = serve({ app, realtime, quiet: { firstMs: 250, nextMs: 250, asks: 2 } });
+  try {
+    const started = Date.now();
+    const got = await twilioClient({ url: srv.url, token: "tok-q", WS, frames: 20 });
+    assert.ok(got.closed, "the server ended the call");
+    assert.ok(Date.now() - started < 8000, "well before any time cap");
+    const end = app.log.find((x) => x.path === "/api/desk/call-end").body;
+    assert.deepEqual(end.transcript.map((l) => l.text).slice(1), ["Are you still there?", "Are you still there?", "I can't hear anyone — feel free to call back any time."]);
+    assert.equal(end.outcome, "done", "a hang-up, not a message to record");
+    assert.equal(end.heard.nudges, 2);
+    assert.ok(!end.transcript.some((l) => l.role === "caller"));
+  } finally {
+    srv.close();
+    app.close();
+    realtime.close();
+  }
+});
+
+test("the caller talks over the goodbye: the hang-up is called off, and they are answered", async () => {
+  // A Call with stand-in sockets, driven by hand.
+  const sent = { twilio: [], ai: [] };
+  const twilio = { on() {}, readyState: 1, send: (d) => sent.twilio.push(JSON.parse(d)), close() {} };
+  const call = new Call({ twilio, openAI: async () => null, app: { post: async () => ({ ok: true }) }, quiet: { firstMs: 0, nextMs: 0, asks: 0 } });
+  call.ai = { readyState: 1, send: (d) => sent.ai.push(JSON.parse(d)), close() {} };
+  call.streamSid = "MZx";
+  let finished = null;
+  call.finish = async (why) => void (finished = why);
+  // The desk said goodbye and ended the call in one turn: the "bye" mark is out, the close is under way.
+  call.item = { id: "item_bye", startedAt: Date.now(), ms: 400 };
+  call.unplayed = 3;
+  call.spoke = true;
+  await call.tool("end_call", "c1", "{}");
+  assert.equal(call.pendingClose, "ended");
+  assert.ok(sent.twilio.some((m) => m.event === "mark" && m.mark.name === "bye"));
+  // …and the caller really speaks over it.
+  call.turn = { overDesk: true, loud: 20, frames: 20, interrupted: false };
+  call.interrupt();
+  assert.equal(call.pendingClose, null, "the close is called off");
+  assert.ok(sent.twilio.some((m) => m.event === "clear"), "the rest of the goodbye is cut");
+  // Twilio echoes the cleared "bye" mark at once; the close's own timer comes due: neither hangs up.
+  await call.onTwilio(JSON.stringify({ event: "mark", mark: { name: "bye" } }));
+  await new Promise((r) => setTimeout(r, 3100));
+  assert.equal(finished, null, "the line stayed open");
+  // Their turn is in: it is answered.
+  const before = sent.ai.filter((m) => m.type === "response.create").length;
+  call.turnDone("item_caller");
+  assert.equal(sent.ai.filter((m) => m.type === "response.create").length, before + 1);
+  // A transfer under way is not called off by a word from the caller.
+  call.spoke = true;
+  call.responding = false;
+  call.creating = 0;
+  await call.tool("transfer_call", "c2", "{}");
+  call.turn = { overDesk: true, loud: 20, frames: 20, interrupted: false };
+  call.interrupt();
+  assert.equal(call.pendingClose, "transfer");
+  for (const t of call.timers) clearTimeout(t);
+});
+
+test("a question and end_call in one breath: the call is not ended on the answer — the desk waits for it", async () => {
+  const sent = { twilio: [], ai: [] };
+  const twilio = { on() {}, readyState: 1, send: (d) => sent.twilio.push(JSON.parse(d)), close() {} };
+  const call = new Call({ twilio, openAI: async () => null, app: { post: async () => ({ ok: true }) }, quiet: { firstMs: 0, nextMs: 0, asks: 0 } });
+  call.ai = { readyState: 1, send: (d) => sent.ai.push(JSON.parse(d)), close() {} };
+  call.streamSid = "MZx";
+  call.spoke = true;
+  call.transcript.push({ role: "desk", text: "You're all set for Tuesday at ten. Is there anything else I can help you with?" });
+  await call.tool("end_call", "c1", "{}");
+  assert.equal(call.pendingClose, null, "the line stays open");
+  assert.ok(!sent.twilio.some((m) => m.event === "mark" && m.mark.name === "bye"));
+  const out = JSON.parse(sent.ai.find((m) => m.type === "conversation.item.create").item.output);
+  assert.equal(out.ended, false);
+  assert.ok(!sent.ai.some((m) => m.type === "response.create"), "and the desk says nothing more until they answer");
+  // The caller answers; the desk says goodbye and ends the call: now it closes.
+  call.transcript.push({ role: "caller", text: "No, that's everything." }, { role: "desk", text: "Thank you, Sam — have a great day!" });
+  await call.tool("end_call", "c2", "{}");
+  assert.equal(call.pendingClose, "ended");
+  assert.ok(sent.twilio.some((m) => m.event === "mark" && m.mark.name === "bye"));
+  // A question asked in an EARLIER turn does not hold a silent end_call back (the goodbye is asked for instead).
+  const call2 = new Call({ twilio, openAI: async () => null, app: { post: async () => ({ ok: true }) }, quiet: { firstMs: 0, nextMs: 0, asks: 0 } });
+  call2.ai = call.ai;
+  call2.transcript.push({ role: "desk", text: "Is there anything else?" });
+  call2.spoke = false;
+  await call2.tool("end_call", "c3", "{}");
+  assert.equal(call2.pendingClose, "ended");
+  for (const t of [...call.timers, ...call2.timers]) clearTimeout(t);
 });

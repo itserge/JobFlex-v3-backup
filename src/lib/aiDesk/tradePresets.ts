@@ -13,7 +13,7 @@
 // Every preset answer is written so it is true for any company in the trade: where the honest answer depends on the
 // company (financing, insurance claims, a trip fee), the preset says the team will go over it and is marked for review
 // with the yes/no answers one click away.
-import { BASIC_INTAKE, FINANCING_PRESET_ANSWERS, MAX_FAQS, MAX_INTAKE, type CompanyFacts, type DeskFaq, type DeskProfile } from "./profile";
+import { BASIC_INTAKE, FINANCING_PRESET_ANSWERS, helloFor, MAX_FAQS, MAX_INTAKE, type CompanyFacts, type DeskFaq, type DeskProfile } from "./profile";
 import { faqKey, matchTrades, TRADES, yesNo, type DeskFix, type DeskReviewItem, type PackFaq, type TradePack } from "./tradeCore";
 import { EXTERIOR_PACKS } from "./tradePacks/exterior";
 import { INTERIOR_PACKS } from "./tradePacks/interior";
@@ -163,7 +163,6 @@ function share<T>(lists: T[][], cap: number, key: (x: T) => string): T[] {
  * contractor's own words for a business no preset matched (used in the about line and the services when nothing else).
  */
 export function presetProfile(packs: readonly TradePack[], f: CompanyFacts, typed: string[] = []): Preset {
-  const plainName = f.name.replace(/\.+$/, "") || "the company";
   const nouns = uniqBy([...packs.map((p) => p.noun), ...typed.map((t) => t.toLowerCase())], (x) => x).slice(0, 3);
   const kind = nouns.length ? joinWords(nouns) : "contracting";
   const big = packs.some((p) => p.bigTicket);
@@ -190,7 +189,7 @@ export function presetProfile(packs: readonly TradePack[], f: CompanyFacts, type
   const intake = packs.length || typed.length ? [INTAKE_FIRST, ...tradeIntake, ...tail] : [...BASIC_INTAKE];
 
   const profile: DeskProfile = {
-    greeting: `Thanks for calling ${plainName}. This is the company's virtual assistant, and this call is recorded. How can I help you today?`,
+    greeting: helloFor(f),
     about: `${f.name || "The company"} is ${article(kind)} ${kind} company${f.city ? ` serving ${f.city} and the area around it` : ""}.${doesLine}`,
     knowledge: "",
     services: services.length ? services : f.services,

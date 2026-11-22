@@ -15,9 +15,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { composeDeskProfile, presetDeskProfile, saveDeskProfile } from "@/actions/aiDesk";
+import { composeDeskProfile, presetDeskProfile, readDeskWebsite, saveDeskProfile } from "@/actions/aiDesk";
 import { DictateButton } from "@/components/estimator/DictateButton";
-import { briefCoverage, MAX_FAQS, PROFILE_SECTIONS, profileFromFacts, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
+import { briefCoverage, greetingAdvice, greetingChoices, MAX_FAQS, PROFILE_SECTIONS, profileFromFacts, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
 // The light half of the presets — the trades' texts stay on the server (lib/aiDesk/tradeCore).
 import { BUSINESS_SUGGESTIONS, faqKey, matchBusinessLabels as matchBusiness, type DeskFix, type DeskReviewItem } from "@/lib/aiDesk/tradeCore";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
@@ -72,7 +72,29 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
   const unsaved = dirty || brief.trim() !== briefSaved.trim();
   // "Looks right to all" asks once before it clears every highlighted part.
   const [allAsk, setAllAsk] = useState(false);
-  const [busy, setBusy] = useState<null | "preset" | "compose" | "save">(null);
+  const [busy, setBusy] = useState<null | "preset" | "compose" | "save" | "site">(null);
+  // "Read my website": the address (the company's own to start with) and what came of the last read.
+  const [site, setSite] = useState(desk.facts.website ?? "");
+  const [siteNote, setSiteNote] = useState<{ ok: boolean; words: string } | null>(null);
+  const readSite = async () => {
+    setBusy("site");
+    setSiteNote(null);
+    try {
+      const r = await readDeskWebsite(site);
+      if (!r.ok) {
+        setSiteNote({ ok: false, words: r.error });
+        return;
+      }
+      // Under whatever is already in the box — the owner's own words are never replaced.
+      setBrief((b) => (b.trim() ? `${b.trim()}\n\n${r.text}` : r.text).slice(0, 4000));
+      setSiteNote({ ok: true, words: C.siteDone(r.site, r.pages) });
+      window.setTimeout(() => briefRef.current?.focus(), 40);
+    } catch {
+      setSiteNote({ ok: false, words: "Couldn't reach JobFlex. Try again." });
+    } finally {
+      setBusy(null);
+    }
+  };
   // The part on screen, lit in the tab's own menu: the last part whose top has passed under the menu.
   const [here, setHere] = useState<JumpId>("desk-kind");
   useEffect(() => {
@@ -248,6 +270,9 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
   };
 
   const facts = [desk.facts.name, desk.facts.city ?? "", desk.facts.hoursWords, ...desk.facts.services.slice(0, 3), desk.facts.phone ?? ""].filter(Boolean);
+  // The ready hellos for this company, and what the one in the box may be missing.
+  const hellos = useMemo(() => greetingChoices(desk.facts.name), [desk.facts.name]);
+  const helloAdvice = greetingAdvice(profile.greeting);
   const disabled = !desk.canManage;
 
   return (
@@ -358,6 +383,33 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
               {c.label}
             </span>
           ))}
+        </div>
+        {/* a website already says most of it (2026-11-21): read it into the box, to be checked before it is used */}
+        <div className={s.site} data-desk-site>
+          <label className={s.siteHead} htmlFor="desk-site">
+            {C.siteTitle}
+          </label>
+          <span className={s.siteLine}>
+            <input
+              id="desk-site"
+              className={s.in}
+              value={site}
+              placeholder={C.sitePlaceholder}
+              inputMode="url"
+              autoComplete="url"
+              disabled={disabled || busy !== null}
+              onChange={(e) => setSite(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && site.trim() && busy === null) void readSite();
+              }}
+            />
+            <button type="button" className={s.btn} disabled={disabled || busy !== null || !desk.aiConfigured || !site.trim()} onClick={() => void readSite()} data-desk-site-read>
+              {busy === "site" ? C.siteReading : C.siteRead}
+            </button>
+          </span>
+          <span className={`${s.note} ${siteNote && !siteNote.ok ? s.noteErr : ""}`} role={siteNote ? "status" : undefined} data-desk-site-note>
+            {siteNote ? siteNote.words : C.siteSub}
+          </span>
         </div>
         <textarea ref={briefRef} id="desk-brief" className={`${s.area} ${s.briefArea}`} value={brief} placeholder={C.briefPlaceholder} disabled={disabled} onChange={(e) => setBrief(e.target.value)} data-desk-brief />
         <DictateButton id="deskBriefDictate" label={C.speak} value={brief} onChange={setBrief} wrapClassName={s.dictate} buttonClassName={s.btn} onClassName={s.dictateOn} noteClassName={s.dictateNote} iconClassName={s.ic} />
@@ -571,10 +623,37 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
                 ) : sec.kind === "list" ? (
                   <textarea id={`desk-${sec.key}`} className={s.area} style={{ minHeight: 76 }} value={asLines(profile[sec.key] as string[])} disabled={disabled} onChange={(e) => set(sec.key, fromLines(e.target.value) as never)} />
                 ) : sec.kind === "long" ? (
-                  <textarea id={`desk-${sec.key}`} className={s.area} style={{ minHeight: 76 }} value={profile[sec.key] as string} disabled={disabled} onChange={(e) => set(sec.key, e.target.value as never)} />
+                  <textarea id={`desk-${sec.key}`} className={s.area} style={{ minHeight: sec.key === "greeting" ? 56 : 76 }} value={profile[sec.key] as string} disabled={disabled} onChange={(e) => set(sec.key, e.target.value as never)} />
                 ) : (
                   <input id={`desk-${sec.key}`} className={s.in} value={profile[sec.key] as string} disabled={disabled} onChange={(e) => set(sec.key, e.target.value as never)} />
                 )}
+                {/* THE HELLO (2026-11-21): three ready greetings one click away, and a plain word when the one in the box
+                    leaves out that the line is recorded, or runs long. */}
+                {sec.key === "greeting" ? (
+                  <div className={s.hello} data-desk-hello>
+                    <div className={s.helloHead}>{C.helloTitle}</div>
+                    {hellos.map((h) => {
+                      const on = profile.greeting.trim() === h.text;
+                      return (
+                        <div key={h.key} className={s.helloRow} data-hello={h.key} data-on={on ? "1" : "0"}>
+                          <span className={s.helloTxt}>
+                            <b>{h.text}</b>
+                            <small>{h.note}</small>
+                          </span>
+                          <button type="button" className={s.fix} disabled={disabled || on} onClick={() => set("greeting", h.text)} data-hello-use={h.key}>
+                            {on ? C.helloInUse : C.helloUse}
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {helloAdvice ? (
+                      <p className={`${s.note} ${s.helloWarn}`} role="note" data-hello-advice>
+                        {helloAdvice}
+                      </p>
+                    ) : null}
+                    <p className={s.note}>{C.helloLaw}</p>
+                  </div>
+                ) : null}
               </div>
             );
           })}

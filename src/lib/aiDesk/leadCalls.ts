@@ -52,9 +52,10 @@ import { finishCall, readCallOutcome, type CallOutcome } from "./liveCall";
 import { deskBalanceFor } from "./minutes";
 import { readDeskSettings } from "./numbers";
 import { deskInstructions, profileFromFacts, withFinancingAnswer } from "./profile";
-import { parseDeskSettings, prettyPhone } from "./shared";
+import { listenBrief, parseDeskSettings, prettyPhone } from "./shared";
 import { DESK_TOOLS } from "./testCall";
 import { signCallToken, voiceServerConfigured, voiceStreamUrl, type CallToken } from "./voiceToken";
+import { SAY } from "@/lib/sdk/twilioVoice";
 
 export type LeadCallStatus = "calling" | "talking" | "done" | "voicemail" | "no-answer" | "busy" | "failed";
 
@@ -337,8 +338,8 @@ function viaWords(source: string | null): string {
 
 /** `said`: SmartBook's words for a lead it sent times to (where the times are). */
 function voicemailTwiml(lead: LeadForCall, company: string, callBack: string | null, said: string | null = null): string {
-  const say = said ?? `Hi ${firstName(lead.name)}, this is the virtual assistant for ${company}, returning the ${aboutWords(lead)} you sent us. Sorry we missed you.${callBack ? ` Please call us back at ${spokenPhone(callBack)}.` : " We'll try you again soon."} Thank you, and have a good day.`;
-  return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Say voice="Polly.Joanna">${xmlEsc(say)}</Say><Hangup/></Response>`;
+  const say = said ?? `Hi ${firstName(lead.name)}, this is the AI assistant for ${company}, returning the ${aboutWords(lead)} you sent us. Sorry we missed you.${callBack ? ` Please call us back at ${spokenPhone(callBack)}.` : " We'll try you again soon."} Thank you, and have a good day.`;
+  return `<?xml version="1.0" encoding="UTF-8"?><Response><Pause length="1"/><Say ${SAY}>${xmlEsc(say)}</Say><Hangup/></Response>`;
 }
 
 /** The call connected: a person gets the live desk; a machine, after its beep, the voicemail. */
@@ -444,7 +445,7 @@ function requestWords(lead: LeadForCall): string {
   return (lead.description ?? "").trim();
 }
 
-export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; tools: unknown[] } | { ok: false; error: string }> {
+export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; greeting: string; listen: ReturnType<typeof listenBrief>; tools: unknown[] } | { ok: false; error: string }> {
   const lead = t.ref ? ((await db.lead.findFirst({ where: { id: t.ref, organizationId: t.organizationId }, select: LEAD_SELECT })) as LeadForCall | null) : null;
   if (!lead) return { ok: false, error: "no such lead" };
   const [facts, settings, balance, call, smart] = await Promise.all([companyFacts(t.organizationId), readDeskSettings(t.organizationId), deskBalanceFor(t.organizationId).catch(() => null), readLeadCall(lead.id), smartBookExtras(t.organizationId, lead.id)]);
@@ -453,7 +454,9 @@ export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructi
   if (call?.dnc) return { ok: false, error: "asked not to be called" };
   const first = firstName(lead.name);
   const via = viaWords(lead.source);
-  const greeting = `Hi, this is the virtual assistant for ${facts.name}, calling about the ${aboutWords(lead)} you sent us${via}. This call is recorded. Am I speaking with ${first}?`;
+  // A call the desk PLACES says what it is and that the line is recorded, at once (the phone law for a call made by an
+  // artificial voice; "virtual assistant" was the owner's "no good", 2026-11-21 — it says "AI assistant").
+  const greeting = `Hi, this is the AI assistant for ${facts.name}, calling on a recorded line about the ${aboutWords(lead)} you sent us${via}. Am I speaking with ${first}?`;
   const profile = withFinancingAnswer({ ...(settings.profile ?? profileFromFacts(facts)), greeting }, await deskFinancingAnswer(t.organizationId).catch(() => null));
   const nowWords = new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: facts.timezone });
   const request = requestWords(lead).slice(0, 1500);
@@ -468,7 +471,7 @@ export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructi
     .join("\n\n");
   const maxSeconds = balance ? Math.max(60, Math.min(600, balance.remainingSeconds)) : 600;
   // "ANSWER", whatever the desk's mode: FORWARD's words ("the company phone rang first…") describe a call coming in.
-  return { ok: true, instructions: `${deskInstructions(profile, facts, "ANSWER", settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, tools: [...DESK_TOOLS, DO_NOT_CALL_TOOL, ...(smart?.tools ?? [])] };
+  return { ok: true, instructions: `${deskInstructions(profile, facts, "ANSWER", settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting, listen: listenBrief(settings.listen), tools: [...DESK_TOOLS, DO_NOT_CALL_TOOL, ...(smart?.tools ?? [])] };
 }
 
 /** A tool the lead call's brief brought (voice/call.mjs posts it to /api/desk/tool). */

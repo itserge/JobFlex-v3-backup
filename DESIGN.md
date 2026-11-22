@@ -127,6 +127,16 @@ framed switch, the open tab filled with ink. The setup is a checklist card —
 a full-width row per step (numbered square, name, status stamp, an
 "Open"/"Close" control with a chevron), the open step's part unfolding under
 its own row. Every step starts closed unless a link names one (2026-10-17).
+The desk's greeting (owner, 2026-11-21: "hello, it's Smart Space Closet, how
+can I help you") has its ready versions under its box as rows — the words in
+bold, what the version is for under them, "Use this" on the right ("In use",
+a green frame, for the one in the box) — and a note in the warning tone only
+when the words in the box leave out that the line is recorded or run long.
+"Have a website? Start from it" is a dashed-frame row over the description box:
+the address, "Read my website", and one line under them that becomes the
+result. "How it listens" is a select like the voice's, each choice saying in
+words how long it waits. No new colours; the note's line "Not legal advice"
+is always there.
 Texting (owner, 2026-10-17) uses the same checklist on the desk and the phone:
 one status line in its tone, then "Set up texting" with Number, Team, Clients
 and Your own texts as rows; the extras stay as two cards at the foot. The

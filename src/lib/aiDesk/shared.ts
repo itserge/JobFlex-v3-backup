@@ -9,7 +9,7 @@
 //   FORWARD  the call rings the company's own phone; a call nobody picks up goes to
 //            the assistant's voicemail
 
-import { cleanProfile, EMPTY_PROFILE, type DeskProfile } from "./profile";
+import { cleanProfile, EMPTY_PROFILE, upgradeGreeting, type DeskProfile } from "./profile";
 import { cleanReview, type DeskReviewItem } from "./tradeCore";
 
 export const DESK_MODES = ["ANSWER", "FORWARD"] as const;
@@ -34,6 +34,27 @@ export const VOICE_WORDS: Record<DeskVoice, string> = {
 };
 
 /**
+ * HOW THE DESK LISTENS (owner, 2026-11-21: "it listens till the end … and it's very fast reacting"). The desk ends a
+ * caller's turn by MEANING, not by a stopwatch: a finished sentence is answered at once; an unfinished one — "I was
+ * thinking about, um…" — is waited for. What a company picks is how long it waits on an unfinished thought:
+ *   patient   up to 8 seconds — callers who think out loud, an older clientele
+ *   balanced  up to 4 seconds — the one we start with
+ *   quick     up to 2 seconds — short, brisk calls
+ * The voice server turns it into the realtime API's turn detection (voice/call.mjs listenFor); the browser's test
+ * call listens the same way (lib/aiDesk/testCall).
+ */
+export const DESK_LISTEN = ["patient", "balanced", "quick"] as const;
+export type DeskListen = (typeof DESK_LISTEN)[number];
+export const LISTEN_WORDS: Record<DeskListen, { label: string; words: string }> = {
+  patient: { label: "Patient", words: "waits longest when a caller stops to think — up to 8 seconds" },
+  balanced: { label: "Balanced", words: "answers a finished sentence at once, waits up to 4 seconds on an unfinished one — the one we recommend" },
+  quick: { label: "Quick", words: "answers fastest — waits only 2 seconds on an unfinished thought" },
+};
+const LISTEN_EAGERNESS: Record<DeskListen, "low" | "medium" | "high"> = { patient: "low", balanced: "medium", quick: "high" };
+/** What the voice server is sent with a call's brief. */
+export const listenBrief = (listen: DeskListen): { mode: "semantic"; eagerness: "low" | "medium" | "high" } => ({ mode: "semantic", eagerness: LISTEN_EAGERNESS[listen] ?? "medium" });
+
+/**
  * Whether the company's own phone forwards to the desk's number — set at the carrier, not
  * here; the desk only needs to know, because with "all" a transfer back to that phone would
  * ring the desk again.
@@ -49,6 +70,8 @@ export type DeskSettings = {
   forwarding: DeskForwarding;
   /** The voice the live desk speaks with. */
   voice: DeskVoice;
+  /** How long it waits on a caller's unfinished thought (DESK_LISTEN). */
+  listen: DeskListen;
   /** What the owner typed or said about the company, as they said it. */
   brief: string;
   /** The desk's profile (lib/aiDesk/profile) — null until written. */
@@ -82,7 +105,7 @@ export function cleanLeadCalls(raw: unknown): DeskLeadCalls {
   };
 }
 
-export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, paused: false };
+export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", listen: "balanced", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, paused: false };
 
 /** The zones a US/Canadian contractor picks from; any IANA zone is accepted on save. */
 export const US_TIMEZONES: ReadonlyArray<{ id: string; label: string }> = [
@@ -119,6 +142,11 @@ export function timezoneWords(tz: string, at: Date = new Date()): string {
   }
 }
 
+const upgraded = (p: DeskProfile): DeskProfile => {
+  const greeting = upgradeGreeting(p.greeting);
+  return greeting === p.greeting ? p : { ...p, greeting };
+};
+
 /** The stored JSON, read tolerantly: anything unreadable is the default. */
 export function parseDeskSettings(json: string | null | undefined): DeskSettings {
   if (!json) return { ...DEFAULT_DESK };
@@ -129,8 +157,10 @@ export function parseDeskSettings(json: string | null | undefined): DeskSettings
       mode,
       forwarding: (DESK_FORWARDING as readonly string[]).includes(String(raw.forwarding)) ? (raw.forwarding as DeskForwarding) : DEFAULT_DESK.forwarding,
       voice: (VOICES as readonly string[]).includes(String(raw.voice)) ? (raw.voice as DeskVoice) : DEFAULT_DESK.voice,
+      listen: (DESK_LISTEN as readonly string[]).includes(String(raw.listen)) ? (raw.listen as DeskListen) : DEFAULT_DESK.listen,
       brief: typeof raw.brief === "string" ? raw.brief.slice(0, 4000) : "",
-      profile: raw.profile && typeof raw.profile === "object" ? cleanProfile(raw.profile, EMPTY_PROFILE) : null,
+      // The greeting every desk used to start with reads as the new hello (lib/aiDesk/profile upgradeGreeting).
+      profile: raw.profile && typeof raw.profile === "object" ? upgraded(cleanProfile(raw.profile, EMPTY_PROFILE)) : null,
       profileUpdatedAt: typeof raw.profileUpdatedAt === "string" ? raw.profileUpdatedAt : null,
       questions: Array.isArray(raw.questions) ? raw.questions.filter((x): x is string => typeof x === "string").slice(0, 8) : [],
       business: typeof raw.business === "string" ? raw.business.replace(/\s+/g, " ").trim().slice(0, 200) : "",

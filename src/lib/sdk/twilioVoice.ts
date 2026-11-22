@@ -1,5 +1,15 @@
 // Tiny string-based TwiML generators + signature verifier. No SDK dependency at runtime.
 
+/**
+ * THE VOICE OF A SPOKEN LINE (<Say>) — what a caller hears when the live desk is not the one answering: the message
+ * prompt, the "can't take your call" line, the forwarding test. It was Twilio's oldest voice ("alice", which its
+ * documentation no longer lists); now one of the natural ones, named with its language as Twilio asks
+ * (twilio.com/docs/voice/twiml/say/text-speech). TWILIO_SAY_VOICE names another from that list.
+ */
+export const SAY_VOICE = process.env.TWILIO_SAY_VOICE?.trim() || "Polly.Joanna-Neural";
+/** The attributes of every <Say>. */
+export const SAY = `language="en-US" voice="${SAY_VOICE.replace(/[^A-Za-z0-9._-]/g, "")}"`;
+
 interface RecordOpts {
   baseUrl: string; // absolute origin for webhook callbacks
   greeting: string;
@@ -10,7 +20,7 @@ export function recordingTwiml(opts: RecordOpts): string {
   const max = opts.maxLengthSec ?? 120;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="alice">${escapeXml(opts.greeting)}</Say>
+  <Say ${SAY}>${escapeXml(opts.greeting)}</Say>
   <Record
     action="${opts.baseUrl}/api/twilio/recording-complete"
     method="POST"
@@ -19,7 +29,7 @@ export function recordingTwiml(opts: RecordOpts): string {
     maxLength="${max}"
     playBeep="true"
     trim="trim-silence"/>
-  <Say voice="alice">Thanks. We'll be in touch shortly.</Say>
+  <Say ${SAY}>Thanks. We'll be in touch shortly.</Say>
   <Hangup/>
 </Response>`;
 }
@@ -34,7 +44,7 @@ export function hangupTwiml(): string {
 export function unavailableTwiml(): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="alice">Thanks for calling. We can't take your call right now — please try again later or reach us through our website.</Say>
+  <Say ${SAY}>Thanks for calling. We can't take your call right now — please try again later or reach us through our website.</Say>
   <Hangup/>
 </Response>`;
 }

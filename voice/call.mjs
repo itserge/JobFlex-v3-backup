@@ -70,19 +70,52 @@ const now = () => Date.now();
  *   · an interruption tells the model where its audio was cut (conversation.item.truncate), so it does not think
  *     the caller heard the rest.
  * Every number can be changed on the server (fly secrets) without a new build.
+ *
+ * WHEN THE CALLER IS DONE (owner, 2026-11-21: "it listens till the end … and it's very fast reacting"). A pause of
+ * 0.8 s used to end the caller's turn whatever they were in the middle of — "I was thinking about, um…" was answered —
+ * and a finished sentence still waited the same 0.8 s. The turn is now ended by MEANING (the realtime API's
+ * semantic_vad): a finished thought is answered at once, an unfinished one ("um…", a trailing "and…") is waited for.
+ * How long it waits on an unfinished one is the `eagerness` — low up to 8 s, medium 4 s, high 2 s — which a company
+ * picks in its desk's settings (the brief's `listen`, the app's lib/aiDesk/shared LISTEN); TURN_MODE=server on Fly
+ * puts every call back on the pause rule, and a session the API refuses falls back to it by itself (Call.onOpenAI).
  */
 const envNum = (v, d) => (v !== undefined && String(v).trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
+const EAGERNESS = ["low", "medium", "high", "auto"];
 export const TURN = {
+  /** "semantic": a turn ends when the thought does; "server": after silenceMs of quiet. */
+  mode: process.env.TURN_MODE === "server" ? "server" : "semantic",
+  eagerness: EAGERNESS.includes(process.env.VAD_EAGERNESS) ? process.env.VAD_EAGERNESS : "medium",
   threshold: envNum(process.env.VAD_THRESHOLD, 0.7),
   prefixMs: envNum(process.env.VAD_PREFIX_MS, 300),
   silenceMs: envNum(process.env.VAD_SILENCE_MS, 800),
   /** Speech over the desk that interrupts it. */
   bargeMs: envNum(process.env.BARGE_IN_MS, 320),
-  /** Past this, a turn the detector still calls speech interrupts even if the level measure missed it (a quiet caller). */
+  /** This much quieter sound in a turn interrupts too, when the loud measure missed it (a quiet caller). */
   bargeFallbackMs: envNum(process.env.BARGE_FALLBACK_MS, 1000),
   noiseReduction: process.env.NOISE_REDUCTION === "off" ? null : process.env.NOISE_REDUCTION === "far_field" ? "far_field" : "near_field",
 };
 const FRAME_MS = 20;
+/** How long the hello waits for the API to say it took the session. */
+const SESSION_WAIT_MS = envNum(process.env.SESSION_WAIT_MS, 1500);
+
+/** A quiet line (Call.watchQuiet): how long the desk waits before it asks, between asks, and how many asks go unanswered before it says goodbye. 0 for firstMs turns it off. */
+export const QUIET = {
+  firstMs: envNum(process.env.QUIET_FIRST_MS, 10_000),
+  nextMs: envNum(process.env.QUIET_NEXT_MS, 15_000),
+  // Three: a caller who went to find their calendar has most of a minute, with a word from the desk every quarter of it.
+  asks: envNum(process.env.QUIET_ASKS, 3),
+};
+
+/**
+ * What the model is told to open the call with. A brief that carries the greeting's words (the app's, since
+ * 2026-11-21) is said exactly — those words and no others; an older brief has it under GREETING in its instructions.
+ */
+export function greetingOrder(brief) {
+  const words = typeof brief?.greeting === "string" ? brief.greeting.replace(/\s+/g, " ").trim().slice(0, 500) : "";
+  return words
+    ? `The call has just connected. Say exactly these words, in a warm, natural voice, and nothing before or after them — then stop and listen: "${words.replace(/"/g, "'")}"`
+    : "Start the call by saying your GREETING exactly as written in your instructions — those words and nothing more — then wait for the caller.";
+}
 
 /** μ-law byte → 16-bit sample (G.711). */
 const MULAW = new Int16Array(256).map((_, i) => {
@@ -108,15 +141,20 @@ export class Call {
   /**
    * @param {object} o
    * @param {import("ws").WebSocket} o.twilio   the Twilio media-stream socket
-   * @param {(brief:object) => Promise<WebSocket>} o.openAI  opens the realtime socket for a brief
+   * @param {() => Promise<WebSocket>} o.openAI  opens the realtime socket (the session is set up here, once the brief is in)
    * @param {{ post: (path:string, body:object) => Promise<object> }} o.app  JobFlex's internal API
    * @param {(line:string) => void} [o.log]
+   * @param {"ga"|"beta"} [o.api]  the realtime session shape
+   * @param {{firstMs:number,nextMs:number,asks:number}} [o.quiet]  the quiet-line timings
    */
-  constructor({ twilio, openAI, app, log = () => {} }) {
+  constructor({ twilio, openAI, app, log = () => {}, api = "ga", quiet = QUIET }) {
     this.twilio = twilio;
     this.openOpenAI = openAI;
     this.app = app;
     this.log = log;
+    this.api = api;
+    /** The quiet-line timings (QUIET; a test brings its own). */
+    this.quietMs = quiet;
     this.ai = null;
     this.streamSid = null;
     this.token = null;
@@ -138,11 +176,28 @@ export class Call {
     /** The desk's audio item now playing: its id, when it started, how much audio it has. */
     this.item = null;
     this.responding = false;
-    this.wantResponse = false;
+    /** A response.create is on its way and the model has not said "created" yet. */
+    this.creating = 0;
+    /** The next turn to ask for once the one in progress is done: the response's own fields, or {}. */
+    this.queued = null;
+    /** The desk said something in the response in progress (its goodbye may already be in it). */
+    this.spoke = false;
+    /** The goodbye is asked for / the "bye" mark is out. */
+    this.byeAsked = false;
+    this.byeMarked = false;
+    /** Which close is under way — a close the caller talked over is called off, and its timer finds another number. */
+    this.closeSeq = 0;
+    this.greeted = false;
+    /** The API refused the session as sent, and the call runs on the settings from before (why, for the app). */
+    this.fellBack = null;
     /** The caller's turn the detector opened: whether the desk was talking, how much was loud, interrupted or not. */
     this.turn = null;
     this.noiseFloor = 200;
-    this.stats = { interruptions: 0, ignored: 0 };
+    /** A quiet line: the timer, and how many times in a row the desk has asked into the silence. */
+    this.quiet = { timer: null, asked: 0 };
+    /** Tools in flight (the app is looking something up): the line is not "quiet" while the desk works. */
+    this.working = 0;
+    this.stats = { interruptions: 0, ignored: 0, nudges: 0 };
     this.twilio.on("message", (data) => this.onTwilio(data));
     this.twilio.on("close", () => void this.finish("twilio-closed"));
     this.twilio.on("error", (e) => this.log(`twilio socket error: ${e.message}`));
@@ -176,7 +231,11 @@ export class Call {
         // Twilio echoes a mark once the audio before it has played (or was cleared).
         if (msg.mark?.name === `a${this.audioGen}`) {
           this.unplayed = Math.max(0, this.unplayed - 1);
-          if (!this.unplayed) this.item = null;
+          if (!this.unplayed) {
+            this.item = null;
+            // The desk has finished saying it: from here the line is the caller's.
+            this.watchQuiet();
+          }
           return;
         }
         // …the goodbye is done.
@@ -191,25 +250,41 @@ export class Call {
     }
   }
 
-  /** The brief from the app, then the realtime session. Any failure → close, and the app's TwiML takes a message instead. */
+  /**
+   * The brief from the app and the realtime socket, both at once (2026-11-21: the socket used to wait for the brief,
+   * and a caller heard that wait as silence before the hello). Any failure → close, and the app's TwiML takes a
+   * message instead.
+   */
   async begin() {
     if (!this.token) return this.fail("no token on the stream");
+    const socket = Promise.resolve()
+      .then(() => this.openOpenAI())
+      .then(
+        (ws) => ({ ws }),
+        (e) => ({ error: e }),
+      );
+    const drop = () => void socket.then((s) => { try { s.ws?.close(); } catch { /* never opened */ } });
     try {
       this.brief = await this.app.post("/api/desk/call-brief", { token: this.token });
     } catch (e) {
+      drop();
       return this.fail(`no brief: ${e.message}`);
     }
     if (!this.brief || this.brief.ok === false) {
       // The app never accepted the call: nothing to report back for it.
       const why = this.brief?.error ?? "?";
       this.brief = null;
+      drop();
       return this.fail(`brief refused: ${why}`);
     }
-    try {
-      this.ai = await this.openOpenAI(this.brief);
-    } catch (e) {
-      return this.fail(`openai: ${e.message}`);
+    const opened = await socket;
+    if (opened.error) return this.fail(`openai: ${opened.error.message}`);
+    if (this.ended) {
+      // The caller hung up while it was opening.
+      drop();
+      return;
     }
+    this.ai = opened.ws;
     this.ai.addEventListener("message", (ev) => this.onOpenAI(ev.data));
     this.ai.addEventListener("close", () => {
       if (!this.ended) void this.finish("openai-closed");
@@ -217,11 +292,97 @@ export class Call {
     this.ai.addEventListener("error", () => {
       if (!this.ended) void this.finish("openai-error");
     });
-    // The desk speaks first: its greeting.
-    this.aiSend({ type: "response.create", response: { instructions: "Start the call by saying your GREETING exactly as written in your instructions — every word of it, including that it is an AI and that the call is recorded, in the greeting's own words — then wait for the caller." } });
+    this.aiSend(sessionUpdate(this.brief, this.api));
+    // The desk speaks first — once the API has taken the session (one round trip), so the hello is never said by a
+    // session without its instructions, its voice or its way of listening. An API that says nothing is not waited for.
+    this.timers.push(setTimeout(() => this.greet(), SESSION_WAIT_MS));
     const max = Math.max(60, Number(this.brief.maxSeconds) || 600) * 1000;
-    this.timers.push(setTimeout(() => this.aiSend({ type: "response.create", response: { instructions: "You have about thirty seconds left on this call. Wrap up: confirm anything booked or any message taken, say goodbye, and call end_call." } }), max - 30_000));
+    this.timers.push(setTimeout(() => this.respond({ instructions: "You have about thirty seconds left on this call. Wrap up: confirm anything booked or any message taken, say goodbye, and call end_call." }), max - 30_000));
     this.timers.push(setTimeout(() => void this.finish("time-cap"), max));
+  }
+
+  /** The greeting, word for word — once. */
+  greet() {
+    if (this.greeted || this.ended || !this.brief) return;
+    this.greeted = true;
+    this.respond({ instructions: greetingOrder(this.brief) });
+  }
+
+  /**
+   * Ask the model for its next turn. One at a time: while a turn is being made (or its create is on the way) the
+   * ask waits for it to finish — a create sent over a turn in progress is refused by the API, and the turn it was
+   * for would be lost.
+   */
+  respond(response = null) {
+    // A create the API never answered (no "created", no error) must not hold every later turn back.
+    if (this.creating && now() - this.creating > 4000) this.creating = 0;
+    if (this.responding || this.creating) {
+      this.queued = response ?? this.queued ?? {};
+      return;
+    }
+    this.creating = now();
+    if (this.pendingClose) this.byeAsked = true;
+    this.aiSend(response ? { type: "response.create", response } : { type: "response.create" });
+  }
+
+  /** How much of the desk's audio Twilio still has to play, in ms. */
+  queuedMs() {
+    return this.item ? Math.max(0, this.item.ms - (now() - this.item.startedAt)) : 0;
+  }
+
+  /**
+   * The desk's last words are out: hang up once the caller has HEARD them — Twilio echoes the "bye" mark when the audio
+   * before it has played. The fallback is that audio's own length and a little (it was three seconds flat, which cut
+   * a goodbye longer than that).
+   */
+  closeWhenPlayed() {
+    const why = this.pendingClose;
+    if (!why || this.byeMarked) return;
+    this.byeMarked = true;
+    this.unwatchQuiet();
+    const seq = ++this.closeSeq;
+    this.twilioSend({ event: "mark", streamSid: this.streamSid, mark: { name: "bye" } });
+    this.timers.push(
+      setTimeout(() => {
+        // Called off since (the caller spoke over the goodbye), or already closed by the mark.
+        if (seq !== this.closeSeq || this.pendingClose !== why) return;
+        this.pendingClose = null;
+        void this.finish(why);
+      }, Math.min(20_000, this.queuedMs() + 2500)),
+    );
+  }
+
+  /**
+   * A QUIET LINE (2026-11-21). Nothing used to end a call nobody was on — a pocket dial, a caller who put the phone
+   * down — until the ten-minute cap, on the company's minutes. Now, once the desk has finished speaking and the
+   * caller says nothing: after QUIET.firstMs the desk asks into the silence (or says "take your time" when they asked
+   * it to wait); after QUIET.asks of those unanswered in a row it says goodbye and hangs up. Any word from the caller
+   * starts the count again.
+   */
+  watchQuiet() {
+    this.unwatchQuiet();
+    if (!this.quietMs.firstMs || this.ended || this.pendingClose || !this.ai) return;
+    this.quiet.timer = setTimeout(() => this.onQuiet(), this.quiet.asked ? this.quietMs.nextMs : this.quietMs.firstMs);
+  }
+
+  unwatchQuiet() {
+    if (this.quiet.timer) clearTimeout(this.quiet.timer);
+    this.quiet.timer = null;
+  }
+
+  onQuiet() {
+    this.quiet.timer = null;
+    if (this.ended || this.pendingClose || this.turn || this.deskSpeaking() || this.responding || this.creating || this.working) return;
+    if (this.quiet.asked >= this.quietMs.asks) {
+      // Nobody there: the last words, then the line closes — a hang-up, not a message to record.
+      if (this.outcome === "voicemail") this.outcome = "done";
+      this.pendingClose = "ended";
+      this.respond({ instructions: "The line has stayed silent. Say, in one short sentence, that you can't hear anyone and that they are welcome to call back any time — then nothing more." });
+      return;
+    }
+    this.quiet.asked += 1;
+    this.stats.nudges += 1;
+    this.respond({ instructions: "The caller has been silent for several seconds. If they asked you to wait or are looking something up, say only a brief \"Take your time.\" Otherwise ask once, gently, whether they are still there — a few words, a different wording than last time. Do not repeat your last question." });
   }
 
   /** The desk's audio is still playing to the caller. */
@@ -239,13 +400,25 @@ export class Call {
     }
     t.frames += 1;
     if (level > Math.max(400, this.noiseFloor * 2.5)) t.loud += 1;
-    if (t.overDesk && !t.interrupted && this.deskSpeaking() && (t.loud * FRAME_MS >= TURN.bargeMs || t.frames * FRAME_MS >= TURN.bargeFallbackMs)) this.interrupt();
+    // Sound at all, for the quiet caller the loud measure misses. Counted by SOUND, not by time: a detector that ends
+    // a turn by meaning keeps a cough's turn open for seconds while it waits for more, and time alone would then
+    // have cut the desk off for a cough (2026-11-21).
+    if (level > Math.max(150, this.noiseFloor * 1.3)) t.audible += 1;
+    if (t.overDesk && !t.interrupted && this.deskSpeaking() && (t.loud * FRAME_MS >= TURN.bargeMs || t.audible * FRAME_MS >= TURN.bargeFallbackMs)) this.interrupt();
   }
 
   /** The caller really talks over the desk: stop it where it is, and tell the model how much was heard. */
   interrupt() {
     if (this.turn) this.turn.interrupted = true;
     this.stats.interruptions += 1;
+    // They spoke over the goodbye — "oh, one more thing": the hang-up is called off and they are answered, as a
+    // person at a desk would. (A transfer under way still goes through.)
+    if (this.pendingClose === "ended") {
+      this.pendingClose = null;
+      this.byeAsked = false;
+      this.byeMarked = false;
+      this.closeSeq += 1;
+    }
     if (this.item?.id) {
       const heard = Math.max(0, Math.min(this.item.ms, now() - this.item.startedAt));
       this.aiSend({ type: "conversation.item.truncate", item_id: this.item.id, content_index: 0, audio_end_ms: Math.round(heard) });
@@ -266,11 +439,9 @@ export class Call {
       if (itemId) this.aiSend({ type: "conversation.item.delete", item_id: itemId });
       return;
     }
-    if (this.responding) {
-      this.wantResponse = true;
-      return;
-    }
-    this.aiSend({ type: "response.create" });
+    // The caller is there.
+    this.quiet.asked = 0;
+    this.respond();
   }
 
   aiSend(obj) {
@@ -289,18 +460,28 @@ export class Call {
     if (AUDIO_DELTA.has(t) && ev.delta) {
       if (!this.item || (ev.item_id && this.item.id !== ev.item_id)) this.item = { id: ev.item_id ?? null, startedAt: now(), ms: 0 };
       this.item.ms += (String(ev.delta).length * 3) / 4 / 8; // base64 → μ-law bytes → ms at 8 kHz
+      this.spoke = true;
+      this.creating = 0;
+      this.unwatchQuiet();
       this.twilioSend({ event: "media", streamSid: this.streamSid, media: { payload: ev.delta } });
       this.twilioSend({ event: "mark", streamSid: this.streamSid, mark: { name: `a${this.audioGen}` } });
       this.unplayed += 1;
       return;
     }
+    if (t === "session.updated") {
+      this.greet();
+      return;
+    }
     if (t === "response.created") {
       this.responding = true;
+      this.creating = 0;
+      this.spoke = false;
       return;
     }
     if (t === "input_audio_buffer.speech_started") {
       // A turn opens. Whether it interrupts the desk is decided frame by frame (hear) — not on the first sound.
-      this.turn = { overDesk: this.deskSpeaking(), loud: 0, frames: 0, interrupted: false };
+      this.turn = { overDesk: this.deskSpeaking(), loud: 0, audible: 0, frames: 0, interrupted: false };
+      this.unwatchQuiet();
       return;
     }
     if (t === "input_audio_buffer.committed") {
@@ -316,34 +497,57 @@ export class Call {
       return;
     }
     if (t === "response.function_call_arguments.done") {
-      await this.tool(ev.name, ev.call_id, ev.arguments);
+      this.creating = 0;
+      this.working += 1;
+      try {
+        await this.tool(ev.name, ev.call_id, ev.arguments);
+      } finally {
+        this.working -= 1;
+      }
       return;
     }
     if (t === "response.done") {
       this.responding = false;
-      if (this.wantResponse && !this.pendingClose) {
-        this.wantResponse = false;
-        this.aiSend({ type: "response.create" });
+      this.creating = 0;
+      const spoke = this.spoke;
+      this.spoke = false;
+      // The goodbye (or "putting you through now") has been made: hang up once it has played.
+      if (this.pendingClose && this.byeAsked) {
+        this.closeWhenPlayed();
+        return;
       }
-    }
-    if (t === "response.done" && this.pendingClose) {
-      // The goodbye (or the "transferring you now") has been generated: a mark after it, so
-      // Twilio tells us when it has PLAYED; three seconds as the fallback.
-      const why = this.pendingClose;
-      this.twilioSend({ event: "mark", streamSid: this.streamSid, mark: { name: "bye" } });
-      this.timers.push(
-        setTimeout(() => {
-          if (this.pendingClose === why) this.pendingClose = null;
-          void this.finish(why);
-        }, 3000),
-      );
+      if (this.queued) {
+        const next = this.queued;
+        this.queued = null;
+        this.respond(Object.keys(next).length ? next : null);
+        return;
+      }
+      // A turn that made no sound (a tool call alone) leaves the line as it was: the quiet clock runs on.
+      if (!spoke && !this.deskSpeaking()) this.watchQuiet();
       return;
     }
     if (t === "error") {
       const msg = (ev.error && typeof ev.error.message === "string" ? ev.error.message : JSON.stringify(ev.error ?? ev)).slice(0, 300);
+      // The API refused the session itself (a setting this model or this account does not take): the call goes on
+      // with the settings every call ran on before — never a hello from a session with no instructions.
+      if (ev.error?.event_id === SESSION_EVENT && !this.fellBack) {
+        this.fellBack = msg;
+        this.log(`session refused, falling back to the settings from before: ${msg}`);
+        this.aiSend(sessionUpdate(this.brief, this.api, { safe: true }));
+        return;
+      }
+      // Even the settings from before were refused: a session with no instructions must not answer a customer — the
+      // call fails here, and the app's TwiML takes a message instead.
+      if (ev.error?.event_id === SESSION_EVENT_SAFE && !this.greeted) {
+        this.lastError = msg;
+        void this.fail(`openai refused the session: ${msg}`);
+        return;
+      }
       // A cancel sent while nothing was playing is nothing wrong (the caller spoke in a gap); not a failure to report.
       // Nor is a cut that came after the audio ended, or a dropped sound already gone.
       if (/cancellation failed|no active response|audio_end_ms|truncat|item.*not found|does not exist/i.test(msg)) return;
+      // A create the API refused never becomes a turn: do not wait for it.
+      this.creating = 0;
       this.lastError = msg;
       this.log(`openai error: ${msg}`);
     }
@@ -357,6 +561,8 @@ export class Call {
       args = {};
     }
     let output;
+    /** The result goes back to the model, and it is not asked for a turn: the line is the caller's. */
+    let hold = false;
     try {
       switch (name) {
         case "open_times": {
@@ -385,13 +591,22 @@ export class Call {
         case "transfer_call":
           this.outcome = "transfer";
           this.pendingClose = "transfer";
-          output = { transferring: true, say: "Tell the caller you are putting them through now, briefly." };
+          output = { transferring: true, say: "If you have not told the caller yet, say in a few words that you are putting them through now. Nothing else." };
           break;
-        case "end_call":
+        case "end_call": {
+          // "Is there anything else I can help you with?" and end_call in one breath would hang up on the answer.
+          // A question just asked stands: the call stays open and the caller's reply is waited for, in silence.
+          const last = this.spoke ? ([...this.transcript].reverse().find((l) => l.role === "desk")?.text ?? "") : "";
+          if (/\?["'”’)\s]*$/.test(last)) {
+            output = { ended: false, say: "You just asked the caller a question: the call stays open for their answer. End the call only after the goodbyes." };
+            hold = true;
+            break;
+          }
           if (this.outcome === "voicemail") this.outcome = "done";
           this.pendingClose = "ended";
-          output = { ending: true, say: "Say goodbye briefly." };
+          output = { ending: true, say: "If you have not said goodbye yet, say it now in one short, warm sentence. Nothing else." };
           break;
+        }
         default: {
           // A tool the brief brought (an outreach call's): the app runs it.
           if (!this.briefTools().some((t) => t.name === name)) {
@@ -407,7 +622,15 @@ export class Call {
       output = { error: `JobFlex could not do that right now: ${e.message}` };
     }
     this.aiSend({ type: "conversation.item.create", item: { type: "function_call_output", call_id: callId, output: JSON.stringify(output) } });
-    this.aiSend({ type: "response.create" });
+    // The call is ending and the desk already said its last words in this very turn (the goodbye, then end_call):
+    // no second goodbye — hang up once those words have played.
+    if (this.pendingClose && this.spoke && (name === "end_call" || name === "transfer_call")) {
+      this.byeAsked = true;
+      this.closeWhenPlayed();
+      return;
+    }
+    if (hold) return;
+    this.respond();
   }
 
   /** The tools this call's brief brought, if any (else the desk's own, TOOLS). */
@@ -431,16 +654,17 @@ export class Call {
     if (this.ended) return;
     this.ended = true;
     for (const t of this.timers) clearTimeout(t);
+    this.unwatchQuiet();
     const seconds = Math.round((now() - this.startedAt) / 1000);
     // The desk never said a word and something went wrong: that is a failed call, not a voicemail.
     if (this.outcome === "voicemail" && !this.transcript.some((l) => l.role === "desk") && (this.lastError || /^openai/.test(why))) {
       this.outcome = "failed";
       this.lastError = this.lastError ?? `the realtime session ended (${why}) before the desk spoke`;
     }
-    this.log(`call ${this.callSid ?? "?"} ended (${why}) · ${this.outcome} · ${seconds}s · ${this.transcript.length} lines · ${this.stats.interruptions} interrupted · ${this.stats.ignored} sounds ignored${this.lastError ? ` · ${this.lastError}` : ""}`);
+    this.log(`call ${this.callSid ?? "?"} ended (${why}) · ${this.outcome} · ${seconds}s · ${this.transcript.length} lines · ${this.stats.interruptions} interrupted · ${this.stats.ignored} sounds ignored · ${this.stats.nudges} asked into silence${this.lastError ? ` · ${this.lastError}` : ""}`);
     if (this.token && this.brief) {
       try {
-        await this.app.post("/api/desk/call-end", { token: this.token, outcome: this.outcome, transcript: this.transcript, seconds, booked: this.booked, messageTaken: this.messageTaken, why, error: this.lastError });
+        await this.app.post("/api/desk/call-end", { token: this.token, outcome: this.outcome, transcript: this.transcript, seconds, booked: this.booked, messageTaken: this.messageTaken, why, error: this.lastError, fellBack: this.fellBack, heard: this.stats });
       } catch (e) {
         this.log(`call-end not delivered: ${e.message}`);
       }
@@ -458,10 +682,25 @@ export class Call {
   }
 }
 
-/** The turn detector: strict and patient; the server neither answers nor interrupts by itself — the Call decides. */
-export function turnDetection() {
-  return { type: "server_vad", threshold: TURN.threshold, prefix_padding_ms: TURN.prefixMs, silence_duration_ms: TURN.silenceMs, create_response: false, interrupt_response: false };
+/**
+ * How this call listens: the brief's `listen` when the app sends one ({ mode, eagerness, silenceMs }), else the
+ * server's own settings. TURN_MODE=server on Fly wins over any brief — the way back if the meaning rule misbehaves.
+ */
+export function listenFor(brief) {
+  const l = brief && typeof brief.listen === "object" && brief.listen ? brief.listen : {};
+  const mode = process.env.TURN_MODE === "server" ? "server" : l.mode === "server" || l.mode === "semantic" ? l.mode : TURN.mode;
+  const silenceMs = Number.isFinite(Number(l.silenceMs)) && Number(l.silenceMs) >= 200 && Number(l.silenceMs) <= 2000 ? Number(l.silenceMs) : TURN.silenceMs;
+  return { mode, eagerness: EAGERNESS.includes(l.eagerness) ? l.eagerness : TURN.eagerness, silenceMs };
 }
+
+/** The turn detector. Either way the server neither answers nor interrupts by itself — the Call decides. */
+export function turnDetection(listen = listenFor(null)) {
+  if (listen.mode === "semantic") return { type: "semantic_vad", eagerness: listen.eagerness, create_response: false, interrupt_response: false };
+  return { type: "server_vad", threshold: TURN.threshold, prefix_padding_ms: TURN.prefixMs, silence_duration_ms: listen.silenceMs, create_response: false, interrupt_response: false };
+}
+
+/** The session as it ran until 2026-11-21 — the pause rule and nothing new — for a session the API refused. */
+const SAFE_LISTEN = { mode: "server", eagerness: "medium", silenceMs: 800 };
 
 /** The tools a session offers: the brief's own when it brings them (each a function with a name), else the desk's. */
 export function toolsFor(brief) {
@@ -469,9 +708,19 @@ export function toolsFor(brief) {
   return own.length ? own : TOOLS;
 }
 
-/** The realtime session for a brief — GA shape, or the beta shape when REALTIME_API=beta. */
-export function sessionUpdate(brief, api = "ga") {
+/** The model that writes down what the caller said (the call's transcript on the Phone page — the desk itself hears the audio). */
+const TRANSCRIBE = process.env.TRANSCRIBE_MODEL || "gpt-4o-mini-transcribe";
+/** Reasoning models (gpt-realtime-2 and later) think before they speak: the least of it, for the phone. */
+const REASONING = ["minimal", "low", "medium", "high"].includes(process.env.REASONING_EFFORT) ? process.env.REASONING_EFFORT : "minimal";
+const reasons = (model) => /realtime-(?:[2-9]|\d\d)/.test(String(model || ""));
+
+/**
+ * The realtime session for a brief — GA shape, or the beta shape when REALTIME_API=beta. `safe`: the settings every
+ * call ran on before 2026-11-21, sent again when the API refuses the session (Call.onOpenAI).
+ */
+export function sessionUpdate(brief, api = "ga", { safe = false, model = process.env.VOICE_MODEL || "" } = {}) {
   const voice = brief.voice || "marin";
+  const listen = safe ? SAFE_LISTEN : listenFor(brief);
   if (api === "beta") {
     return {
       type: "session.update",
@@ -481,9 +730,9 @@ export function sessionUpdate(brief, api = "ga") {
         voice,
         input_audio_format: "g711_ulaw",
         output_audio_format: "g711_ulaw",
-        input_audio_transcription: { model: "gpt-4o-mini-transcribe" },
+        input_audio_transcription: { model: TRANSCRIBE },
         ...(TURN.noiseReduction ? { input_audio_noise_reduction: { type: TURN.noiseReduction } } : {}),
-        turn_detection: turnDetection(),
+        turn_detection: turnDetection(listen),
         tools: toolsFor(brief),
         tool_choice: "auto",
       },
@@ -491,6 +740,8 @@ export function sessionUpdate(brief, api = "ga") {
   }
   return {
     type: "session.update",
+    // The id comes back on an error about THIS event — how a refused session is told from any other error.
+    event_id: safe ? SESSION_EVENT_SAFE : SESSION_EVENT,
     session: {
       type: "realtime",
       instructions: brief.instructions,
@@ -498,14 +749,18 @@ export function sessionUpdate(brief, api = "ga") {
       audio: {
         input: {
           format: { type: "audio/pcmu" },
-          transcription: { model: "gpt-4o-mini-transcribe" },
+          transcription: { model: safe ? "gpt-4o-mini-transcribe" : TRANSCRIBE },
           ...(TURN.noiseReduction ? { noise_reduction: { type: TURN.noiseReduction } } : {}),
-          turn_detection: turnDetection(),
+          turn_detection: turnDetection(listen),
         },
         output: { format: { type: "audio/pcmu" }, voice },
       },
+      ...(!safe && reasons(model) ? { reasoning: { effort: REASONING } } : {}),
       tools: toolsFor(brief),
       tool_choice: "auto",
     },
   };
 }
+
+export const SESSION_EVENT = "desk_session";
+export const SESSION_EVENT_SAFE = "desk_session_safe";

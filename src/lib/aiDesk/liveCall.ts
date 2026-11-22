@@ -18,6 +18,7 @@ import { logActivity } from "@/lib/activityLog";
 import { emailFromNotes } from "./intakeNotes";
 import { companyFacts } from "./facts";
 import { readDeskSettings } from "./numbers";
+import { listenBrief } from "./shared";
 import { deskInstructions, profileFromFacts, withFinancingAnswer } from "./profile";
 import { deskFinancingAnswer } from "@/lib/financing/desk";
 import { noteDeskUse } from "./usage";
@@ -34,6 +35,8 @@ export type CallOutcome = {
   at: string;
   /** Why the desk could not take the call — OpenAI's error, or the session never opening (voice/call.mjs). */
   error?: string | null;
+  /** The API refused the session as sent and the call ran on the settings from before — its words (voice/call.mjs fellBack). */
+  fellBack?: string | null;
 };
 
 const outcomeKey = (callSid: string) => `callout:${callSid}`;
@@ -60,7 +63,12 @@ async function knownCaller(organizationId: string, from: string): Promise<{ name
   return { name: match.name, lastVisit: last ? `${last.title} (${last.startsAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })})` : null };
 }
 
-export async function callBrief(t: { callSid: string; organizationId: string; from: string }): Promise<{ ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; tools?: unknown[] } | { ok: false; error: string }> {
+/** What the voice server is sent for a call. `greeting`: the hello, said word for word as the call opens; `listen`:
+ *  how long an unfinished thought is waited for (both read by voice/call.mjs since its build 2 — an older server says
+ *  the GREETING section of the instructions and listens by its own settings). */
+export type CallBrief = { ok: true; instructions: string; voice: string; maxSeconds: number; callSid: string; greeting: string; listen: ReturnType<typeof listenBrief>; tools?: unknown[] };
+
+export async function callBrief(t: { callSid: string; organizationId: string; from: string }): Promise<CallBrief | { ok: false; error: string }> {
   const [facts, settings, caller, balance, smart] = await Promise.all([
     companyFacts(t.organizationId),
     readDeskSettings(t.organizationId),
@@ -79,12 +87,15 @@ export async function callBrief(t: { callSid: string; organizationId: string; fr
     `THIS CALL: it is ${nowWords} (${facts.timezone}). The caller's number is ${t.from}${caller ? `, which belongs to ${caller.name}, a client the company knows${caller.lastVisit ? ` (last visit: ${caller.lastVisit})` : ""} — greet them by name once they confirm it is them` : " — not a client the company knows yet"}.`,
     "Offer only times that open_times returns, and book only with book_visit. When the caller gives no other number, their phone is the number they are calling from.",
     // SmartBook follows a message up with times — by text only with the caller's yes (owner, 2026-10-31, decision 2).
-    !smart && (await textsAfterMessage(t.organizationId)) ? "TEXTS: before take_message, ask whether the company may text them at that number about times for a visit, and add a line \"Texts: yes\" or \"Texts: no\" to the message." : "",
+    // …and the caller is told what happens next, so no message ends in "someone will call" when a text is on its way.
+    !smart && (await textsAfterMessage(t.organizationId))
+      ? "TEXTS: before take_message, ask whether the company may text them at that number about times for a visit, and add a line \"Texts: yes\" or \"Texts: no\" to the message. If they said yes, tell them a text with a few open times is on its way and they can pick one by replying; if no, that the office will call them. When no open time suits them, put the day and time they would like in the message (\"Prefers: Saturday morning\") — the team answers it."
+      : "",
     smart?.lines ?? "",
   ].filter(Boolean).join("\n");
   // A call is capped at ten minutes, or at what is left on the balance (a minute at least, so the desk can say so).
   const maxSeconds = balance ? Math.max(60, Math.min(600, balance.remainingSeconds)) : 600;
-  return { ok: true, instructions: `${deskInstructions(profile, facts, settings.mode, settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, ...(smart ? { tools: smart.tools } : {}) };
+  return { ok: true, instructions: `${deskInstructions(profile, facts, settings.mode, settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting: profile.greeting, listen: listenBrief(settings.listen), ...(smart ? { tools: smart.tools } : {}) };
 }
 
 /** SmartBook would text a caller who left a message (it is on, answers desk messages, and texts). */
@@ -169,9 +180,9 @@ const stripTextsLine = (about: string) => about.replace(/^\s*texts?\s*:\s*(yes|n
 
 /** `newLead: false` — the desk's own call to a lead (lib/aiDesk/leadCalls): its transcript never makes a second lead; SmartBook's callers
  *  pass it too (the lead is on file). */
-export async function finishCall(t: { callSid: string; organizationId: string }, input: { outcome: CallOutcome["outcome"]; transcript: Array<{ role: string; text: string }>; seconds: number; booked: { appointmentId: string } | null; messageTaken: boolean; error?: string | null }, opts: { newLead?: boolean } = {}): Promise<void> {
+export async function finishCall(t: { callSid: string; organizationId: string }, input: { outcome: CallOutcome["outcome"]; transcript: Array<{ role: string; text: string }>; seconds: number; booked: { appointmentId: string } | null; messageTaken: boolean; error?: string | null; fellBack?: string | null }, opts: { newLead?: boolean } = {}): Promise<void> {
   const text = input.transcript.map((l) => `${l.role === "desk" ? "Desk" : "Caller"}: ${l.text}`).join("\n").slice(0, 20_000);
-  const outcome: CallOutcome = { outcome: input.outcome, appointmentId: input.booked?.appointmentId ?? null, seconds: Math.max(0, Math.round(input.seconds)), messageTaken: input.messageTaken, at: new Date().toISOString(), error: typeof input.error === "string" && input.error ? input.error.slice(0, 300) : null };
+  const outcome: CallOutcome = { outcome: input.outcome, appointmentId: input.booked?.appointmentId ?? null, seconds: Math.max(0, Math.round(input.seconds)), messageTaken: input.messageTaken, at: new Date().toISOString(), error: typeof input.error === "string" && input.error ? input.error.slice(0, 300) : null, ...(typeof input.fellBack === "string" && input.fellBack ? { fellBack: input.fellBack.slice(0, 300) } : {}) };
   const key = outcomeKey(t.callSid);
   await db.syncState.upsert({ where: { key }, create: { key, cursor: JSON.stringify(outcome) }, update: { cursor: JSON.stringify(outcome) } });
   await db.aiPhoneCall.updateMany({ where: { callSid: t.callSid, organizationId: t.organizationId }, data: { status: "COMPLETED", endedAt: new Date(), durationSeconds: outcome.seconds } });
@@ -180,6 +191,8 @@ export async function finishCall(t: { callSid: string; organizationId: string },
   // Overage off the packs, auto top-up, the out-of-minutes notice (lib/aiDesk/minutes).
   await settleDeskUse(t.organizationId);
   void import("@/lib/trialMeter").then((m) => m.notePaidCall("openai", "realtime-minute", { units: Math.max(1, Math.ceil(outcome.seconds / 60)), orgId: t.organizationId })).catch(() => null);
-  // The transcript on the Phone page, summarized as before; a lead only when the desk booked nothing and took no message.
-  if (text) await attachTranscript(t.callSid, text, { lead: opts.newLead !== false && !input.booked && !input.messageTaken }).catch(() => null);
+  // The transcript on the Phone page, summarized as before; a lead only when the desk booked nothing and took no
+  // message — and somebody actually spoke (a silent line the desk hung up on is nobody's request).
+  const callerSpoke = input.transcript.some((l) => l.role !== "desk" && l.text.trim().length > 0);
+  if (text) await attachTranscript(t.callSid, text, { lead: opts.newLead !== false && !input.booked && !input.messageTaken && callerSpoke }).catch(() => null);
 }

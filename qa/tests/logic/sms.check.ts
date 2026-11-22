@@ -246,7 +246,7 @@ check("the monthly allowance grows with the plan and defaults to the free tier",
     D.callsGo({ mode: "ANSWER", assistantOnPlan: false, companyPhone: null }) === "none");
   const fwd = V.forwardTwiml({ baseUrl: "https://www.jobflex.app", number: "+14255550100" });
   check("forwarding rings the company phone and comes back to the dial result", /<Dial action="https:\/\/www\.jobflex\.app\/api\/twilio\/voice\/dial" method="POST" timeout="25">\+14255550100<\/Dial>/.test(fwd));
-  check("the assistant's greeting names the company", D.greetingFor("Ridgeline Roofing").startsWith("Thanks for calling Ridgeline Roofing.") && /<Say voice="alice">Thanks for calling Ridgeline Roofing\./.test(V.recordingTwiml({ baseUrl: "https://x", greeting: D.greetingFor("Ridgeline Roofing") })));
+  check("the assistant's greeting names the company", D.greetingFor("Ridgeline Roofing").startsWith("Thanks for calling Ridgeline Roofing.") && /<Say language="en-US" voice="Polly\.Joanna-Neural">Thanks for calling Ridgeline Roofing\./.test(V.recordingTwiml({ baseUrl: "https://x", greeting: D.greetingFor("Ridgeline Roofing") })));
 }
 
 // ── every texting action answers in words (lib/sms/actionGuard, 2026-10-14) ──
