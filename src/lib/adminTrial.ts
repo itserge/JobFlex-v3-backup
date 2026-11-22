@@ -172,8 +172,8 @@ export function includedTools(slug: string): ToolId[] {
 }
 
 /** The new plans' record for an admin trial: the first picked tool is the main one, Advanced's two trade picks are its
- *  chosen pair, and every other pick is a try that ends with the trial and is never billed (removedAt — the try's
- *  "stays open until its end, isn't billed" state, so the hourly sweep neither reminds nor bills it). */
+ *  chosen pair, and every other pick is a try that ends with the trial and is never billed — a try of the free days
+ *  (`trial`, owner 2026-11-21), stamped removedAt too, so the hourly sweep neither reminds nor bills it either way. */
 function toolsRecordFor(slug: string, picked: ToolId[], startedAt: Date, until: Date): ToolsRecord | null {
   const size = toolPlanBySlug(slug);
   if (!size) return null;
@@ -186,7 +186,7 @@ function toolsRecordFor(slug: string, picked: ToolId[], startedAt: Date, until: 
   const rest = extra.filter((t) => !rec.chosenTrade.includes(t));
   rec.main = rest[0] ?? null;
   for (const t of rest.slice(1)) {
-    rec.tries[t] = { startedAt: startedAt.toISOString(), endsAt: until.toISOString(), onLine: false, removedAt: startedAt.toISOString() };
+    rec.tries[t] = { startedAt: startedAt.toISOString(), endsAt: until.toISOString(), onLine: false, trial: true, removedAt: startedAt.toISOString() };
   }
   return rec;
 }

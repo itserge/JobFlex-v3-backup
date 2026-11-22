@@ -11,9 +11,10 @@ import "../_lib/_server-only";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { defaultDeckDesign, normalizeDeckDesign, type DeckDesign } from "../../../src/lib/deck/design";
-import { PD_LIMITS, cleanAsk, normalizeFromPhoto, parsePhotoDeckRead, refusedPhotoDeck, refusedPick, sniffImage, type PhotoDeckRead, type PhotoDeckSizes } from "../../../src/lib/deck/photoDeckRead";
+import { PD_LIMITS, cleanAsk, normalizeFromPhoto, parsePhotoDeckRead, readByClaude, readerCaution, refusedPhotoDeck, refusedPick, sniffImage, type PhotoDeckRead, type PhotoDeckSizes } from "../../../src/lib/deck/photoDeckRead";
 import { checkPhotoDeckSizes, colourGap, estimateLines, nearestColour, photoDeckDesign, photoDeckSizeOffers, photoDeckUnconfirmed } from "../../../src/lib/deck/photoDeck";
 import { photoDeckIssues, photoDeckJsonSchema, photoDeckSchema, unquote } from "../../../src/lib/deck/photoDeckSchema";
+import { outlineParts, parseOutline, snapHeading, type PdEdge } from "../../../src/lib/deck/photoDeckOutline";
 import { priceDeck } from "../../../src/lib/deck/pricing";
 import { settleDesign } from "../../../src/lib/deck/settle";
 import { checkSummary, deckChecks, applyDeckPatch } from "../../../src/lib/deck/checks";
@@ -39,7 +40,7 @@ function answer(over: Over = {}): Record<string, unknown> {
     subject: { kind: "deck", confidence: 0.95, reason: "a deck" },
     summary: "A deck.",
     placement: "attached",
-    shape: { kind: "rectangle", widthToDepth: 1.33, notchCorner: "none", notchWidthShare: 0, notchDepthShare: 0, other: "", certainty: "seen", sections: [] },
+    shape: { kind: "rectangle", widthToDepth: 1.33, notchCorner: "none", notchWidthShare: 0, notchDepthShare: 0, other: "", certainty: "seen", sections: [], outline: [] },
     size: { statedWidthFt: 0, statedDepthFt: 0, statedHeightIn: 0, estWidthFt: 0, estDepthFt: 0, estHeightIn: 0, basis: "", heightClass: "unknown" },
     levels: { count: 1, lower: "none", widthShare: 0, depthShare: 0, align: "centre", stepsDown: 0, certainty: "seen" },
     decking: { material: "wood", colorName: "", hex: "", direction: "along-house", border: 0, borderHex: "", breakers: 0, certainty: "seen" },
@@ -324,10 +325,28 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     // THE READ, against a stand-in for Anthropic's API on this machine: what it answers is set per test.
     let plan: Array<(body: Record<string, unknown>) => { status: number; sse?: unknown[]; json?: unknown }> = [];
     const seenBodies: Array<Record<string, unknown>> = [];
+    // (The same stand-in answers as OpenAI's API too: which models the key's project has, and one structured response.)
+    const openaiMissing = new Set<string>();
+    const openaiBodies: Array<Record<string, unknown>> = [];
+    let openaiAnswer: unknown = null;
     const server = http.createServer((req, res) => {
       let raw = "";
       req.on("data", (c) => (raw += c));
       req.on("end", () => {
+        const model = /\/models\/([^/?]+)/.exec(req.url ?? "")?.[1];
+        if (req.method === "GET" && model) {
+          const gone = openaiMissing.has(decodeURIComponent(model));
+          res.writeHead(gone ? 404 : 200, { "content-type": "application/json" });
+          res.end(JSON.stringify(gone ? { error: { message: "no such model", type: "invalid_request_error", code: "model_not_found" } } : { id: model, object: "model", created: 0, owned_by: "openai" }));
+          return;
+        }
+        if (/\/responses$/.test(req.url ?? "")) {
+          const sent = JSON.parse(raw || "{}") as Record<string, unknown>;
+          openaiBodies.push(sent);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ id: "resp_1", object: "response", created_at: 0, status: "completed", model: sent.model, output: [{ id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(openaiAnswer), annotations: [] }] }], usage: { input_tokens: 10, output_tokens: 10, total_tokens: 20 } }));
+          return;
+        }
         const body = JSON.parse(raw || "{}") as Record<string, unknown>;
         seenBodies.push(body);
         const step = plan.shift();
@@ -386,7 +405,7 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     plan = [toolAnswer(answer({ size: { statedWidthFt: 16 } }))];
     let r = await ask(form());
     const sent = seenBodies.at(-1) as { messages: Array<{ content: Array<{ type: string; source?: { media_type: string; data: string }; text?: string }> }>; tools: Array<{ name: string; strict?: boolean }>; output_config: { effort: string } };
-    check("the read: the picture sent as bytes, the note with it, the tool to record with — and the reading back", r.ok && r.read.size.statedWidthFt === 16 && r.by === "claude-opus-5-5" && sent.messages[0].content[0].source?.media_type === "image/jpeg" && sent.messages[0].content[0].source.data === jpeg.toString("base64") && /Make it 16 feet wide/.test(sent.messages[0].content[1].text ?? "") && sent.tools[0].name === "record_deck_reading" && !sent.tools[0].strict && sent.output_config.effort === "medium", r);
+    check("the read: the picture sent as bytes, the note with it, the tool to record with — and the reading back, read by Claude", r.ok && r.fallback === null && r.read.size.statedWidthFt === 16 && r.by === "claude-opus-5-5" && sent.messages[0].content[0].source?.media_type === "image/jpeg" && sent.messages[0].content[0].source.data === jpeg.toString("base64") && /Make it 16 feet wide/.test(sent.messages[0].content[1].text ?? "") && sent.tools[0].name === "record_deck_reading" && !sent.tools[0].strict && sent.output_config.effort === "medium", r);
 
     plan = [toolAnswer({ ...answer(), railing: { ...(answer().railing as object), system: "bamboo" } }), toolAnswer(answer({ summary: "corrected" }))];
     seenBodies.length = 0;
@@ -443,7 +462,72 @@ const has = (list: string[], re: RegExp) => list.some((l) => re.test(l));
     delete process.env.ANTHROPIC_API_KEY;
     r = await ask(form());
     check("no AI key on the server: said, nothing to try again", !r.ok && r.reason === "no-key" && r.configured === false, r);
+
+    // WHICH MODEL READ IT (2026-11-22 — production had no Anthropic key: OpenAI's cheapest model read the owner's decks, and nothing said so).
+    check("a deck says when it was not Claude that read it — and says nothing when it was, or when it is not known", readByClaude("claude-opus-5-5") && !readByClaude("gpt-6-luna") && readerCaution("claude-opus-5-5") === null && readerCaution("") === null && /Read by gpt-6-luna, not Claude/.test(readerCaution("gpt-6-luna") ?? ""));
+    process.env.OPENAI_API_KEY = "stand-in";
+    process.env.OPENAI_BASE_URL = `${process.env.ANTHROPIC_BASE_URL}/v1`;
+    delete process.env.OPENAI_DECK_PHOTO_MODEL;
+    delete process.env.OPENAI_DECK_PHOTO_EFFORT;
+    openaiAnswer = answer({ summary: "read by the other one" });
+    r = await ask(form());
+    const oa = openaiBodies.at(-1) as { model: string; reasoning?: { effort: string }; input: Array<{ content: Array<{ type: string; image_url?: string }> | string }>; text: { format: { type: string; strict?: boolean } } } | undefined;
+    const img = Array.isArray(oa?.input[1]?.content) ? oa?.input[1].content.find((c) => c.type === "input_image") : undefined;
+    check("no Claude key on the server: OpenAI reads it — its larger model, thinking hard, held to the schema — and the reading SAYS so", r.ok && r.read.summary === "read by the other one" && r.by === "gpt-6.1-sol" && r.fallback?.why === "no-claude-key" && /Claude key is not set on this server \(ANTHROPIC_API_KEY/.test(r.fallback.words) && /gpt-6\.1-sol/.test(r.fallback.words) && oa?.model === "gpt-6.1-sol" && oa.reasoning?.effort === "high" && /^data:image\/jpeg;base64,/.test(img?.image_url ?? "") && oa.text.format.type === "json_schema" && oa.text.format.strict === true, r.ok ? { by: r.by, fallback: r.fallback, model: oa?.model, effort: oa?.reasoning } : r);
+
+    // (Whether a model is the project's is asked once and remembered: a model named in the environment that it has not
+    // got is passed over for the next in line.)
+    openaiMissing.add("gpt-9-none");
+    process.env.OPENAI_DECK_PHOTO_MODEL = "gpt-9-none";
+    r = await ask(form());
+    check("a model the key's project does not have is passed over for the next one", r.ok && r.by === "gpt-6.1-sol" && (openaiBodies.at(-1) as { model?: string }).model === "gpt-6.1-sol", r.ok ? r.by : r);
+    delete process.env.OPENAI_DECK_PHOTO_MODEL;
+
+    process.env.ANTHROPIC_API_KEY = "stand-in";
+    plan = [() => ({ status: 401, json: { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } } })];
+    r = await ask(form());
+    check("Claude's key refused: OpenAI reads it, and the reading says Claude failed and why", r.ok && r.fallback?.why === "claude-failed" && /Anthropic key on the server was not accepted/.test(r.fallback.words), r.ok ? r.fallback : r);
+    plan = [toolAnswer(answer())];
+    r = await ask(form());
+    check("…and with Claude answering again, nothing is said", r.ok && r.fallback === null && r.by === "claude-opus-5-5");
     server.close();
+  }
+
+  console.log("── 12. the outline traced from above (owner 2026-11-22: count the walls, the jogs, the angles)");
+  {
+    const e = (heading: number, length: number, kind: PdEdge["kind"] = "rail", seen: PdEdge["seen"] = "seen"): PdEdge => ({ heading, length, kind, seen });
+    check("a heading is put on the studio's eight ways, and how far off it was is known", snapHeading(312).snapped === 315 && snapHeading(312).off === 3 && snapHeading(-45).snapped === 315 && snapHeading(60).off === 15);
+    const rect = outlineParts([e(90, 12), e(0, 16), e(270, 12)], 16, 12)!;
+    check("a plain rectangle: one part, no cut, nothing said", rect.parts.length === 1 && !rect.parts[0].clipLeftFt && !rect.parts[0].clipRightFt && rect.differs.length === 0 && rect.edges === 3);
+    // The owner's photo: left side out, the deep part's front, a 45° run back, the shallower part's front (the stair), the right side back.
+    const jog = outlineParts([e(90, 12), e(0, 8), e(315, 3), e(0, 6, "stairs"), e(270, 9.9)], 20, 14)!;
+    check("a front that angles back at 45°: two parts, the deep one's right corner cut by the drop, the shallower one starting where the cut ends", jog.parts.length === 2 && jog.parts[0].yFt === 14 && (jog.parts[0].clipRightFt ?? 0) >= 2 && Math.abs(jog.parts[0].yFt - (jog.parts[0].clipRightFt ?? 0) - jog.parts[1].yFt) <= 0.5 && jog.parts[0].x1Ft === jog.parts[1].x0Ft && jog.parts[1].x1Ft === 20 && jog.angled === 1, jog.parts);
+    const corner = outlineParts([e(90, 9), e(45, 4.2), e(0, 12), e(270, 12)], 16, 12)!;
+    check("the deck's own front-left corner cut at 45°: one part, its left corner cut", corner.parts.length === 1 && (corner.parts[0].clipLeftFt ?? 0) >= 2.5 && corner.parts[0].x0Ft === 0, corner.parts);
+    const both = outlineParts([e(90, 9), e(45, 4.2), e(0, 10), e(315, 4.2), e(270, 9)], 18, 12)!;
+    check("both front corners cut: one part, both corners", both.parts.length === 1 && (both.parts[0].clipLeftFt ?? 0) > 0 && (both.parts[0].clipRightFt ?? 0) > 0, both.parts);
+    const step = outlineParts([e(90, 12), e(0, 8), e(270, 4), e(0, 8), e(270, 8)], 16, 12)!;
+    check("a square step in the front: two parts at their depths, no cut", step.parts.length === 2 && step.parts[0].yFt === 12 && step.parts[1].yFt === 8 && !step.parts[0].clipRightFt && step.steps === 1, step.parts);
+    const bay = outlineParts([e(90, 8), e(0, 5), e(90, 4), e(0, 6), e(270, 4), e(0, 5), e(270, 8)], 16, 12)!;
+    check("a bay out of the middle: three parts, the middle deepest", bay.parts.length === 3 && bay.parts[1].yFt === 12 && bay.parts[0].yFt === 8 && bay.parts[2].yFt === 8, bay.parts);
+    const sixty = outlineParts([e(90, 12), e(0, 8), e(300, 4), e(0, 6), e(270, 8.5)], 20, 14)!;
+    check("an edge at an angle the studio does not draw (60° on the plan): drawn at the nearest, and said with its angle", !!sixty && sixty.differs.some((d) => /angle the studio does not draw \(300°/.test(d)), sixty?.differs);
+    const slant = outlineParts([e(45, 10), e(0, 12), e(270, 7)], 16, 10)!;
+    check("a side that leaves the house at an angle: drawn square, and said", !!slant && slant.differs.some((d) => /left side leaves the house at an angle/.test(d)));
+    check("a U, or an edge back along the house the way it came: no front in parts (the sections are used)", outlineParts([e(90, 12), e(0, 8), e(270, 6), e(180, 4), e(270, 6)], 16, 12) === null);
+    check("too short a trace, or no side out from the house: none", outlineParts([e(0, 10), e(270, 10)], 16, 12) === null && outlineParts([e(0, 10), e(0, 4), e(270, 10)], 16, 12) === null);
+    check("a trace read back: junk dropped, headings kept in 0–360, a hidden edge carried on is said so", parseOutline([{ heading: -45, length: 3, kind: "rail", seen: "inferred" }, { heading: "x", length: 2 }, { heading: 90, length: 0 }, null]).length === 1 && parseOutline([{ heading: -45, length: 3 }])[0].heading === 315);
+
+    // The trace wins over the sections, and a reading that has both builds the trace.
+    const r = read({ shape: { kind: "other", other: "angled front", sections: [{ from: 0, to: 0.4, depthShare: 1, clipLeft: false, clipRight: false }, { from: 0.4, to: 1, depthShare: 0.6, clipLeft: false, clipRight: false }], outline: [e(90, 12), e(0, 8), e(315, 3), e(0, 6, "stairs"), e(270, 9.9)] }, railing: { present: "yes", system: "wood", balusters: "round" }, stairs: [{ side: "front", along: 0.9, widthFt: 4, steps: 5, shape: "straight", from: "upper", certainty: "seen" }] });
+    const { design: d, notes } = build(r, sizes(20, 14, 36));
+    const front = d.shape.kind === "wall" ? d.shape.front ?? [] : [];
+    check("built from the trace: the deep part's corner cut at 45° back to the shallower part — not the square notch the sections said", front.length === 2 && (front[0].clipRightFt ?? 0) >= 2 && front[1].yFt < front[0].yFt && has(notes.assumed, /traced from the photo, edge by edge \(5 edges\)/) && !has(notes.differs, /rectangle it fits in/), { front, assumed: notes.assumed.filter((a) => /traced/.test(a)), differs: notes.differs });
+    check("…the stair on the shallower part, and every code check passes", d.stairs[0].atFt > front[0].x1Ft - 1 && deckChecks(priceDeck(d, {}).structure).every((c) => c.level !== "fail"), deckChecks(priceDeck(d, {}).structure).filter((c) => c.level === "fail").map((c) => c.id));
+    const hidden = build(read({ shape: { kind: "other", outline: [e(90, 12, "rail", "inferred"), e(0, 8), e(315, 3), e(0, 6), e(270, 9.9)] } }), sizes(20, 14, 36));
+    check("an edge carried on to a railing piece where the deck is hidden: built, and said", has(hidden.notes.assumed, /carried on to a railing piece/));
+    const flat = build(read({ shape: { kind: "rectangle", outline: [e(90, 12), e(0, 16), e(270, 12)] } }), sizes(16, 12, 36)).design;
+    check("a trace of a plain rectangle leaves the studio's own rectangle", flat.shape.kind === "rect");
   }
 
   console.log("── 11. the manual workflow is as it was");

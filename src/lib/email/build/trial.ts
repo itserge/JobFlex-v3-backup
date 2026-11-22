@@ -100,6 +100,8 @@ export interface TrialEndingSoonInput {
   /** The new plans (Base + Tools, part 5 — lib/toolPlans/numbers toolsFirstBill): what the first bill is made of,
    *  "Professional $75", "Deck Studio $79", "2 more people $19.98". A Classic plan's letter has none. */
   bill?: string[];
+  /** The new plans (owner, 2026-11-21): the tools on a free try of the trial — they close on the day, never billed. */
+  trying?: string[];
 }
 
 const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
@@ -110,9 +112,12 @@ export function buildTrialEndingSoon(i: TrialEndingSoonInput): EmailDoc {
   const rows = shopRows(i.shop);
   const tools = (i.tools ?? []).slice(0, 4);
   const hasNumbers = rows.length > 0;
+  const trying = i.trying ?? [];
   const box: BoxRow[] = [
     ...(hasNumbers ? rows : tools.length ? [{ type: "field" as const, label: `In ${i.planName}`, value: listWords(tools) }] : []),
     ...(i.bill && i.bill.length > 1 ? [{ type: "field" as const, label: "Your first bill", value: i.bill.join(" + ") }] : []),
+    // The tools only tried in the free days: they close on the day and are never on the bill (owner, 2026-11-21).
+    ...(trying.length ? [{ type: "field" as const, label: "Tried, not billed", value: `${listWords(trying)} ${trying.length === 1 ? "closes" : "close"} on ${day}` }] : []),
     { type: "cond", label: `From ${day}`, chip: `${i.planName} · ${i.price}`, tone: "neutral" },
   ];
   return {
@@ -129,6 +134,11 @@ export function buildTrialEndingSoon(i: TrialEndingSoonInput): EmailDoc {
     cta: { label: "Review my plan", href: i.href },
     after: [
       `Nothing to do if ${i.planName} fits — it carries on by itself on ${day}.`,
+      ...(trying.length
+        ? [
+            `The ${trying.length === 1 ? "tool" : "tools"} you tried ${trying.length === 1 ? "closes" : "close"} on ${day} and ${trying.length === 1 ? "is" : "are"} never billed. Want to keep one? Make it your main tool before ${day}, or add it on the Subscription page after: 7 days free, then its own price.`,
+          ]
+        : []),
       `Want a smaller or bigger plan? Change it any time on the same page. Not for you? Cancel on the Subscription page before ${day} and nothing is charged.`,
       "Questions? Reply to this email and we'll help.",
     ],
@@ -136,10 +146,11 @@ export function buildTrialEndingSoon(i: TrialEndingSoonInput): EmailDoc {
   };
 }
 
-/* A FREE TRY ENDS TOMORROW (Base + Tools, part 3b — owner, 2026-11-10: "a reminder a day before"). The new plans'
+/* A FREE TRY ENDS TOMORROW (Base + Tools, part 3b — owner, 2026-11-10: "a reminder a day before"). A paying shop's
    tool tries go on the bill by themselves when they end, unless removed; this says so the day before: the tool, the
    day, the price, nothing to do to keep it, and the one place to remove it. One letter per shop, naming every try
-   that ends (lib/toolPlans/billing sendTryReminders, which also rings the owner's bell with the same line). */
+   that ends (lib/toolPlans/billing sendTryReminders, which also rings the owner's bell with the same line). A try of
+   the free days is never billed and gets no letter (owner, 2026-11-21). */
 export interface ToolTryEndingInput {
   name: string | null;
   /** lib/toolPlans/shared tryReminderWords: "Your Roof estimator is free until tomorrow". */

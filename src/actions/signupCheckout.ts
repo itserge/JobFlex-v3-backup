@@ -597,7 +597,8 @@ export async function completePendingSignup(
  * THE NEW PLANS AT THE CARD-LESS TRIAL'S START: which plans a sign-up may start now (lib/signupPricing
  * signupPlanRefusal), and for a new plan its size and its pick, read again on the server (never the browser's price).
  * `mainTool` is the pick as it goes on (ids, comma-separated, the first the main tool); `name` is what the confirmation
- * email calls it ("Professional + Deck Studio + Fence estimator").
+ * email calls it — what will be billed: the size and the main tool ("Professional + Deck Studio"; the other tools
+ * ticked are free tries, owner 2026-11-21).
  */
 async function cardlessPlanCheck(planSlug: string, mainTool: string | null | undefined): Promise<{ ok: true; mainTool: string | null; name: string | null } | { ok: false; error: string }> {
   const refusal = await signupPlanRefusal(planSlug);
@@ -913,7 +914,8 @@ type AccountBilling = {
   analyticsLive: boolean;
   /** The new plans: the main tool the subscription was priced with (null: none, or a Classic plan). */
   mainTool?: ToolId | null;
-  /** The new plans: the other tools ticked in the builder — lines riding the trial, written as its free tries. */
+  /** The new plans: the other tools ticked in the builder — no line, written as free tries (lib/toolPlans/cards
+   *  firstToolsRecord: in the free days never billed). */
   extraTools?: ToolId[];
 };
 

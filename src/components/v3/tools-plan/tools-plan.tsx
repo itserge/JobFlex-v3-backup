@@ -11,7 +11,12 @@
 // NO LOCKS (owner): what is tried or added shows in the menu at once — every success calls router.refresh(), which
 // re-renders the layout's menu and this page's own view. The answer is said inline, beside the button. Remove and a
 // plan change ask first, inline (a window.confirm doesn't exist in some in-app browsers); Try free needs no ask: the
-// button carries its date and the line under it the price and that it can be removed any time before.
+// button carries its date and the line under it what happens then.
+//
+// ONLY WHAT THEY CAME FOR IS BILLED (owner, 2026-11-21): in the free days a try is free until they end and then
+// closes by itself — never billed, so its row has no Remove, only "Make it my main tool" (the one tool billed with
+// the plan). Once paying, a try runs 7 days, then goes on the bill unless removed, and the tools tried in the free
+// days come first under Upgrade your plan, so a shop finds them again.
 //
 // Styles: ./tools-plan.module.css (every rule under `.tp`, controls at 0,3,0 — see its header).
 
@@ -167,14 +172,15 @@ function PlanBlock({ model, act, comeBack = false }: { model: ToolsView; act: Ac
  *  should clearly say it"): on the welcome page and on Subscription while the sign-up's trial runs. */
 function FreeDaysNote({ model }: { model: ToolsView }) {
   if (!model.inTrial || !model.trialDay || model.lapsed) return null;
+  const main = model.plan.mainLabel;
   return (
     <div className={s.freeNote} data-tools-free-note="">
       <p className={s.freeNoteH}>{`Your free days run until ${model.trialDay}`}</p>
       <ul className={s.freeNoteList}>
-        <li>Everything on your plan is free until then, the tools you picked too.</li>
-        <li>Don’t need a tool? Remove it before then and you never pay for it.</li>
-        <li>Want to test something else? Try any other tool free, or change your plan.</li>
-        <li>{`On ${model.trialDay} you pay only for what’s still on your plan.`}</li>
+        <li>{main ? `Your plan and your main tool, ${main}, are free until then.` : "Your plan is free until then."}</li>
+        <li>{`Try any other tool free too. It closes by itself on ${model.trialDay} and is never billed, so there’s nothing to remove.`}</li>
+        <li>{`Want to keep one after ${model.trialDay}? Make it your main tool, or add it once your plan has started: 7 days free, then its price.`}</li>
+        <li>{`On ${model.trialDay} you pay only for ${listAnd(["your plan", ...(main ? ["your main tool"] : []), ...(model.plan.extraPeople ? ["your extra people"] : [])])}.`}</li>
       </ul>
     </div>
   );
@@ -205,7 +211,14 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
       if (live) button = <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.ask(k)} data-tools-remove={t.id}>Remove</button>;
       break;
     case "trying":
-      if (t.removed) {
+      if (t.trial) {
+        // A try of the free days: free until they end, then it closes by itself — never billed, nothing to remove.
+        tag = <span className={cx(s.tag, s.tagTry)}>Free in your trial</span>;
+        state = <>Free until {t.day}, then it closes. Never billed.</>;
+        if (live && model.inTrial && model.switchTo.some((x) => x.id === t.id)) {
+          button = <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.ask(k)} data-tools-make-main={t.id}>Make it my main tool</button>;
+        }
+      } else if (t.removed) {
         tag = <span className={cx(s.tag, s.tagQuiet)}>Removed</span>;
         state = `Open until ${t.day}. It won't be billed.`;
         if (live) button = <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.run(k, () => addToolAction(t.id))} disabled={act.busy !== null} data-tools-addback={t.id}>Add back</button>;
@@ -225,10 +238,17 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
     t.state === "trying"
       ? `Remove the ${t.label} try? It stays open until ${t.day} and won't be billed.`
       : t.state === "main" && model.inTrial
-        ? `Remove ${t.label}? It stays open until ${t.day ?? "your free days end"} and won't be billed. You can add it back any time.`
+        ? `Remove ${t.label} as your main tool? It stays open free until ${t.day ?? "your free days end"}, then closes, and is never billed. You can make it your main tool again before then.`
         : `Remove ${t.label}? It stays open until the end of the month you paid for. No refund.`;
+  const mainNow = model.plan.mainLabel;
+  const makeMainWords: React.ReactNode = (
+    <>
+      Make {t.label} your main tool? It’s the tool billed with your plan: {per(t.cents)} from {model.trialDay}.
+      {mainNow ? ` ${mainNow} stays open free until ${model.trialDay}, then closes.` : ""}
+    </>
+  );
   return (
-    <li className={s.row} data-tool-row={t.id} data-tool-state={t.removed ? "removed" : t.state}>
+    <li className={s.row} data-tool-row={t.id} data-tool-state={t.removed ? "removed" : t.trial ? "trial" : t.state}>
       <div className={s.rowMain}>
         <p className={s.rowName}>
           {tag}
@@ -237,7 +257,11 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
         <p className={s.rowState}>{state}</p>
       </div>
       {button && !asking ? <div className={s.acts}>{button}</div> : null}
-      {asking ? <Confirm act={act} words={removeWords} yes="Remove it" busyWords="Removing…" onYes={() => act.run(k, () => removeToolAction(t.id))} /> : null}
+      {asking && t.trial ? (
+        <Confirm act={act} words={makeMainWords} yes="Make it my main tool" busyWords="Switching…" onYes={() => act.run(k, () => switchMainToolAction(t.id))} />
+      ) : asking ? (
+        <Confirm act={act} words={removeWords} yes="Remove it" busyWords="Removing…" onYes={() => act.run(k, () => removeToolAction(t.id))} />
+      ) : null}
       <Note act={act} k={k} />
     </li>
   );
@@ -269,7 +293,7 @@ function SwitchBox({ model, act }: { model: ToolsView; act: Act }) {
     <div className={s.switch} data-tools-switch="">
       <h2 className={s.h2}>Not the tool you wanted? Switch your main tool</h2>
       <p className={s.note}>
-        {`While your free days last (until ${model.trialDay}) you can switch as often as you like. Your free days keep counting.`}
+        {`Your main tool is the one billed with your plan. While your free days last (until ${model.trialDay}) you can switch as often as you like. Your free days keep counting.`}
       </p>
       <div className={s.switchRow}>
         <select className={s.select} value={pick} onChange={(e) => setPick(e.target.value as ToolId | "")} aria-label="Your new main tool" data-tools-switch-pick="">
@@ -301,13 +325,9 @@ function OfferCard({ o, model, act }: { o: ToolsModelOffer; model: ToolsView; ac
   const k = `tool:${o.id}`;
   const busy = act.busy === k;
   const asking = act.confirm === k;
-  const addWords: React.ReactNode = !model.hasCard
-    ? "Adding a tool needs a card on file."
-    : model.inTrial
-      ? <>{o.label} goes on your bill with your plan on {model.trialDay}: {per(o.cents)}.</>
-      : <>Today you pay for the days left this month, then {per(o.cents)}.</>;
+  const addWords: React.ReactNode = !model.hasCard ? "Adding a tool needs a card on file." : <>Today you pay for the days left this month, then {per(o.cents)}.</>;
   return (
-    <li className={cx(s.card, o.pair && s.cardPair)} data-tool-card={o.id}>
+    <li className={cx(s.card, o.pair && s.cardPair)} data-tool-card={o.id} data-tool-tried={o.triedInTrial ? "" : undefined}>
       <div className={s.cardTop}>
         <h4 className={s.cardName}>{o.label}</h4>
         <span className={s.cardPrice}>{per(o.cents)}</span>
@@ -320,7 +340,16 @@ function OfferCard({ o, model, act }: { o: ToolsModelOffer; model: ToolsView; ac
               {busy ? "Starting…" : `Try free until ${o.tryDay}`}
             </button>
           </div>
-          <p className={s.cardFine}>Then {per(o.cents)} on your bill. Remove it any time before.</p>
+          {/* The free days: it closes with them and is never billed. Paying: 7 days, then on the bill (owner, 2026-11-21). */}
+          <p className={s.cardFine}>
+            {o.trial ? (
+              "Free in your trial. It closes by itself then and is never billed."
+            ) : (
+              <>
+                {o.triedInTrial ? "You tried it in your trial. " : ""}7 days free, then {per(o.cents)} on your bill. Remove it any time before.
+              </>
+            )}
+          </p>
         </>
       ) : asking ? (
         <Confirm act={act} words={addWords} yes={<>Add · {per(o.cents)}</>} busyWords="Adding…" onYes={() => void act.run(k, () => addToolAction(o.id))} />
@@ -331,7 +360,7 @@ function OfferCard({ o, model, act }: { o: ToolsModelOffer; model: ToolsView; ac
               Add · {per(o.cents)}
             </button>
           </div>
-          <p className={s.cardFine}>{"You've had its free try."}</p>
+          <p className={s.cardFine}>{"You've had its 7 free days."}</p>
         </>
       )}
       <Note act={act} k={k} />
@@ -503,14 +532,28 @@ function SmallerPlans({ plans, model, act }: { plans: readonly ToolsModelPlan[];
 }
 
 function UpgradeBlock({ model, act }: { model: ToolsView; act: Act }) {
-  const pairs = model.offer.filter((o) => o.pair);
-  const more = model.offer.filter((o) => !o.pair);
+  // Once paying, the tools tried in the free days come first: that's where a shop looks for them (owner, 2026-11-21).
+  const tried = model.offer.filter((o) => o.triedInTrial);
+  const pairs = model.offer.filter((o) => o.pair && !o.triedInTrial);
+  const more = model.offer.filter((o) => !o.pair && !o.triedInTrial);
   const bigger = model.plans.filter((p) => p.bigger);
   const smaller = model.plans.filter((p) => !p.bigger);
   return (
     <div className={s.block} data-tools-upgrade="">
       <h2 className={s.h2}>Upgrade your plan</h2>
-      {model.offer.length ? <p className={s.note}>Try any tool free. It shows in your menu right away.</p> : null}
+      {model.offer.length ? (
+        <p className={s.note}>
+          {model.inTrial && model.trialDay
+            ? `Try any tool free until ${model.trialDay}. It shows in your menu right away and is never billed.`
+            : "Try any tool free for 7 days. It shows in your menu right away."}
+        </p>
+      ) : null}
+      {tried.length ? (
+        <>
+          <h3 className={s.h3}>Tools you tried in your trial</h3>
+          <OfferGrid items={tried} model={model} act={act} />
+        </>
+      ) : null}
       {pairs.length ? (
         <>
           <h3 className={s.h3}>{`Works well with ${model.plan.mainLabel}`}</h3>
@@ -519,7 +562,7 @@ function UpgradeBlock({ model, act }: { model: ToolsView; act: Act }) {
       ) : null}
       {more.length ? (
         <>
-          <h3 className={s.h3}>{pairs.length ? "More tools" : "Tools"}</h3>
+          <h3 className={s.h3}>{pairs.length || tried.length ? "More tools" : "Tools"}</h3>
           <OfferGrid items={more} model={model} act={act} />
         </>
       ) : null}
@@ -567,8 +610,11 @@ export function ToolsWelcome({ model, movingFrom = null }: { model: ToolsView; m
           <h1 className="page-title">Your shop is ready</h1>
         </div>
       </div>
+      {/* Owner, 2026-11-21: in the free days a try is never billed; with none (a company that had a plan) 7 days, then billed. */}
       <p className={s.lead}>
-        {`Try any tool below free${day ? ` until ${day}` : ""}. It shows in your menu right away, and goes on your bill after that unless you remove it.`}
+        {model.inTrial
+          ? `Try any tool below free${day ? ` until ${day}` : ""}. It shows in your menu right away. It closes by itself when your free days end and is never billed — only your plan and your main tool are.`
+          : `Try any tool below free for 7 days${day ? `, until ${day}` : ""}. It shows in your menu right away, and goes on your bill after that unless you remove it.`}
       </p>
       <PlanBlock model={model} act={act} />
       <FreeDaysNote model={model} />

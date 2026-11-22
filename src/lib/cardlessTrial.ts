@@ -51,7 +51,7 @@ export type CardlessStart =
       mode: "live" | "test";
       /** The new plans: the main tool on the subscription (null: none). Absent on a Classic plan. */
       mainTool?: ToolId | null;
-      /** The new plans: the other tools ticked, each a line riding the trial. */
+      /** The new plans: the other tools ticked — free tries, no line (owner, 2026-11-21). */
       extraTools?: ToolId[];
     }
   | { ok: false; error: string };

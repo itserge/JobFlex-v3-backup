@@ -696,12 +696,35 @@ monthly" is one 12px line (weight 600) under the price.
   plans have changed since then: pick a size and tick the tools you use.
   Billed from today." The page head's blue button reads "Pick a plan" and
   jumps to it; the Classic add-on rows are not drawn. With no free days the
-  builder never says "free": step 2 is "Add the tools you want" ("Each tool
-  you tick goes on your bill with the plan, from today"), the summary's box
-  reads "Billed from today. $179 now, then each month." and the button "Start
-  Professional". A shop of the new plans whose plan ended gets the same
-  builder under its own section, whose note now points to it ("Pick a plan
-  below to start again") instead of "write to us".
+  builder never says "free trial": step 2 is "Add the tools you want" ("The
+  first tool you tick is your main tool, billed with the plan from today.
+  Every other tool you tick is free for 7 days, then on your bill unless you
+  remove it"), the summary's box reads "Billed from today. $154 now, then each
+  month." (the size and the main tool) and the button "Start Professional". A
+  shop of the new plans whose plan ended gets the same builder under its own
+  section, whose note now points to it ("Pick a plan below to start again")
+  instead of "write to us".
+- Only what they came for is billed (owner, 2026-11-21 — "only charge what
+  they came for … during the paying [period] give them more days to test it,
+  like 7 days, per each tool"). The builder's summary ("3 Your plan") marks
+  the first tool ticked with a blue **MAIN TOOL** tag (the landing's `came`
+  chip, mono capitals) when more than one is ticked; every other ticked tool
+  with a price of its own reads **Free to try** on the right in the green of
+  "Included" (**7 days free** with no free days), and carries a small blue
+  underlined **Make main** link beside its name (12px, 24px tall; it moves
+  that tool first). The total is the size and the main tool, labelled "After
+  your 7 free days" ("Each month" with none), and the free-days box says only
+  the plan and the main tool are billed, the other tools close by themselves,
+  never billed. The bigger-size hint, when tries are ticked, reads "To keep
+  all these tools, Advanced costs less: …". On the Subscription and welcome
+  pages a try of the free days is a row with the amber **FREE IN YOUR TRIAL**
+  tag (the try tag), "Free until Nov 26, then it closes. Never billed.", no
+  Remove, and a quiet **Make it my main tool** button that asks inline first;
+  its offer cards' fine print reads "Free in your trial. It closes by itself
+  then and is never billed." Once paying, "Upgrade your plan" opens with the
+  group **Tools you tried in your trial** (the same cards, "You tried it in
+  your trial. 7 days free, then $49/mo on your bill…"), before "Works well
+  with" and "More tools".
 - Gravel, pressure washing and the roof in the lawn estimator (owner,
   2026-11-20 — "if something needs to be regraveled or add gravel, like
   driveways or something else, that you can measure and this is where the

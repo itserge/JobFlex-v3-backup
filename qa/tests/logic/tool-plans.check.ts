@@ -21,6 +21,9 @@ import {
   tryEndsAt,
   tryReminderAt,
   tryWords,
+  TOOL_TRY_DAYS,
+  isTrialTry,
+  canTryPaying,
   emptyToolsRecord,
   isToolsExtraKind,
   kindName,
@@ -144,19 +147,22 @@ check("tools already held are left out", toolsInOfferOrder("hvac", ["aidesk"]).e
 check("every pairing names a real tool, never itself", TOOLS.every((t) => t.pairs.length >= 2 && t.pairs.every((p) => isToolId(p) && p !== t.id)));
 check("every tool opens something", TOOLS.every((t) => t.opens.length > 0));
 
-// ── free tries (owner, 2026-11-10): with the 7 free days they end together; after them, 3 days; then billed ──
+// ── free tries (owner, 2026-11-21): in the free days they end with them, never billed; once paying, 7 days, then billed ──
 const signup = new Date(Date.UTC(2026, 10, 10, 15));
 const trialEnd = new Date(Date.UTC(2026, 10, 17, 15));
 check("a try picked on the welcome page ends with the 7 free days", tryEndsAt(signup, trialEnd).getTime() === trialEnd.getTime());
 const day3 = new Date(Date.UTC(2026, 10, 13, 15));
 check("a try started on day 3 runs the 4 days left", (tryEndsAt(day3, trialEnd).getTime() - day3.getTime()) / 86_400_000 === 4);
 const after = new Date(Date.UTC(2026, 10, 20, 9));
-check("after the free days: 3 days", (tryEndsAt(after, trialEnd).getTime() - after.getTime()) / 86_400_000 === 3);
-check("no trial at all (a Classic shop): 3 days", (tryEndsAt(after, null).getTime() - after.getTime()) / 86_400_000 === 3);
+check("after the free days: 7 days (owner: \"like 7 days, per each tool\")", TOOL_TRY_DAYS === 7 && (tryEndsAt(after, trialEnd).getTime() - after.getTime()) / 86_400_000 === 7);
+check("no trial at all: 7 days", (tryEndsAt(after, null).getTime() - after.getTime()) / 86_400_000 === 7);
 check("the reminder goes a day before the end", tryReminderAt(signup, trialEnd).getTime() === trialEnd.getTime() - 86_400_000);
 const lastHours = new Date(Date.UTC(2026, 10, 17, 3));
 check("…or at once when less than a day is left", tryReminderAt(lastHours, trialEnd).getTime() === lastHours.getTime());
-check("the button says the date, the price and that it's billed", tryWords("roof", trialEnd, "UTC") === "Free until Nov 17, then $49/mo on your bill. Remove it any time before.");
+check("a paying shop's button line says the date, the price and that it's billed", tryWords("roof", trialEnd, "UTC") === "Free until Nov 17, then $49/mo on your bill. Remove it any time before.");
+check("a try of the free days says it closes and is never billed — no price", tryWords("roof", trialEnd, "UTC", undefined, { trial: true }) === "Free until Nov 17, then it closes. It's never billed.");
+check("a try of the free days is told by its flag, or (made before 2026-11-21) by its line", isTrialTry({ startedAt: "", endsAt: "", onLine: false, trial: true }) && isTrialTry({ startedAt: "", endsAt: "", onLine: true }) && !isTrialTry({ startedAt: "", endsAt: "", onLine: false }) && !isTrialTry(undefined));
+check("…and doesn't use up the paying shop's one free try; a paying try does", canTryPaying(undefined) && canTryPaying({ startedAt: "", endsAt: "", onLine: false, trial: true }) && canTryPaying({ startedAt: "", endsAt: "", onLine: true, billedAt: "x" }) && !canTryPaying({ startedAt: "", endsAt: "", onLine: false }));
 
 // ── part 2: prices set in Admin → Plans ──
 const raisedSeat = withPrices({ seats: { professional: 1299 } });
@@ -195,6 +201,18 @@ check("open: main, on the bill, closing at the month's end, tries running (a rem
 const open21 = toolsOpen(shopFromRecord(rec, at(21)));
 check("…after their dates: the closing tool and the tries are gone", !open21.has("aidesk") && !open21.has("roof") && !open21.has("fence") && open21.has("texting"));
 check("to bill when its time is up: only the try nobody removed", triesToBill(rec, at(12)).length === 0 && triesToBill(rec, at(14)).join() === "roof");
+const trialRec = {
+  ...emptyToolsRecord("basic", "deck"),
+  tries: {
+    roof: { startedAt: at(10).toISOString(), endsAt: at(13).toISOString(), onLine: false, trial: true },
+    fence: { startedAt: at(10).toISOString(), endsAt: at(13).toISOString(), onLine: true },
+    video: { startedAt: at(10).toISOString(), endsAt: at(13).toISOString(), onLine: false },
+  },
+};
+check("a try of the free days is never billed (nor an old one that rode the trial); a paying shop's is", triesToBill(trialRec, at(14)).join() === "video");
+check("…and it stays open until its end, then closes", toolsOpen(shopFromRecord(trialRec, at(12))).has("roof") && !toolsOpen(shopFromRecord(trialRec, at(14))).has("roof"));
+const parsedTrial = parseToolsRecord(JSON.stringify(trialRec));
+check("…its flag survives the record's round trip; a record without it reads as before", parsedTrial?.tries.roof?.trial === true && parsedTrial?.tries.video?.trial === undefined && parsedTrial?.tries.fence?.onLine === true);
 
 // ── the ads ──
 check("today's ad links find their tool (Smart Proposal stays in every plan)", SPOTLIGHT_TOOLS.filter((k) => k !== "smart").every((k) => toolForAdKey(k) !== null) && toolForAdKey("smart") === null);
@@ -299,13 +317,29 @@ const m1 = toolsSubscriptionModel({ record: emptyToolsRecord("basic", "deck"), p
 check("Basic + Deck Studio in the free days: the name, $118.99, just you, free until Nov 17", m1.plan.label === "Basic + Deck Studio" && m1.plan.monthlyCents === 11899 && m1.plan.paidPeople === 1 && m1.plan.seatCents === null && m1.inTrial && m1.trialDay === "Nov 17", m1.plan);
 check("…its tools: Deck Studio, the main tool, billed on its own", m1.tools.length === 1 && m1.tools[0].id === "deck" && m1.tools[0].state === "main" && m1.tools[0].inPlan === false);
 check("…to add: works well with Deck Studio first (texting, Smart CRM, the fence estimator), then the other 8", m1.offer.length === 11 && m1.offer.slice(0, 3).map((o) => `${o.id}:${o.pair}`).join() === "texting:true,smartcrm:true,fence:true" && m1.offer.slice(3).every((o) => !o.pair));
-check("…each a free try that ends with the free days, the date and the price said", m1.offer.every((o) => o.canTry && o.tryDay === "Nov 17") && m1.offer[0].tryWords === "Free until Nov 17, then $29/mo on your bill. Remove it any time before.");
+check("…each a free try that ends with the free days and is never billed, said so", m1.offer.every((o) => o.canTry && o.trial && !o.triedInTrial && o.tryDay === "Nov 17") && m1.offer[0].tryWords === "Free until Nov 17, then it closes. It's never billed.");
 const p1 = Object.fromEntries(m1.plans.map((p) => [p.id, p]));
 check("…bigger plans priced with Deck Studio: Professional $154, Advanced $249 (deck included), Complete $449", m1.plans.length === 3 && m1.plans.every((p) => p.bigger && p.canMove) && p1.professional.cents === 15400 && p1.advanced.cents === 24900 && p1.complete.cents === 44900, m1.plans.map((p) => [p.id, p.cents]));
 check("…Advanced says Deck Studio comes included; Professional doesn't", p1.advanced.includes.join() === "Deck Studio" && p1.professional.includes.length === 0 && p1.professional.loses.length === 0);
 check("…the main tool can be switched to any of the other 11 in the free days", m1.switchTo.length === 11 && !m1.switchTo.some((t) => t.id === "deck"));
 const m1after = toolsSubscriptionModel({ record: emptyToolsRecord("basic", "deck"), planSlug: "TOOLS-BASIC", people: 1, now: nov(18), status: "ACTIVE", trialEndsAt: nov(17), timeZone: "UTC" })!;
-check("…after the free days: no switch, a try runs 3 days", !m1after.inTrial && m1after.switchTo.length === 0 && m1after.offer[0].tryDay === "Nov 21");
+check("…after the free days: no switch, a try runs 7 days and is billed after", !m1after.inTrial && m1after.switchTo.length === 0 && m1after.offer[0].tryDay === "Nov 25" && !m1after.offer[0].trial && m1after.offer[0].tryWords === "Free until Nov 25, then $29/mo on your bill. Remove it any time before.");
+
+// ── owner, 2026-11-21: the tools tried in the free days ──
+const triedRec = {
+  ...emptyToolsRecord("basic", "deck"),
+  tries: {
+    fence: { startedAt: nov(10).toISOString(), endsAt: nov(17).toISOString(), onLine: false, trial: true },
+    texting: { startedAt: nov(10).toISOString(), endsAt: nov(17).toISOString(), onLine: true, removedAt: nov(11).toISOString() },
+  },
+};
+const mTry = toolsSubscriptionModel({ record: triedRec, planSlug: "TOOLS-BASIC", people: 1, now: nov(12), status: "TRIALING", trialEndsAt: nov(17), timeZone: "UTC" })!;
+const tTry = Object.fromEntries(mTry.tools.map((t) => [t.id, t]));
+check("in the free days a tried tool is a try of them: until Nov 17, never drawn as removed (nothing to remove)", tTry.fence?.state === "trying" && tTry.fence.trial === true && tTry.fence.removed === false && tTry.texting?.trial === true && tTry.texting.removed === false && tTry.fence.day === "Nov 17", mTry.tools);
+check("…the bill after them is the size and the main tool alone: $118.99", mTry.plan.monthlyCents === 11899 && mTry.plan.label === "Basic + Deck Studio");
+const mAfterTrial = toolsSubscriptionModel({ record: triedRec, planSlug: "TOOLS-BASIC", people: 1, now: nov(18), status: "ACTIVE", trialEndsAt: nov(17), hasCard: true, timeZone: "UTC" })!;
+const oAfterTrial = Object.fromEntries(mAfterTrial.offer.map((o) => [o.id, o]));
+check("once paying, those tools are closed and offered again, marked tried — each with its own 7 free days", !mAfterTrial.tools.some((t) => t.id === "fence" || t.id === "texting") && oAfterTrial.fence?.triedInTrial === true && oAfterTrial.fence.canTry && oAfterTrial.fence.tryDay === "Nov 25" && oAfterTrial.texting?.triedInTrial === true && oAfterTrial.texting.canTry && oAfterTrial.smartcrm?.triedInTrial === false, mAfterTrial.offer.filter((o) => o.triedInTrial));
 
 const proRec = {
   ...emptyToolsRecord("professional", "roof"),
@@ -324,7 +358,7 @@ check("Professional, 6 on the team, 7 paid for: $75 + 2 × $9.99 + roof + textin
 const st2 = Object.fromEntries(m2.tools.map((t) => [t.id, t]));
 check("…its tools: roof the main, texting on the bill, an HVAC try running, AI desk closing Dec 3", m2.tools.map((t) => `${t.id}:${t.state}`).join() === "roof:main,hvac:trying,texting:on-bill,aidesk:closing" && st2.texting.cents === 2900 && st2.hvac.day === "Nov 22" && st2.hvac.removed === false && st2.aidesk.day === "Dec 3", m2.tools);
 const o2 = Object.fromEntries(m2.offer.map((o) => [o.id, o]));
-check("…a used try can't be tried again (Add instead); one never tried can, for 3 days", o2.video.canTry === false && o2.video.tryWords === null && o2.smartcrm.canTry === true && o2.smartcrm.tryDay === "Nov 23" && !o2.hvac && !o2.aidesk && !o2.texting);
+check("…a used try can't be tried again (Add instead); one never tried can, for 7 days", o2.video.canTry === false && o2.video.tryWords === null && o2.smartcrm.canTry === true && o2.smartcrm.tryDay === "Nov 27" && !o2.hvac && !o2.aidesk && !o2.texting);
 check("…works well with the roof: only Smart CRM is left of its three", m2.offer.filter((o) => o.pair).map((o) => o.id).join() === "smartcrm" && m2.offer[0].id === "smartcrm");
 const p2 = Object.fromEntries(m2.plans.map((p) => [p.id, p]));
 check("…Advanced with its own tools: $249 (roof and texting included, 6 people inside 10)", p2.advanced.cents === 24900 && p2.advanced.bigger && p2.advanced.includes.join() === "Roof estimator,Text messaging", p2.advanced);
@@ -373,19 +407,21 @@ check("the visit's main tool: the link, else the trade, else the 30-day cookie; 
 const proDeck = toolsBuild("professional", ["deck"]);
 check("a Deck Studio ad opens the builder on Professional + Deck Studio, $154", proDeck.label === "Professional + Deck Studio" && proDeck.cents === 15400 && proDeck.yearlyCents === 154000 && proDeck.main === "deck" && proDeck.extras.length === 0 && proDeck.sizeCents === 7500 && proDeck.lines[0] === "Everything in Basic");
 const proThree = toolsBuild("professional", ["deck", "fence", "texting"]);
-check("three tools ticked: $75 + $79 + $49 + $29 = $232, the first the main tool, the others extras", proThree.cents === 23200 && proThree.main === "deck" && proThree.extras.join() === "fence,texting" && proThree.billed.map((b) => `${b.id}:${b.cents}`).join() === "deck:7900,fence:4900,texting:2900" && proThree.label === "Professional + Deck Studio + Fence estimator + Text messaging");
-check("…ticking order is kept, a tool named twice counts once, a word that is no tool is dropped", toolsBuild("basic", ["fence", "deck", "fence", "laser" as never]).picks.join() === "fence,deck" && toolsBuild("basic", ["fence", "deck"]).main === "fence" && toolsBuild("basic", ["fence", "deck"]).cents === 3999 + 4900 + 7900);
+check("three tools ticked: only what they came for is billed — $75 + $79 = $154; the others are free tries", proThree.cents === 15400 && proThree.yearlyCents === 154000 && proThree.allCents === 23200 && proThree.main === "deck" && proThree.extras.join() === "fence,texting" && proThree.billed.map((b) => `${b.id}:${b.cents}`).join() === "deck:7900" && proThree.tries.map((b) => `${b.id}:${b.cents}`).join() === "fence:4900,texting:2900" && proThree.label === "Professional + Deck Studio", proThree);
+check("…ticking order is kept, a tool named twice counts once, a word that is no tool is dropped", toolsBuild("basic", ["fence", "deck", "fence", "laser" as never]).picks.join() === "fence,deck" && toolsBuild("basic", ["fence", "deck"]).main === "fence" && toolsBuild("basic", ["fence", "deck"]).cents === 3999 + 4900 && toolsBuild("basic", ["fence", "deck"]).allCents === 3999 + 4900 + 7900);
+check("…\"Make main\" is a reorder: the tool put first is the one billed", toolsBuild("professional", ["fence", "deck"]).label === "Professional + Fence estimator" && toolsBuild("professional", ["deck", "fence"]).label === "Professional + Deck Studio" && toolsBuild("professional", ["deck", "fence"]).cents === 15400);
 check("nothing ticked: the size alone, at its own price", toolsBuild("basic", []).cents === 3999 && toolsBuild("basic", []).label === "Basic" && toolsBuild("professional", []).cents === 7500 && toolsBuild("professional", []).main === null && toolsBuild("professional", []).better === null);
 check("every tile knows its state: ticked, included by the size, or neither", proThree.tools.length === 12 && proThree.tools.filter((t) => t.picked).map((t) => t.id).join() === "fence,deck,texting" && proThree.tools.every((t) => !t.included));
 const advThree = toolsBuild("advanced", ["video", "deck", "builder", "texting"]);
-check("Advanced holds the office tools and the two DEAREST trade tools ticked: $249 + the video estimator", advThree.chosenTrade.join() === "builder,deck" && advThree.cents === 24900 + 3900 && advThree.billed.map((b) => b.id).join() === "video" && advThree.tools.filter((t) => t.included).map((t) => t.id).join() === "deck,aidesk,texting,smartcrm,builder" && advThree.label === "Advanced + Video estimator", advThree.billed);
-check("…one trade tool on Advanced is free, and a second would be too", toolsBuild("advanced", ["deck"]).cents === 24900 && toolsBuild("advanced", ["deck", "roof"]).cents === 24900 && toolsBuild("advanced", ["deck", "roof", "fence"]).cents === 24900 + 4900);
+check("Advanced holds the office tools and the two DEAREST trade tools ticked: $249 + the video estimator", advThree.chosenTrade.join() === "builder,deck" && advThree.cents === 24900 + 3900 && advThree.billed.map((b) => b.id).join() === "video" && advThree.tries.length === 0 && advThree.tools.filter((t) => t.included).map((t) => t.id).join() === "deck,aidesk,texting,smartcrm,builder" && advThree.label === "Advanced + Video estimator", advThree.billed);
+check("…one trade tool on Advanced is free, and a second would be too; a third is a free try, not billed", toolsBuild("advanced", ["deck"]).cents === 24900 && toolsBuild("advanced", ["deck", "roof"]).cents === 24900 && toolsBuild("advanced", ["deck", "roof", "fence"]).cents === 24900 && toolsBuild("advanced", ["deck", "roof", "fence"]).allCents === 24900 + 4900 && toolsBuild("advanced", ["deck", "roof", "fence"]).tries.map((t) => t.id).join() === "fence");
 check("Complete: everything included, whatever is ticked", toolsBuild("complete", ["deck", "builder", "aidesk"]).cents === 44900 && toolsBuild("complete", []).tools.every((t) => t.included) && toolsBuild("complete", ["deck"]).billed.length === 0);
-check("a bigger size is pointed at when it costs less: Professional + desk + deck + texting + CRM ($321) → Advanced $249", (() => { const b = toolsBuild("professional", ["aidesk", "deck", "texting", "smartcrm"]); return b.cents === 32100 && b.better?.plan === "advanced" && b.better.cents === 24900 && b.better.less === true && b.better.adds.join() === "up to 10 people"; })());
-check("…or the same tools for less with more in it: Professional + AI desk + Deck Studio ($253) → Advanced $249 with texting and CRM", (() => { const b = toolsBuild("professional", ["aidesk", "deck"]); return b.cents === 25300 && b.better?.plan === "advanced" && b.better.less === true && b.better.adds.join("|") === "Text messaging|Smart CRM|up to 10 people" && b.better.words.lead === "Advanced costs less for these tools:" && b.better.words.rest === "$249/mo, and it adds Text messaging, Smart CRM and up to 10 people."; })());
-check("…or very little more: Professional + fence + texting + Deck Studio ($232) → Advanced for $17 more", (() => { const b = toolsBuild("professional", ["fence", "texting", "deck"]); return b.cents === 23200 && b.better?.plan === "advanced" && b.better.less === false && b.better.words.lead === "For $17 more a month, Advanced:" && b.better.words.rest === "$249/mo, and it adds AI desk, Smart CRM and up to 10 people."; })());
+check("a bigger size is pointed at when it keeps them all for less: Professional + desk + deck + texting + CRM ($321 kept) → Advanced $249", (() => { const b = toolsBuild("professional", ["aidesk", "deck", "texting", "smartcrm"]); return b.cents === 17400 && b.allCents === 32100 && b.better?.plan === "advanced" && b.better.cents === 24900 && b.better.less === true && b.better.adds.join() === "up to 10 people" && b.better.words.lead === "To keep all these tools, Advanced costs less:"; })());
+check("…or the same tools for less with more in it: Professional + AI desk + Deck Studio ($253 kept) → Advanced $249 with texting and CRM", (() => { const b = toolsBuild("professional", ["aidesk", "deck"]); return b.allCents === 25300 && b.better?.plan === "advanced" && b.better.less === true && b.better.adds.join("|") === "Text messaging|Smart CRM|up to 10 people" && b.better.words.lead === "To keep all these tools, Advanced costs less:" && b.better.words.rest === "$249/mo, and it adds Text messaging, Smart CRM and up to 10 people."; })());
+check("…or very little more: Professional + fence + texting + Deck Studio ($232 kept) → Advanced for $17 more", (() => { const b = toolsBuild("professional", ["fence", "texting", "deck"]); return b.allCents === 23200 && b.cents === 12400 && b.better?.plan === "advanced" && b.better.less === false && b.better.words.lead === "To keep all these tools, for $17 more a month, Advanced:" && b.better.words.rest === "$249/mo, and it adds AI desk, Smart CRM and up to 10 people."; })());
+check("…one tool alone keeps the plain words: Professional + AI desk ($174) → none; Basic + AI desk → none", toolsBuild("professional", ["aidesk"]).better === null && toolsBuild("basic", ["aidesk"]).better === null);
 check("…never when the bigger size is far dearer: Professional + Deck Studio ($154) is left alone", proDeck.better === null && toolsBuild("basic", ["deck"]).better === null && BETTER_SIZE_MARGIN_CENTS === 3000);
-check("…Basic + nothing never points at Professional; Advanced + six trade tools points at Complete when it is cheaper", toolsBuild("basic", []).better === null && (() => { const b = toolsBuild("advanced", ["builder", "remodeler", "deck", "blueprint", "roof", "fence", "hvac"]); return b.cents === 24900 + 5900 + 4900 * 3 + 7900 && b.better?.plan === "complete" && b.better.less; })());
+check("…Basic + nothing never points at Professional; Advanced + six trade tools points at Complete when it is cheaper", toolsBuild("basic", []).better === null && (() => { const b = toolsBuild("advanced", ["builder", "remodeler", "deck", "blueprint", "roof", "fence", "hvac"]); return b.cents === 24900 && b.allCents === 24900 + 5900 + 4900 * 3 + 7900 && b.better?.plan === "complete" && b.better.less; })());
 check("prices set in Admin → Plans reach the builder", toolsBuild("professional", ["deck"], withPrices({ tools: { deck: 8900 }, plans: { professional: 7900 } })).cents === 16800);
 check("a link's pick is read leniently: ids or ad keys, commas or repeats, each once, junk dropped", parseToolPicks("deck,fence").join() === "deck,fence" && parseToolPicks("crm, home-builder ,DECK,deck").join() === "smartcrm,builder,deck" && parseToolPicks(["roof", "hvac,roof"]).join() === "roof,hvac" && parseToolPicks("none").length === 0 && parseToolPicks("operator,laser").length === 0 && parseToolPicks(null).length === 0 && parseToolPicks("smart").length === 0);
 check("…and written back for the wire", pickWire(["deck", "fence"]) === "deck,fence" && pickWire([]) === "");
@@ -396,30 +432,33 @@ check("a real pick is read: the size, the main tool, the others ticked", JSON.st
 check("…no tool is the plan alone", toolsSignupPick({ plan: "tools-advanced", tool: "" })?.main === null && toolsSignupPick({ plan: "tools-advanced", tool: "none" })?.main === null && toolsSignupPick({ plan: "tools-advanced", tool: null })?.main === null && toolsSignupPick({ plan: "tools-advanced", tool: undefined })?.main === null);
 check("a forged pick is refused: a made-up size, a Classic slug, a tool that isn't ours, a price", toolsSignupPick({ plan: "tools-enterprise", tool: "deck" }) === null && toolsSignupPick({ plan: "professional", tool: "deck" }) === null && toolsSignupPick({ plan: "tools-professional", tool: "laser" }) === null && toolsSignupPick({ plan: "tools-professional", tool: "1" }) === null && toolsSignupPick({ plan: null, tool: "deck" }) === null && toolsSignupPick({ plan: "tools-", tool: null }) === null && toolsSignupPick({ plan: "tools-professional", tool: "deck,laser" }) === null && toolsSignupPick({ plan: "tools-professional", tool: "deck,operator" }) === null && toolsSignupPick({ plan: "tools-professional", tool: "crm" }) === null);
 
-// ── the shop's first record: the main tool, and the others as free tries that end with the trial ──
+// ── the shop's first record: the main tool, and the others as free tries (owner, 2026-11-21: never billed in the trial) ──
 const builtEnd = nov(18);
 const first = firstToolsRecord({ plan: "professional", main: "deck", extras: ["fence", "texting"], subId: "sub_1", trialEnd: builtEnd, now: nov(11) });
-check("the first ticked is the main tool; the others are free tries riding the trial, ending with it", first.main === "deck" && first.subId === "sub_1" && Object.keys(first.tries).join() === "fence,texting" && first.tries.fence?.endsAt === builtEnd.toISOString() && first.tries.fence?.onLine === true && !first.tries.deck && first.chosenTrade.length === 0, first);
+check("the first ticked is the main tool; the others are tries of the free days — ending with them, no line, never billed", first.main === "deck" && first.subId === "sub_1" && Object.keys(first.tries).join() === "fence,texting" && first.tries.fence?.endsAt === builtEnd.toISOString() && first.tries.fence?.onLine === false && first.tries.fence?.trial === true && !first.tries.deck && first.chosenTrade.length === 0 && triesToBill(first, nov(19)).length === 0, first);
 const firstAdv = firstToolsRecord({ plan: "advanced", main: "video", extras: ["deck", "builder", "texting"], subId: "sub_2", trialEnd: builtEnd, now: nov(11) });
-check("Advanced: the two dearest trade tools are the plan's own, the office tool too — only the billed one is a try", firstAdv.chosenTrade.join() === "builder,deck" && firstAdv.main === "video" && Object.keys(firstAdv.tries).length === 0, firstAdv);
+check("Advanced: the two dearest trade tools are the plan's own, the office tool too — only a tool with a price of its own is a try", firstAdv.chosenTrade.join() === "builder,deck" && firstAdv.main === "video" && Object.keys(firstAdv.tries).length === 0, firstAdv);
 const firstAdv2 = firstToolsRecord({ plan: "advanced", main: "deck", extras: ["builder", "video"], subId: "sub_3", trialEnd: builtEnd, now: nov(11) });
-check("…a third trade tool there is a try of its own", firstAdv2.chosenTrade.join() === "builder,deck" && Object.keys(firstAdv2.tries).join() === "video");
-check("no trial (bought outright): no tries — the tools are simply on the bill", Object.keys(firstToolsRecord({ plan: "professional", main: "deck", extras: ["fence"], subId: "sub_4", trialEnd: null, now: nov(11) }).tries).length === 0);
+check("…a third trade tool there is a try of its own", firstAdv2.chosenTrade.join() === "builder,deck" && Object.keys(firstAdv2.tries).join() === "video" && firstAdv2.tries.video?.trial === true);
+const noTrialFirst = firstToolsRecord({ plan: "professional", main: "deck", extras: ["fence"], subId: "sub_4", trialEnd: null, now: nov(11) });
+check("no free days (a company that had a plan): the others are paying tries — 7 days, then billed unless removed", Object.keys(noTrialFirst.tries).join() === "fence" && noTrialFirst.tries.fence?.trial === undefined && noTrialFirst.tries.fence?.onLine === false && noTrialFirst.tries.fence?.endsAt === nov(18).toISOString() && triesToBill(noTrialFirst, nov(19)).join() === "fence" && triesToBill(noTrialFirst, nov(17)).length === 0, noTrialFirst);
 check("no tools ticked: the size alone, no main tool", firstToolsRecord({ plan: "basic", main: null, extras: [], subId: "sub_5", trialEnd: builtEnd, now: nov(11) }).main === null);
-const builtRec = { ...first, lines: { deck: { itemId: "si_d", cents: 7900, since: nov(11).toISOString() }, fence: { itemId: "si_f", cents: 4900, since: nov(11).toISOString() }, texting: { itemId: "si_t", cents: 2900, since: nov(11).toISOString() } } };
+// What Stripe holds after the sign-up: the size's line and the main tool's — the tries have none.
+const builtRec = { ...first, lines: { deck: { itemId: "si_d", cents: 7900, since: nov(11).toISOString() } } };
 const mBuilt = toolsSubscriptionModel({ record: builtRec, planSlug: "tools-professional", people: 1, now: nov(12), status: "TRIALING", trialEndsAt: builtEnd, hasCard: true, timeZone: "UTC" })!;
-check("the Subscription page of a built plan: the main tool and two free tries, $232 after the free days", mBuilt.tools.map((t) => `${t.id}:${t.state}`).join() === "deck:main,fence:trying,texting:trying" && mBuilt.plan.monthlyCents === 23200 && mBuilt.inTrial && mBuilt.tools[1].day === "Nov 18" && mBuilt.tools[1].removed === false, mBuilt.tools);
+check("the Subscription page of a built plan: the main tool and two tries of the free days, $154 after them", mBuilt.tools.map((t) => `${t.id}:${t.state}`).join() === "deck:main,fence:trying,texting:trying" && mBuilt.plan.monthlyCents === 15400 && mBuilt.inTrial && mBuilt.tools[1].day === "Nov 18" && mBuilt.tools[1].trial === true && mBuilt.tools[1].removed === false, mBuilt.tools);
 check("…in the free days the main tool can be removed too, and says until when it is free", mBuilt.tools[0].removable === true && mBuilt.tools[0].day === "Nov 18");
-const mPaid = toolsSubscriptionModel({ record: { ...builtRec, tries: {} }, planSlug: "tools-professional", people: 1, now: nov(25), status: "ACTIVE", trialEndsAt: null, hasCard: true, timeZone: "UTC" })!;
-check("…after them it is a tool on the bill like the others: removable, no day", mPaid.tools[0].state === "main" && mPaid.tools[0].removable === true && mPaid.tools[0].day === undefined && mPaid.tools.slice(1).every((t) => t.state === "on-bill"));
-check("what the trial's end will bill: the size, the main tool and the tools still on the bill", JSON.stringify(recordBill(builtRec)) === '{"label":"Professional + Deck Studio + Fence estimator + Text messaging","cents":23200}' && recordBill({ ...builtRec, lines: { deck: builtRec.lines.deck } }).cents === 15400 && recordBill(emptyToolsRecord("basic")).label === "Basic");
+const paidLines = { ...builtRec.lines, fence: { itemId: "si_f", cents: 4900, since: nov(20).toISOString() } };
+const mPaid = toolsSubscriptionModel({ record: { ...builtRec, lines: paidLines, tries: {} }, planSlug: "tools-professional", people: 1, now: nov(25), status: "ACTIVE", trialEndsAt: null, hasCard: true, timeZone: "UTC" })!;
+check("…after them the main tool is a tool on the bill like the others: removable, no day", mPaid.tools[0].state === "main" && mPaid.tools[0].removable === true && mPaid.tools[0].day === undefined && mPaid.tools.slice(1).map((t) => `${t.id}:${t.state}`).join() === "fence:on-bill");
+check("what the trial's end will bill: the size and the main tool — the tries never", JSON.stringify(recordBill(builtRec)) === '{"label":"Professional + Deck Studio","cents":15400}' && recordBill({ ...builtRec, lines: paidLines }).cents === 20300 && recordBill(emptyToolsRecord("basic")).label === "Basic");
 
 // ── Admin's sign-up card: the plan by its name and the tools picked (owner, 2026-11-12) ──
 const cardRec = { ...builtRec, tries: { ...builtRec.tries, texting: { ...builtRec.tries.texting!, removedAt: nov(12).toISOString() } }, lines: { deck: builtRec.lines.deck, fence: builtRec.lines.fence } };
 const card = signupTools(cardRec, "TOOLS-PROFESSIONAL", nov(13))!;
 check("a sign-up's card: the size by its name, the main tool first, then what each other tool is now", card.size === "Professional" && card.tools.map((t) => `${t.id}:${t.state}`).join() === "deck:main,fence:try,texting:removed", card);
 check("…in words", signupToolsLine(card.tools) === "Deck Studio (main tool), Fence estimator (free try), Text messaging (removed)" && signupToolsLine([]) === "no tool, the plan alone");
-check("…after the free days the tools still on are on the bill", signupTools({ ...builtRec, tries: {} }, "tools-professional", nov(25))!.tools.map((t) => `${t.id}:${t.state}`).join() === "deck:main,fence:bill,texting:bill");
+check("…after the free days a tool bought on is on the bill; the tries are gone", signupTools({ ...builtRec, lines: paidLines, tries: {} }, "tools-professional", nov(25))!.tools.map((t) => `${t.id}:${t.state}`).join() === "deck:main,fence:bill");
 check("…Basic with nothing picked: no tools; Advanced lists its own two trade tools, not the office set", signupTools(null, "TOOLS-BASIC", nov(13))!.tools.length === 0 && signupTools(null, "TOOLS-BASIC", nov(13))!.size === "Basic" && signupTools(firstAdv2, "tools-advanced", nov(12))!.tools.map((t) => `${t.id}:${t.state}`).join() === "deck:main,video:try,builder:included", signupTools(firstAdv2, "tools-advanced", nov(12)));
 check("…a Classic plan has no tools line", signupTools(null, "PROFESSIONAL", nov(13)) === null && signupTools(null, null, nov(13)) === null);
 check("a new plan's name on every screen is its size, never the stored slug; a Classic slug as before", planDisplayName("TOOLS-BASIC") === "Basic" && planDisplayName("tools-complete", {}) === "Complete" && planDisplayName("enterprise", { enterprise: "Advanced" }) === "Advanced" && planDisplayName("starter") === "Starter" && planDisplayName(null) === "—");
@@ -478,6 +517,11 @@ check("tries: 6 started — kept 2 (billed; taken in by Advanced), removed 2, de
 check("…keep rate: kept ÷ decided = 2 ÷ 5", n5.tries.keepRate === 2 / 5, n5.tries.keepRate);
 check("…per tool: Roof 1 of 2 kept (50%), Text messaging 1 of 2 (removed on Professional, kept on Advanced), Smart CRM still open (no rate)", tl("roof").tries.keepRate === 0.5 && tl("roof").tries.started === 2 && tl("texting").tries.kept === 1 && tl("texting").tries.removed === 1 && tl("smartcrm").tries.open === 1 && tl("smartcrm").tries.keepRate === null);
 check("…a try of the shop's own main tool counts as kept (switching stamps it removed, it is never billed twice)", tryOutcome("deck", T({ removedAt: "2026-11-16T00:00:00Z" }), { plan: "basic", main: "deck", chosenTrade: [] }) === "kept" && tryOutcome("roof", T({ removedAt: "2026-11-16T00:00:00Z" }), { plan: "basic", main: "deck", chosenTrade: [] }) === "removed");
+const TT = { ...T(), trial: true };
+const basicDeckRef = { plan: "basic" as const, main: "deck" as const, chosenTrade: [] };
+check("a try of the free days: open until they end, then ended (never billed) — kept only when the shop bought it on, made it main or the size took it", tryOutcome("roof", TT, basicDeckRef, new Date("2026-11-17T00:00:00Z")) === "open" && tryOutcome("roof", TT, basicDeckRef, new Date("2026-11-19T00:00:00Z")) === "ended" && tryOutcome("roof", TT, { ...basicDeckRef, lines: { roof: { itemId: "si", cents: 4900, since: "x" } } }, new Date("2026-11-19T00:00:00Z")) === "kept" && tryOutcome("deck", TT, basicDeckRef, new Date("2026-11-19T00:00:00Z")) === "kept" && tryOutcome("roof", { ...TT, removedAt: "2026-11-16T00:00:00Z" }, basicDeckRef, new Date("2026-11-19T00:00:00Z")) === "ended");
+const nTrial = toolPlansNumbers({ rows: [], records: [{ organizationId: "org_t", record: rec5("basic", "deck", { roof: TT, fence: { ...TT, endsAt: "2026-11-25T12:00:00Z" } }) }], now: new Date("2026-11-20T00:00:00Z") });
+check("…counted apart: 1 ended with the trial, 1 still open; the keep rate counts the ended one as decided", nTrial.tries.ended === 1 && nTrial.tries.open === 1 && nTrial.tries.keepRate === 0, nTrial.tries);
 const n0 = toolPlansNumbers({ rows: nRows.filter((r) => !r.plan.startsWith("TOOLS")), records: [] });
 check("EMPTY: no shop on the new plans and no record — empty, zeros, Classic MRR still counted", n0.empty && n0.shops === 0 && n0.mrr.newCents === 0 && n0.mrr.classicCents === 14000 && n0.mrr.newShare === 0 && n0.tries.started === 0 && n0.tries.keepRate === null && n0.byTool.every((x) => x.mrrCents === 0));
 check("…and with nothing at all, no share to speak of", toolPlansNumbers({ rows: [], records: [] }).mrr.newShare === null && toolPlansNumbers({ rows: [], records: [] }).empty);
@@ -496,7 +540,9 @@ check("catalog lines: plan, main + kept tools, extra people — their sum is the
 check("…Advanced takes its two trade tools in (no line), the office set too", catalogToolsLines({ ...emptyToolsRecord("advanced", "deck"), chosenTrade: ["deck", "roof"], lines: { roof: { itemId: "s", cents: 4900, since: "x" }, texting: { itemId: "t", cents: 2900, since: "x" } } }, "tools-advanced").map((l) => l.kind).join() === "tools-advanced" && catalogToolsLines(null, "professional").length === 0);
 const fb = toolsFirstBill(billRec, "TOOLS-PROFESSIONAL")!;
 check("first bill: Professional + Deck Studio, $222.98/month, made of four parts", fb.name === "Professional + Deck Studio" && fb.cents === 22298 && fb.price === "$222.98/month" && fb.parts.join(" + ") === "Professional $75 + Deck Studio $79 + Roof estimator $49 + 2 more people $19.98", fb);
-check("…its tools are what the shop has (catalog order)", fb.tools.join() === "Roof estimator,Deck Studio", fb.tools);
+check("…its tools are what the shop has (catalog order)", fb.tools.join() === "Roof estimator,Deck Studio" && fb.trying.length === 0, fb.tools);
+const fbTry = toolsFirstBill({ ...emptyToolsRecord("professional", "deck"), lines: { deck: { itemId: "si_1", cents: 7900, since: "x" } }, tries: { fence: { startedAt: "2026-11-10T00:00:00Z", endsAt: "2026-11-17T00:00:00Z", onLine: false, trial: true }, video: { startedAt: "2026-11-10T00:00:00Z", endsAt: "2026-11-17T00:00:00Z", onLine: false, trial: true, removedAt: "2026-11-11T00:00:00Z" } } }, "tools-professional", undefined, false, new Date("2026-11-15T00:00:00Z"))!;
+check("the letter two days before: the bill is the size and the main tool ($154), and it names the tools tried — they close, never billed", fbTry.cents === 15400 && fbTry.name === "Professional + Deck Studio" && fbTry.trying.join() === "Fence estimator,Video estimator" && !fbTry.tools.includes("Fence estimator"), fbTry);
 const fbY = toolsFirstBill(billRec, "tools-professional", undefined, true)!;
 check("…a yearly term: ten months for twelve, per year", fbY.cents === 222980 && fbY.price === "$2,229.80/year" && fbY.parts[0] === "Professional $750", fbY);
 check("…Advanced with the main tool included says the size alone; Classic is no tools bill", toolsFirstBill({ ...emptyToolsRecord("advanced", "deck"), chosenTrade: ["deck"] }, "tools-advanced")?.name === "Advanced" && toolsFirstBill({ ...emptyToolsRecord("advanced", "deck"), chosenTrade: ["deck"] }, "tools-advanced")?.cents === 24900 && toolsFirstBill(null, "PROFESSIONAL") === null && toolsFirstBill(null, "tools-basic")?.price === "$39.99/month");

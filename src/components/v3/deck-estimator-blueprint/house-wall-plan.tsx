@@ -91,6 +91,8 @@ import {
   wallFixes,
   wallPartWords,
   wallParts,
+  deckPast,
+  wrapRound,
   type HouseDesign,
   type WallPart,
   type WallSection,
@@ -127,7 +129,7 @@ function samePick(a: WallPick | null, b: WallPick | null): boolean {
   return a.kind === "deck";
 }
 
-type DragKind = "jog" | "left" | "right" | "part" | "deck-right" | "deck-left" | "deck-front" | "bow" | "deck-slide" | "pan" | "front-part" | "front-pull" | "front-step" | "side-left" | "side-right" | "corner";
+type DragKind = "jog" | "left" | "right" | "part" | "deck-right" | "deck-left" | "deck-front" | "bow" | "deck-slide" | "pan" | "front-part" | "front-pull" | "front-step" | "side-left" | "side-right" | "corner" | "wrap-left" | "wrap-right";
 const sameShape = (a: DeckShape, b: DeckShape) => a === b || JSON.stringify(a) === JSON.stringify(b);
 /**
  * The drawing brought back to where it stood on the screen (`top`, px) by scrolling what holds it: each thing that
@@ -225,7 +227,9 @@ type PadAction =
   | { kind: "front-step-remove"; index: number }
   /** `by` 0 makes the corner square again. */
   | { kind: "front-clip"; index: number; side: "left" | "right"; by: number }
-  | { kind: "front-straight" };
+  | { kind: "front-straight" }
+  /** ROUND THE HOUSE'S CORNER (2026-11-21): the deck's end on `side` that much farther back along the house's side. */
+  | { kind: "wrap"; side: "left" | "right"; by: number };
 
 /** The pad's actions that change the house wall itself — none of them run while the wall is locked. */
 const WALL_ACTIONS: ReadonlySet<PadAction["kind"]> = new Set<PadAction["kind"]>(["part-move", "part-shift", "part-level", "jog-move", "jog-depth", "jog-flip", "jog-remove", "end", "add-step", "straight"]);
@@ -237,6 +241,11 @@ function perform(a: PadAction, house: HouseDesign, shape: DeckShape): WallChange
   const jog = (id: string) => house.jogs.find((j) => j.id === id);
   const changed = (next: DeckShape): WallChange | null => (sameShape(next, shape) ? null : { shape: next });
   switch (a.kind) {
+    case "wrap": {
+      const past = deckPast(house);
+      const r = wrapRound(house, shape, a.side, (a.side === "left" ? past.wrapLeftFt : past.wrapRightFt) + a.by, LIMITS);
+      return r ? { house: r.house, shape: r.shape } : null;
+    }
     case "part-move": {
       const h = moveWallPart(house, shape, a.index, a.by);
       return h && h !== house ? { house: h } : null;
@@ -341,19 +350,24 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
   const refIdx = referencePartIndex(parts, shape);
   const xMin = -house.leftFt;
   const xMax = W + house.rightFt;
+  // THE DRAWING TAKES IN THE WHOLE DECK (2026-11-21): a deck run past the house's corner stood partly off the drawing
+  // — its view was the house's width — and one run back round the house's side, its back off the top.
+  const past = deckPast(house);
+  const viewX0 = Math.min(xMin, 0);
+  const viewX1 = Math.max(xMax, W);
   const depths = parts.map((p) => p.depthFt);
   /** The wall's face at a point along it (the part it is in). */
   const faceAt = (x: number) => (parts.find((p) => x >= p.x0 - 1e-6 && x <= p.x1 + 1e-6) ?? parts[0]).depthFt;
-  const yTop = Math.min(0, ...depths) - (roomy ? 6.5 : 7);
+  const yTop = Math.min(0, ...depths, -past.wrapLeftFt, -past.wrapRightFt) - (roomy ? 6.5 : 7);
   const deepest = Math.max(0, ...depths);
-  const span0 = Math.max(xMax - xMin + 5, (deepest + D + 4 - yTop) * 1.3);
+  const span0 = Math.max(viewX1 - viewX0 + 5, (deepest + D + 4 - yTop) * 1.3);
   const font0 = roomy ? Math.max(0.55, span0 / 62) : Math.max(0.9, span0 / 42);
   const handle0 = roomy ? Math.max(0.5, span0 / 70) : Math.max(0.8, span0 / 46);
   const yBottom = deepest + D + font0 * 3.4;
   const padX = Math.max(2.5, 1.4 + font0 * 4.2);
-  const vbX = xMin - padX;
+  const vbX = viewX0 - padX;
   const vbY = yTop;
-  const vbW = xMax - xMin + 2 * padX;
+  const vbW = viewX1 - viewX0 + 2 * padX;
   const vbH = yBottom - yTop;
 
   /* ── zoom and pan (the large and full-screen drawings) ── */
@@ -391,7 +405,7 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
   // against the house — its left end pulled, the deck slid along the wall — the view moves with the origin by as much
   // as the deck moved, and the house (or, at the house's end, the house's end with the deck's) stays under the hand.
   const [held, setHeld] = React.useState<{ view: typeof view; kind: DragKind; widthFt: number; leftFt: number; pick: WallPick | null } | null>(null);
-  const shown = held ? { ...held.view, x: held.view.x + (held.kind === "deck-left" || held.kind === "side-left" ? W - held.widthFt : held.kind === "deck-slide" ? held.leftFt - house.leftFt : 0) } : view;
+  const shown = held ? { ...held.view, x: held.view.x + (held.kind === "deck-left" || held.kind === "side-left" || held.kind === "wrap-left" ? W - held.widthFt : held.kind === "deck-slide" ? held.leftFt - house.leftFt : 0) } : view;
   // The type and the handles keep their size on screen when zoomed: zooming in makes room, not bigger letters.
   const font = font0 / z;
   const handleR = handle0 / z;
@@ -543,6 +557,15 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
   /** A pad action on the LATEST house and shape — the hold timer calls this again and again. */
   const run = (a: PadAction) => {
     const cur = latest.current;
+    if (a.kind === "wrap") {
+      const pp = deckPast(cur.house);
+      const r = wrapRound(cur.house, cur.shape, a.side, (a.side === "left" ? pp.wrapLeftFt : pp.wrapRightFt) + a.by, LIMITS);
+      if (!r) return;
+      remember(cur.house, cur.shape);
+      cur.onChange({ house: r.house, shape: r.shape });
+      setNotice(r.words);
+      return;
+    }
     const ch = perform(a, cur.house, cur.shape);
     if (!ch) return;
     remember(cur.house, cur.shape);
@@ -744,6 +767,18 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
           d.appliedY = want;
         }
       }
+    } else if (d.kind === "wrap-left" || d.kind === "wrap-right") {
+      // ROUND THE HOUSE'S CORNER (2026-11-21): the handle on the deck's end past the corner, dragged back along the
+      // house's side — the wrap is how far behind the house line the hand is (worked from the drag's start each time).
+      const side = d.kind === "wrap-left" ? "left" : "right";
+      const want = half(Math.max(0, -p.y));
+      if (want === d.appliedY) return;
+      d.appliedY = want;
+      const r = wrapRound(d.before.house, d.before.shape, side, want, LIMITS);
+      if (r) {
+        onChange({ house: r.house, shape: r.shape });
+        if (r.words) setNotice(r.words);
+      }
     } else if (d.kind === "deck-right") {
       const widthFt = clamp(half(p.x), DECK_LIMITS.widthFt.min, DECK_LIMITS.widthFt.max);
       if (widthFt !== W) onChange({ shape: { ...shape, widthFt } });
@@ -907,6 +942,8 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
   const pickedPart = padPick && padPick.kind === "part" && padPick.n === parts.length && parts[padPick.index] ? { index: padPick.index, part: parts[padPick.index] } : null;
   const plusX = pickedPart ? half(clamp((pickedPart.part.x0 + pickedPart.part.x1) / 2, xMin + 1, xMax - 1)) : W;
   const canAdd = house.jogs.length < HOUSE_LIMITS.jogs && !house.jogs.some((j) => Math.abs(j.atFt - plusX) < 1);
+  /** The deck reaches the house's corner on this side (its end at the corner or past it): it can turn it. */
+  const reachesCorner = (side: "left" | "right") => (side === "left" ? house.leftFt : house.rightFt) <= 0.25;
   const padBtn = (label: string, a: PadAction, opts: { disabled?: boolean; primary?: boolean; hold?: boolean; test?: string } = {}) => (
     <PadBtn key={`${a.kind}:${label}`} label={label} action={a} disabled={opts.disabled} primary={opts.primary} hold={opts.hold !== false} test={opts.test} onRun={run} onHoldStart={holdStart} onHoldStop={holdStop} />
   );
@@ -1003,7 +1040,17 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
         {one?.clipLeftFt ? padBtn("Left corner square", { kind: "front-clip", index: 0, side: "left", by: 0 }, { hold: false, test: "front-square-left" }) : null}
         {one && corners.some((k) => k.side === "right") ? padBtn(one.clipRightFt ? "Right corner cut + 6 in." : "Cut the right corner", { kind: "front-clip", index: 0, side: "right", by: 0.5 }, { test: "front-clip-right" }) : null}
         {one?.clipRightFt ? padBtn("Right corner square", { kind: "front-clip", index: 0, side: "right", by: 0 }, { hold: false, test: "front-square-right" }) : null}
-        <span className={s.wallPadHint}>Drag the deck&apos;s front edge in or out anywhere: a bay or a notch comes with you. Push a side in and that corner comes off square; pull a corner&apos;s ◆ to cut it at an angle.</span>
+        {/* ROUND THE HOUSE'S CORNER (2026-11-21): where the deck reaches a corner of the house — a walkway back along its side. */}
+        {(["left", "right"] as const).filter(reachesCorner).map((side) => {
+          const w = side === "left" ? past.wrapLeftFt : past.wrapRightFt;
+          return (
+            <React.Fragment key={`wrap-${side}`}>
+              {padBtn(w ? `Farther round the ${side} side + 2 ft` : `Round the ${side} corner of the house`, { kind: "wrap", side, by: 2 }, { test: `wrap-${side}` })}
+              {w ? padBtn(`Back from the ${side} side − 2 ft`, { kind: "wrap", side, by: -2 }, { test: `unwrap-${side}` }) : null}
+            </React.Fragment>
+          );
+        })}
+        <span className={s.wallPadHint}>Drag the deck&apos;s front edge in or out anywhere: a bay or a notch comes with you. Push a side in and that corner comes off square; pull a corner&apos;s ◆ to cut it at an angle.{(["left", "right"] as const).some(reachesCorner) ? " Pull the ↑ on the deck's end at the house's corner back along the house's side to walk round the house." : ""}</span>
       </>
     );
   } else {
@@ -1217,6 +1264,31 @@ export function HouseWallPlan({ shape, house, onChange, size = "small", onOpenLa
             {/* One string: an SVG title with mixed text and values hydrates differently from the server's. */}
             <title>{`The house's ${side} end: drag wider or narrower`}</title>
           </polygon>
+        );
+      })}
+      {/* ROUND THE HOUSE'S CORNER (2026-11-21): on the deck's end at a corner of the house — the strip past the corner,
+          or beside the corner when the deck ends at it — a handle that drags the deck back along the house's side. */}
+      {(["left", "right"] as const).filter(reachesCorner).map((side) => {
+        const pastFt = side === "left" ? past.leftFt : past.rightFt;
+        const wrapFt = side === "left" ? past.wrapLeftFt : past.wrapRightFt;
+        const hx = pastFt > 0 ? (side === "left" ? pastFt / 2 : W - pastFt / 2) : side === "left" ? -handleR * 2.2 : W + handleR * 2.2;
+        const hy = -wrapFt - (wrapFt > 0 ? 0 : handleR * 1.6);
+        return (
+          <g key={`wrap-${side}`} className={s.wallWrap}>
+            {!wrapFt ? (
+              <text x={hx} y={hy - handleR * 1.6} fontSize={font * 0.85} textAnchor="middle" className={s.wallWrapLabel} pointerEvents="none">
+                ↑ round the house
+              </text>
+            ) : null}
+            <rect x={hx - sq} y={hy - sq} width={sq * 2} height={sq * 2} rx={sq * 0.3} className={cx(s.wallDeckHandle, s.wallDeckHandleNS)} onPointerDown={(e) => start(e, side === "left" ? "wrap-left" : "wrap-right", { kind: "deck" })} tabIndex={0} onKeyDown={(e) => {
+              if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                run({ kind: "wrap", side, by: e.key === "ArrowUp" ? (e.shiftKey ? 2 : 0.5) : -(e.shiftKey ? 2 : 0.5) });
+              }
+            }} data-deck-wall-handle={`wrap-${side}`}>
+              <title>{`Round the house's ${side} corner: drag back along its side${wrapFt ? ` (now ${ft(wrapFt)})` : ""}`}</title>
+            </rect>
+          </g>
         );
       })}
       {/* The deck: its ends and its front edge drag its size; its body or its grip slides it along the wall. */}

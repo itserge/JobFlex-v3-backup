@@ -20,7 +20,7 @@ import { createPortal } from "react-dom";
 import { Check, EyeOff, ImagePlus, Maximize2, Minimize2, RotateCcw, Ruler, Sparkles, Trash2, TriangleAlert, Undo2, Upload, X } from "lucide-react";
 import { deckPhotoHref, readDeckFromPhoto, uploadDeckPhoto } from "@/actions/deckEstimator";
 import type { DeckDesign } from "@/lib/deck/design";
-import { PD_LIMITS, PD_SEND_MAX_SIDE, refusedPick, type PdSizeFrom, type PhotoDeckRead, type PhotoDeckSizes } from "@/lib/deck/photoDeckRead";
+import { PD_LIMITS, PD_SEND_MAX_SIDE, readerCaution, refusedPick, type PdSizeFrom, type PhotoDeckRead, type PhotoDeckSizes } from "@/lib/deck/photoDeckRead";
 import { PHOTO_DECK_NOT_ENGINEERED, checkPhotoDeckSizes, estimateLines, photoDeckSizeOffers, type SizeOffer } from "@/lib/deck/photoDeck";
 import { cx, feetText, parseFeet, parseInches } from "./deck-v1-parts";
 
@@ -111,7 +111,8 @@ export function usePhotoDeck(host: PhotoDeckHost) {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [retry, setRetry] = React.useState(false);
-  const [result, setResult] = React.useState<{ read: PhotoDeckRead; by: string } | null>(null);
+  /** The reading, the model that made it and — when that was not Claude — why, in words (lib/deck/photoDeckServer). */
+  const [result, setResult] = React.useState<{ read: PhotoDeckRead; by: string; notClaude: string | null } | null>(null);
   const [sizes, setSizes] = React.useState({ width: "", depth: "", height: "" });
   const [badField, setBadField] = React.useState<"width" | "depth" | "height" | null>(null);
   const [reviewOpen, setReviewOpen] = React.useState(false);
@@ -212,7 +213,7 @@ export function usePhotoDeck(host: PhotoDeckHost) {
         return;
       }
       const o = photoDeckSizeOffers(res.read);
-      setResult({ read: res.read, by: res.by });
+      setResult({ read: res.read, by: res.by, notClaude: res.fallback?.words ?? readerCaution(res.by) });
       setSizes({ width: sizeText(o.width, "ft"), depth: sizeText(o.depth, "ft"), height: sizeText(o.height, "in") });
       setBadField(null);
       setStep("sizes");
@@ -306,7 +307,7 @@ export function usePhotoDeck(host: PhotoDeckHost) {
     if (!fp) return;
     reset();
     setReviewOpen(false);
-    setResult({ read: fp.read, by: fp.by });
+    setResult({ read: fp.read, by: fp.by, notClaude: readerCaution(fp.by) });
     setAsk(fp.ask);
     setSizes({ width: feetText(design.shape.widthFt), depth: feetText(design.shape.depthFt), height: String(design.heightIn) });
     setStep("sizes");
@@ -527,6 +528,16 @@ export function PhotoDeckDialog({ pd }: { pd: PhotoDeck }) {
                   <Lines title="Could not tell — check these" list={read.missing} tone="warn" />
                 </div>
                 <div className="v1-pd-side">
+                  {/* WHICH AI READ IT (2026-11-22): said here, before anything is built — and loudly when it was not Claude. */}
+                  {pd.result?.notClaude ? (
+                    <p className="v1-call v1-call-bad" role="alert" data-photo-deck-not-claude>
+                      {pd.result.notClaude}
+                    </p>
+                  ) : pd.result?.by ? (
+                    <p className="v1-meta" data-photo-deck-read-by>
+                      Read by {pd.result.by}.
+                    </p>
+                  ) : null}
                   <div className="v1-pd-sizes" data-photo-deck-sizes>
                     <SizeBox id="width" label="Width" hint="Along the house." unit="ft" value={pd.sizes.width} offer={pd.offers.width} bad={pd.badField === "width"} onChange={(v) => pd.setSizes((s) => ({ ...s, width: v }))} />
                     <SizeBox id="depth" label="Depth" hint="Out from the house." unit="ft" value={pd.sizes.depth} offer={pd.offers.depth} bad={pd.badField === "depth"} onChange={(v) => pd.setSizes((s) => ({ ...s, depth: v }))} />
@@ -580,6 +591,7 @@ export function PhotoDeckStrip({ pd }: { pd: PhotoDeck }) {
         <Sparkles size={15} aria-hidden="true" />
         <b>Made from a photo</b>
         <span>{fp.confirmed ? "Confirmed by you." : n ? `Not confirmed yet — ${n} ${n === 1 ? "thing" : "things"} to check.` : "Not confirmed yet."}</span>
+        {readerCaution(fp.by) ? <span className="v1-pd-strip-warn" data-photo-deck-strip-reader>Read by {fp.by}, not Claude.</span> : null}
       </span>
       <span className="v1-pd-strip-acts">
         {pd.host.onUndo ? (
@@ -692,6 +704,11 @@ export function PhotoDeckReview({ pd }: { pd: PhotoDeck }) {
               <Lines title="Plain in the photo" list={fp.notes.seen} tone="ok" />
             </div>
             <div className="v1-pd-side">
+              {readerCaution(fp.by) ? (
+                <p className="v1-call v1-call-bad" role="alert" data-photo-deck-review-reader>
+                  {readerCaution(fp.by)}
+                </p>
+              ) : null}
               {pd.reviewAsk ? (
                 <p className="v1-call v1-call-warn" role="alert" data-photo-deck-ask-confirm>
                   {pd.reviewAsk}
