@@ -624,6 +624,12 @@ export function MobileVideoEstimator({
                         <i className="mve-m-tag" data-c={m.confidence}>
                           {m.source} &middot; {m.confidence}
                         </i>
+                        {/* What the size was measured against, or where it was said (2026-11-21). */}
+                        {m.basis ? (
+                          <em className="mve-m-basis" data-video-basis>
+                            {m.basis}
+                          </em>
+                        ) : null}
                       </div>
                     ))}
                   </div>

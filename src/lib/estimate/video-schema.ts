@@ -27,34 +27,21 @@ import { clarifyQuestionSchema, type ClarifyQuestion } from "@/lib/estimatorSche
 // the brief as lines for the planner to price. Free text in the new fields is
 // CLIPPED rather than refused — one over-long sentence from the model must not
 // fail the whole reading.
-
-const trimmedOpt = z
-  .string()
-  .optional()
-  .transform((v) => {
-    const t = v?.trim();
-    return t ? t : undefined;
-  });
+//
+// AND NOTHING THE MODEL WRITES REFUSES A READING ANY MORE (2026-11-21; owner: "make it very professional and high
+// accuracy … working professionally"). The older fields still had hard caps — a 17th measurement, a 241-character
+// site note, a ninth captioned frame — and one of them over the line threw the WHOLE reading away after the
+// contractor had waited for it. Every list is now cut to its cap and every text clipped; an item that makes no
+// sense is dropped alone. Each measurement also says what it was MEASURED AGAINST (`basis`: "entry door, 80 in",
+// "said at 00:42", "tape in frame") and which still shows it (`frame`), and the reading names the KIND OF JOB in
+// its own words (`jobKind`: "interior repaint", "kitchen remodel", "crown and baseboard") beside the six types the
+// pricing engine has procedures for — so a paint job is priced as a paint job, not as "other".
 
 /** The project types the pricing pipeline already knows (advanced-ai-data
  *  PROJECT_TYPES). The analysis picks one so the planner prompt sees a
  *  vocabulary it was tuned on. */
 export const VIDEO_PROJECT_TYPES = ["roof", "fence", "deck", "siding", "gutters", "other"] as const;
 export type VideoProjectType = (typeof VIDEO_PROJECT_TYPES)[number];
-
-export const measurementSchema = z.object({
-  /** "Fence run", "Wall height", "Gates". */
-  label: z.string().min(1).max(80),
-  /** Free text so feet-and-inches survive: "128", "6'0\"", "2". */
-  value: z.string().min(1).max(40),
-  unit: trimmedOpt,
-  /** How well the video supports the number. */
-  confidence: z.enum(["high", "medium", "low"]).default("medium"),
-  /** spoken = said on the audio track (ground truth); visual = read off a frame
-   *  against a reference object; inferred = deduced from context. */
-  source: z.enum(["spoken", "visual", "inferred"]).default("visual"),
-});
-export type WalkthroughMeasurement = z.infer<typeof measurementSchema>;
 
 /** Free text the model may overrun: trimmed and cut at `max`, never refused. */
 const clipped = (max: number) => z.string().transform((s) => s.trim().slice(0, max));
@@ -66,6 +53,40 @@ const clippedOpt = (max: number) =>
       const t = v?.trim().slice(0, max);
       return t ? t : undefined;
     });
+/** A number the model may write as text ("128"), cut to a size. */
+const textOrNumber = (max: number) =>
+  z.union([z.string(), z.number()]).transform((v) => String(v).trim().slice(0, max));
+
+export const MEASUREMENTS_MAX = 24;
+export const OBSERVATIONS_MAX = 16;
+export const READ_FRAMES_MAX = 8;
+export const QUESTIONS_MAX = 8;
+export const HIGHLIGHTS_MAX = 10;
+
+export const measurementSchema = z.object({
+  /** "Fence run", "Wall height", "Gates". */
+  label: clipped(80),
+  /** Free text so feet-and-inches survive: "128", "6'0\"", "2". */
+  value: textOrNumber(40),
+  unit: clippedOpt(24),
+  /** How well the video supports the number. */
+  confidence: z.enum(["high", "medium", "low"]).catch("medium").default("medium"),
+  /** spoken = said on the audio track (ground truth); visual = read off a frame
+   *  against a reference object; inferred = deduced from context. */
+  source: z.enum(["spoken", "visual", "inferred"]).catch("visual").default("visual"),
+  /** What it was measured against or where it came from: "entry door, 80 in tall",
+   *  "said at 00:42", "tape in frame", "12 ft × 14 ft". */
+  basis: clippedOpt(160),
+  /** The still that shows it — an index into the frames the reader was sent. */
+  frame: z
+    .union([z.number(), z.string()])
+    .nullish()
+    .transform((v) => {
+      const n = typeof v === "string" ? Number(v) : v;
+      return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : undefined;
+    }),
+});
+export type WalkthroughMeasurement = z.infer<typeof measurementSchema>;
 
 /** One task the walkthrough named or showed — the explicit job list. */
 export const workItemSchema = z.object({
@@ -115,18 +136,46 @@ export const BEHIND_MAX = 24;
 export const STEPS_MAX = 30;
 export const PERMITS_MAX = 8;
 
+/** One captioned still: the index into the frames sent, and 2–6 words. */
+const readFrameSchema = z.object({
+  index: z.union([z.number(), z.string()]).transform((v) => (typeof v === "string" ? Number(v) : v)),
+  label: z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? "").trim().slice(0, 80)),
+});
+
 export const walkthroughAnalysisSchema = z.object({
-  projectType: z.enum(VIDEO_PROJECT_TYPES).default("other"),
+  projectType: z.enum(VIDEO_PROJECT_TYPES).catch("other").default("other"),
+  /** The kind of job in the reader's own words, 2–5 of them: "interior repaint",
+   *  "kitchen remodel", "crown and baseboard", "water heater replacement". */
+  jobKind: clippedOpt(60),
+  /** The job's main trade, as an id of the pricing engine's catalog ("painting", "trim-molding"). The action
+   *  keeps it only when the catalog has it; pricing is then pinned to that trade instead of guessing one from
+   *  the brief's words. */
+  trade: z
+    .string()
+    .nullish()
+    .transform((v) => {
+      const t = (v ?? "").trim().toLowerCase();
+      return /^[a-z0-9-]{2,60}$/.test(t) ? t : undefined;
+    }),
   /** A job title a contractor would write: "Cedar privacy fence — backyard". */
-  title: z.string().min(1).max(160),
+  title: z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? "").trim().slice(0, 160) || "Walkthrough estimate"),
   /** "City, ST" when spoken, visible or given on the ticket; otherwise null. */
-  location: z.string().max(120).nullable().default(null),
+  location: z
+    .string()
+    .nullish()
+    .transform((v) => (v ?? "").trim().slice(0, 120) || null),
   /** The brief the material planner prices — what, how much, what with, what
    *  condition, what access. 4–12 sentences; clipped, never refused. */
   scope: z
     .string()
-    .min(1)
-    .transform((s) => s.trim().slice(0, 6000)),
+    .nullish()
+    .transform((s) => (s ?? "").trim().slice(0, 6000)),
   /** Every task said or shown. Items with no text are dropped, not refused. */
   work: z
     .array(workItemSchema)
@@ -147,29 +196,67 @@ export const walkthroughAnalysisSchema = z.object({
     .array(clipped(160))
     .default([])
     .transform((a) => a.filter(Boolean).slice(0, PERMITS_MAX)),
-  measurements: z.array(measurementSchema).max(16).default([]),
+  /** Every size, count and area. One with no label or no value is dropped, not refused. */
+  measurements: z
+    .array(z.unknown())
+    .default([])
+    .transform((a) =>
+      a
+        .map((m) => measurementSchema.safeParse(m))
+        .flatMap((r) => (r.success && r.data.label && r.data.value ? [r.data] : []))
+        .slice(0, MEASUREMENTS_MAX),
+    ),
   /** Site conditions, existing materials, damage, obstacles, access. */
-  observations: z.array(z.string().max(240)).max(16).default([]),
+  observations: z
+    .array(clipped(240))
+    .default([])
+    .transform((a) => a.filter(Boolean).slice(0, OBSERVATIONS_MAX)),
   /** The frames that carry the evidence, captioned. `index` is into the frame
    *  list the client sent, so the UI can show the actual picture. */
   frames: z
-    .array(z.object({ index: z.number().int().min(0), label: z.string().min(1).max(80) }))
-    .max(8)
-    .default([]),
+    .array(z.unknown())
+    .default([])
+    .transform((a) =>
+      a
+        .map((f) => readFrameSchema.safeParse(f))
+        .flatMap((r) => (r.success && Number.isInteger(r.data.index) && r.data.index >= 0 ? [r.data] : []))
+        .slice(0, READ_FRAMES_MAX),
+    ),
   /** The intake gate, same shape as the Smart Proposal's. */
-  enoughDetail: z.boolean().default(true),
-  questions: z.array(clarifyQuestionSchema).max(8).default([]),
+  enoughDetail: z.boolean().catch(true).default(true),
+  /** A question that is not a question (no text) is dropped, not refused. */
+  questions: z
+    .array(z.unknown())
+    .default([])
+    .transform((a) =>
+      a
+        .map((q) => clarifyQuestionSchema.safeParse(q))
+        .flatMap((r) => (r.success && r.data.question.trim() ? [r.data] : []))
+        .slice(0, QUESTIONS_MAX),
+    ),
   /** 0–100: how well the video supports a priced estimate. */
-  confidence: z.number().min(0).max(100).default(50),
+  confidence: z
+    .union([z.number(), z.string()])
+    .default(50)
+    .transform((v) => {
+      const n = typeof v === "string" ? Number(v) : v;
+      return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 50;
+    }),
   /** Short quotes from the transcript that change the estimate. */
-  transcriptHighlights: z.array(z.string().max(240)).max(10).default([]),
+  transcriptHighlights: z
+    .array(clipped(240))
+    .default([])
+    .transform((a) => a.filter(Boolean).slice(0, HIGHLIGHTS_MAX)),
 });
 export type WalkthroughAnalysis = z.infer<typeof walkthroughAnalysisSchema>;
 
 // ── What the action accepts ─────────────────────────────────────────────────
 // Frames are JPEG data URLs pulled in the BROWSER (video-ingest.ts), so the
-// video itself never uploads: 14 frames at 960px is ~2MB, a 5-minute clip is
-// 200MB. The transcript is the browser's chunked Whisper pass, re-joined.
+// video itself never uploads: 16 frames at 960px is 2–3MB, a 5-minute clip is
+// 200MB. Which stills go is decided by lib/estimate/video-stills (the sharpest
+// of each stretch of the clip, and the ones a size was being said over), inside
+// one request's weight. The transcript is the browser's chunked speech pass,
+// re-joined.
 
 /** Per-frame cap: a 960px JPEG at q0.72 is ~100–200KB, i.e. ~270K base64 chars. */
 export const FRAME_MAX_CHARS = 1_500_000;
@@ -210,7 +297,7 @@ export function clock(sec: number): string {
 
 function measurementLine(m: WalkthroughMeasurement): string {
   const unit = m.unit ? ` ${m.unit}` : "";
-  return `- ${m.label}: ${m.value}${unit} (${m.source}, ${m.confidence} confidence)`;
+  return `- ${m.label}: ${m.value}${unit} (${m.source}, ${m.confidence} confidence${m.basis ? ` — ${m.basis}` : ""})`;
 }
 
 function workLine(w: WalkthroughWork): string {

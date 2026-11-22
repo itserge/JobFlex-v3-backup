@@ -527,6 +527,13 @@ export function VideoEstimatorContent({
                         <i className={cx("vr-m-tag")} data-c={m.confidence}>
                           {m.source} &middot; {m.confidence}
                         </i>
+                        {/* What the size was measured against, or where it was said — a number with its
+                            footing is one a contractor can check on site (2026-11-21). */}
+                        {m.basis ? (
+                          <em className={cx("vr-m-basis")} data-video-basis>
+                            {m.basis}
+                          </em>
+                        ) : null}
                       </div>
                     ))}
                   </div>
