@@ -43,7 +43,7 @@ export function AssistantRoot() {
   const wide = useIsWide();
   const titleId = useId();
   const state = useAssistant();
-  const { load } = state;
+  const { load, warm } = state;
   const [open, setOpen] = useState(false);
   const [prefill, setPrefill] = useState<string | null>(null);
   // Tasks (2026-11-05): the week's changes in place of the conversation, while the button is on.
@@ -76,8 +76,11 @@ export function AssistantRoot() {
 
   // The conversation, read each time the panel opens (it lives in the database).
   useEffect(() => {
-    if (showing) load();
-  }, [showing, load]);
+    if (!showing) return;
+    load();
+    // The first request of a visit was the slow one: the server gets ready while they type or reach for the microphone.
+    warm();
+  }, [showing, load, warm]);
   const { loadTasks } = state;
   useEffect(() => {
     if (showing && showTasks) loadTasks();

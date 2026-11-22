@@ -331,6 +331,67 @@
   width: 14px;
   height: 14px;
 }
+/* A request as it happens (2026-11-22, ./live-turn): each look-up as it starts, a tick as it ends, the answer as it
+   is written. */
+.jf-operator .op-live {
+  align-self: flex-start;
+  display: grid;
+  gap: 6px;
+  max-width: 92%;
+  justify-items: start;
+}
+.jf-operator .op-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--op-line);
+}
+.jf-operator .op-step.done {
+  color: var(--op-soft);
+  font-weight: 500;
+}
+.jf-operator .op-step svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--op-mint, currentColor);
+}
+.jf-operator .op-spin {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid var(--op-faint);
+  border-top-color: var(--op-line);
+  border-radius: 50%;
+  animation: op-turn 0.7s linear infinite;
+}
+@keyframes op-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.jf-operator .op-early {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1.5px dashed var(--op-line);
+  background: var(--op-wash);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.jf-operator .op-live .op-it {
+  max-width: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .jf-operator .op-spin {
+    animation: none;
+    border-top-color: var(--op-faint);
+    background: var(--op-line);
+  }
+}
 .jf-operator .op-link {
   color: inherit;
   font-weight: 600;

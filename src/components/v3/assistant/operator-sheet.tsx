@@ -25,6 +25,9 @@ import { useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
 import { BUILD_STEPS, PIN_TOOLS, stepIndex, type FeedAction, type FeedMessage } from "@/lib/assistant/shared";
 import { forSpeech, shownBody, type AssistantState } from "./use-assistant";
 import { speedLine } from "@/lib/assistant/words";
+import { wantsAck } from "@/lib/assistant/stream";
+import { nextAck, prepareAcks } from "./ack";
+import { LiveTurnLines, type LiveTurnClasses } from "./live-turn";
 import { Dial, type DialMode } from "./dial";
 import { TaskList, TOOL_LABEL, stampOf, type Tone } from "./task-list";
 import "./operator.css";
@@ -50,10 +53,13 @@ type FenceDrawingData = { kind: "fence"; lots: { x: number; y: number }[][]; hou
 type RoofDrawingData = { kind: "roof"; photo: string | null; squares: number | null; pitch: string | null };
 type Drawing = DeckDrawingData | FenceDrawingData | RoofDrawingData;
 
+/** A request as it happens, in the sheet's own lines (./live-turn). */
+const LIVE_CLASSES: LiveTurnClasses = { live: "op-live", step: "op-step", stepDone: "done", spin: "op-spin", early: "op-early", words: "op-it", working: "op-it op-working" };
+
 const STAMP: Record<Tone, string> = { warn: "yel", ok: "mnt", bad: "red", quiet: "dim", info: "wht" };
 
 export const OperatorSheet = forwardRef<OperatorHandle, Props>(function OperatorSheet({ state, variant, start = null, onClose }, ref) {
-  const { feed, pending, busy, isBusy, building, landed, error, tasks, muted, setMuted, lang, fast, speed, noteHandOn, noteVoiceStart, load, loadTasks, ask, answer } = state;
+  const { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, speed, noteHandOn, noteVoiceStart, load, warm, loadTasks, ask, answer } = state;
   const [tab, setTab] = useState<"talk" | "tasks">("talk");
   const [heard, setHeard] = useState("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -74,7 +80,8 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   const logRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const coreRef = useRef<HTMLButtonElement>(null);
-  const speakRef = useRef<(t: string) => void>(() => {});
+  const speakRef = useRef<(t: string, opts?: { more?: boolean; clip?: string | null }) => void>(() => {});
+  const langRef = useRef(lang);
   const hushRef = useRef<() => void>(() => {});
   const resumeRef = useRef<() => void>(() => {});
   const endLiveRef = useRef<() => void>(() => {});
@@ -99,9 +106,28 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
    *  are two questions asked on purpose: both answers are said. */
   const talkTurn = useCallback(
     async (said: string) => {
-      const reply = await ask(said, { spoken: true });
+      // The wait is never silent (2026-11-22): "One sec." the moment a look-up starts, and the answer said the moment
+      // its words exist — while the conversation is still being read — not when everything has come back.
+      let acked = false;
+      let spoke = false;
+      const reply = await ask(said, {
+        spoken: true,
+        onEvent: (ev) => {
+          if (acked || mutedRef.current || !wantsAck(ev, langRef.current)) return;
+          acked = true;
+          const ack = nextAck();
+          speakRef.current(ack.text, { more: true, clip: ack.clip });
+        },
+        onReply: (words) => {
+          if (mutedRef.current || (queued.current !== null && liveRef.current)) return;
+          spoke = true;
+          speakRef.current(forSpeech(words));
+        },
+      });
       const more = queued.current !== null;
-      if (reply && !mutedRef.current && !(more && liveRef.current)) speakRef.current(forSpeech(reply));
+      if (spoke) {
+        /* said already */
+      } else if (reply && !mutedRef.current && !(more && liveRef.current)) speakRef.current(forSpeech(reply));
       else if (!more) resumeRef.current();
       sendQueued();
     },
@@ -174,8 +200,14 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   const canTalk = speech.mode !== "none";
   /** A live conversation is on (listening, thinking or speaking, until it is ended). */
   const live = speech.hearing === "live";
+  /** The microphone is coming on: the server gets ready for the request, and the "one sec" clips are made. */
+  const getReady = () => {
+    warm();
+    if (!mutedRef.current) prepareAcks();
+  };
   const startLive = () => {
     setVoiceError(null);
+    getReady();
     speech.start("live");
   };
   // Ended: the ears off first, then the voice (so cutting the reply short doesn't start them again).
@@ -186,6 +218,7 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   // What the ears' handlers read, kept current after every render (never during one).
   useEffect(() => {
     mutedRef.current = muted;
+    langRef.current = lang;
     feedRef.current = feed;
     speakRef.current = speech.say;
     hushRef.current = speech.hush;
@@ -200,6 +233,7 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   const startRef = useRef(start);
   useEffect(() => {
     load();
+    warm();
     const how = startRef.current;
     if (!how || speech.mode === "none") return;
     if (how === "hold") {
@@ -262,7 +296,7 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages.length, pending, heard, listening, building]);
+  }, [messages.length, pending, heard, listening, building, turn]);
 
   // The deck's own plan for a card that made or offers a proposal — drawn when it lands; a 404 means not a deck.
   const asked = useRef(new Set<string>());
@@ -321,6 +355,7 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     holding.current = true;
     setIsHolding(true);
     drop.current = false;
+    getReady();
     speech.start("hold");
   };
   const onCoreMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -438,11 +473,7 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
             <Line key={m.id} m={m} waiting={m.action?.id === awaiting?.id} busy={busy} onAnswer={onAnswer} drawing={drawingFor(m, drawings)} />
           ))}
           {pending ? <p className="op-me">{pending}</p> : null}
-          {pending || (busy && (!listening || live)) ? (
-            <p className="op-it op-working">
-              <AudioLines /> Working on it…
-            </p>
-          ) : null}
+          {pending || (busy && (!listening || live)) ? <LiveTurnLines turn={turn} classes={LIVE_CLASSES} /> : null}
           {next ? (
             <>
               <p className="op-me">{next}</p>

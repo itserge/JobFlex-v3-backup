@@ -56,6 +56,10 @@
 //   and GET /__fake/ears reads it all back — so a check can see the ladder fall a step at a time.
 //   {queue:[…]} gives the takes their words one by one and silence ("") after the last — a quiet room on timed
 //   takes; {delayMs} is how long a take is being written down.
+//   A turn told as it happens (2026-11-22, lib/assistant/stream): a chat completion asked with stream:true is the
+//   same answer sent as server-sent events — each tool call's name, its arguments in halves, the words one at a
+//   time, the usage when asked for — {pieceMs} apart; {refuseStream:true} answers a streamed request 400, so a
+//   check can see the turn asked whole instead. Each kept chat says whether it was a stream and its max tokens.
 //   Ask the plan (json_schema "plan_skim" / "plan_pick" / "plan_sheet" / "plan_answer", 2026-11-18, the project's
 //   building plans): the index, the sheets that say the asked thing, a schedule's rows off the sheet's own text (or
 //   the marks counted on a plan), and one list where the schedule's number wins and a different count is a check.
@@ -70,7 +74,7 @@ import { readBudgetText } from "../../src/lib/projectBudgetImport";
 
 const PORT = Number(process.env.FAKE_OPENAI_PORT || 4601);
 /** The Operator's new engine on the stand: what the ears "hear", which models refuse, and what was asked of them. */
-const ears: { text: string; queue: string[] | null; delayMs: number; refuse: string[]; refuseKeywords: boolean; refuseChat: string[]; refuseParallel: boolean; heard: Array<{ model: string; languages: string[]; language: string | null; keywords: string[]; prompt: boolean }>; chats: Array<{ model: string; effort: string | null; parallel: boolean | null; temperature: number | null; systemStart: string }> } = {
+const ears: { text: string; queue: string[] | null; delayMs: number; refuse: string[]; refuseKeywords: boolean; refuseChat: string[]; refuseParallel: boolean; refuseStream: boolean; pieceMs: number; heard: Array<{ model: string; languages: string[]; language: string | null; keywords: string[]; prompt: boolean }>; chats: Array<{ model: string; effort: string | null; parallel: boolean | null; temperature: number | null; systemStart: string; stream: boolean; maxTokens: number | null }> } = {
   text: "How many proposals are waiting?",
   queue: null,
   delayMs: 0,
@@ -78,6 +82,8 @@ const ears: { text: string; queue: string[] | null; delayMs: number; refuse: str
   refuseKeywords: false,
   refuseChat: [],
   refuseParallel: false,
+  refuseStream: false,
+  pieceMs: 0,
   heard: [],
   chats: [],
 };
@@ -127,6 +133,35 @@ function reply(content: string | null, calls?: ToolCall[]) {
     choices: [{ index: 0, message: { role: "assistant", content, ...(calls ? { tool_calls: calls } : {}) }, finish_reason: calls ? "tool_calls" : "stop" }],
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
   };
+}
+/** The same completion as OpenAI streams it (server-sent events): the role, each tool call's name and then its
+ *  arguments in two halves, the words one at a time, the finish, the usage when asked for, [DONE] — `pieceMs` apart. */
+function streamOut(res: http.ServerResponse, whole: ReturnType<typeof reply>, pieceMs: number, usage: boolean): void {
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+  const base = { id: whole.id, object: "chat.completion.chunk", created: whole.created, model: whole.model };
+  const piece = (delta: unknown, finish: string | null = null) => ({ ...base, choices: [{ index: 0, delta, finish_reason: finish }] });
+  const msg = whole.choices[0].message as { content: string | null; tool_calls?: ToolCall[] };
+  const pieces: unknown[] = [piece({ role: "assistant", content: "" })];
+  for (const [i, c] of (msg.tool_calls ?? []).entries()) {
+    pieces.push(piece({ tool_calls: [{ index: i, id: c.id, type: "function", function: { name: c.function.name, arguments: "" } }] }));
+    const half = Math.ceil(c.function.arguments.length / 2);
+    for (const part of [c.function.arguments.slice(0, half), c.function.arguments.slice(half)]) if (part) pieces.push(piece({ tool_calls: [{ index: i, function: { arguments: part } }] }));
+  }
+  for (const word of msg.content?.match(/\S+\s*/g) ?? []) pieces.push(piece({ content: word }));
+  pieces.push(piece({}, whole.choices[0].finish_reason));
+  if (usage) pieces.push({ ...base, choices: [], usage: whole.usage });
+  let at = 0;
+  const next = () => {
+    if (at >= pieces.length) {
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return;
+    }
+    res.write(`data: ${JSON.stringify(pieces[at++])}\n\n`);
+    if (pieceMs) setTimeout(next, pieceMs);
+    else setImmediate(next);
+  };
+  next();
 }
 const call = (name: string, args: unknown) => reply(null, [{ id: callId(), type: "function", function: { name, arguments: JSON.stringify(args) } }]);
 
@@ -1317,7 +1352,7 @@ http
       if (req.url?.startsWith("/__fake/ears")) {
         if ((req.method ?? "GET").toUpperCase() === "POST") {
           const set = JSON.parse(raw || "{}") as Partial<typeof ears> & { reset?: boolean };
-          if (set.reset) Object.assign(ears, { queue: null, delayMs: 0, refuse: [], refuseKeywords: false, refuseChat: [], refuseParallel: false, heard: [], chats: [] });
+          if (set.reset) Object.assign(ears, { queue: null, delayMs: 0, refuse: [], refuseKeywords: false, refuseChat: [], refuseParallel: false, refuseStream: false, pieceMs: 0, heard: [], chats: [] });
           if (typeof set.text === "string") ears.text = set.text;
           if (Array.isArray(set.queue)) ears.queue = set.queue.map(String);
           if (typeof set.delayMs === "number") ears.delayMs = Math.max(0, set.delayMs);
@@ -1325,6 +1360,8 @@ http
           if (typeof set.refuseKeywords === "boolean") ears.refuseKeywords = set.refuseKeywords;
           if (Array.isArray(set.refuseChat)) ears.refuseChat = set.refuseChat;
           if (typeof set.refuseParallel === "boolean") ears.refuseParallel = set.refuseParallel;
+          if (typeof set.refuseStream === "boolean") ears.refuseStream = set.refuseStream;
+          if (typeof set.pieceMs === "number") ears.pieceMs = Math.max(0, set.pieceMs);
         }
         res.end(JSON.stringify(ears));
         return;
@@ -1396,11 +1433,11 @@ http
       }
       if (req.url?.includes("/chat/completions")) {
         try {
-          const body = JSON.parse(raw || "{}") as { messages?: Msg[]; tools?: unknown[]; response_format?: { type?: string; json_schema?: { name?: string } }; model?: string; reasoning_effort?: string; parallel_tool_calls?: boolean; temperature?: number };
+          const body = JSON.parse(raw || "{}") as { messages?: Msg[]; tools?: unknown[]; response_format?: { type?: string; json_schema?: { name?: string } }; model?: string; reasoning_effort?: string; parallel_tool_calls?: boolean; temperature?: number; stream?: boolean; stream_options?: { include_usage?: boolean }; max_completion_tokens?: number };
           // The Operator's turns (they carry tools): what was asked is kept, and a model set to refuse does.
           if (Array.isArray(body.tools) && body.tools.length) {
             const system = (body.messages ?? []).find((m) => m.role === "system");
-            ears.chats.push({ model: body.model ?? "", effort: body.reasoning_effort ?? null, parallel: body.parallel_tool_calls ?? null, temperature: body.temperature ?? null, systemStart: typeof system?.content === "string" ? system.content.slice(0, 60) : "" });
+            ears.chats.push({ model: body.model ?? "", effort: body.reasoning_effort ?? null, parallel: body.parallel_tool_calls ?? null, temperature: body.temperature ?? null, systemStart: typeof system?.content === "string" ? system.content.slice(0, 60) : "", stream: body.stream === true, maxTokens: body.max_completion_tokens ?? null });
             if (ears.chats.length > 200) ears.chats.shift();
             if (ears.refuseChat.includes(body.model ?? "")) {
               res.statusCode = 404;
@@ -1410,6 +1447,11 @@ http
             if (ears.refuseParallel && body.parallel_tool_calls === true) {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: { message: "Unsupported parameter: 'parallel_tool_calls'.", code: "unsupported_parameter" } }));
+              return;
+            }
+            if (ears.refuseStream && body.stream === true) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: { message: "Unsupported parameter: 'stream'.", code: "unsupported_parameter" } }));
               return;
             }
           }
@@ -1567,7 +1609,12 @@ http
             res.end(JSON.stringify(reply(JSON.stringify(fakeEstimate(prompt)))));
             return;
           }
-          res.end(JSON.stringify(answer(body as { messages: Msg[] })));
+          const whole = answer(body as { messages: Msg[] });
+          // A turn told as it happens (2026-11-22): the same answer, a piece at a time.
+          if (body.stream === true) streamOut(res, whole, ears.pieceMs, body.stream_options?.include_usage === true);
+          // Asked whole while pieces are slowed: the whole answer takes a few pieces' time, as a real round does.
+          else if (ears.pieceMs && Array.isArray(body.tools) && body.tools.length) setTimeout(() => res.end(JSON.stringify(whole)), ears.pieceMs * 3);
+          else res.end(JSON.stringify(whole));
         } catch (err) {
           res.statusCode = 500;
           res.end(JSON.stringify({ error: { message: String(err) } }));

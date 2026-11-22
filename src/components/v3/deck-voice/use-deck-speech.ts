@@ -423,6 +423,12 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   /** The natural voice playing, the answer it belongs to (a newer one drops a late one), and whether it works here. */
   const audio = React.useRef<HTMLAudioElement | null>(null);
   const sayRun = React.useRef(0);
+  /** A "one sec" is sounding (say's `more`), what waits to be said when it ends, and `say` itself for that moment. */
+  const bridging = React.useRef(false);
+  const afterBridge = React.useRef<string | null>(null);
+  const resumeAfterBridge = React.useRef(false);
+  const bridgeTimer = React.useRef(0);
+  const sayAgain = React.useRef<(text: string) => void>(() => {});
   const natural = React.useRef(true);
   const streamFails = React.useRef(0);
 
@@ -1080,6 +1086,11 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   /** Listen again after a reply (free and live): a fresh session, unless a reply is being said. The Operator calls it
    *  when a turn ends with nothing to say (muted, or it didn't go through). */
   const resume = React.useCallback(() => {
+    // A "one sec" is sounding: listen again when it ends (say's `more`), not over it.
+    if (bridging.current) {
+      resumeAfterBridge.current = true;
+      return;
+    }
     const w = want.current;
     if (talking.current || !w || w === "once" || w === "hold") return;
     thinking.current = false;
@@ -1088,10 +1099,18 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   }, [mode, startNative, startRecording]);
 
   /** Read a reply out — the natural voice, else the browser's; the microphone pauses for it and comes back after
-   *  (free and live). */
+   *  (free and live).
+   *  `more` (2026-11-22, the Operator's "One sec." the moment a look-up starts): the answer itself follows — the
+   *  microphone stays paused when these words end, and the next thing said waits for them to finish instead of
+   *  cutting them off. `clip`: these words' sound, made ahead, so they start at once. */
   const say = React.useCallback(
-    (text: string) => {
+    (text: string, opts?: { more?: boolean; clip?: string | null }) => {
       if (typeof window === "undefined" || !text.trim()) return;
+      // A "one sec" is still sounding: what comes next is said the moment it ends, never over it.
+      if (bridging.current && !opts?.more) {
+        afterBridge.current = text;
+        return;
+      }
       // Live on the server's ears, and they're still talking — or have said more since, still being written down or
       // waiting to go: the reply stays on the screen, not read out over them; the ears stay on (the next request
       // goes when they're done). A timed piece the meter heard no speech in doesn't hold a reply back (where no
@@ -1106,6 +1125,11 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         letGo(audio.current);
         audio.current = null;
       }
+      const bridge = opts?.more === true;
+      bridging.current = bridge;
+      resumeAfterBridge.current = false;
+      window.clearTimeout(bridgeTimer.current);
+      if (bridge) afterBridge.current = null;
       const listening = want.current !== null;
       talking.current = true;
       setSpeaking(true);
@@ -1123,6 +1147,22 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       const done = () => {
         if (finished || run !== sayRun.current) return;
         finished = true;
+        if (bridge) {
+          // The answer follows: it is said now if it is here, and the microphone stays paused for it — unless the
+          // turn ended meanwhile with nothing more to say (resume() was asked for while these words sounded).
+          window.clearTimeout(bridgeTimer.current);
+          bridging.current = false;
+          const next = afterBridge.current;
+          afterBridge.current = null;
+          talking.current = false;
+          if (next) return sayAgain.current(next);
+          setSpeaking(false);
+          if (resumeAfterBridge.current) {
+            resumeAfterBridge.current = false;
+            resume();
+          }
+          return;
+        }
         talking.current = false;
         setSpeaking(false);
         const w = want.current;
@@ -1138,18 +1178,46 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         if (v) u.voice = v;
         u.lang = v?.lang ?? "en-US";
         u.rate = 1.04;
-        u.onstart = () => h.current.onVoiceStart?.();
+        u.onstart = () => {
+          if (!bridge) h.current.onVoiceStart?.();
+        };
         u.onend = done;
         u.onerror = done;
         synth.speak(u);
       };
+      // A "one sec" whose sound never ends (a stalled clip) must not hold the answer back.
+      if (bridge)
+        bridgeTimer.current = window.setTimeout(() => {
+          if (run !== sayRun.current) return;
+          if (audio.current) {
+            letGo(audio.current);
+            audio.current = null;
+          }
+          if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+          done();
+        }, 3000);
       if (!natural.current) return browserVoice();
       // The unlocked element when there is one (a phone), else a fresh one.
       const a = player ?? new Audio();
       player = a;
       a.onplaying = () => {
-        if (run === sayRun.current) h.current.onVoiceStart?.();
+        // A "one sec" is not the answer: the answer's own start is the one timed.
+        if (run === sayRun.current && !bridge) h.current.onVoiceStart?.();
       };
+      if (opts?.clip) {
+        // Made ahead: it sounds at once. A clip that will not play is simply skipped (the answer is on its way).
+        audio.current = a;
+        const over = () => {
+          if (audio.current === a) audio.current = null;
+          letGo(a);
+          done();
+        };
+        a.onended = over;
+        a.onerror = over;
+        a.src = opts.clip;
+        void a.play().catch(over);
+        return;
+      }
       if (h.current.streamSpeech && h.current.speakUrl) {
         // Played as it streams from the route: the first words sound before the sentence is finished being made.
         audio.current = a;
@@ -1204,10 +1272,17 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     },
     [mode, stopRecording, resume],
   );
+  React.useEffect(() => {
+    sayAgain.current = say;
+  }, [say]);
 
   /** Stop talking (a reply cut short); live listens again after it — and after a sentence it only rested for ("wait"). */
   const hush = React.useCallback(() => {
     sayRun.current++;
+    bridging.current = false;
+    afterBridge.current = null;
+    resumeAfterBridge.current = false;
+    window.clearTimeout(bridgeTimer.current);
     if (audio.current) {
       letGo(audio.current);
       audio.current = null;
@@ -1224,7 +1299,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.getVoices();
     const runs = sayRun;
     const playing = audio;
-    const timers = [flushTimer, graceTimer, restartTimer, decideTimer];
+    const timers = [flushTimer, graceTimer, restartTimer, decideTimer, bridgeTimer];
     return () => {
       want.current = null;
       for (const t of timers) window.clearTimeout(t.current);

@@ -112,6 +112,8 @@ export interface TurnSpeed {
   engine: OperatorEngine;
   /** the share of the prompt OpenAI had kept ready from the turn before (its prompt cache), 0–100; null: not told */
   cachedPct?: number | null;
+  /** streamed rounds: of the model's time, how long it was waited for before its first piece (all rounds); null: not streamed */
+  firstMs?: number | null;
 }
 
 /** Seconds to one decimal, as the readout prints them: 1840 → "1.8 s". */
@@ -139,7 +141,9 @@ export interface SpeedReadout {
 export function speedLine(r: SpeedReadout): string {
   // A turn answered without the model (a yes, a no, an undo) has no model part.
   const cache = r.server && typeof r.server.cachedPct === "number" ? `, cache ${r.server.cachedPct}%` : "";
-  const brain = r.server && r.server.rounds ? ` (model ${secs(r.server.modelMs)}, ${r.server.rounds} round${r.server.rounds === 1 ? "" : "s"}${r.server.model ? `, ${r.server.model}` : ""}${cache})` : "";
+  // Streamed: how much of the model's time went before its first piece (the prompt being read), not on writing.
+  const first = r.server && typeof r.server.firstMs === "number" ? `, ${secs(r.server.firstMs)} of it before its first word` : "";
+  const brain = r.server && r.server.rounds ? ` (model ${secs(r.server.modelMs)}${first}, ${r.server.rounds} round${r.server.rounds === 1 ? "" : "s"}${r.server.model ? `, ${r.server.model}` : ""}${cache})` : "";
   const answered = `answered in ${secs(r.answeredMs)}${brain}`;
   const voice = r.voiceMs !== null ? ` · voice after ${secs(r.voiceMs)}` : "";
   const wrote = r.heardMs !== null ? `written down in ${secs(r.heardMs)}` : "";
