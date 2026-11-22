@@ -26,12 +26,64 @@ import { BUILT_IN_LIMITS, STAIR_LANDING_IN, defaultBuiltIn, type BuiltIn, type B
 import { DECK_LIMITS, LOWER_LIMITS, ROOF_LIMITS, STAIR_LIMITS, defaultLowerLevel, defaultRailDesign, defaultSpa, defaultStair, type DeckDesign, type DeckShape, type LowerLevel, type RailDesign, type RailInfill, type StairDesign, type StairSide, type Structure } from "./design";
 import { KINDS_FOR, switchStructure } from "./edit";
 import { houseForShape } from "./house";
-import { PD_LIMITS, type DeckFromPhoto, type PdSizeFrom, type PhotoDeckNotes, type PhotoDeckRead, type PhotoDeckSizes } from "./photoDeckRead";
+import { PD_LIMITS, type DeckFromPhoto, type PdSection, type PdSizeFrom, type PhotoDeckNotes, type PhotoDeckRead, type PhotoDeckSizes } from "./photoDeckRead";
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const half = (v: number) => Math.round(v * 2) / 2;
 const feet = (ft: number) => (Number.isInteger(ft) ? `${ft} ft` : `${Math.floor(ft)} ft ${Math.round((ft - Math.floor(ft)) * 12)} in.`);
 const inches = (n: number) => (n >= 24 ? `${n} in. (${feet(Math.round((n / 12) * 12) / 12)})` : `${n} in.`);
+
+/* ------------------------------------------------------------------ */
+/*  A diagonal read as a section of its own                            */
+/* ------------------------------------------------------------------ */
+
+/** The words a reading uses for an angled edge. */
+const ANGLE_WORDS = /\bangl|diagonal|\b45\b|chamfer|slant|canted|bevel/i;
+
+/**
+ * A 45° JOG READ AS A NOTCH (2026-11-21 — owner, of a photo whose front angled back from a deep part to a shallower one
+ * before the stairs: "didn't recognize the jog from the picture, that it's not 90 degrees"). The model said "angled
+ * jogs" in words, then described the front as three square sections: deep, a narrow shallow one, less deep — and the
+ * studio built a notch with rails round it. A diagonal between two depths is the deeper part's corner cut at an angle.
+ *
+ * When the reading cuts no corner but its own words speak of an angle, a narrow section (a quarter of the width at
+ * most) beside a deeper one, as wide as the drop between their depths (a 45° line — within half its width, or 18 in.),
+ * is that diagonal: it is given to the deeper neighbour, whose corner on that side is cut; the section past it, when
+ * within 18 in. of the diagonal's end, starts at that depth (no step of a few inches). Back come the sections and what
+ * to say, or the reading's own sections untouched.
+ */
+export function angledJogs(read: Pick<PhotoDeckRead, "shape" | "summary" | "notable" | "seen">, widthFt: number, depthFt: number): { sections: PdSection[]; merged: string | null } {
+  const secs = read.shape.sections;
+  const said = [read.shape.other, read.summary, ...read.notable, ...read.seen].some((t) => ANGLE_WORDS.test(t ?? ""));
+  if (secs.length < 3 || !said || secs.some((q) => q.clipLeft || q.clipRight)) return { sections: secs, merged: null };
+  const deepest = Math.max(...secs.map((q) => q.depthShare));
+  const ft = (q: PdSection) => (depthFt * q.depthShare) / deepest;
+  let best: { i: number; into: number; miss: number } | null = null;
+  secs.forEach((q, i) => {
+    const wide = (q.to - q.from) * widthFt;
+    if (q.to - q.from > 0.25) return;
+    for (const j of [i - 1, i + 1]) {
+      const n = secs[j];
+      if (!n || ft(n) < ft(q) + 0.75) continue;
+      const miss = Math.abs(wide - (ft(n) - ft(q)));
+      if (miss <= Math.max(1.5, wide / 2) && (!best || miss < best.miss)) best = { i, into: j, miss };
+    }
+  });
+  if (!best) return { sections: secs, merged: null };
+  const { i, into } = best as { i: number; into: number; miss: number };
+  const q = secs[i];
+  const toRight = into < i;
+  const out = secs.map((s) => ({ ...s }));
+  // the deeper part runs on over the diagonal, its corner cut on that side
+  if (toRight) Object.assign(out[into], { to: q.to, clipRight: true });
+  else Object.assign(out[into], { from: q.from, clipLeft: true });
+  // the part past the diagonal starts at the diagonal's end, when it stands within 18 in. of it
+  const past = out[toRight ? i + 1 : i - 1];
+  if (past && Math.abs(ft(past) - ft(q)) <= 1.5) past.depthShare = q.depthShare;
+  out.splice(i, 1);
+  const drop = Math.round((ft(secs[into]) - ft(q)) * 2) / 2;
+  return { sections: out, merged: `The angled jog in the photo (${drop} ft back, at 45°) is drawn as the ${toRight ? "deeper part's right" : "deeper part's left"} corner cut at an angle — the photo's reading had it as a narrow part of its own. Set it in the Size step (Any shape) if it is not right.` };
+}
 
 /* ------------------------------------------------------------------ */
 /*  The sizes to confirm                                               */
@@ -191,7 +243,10 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
   }
   // THE FRONT IN SECTIONS (2026-11-21): a part that stands out farther than another, a single corner cut at an angle —
   // the studio's deck in parts ("Any shape"), each part as deep as the photo shows it, its corners cut where they are.
-  const secs = read.shape.sections;
+  // (A diagonal the model read as a narrow section of its own is made the corner cut it is: angledJogs.)
+  const jogs = angledJogs(read, W, D);
+  if (jogs.merged) assumed.push(jogs.merged);
+  const secs = jogs.sections;
   const inParts = shape.kind !== "L" && (secs.length >= 2 || secs.some((q) => q.clipLeft || q.clipRight));
   if (inParts) {
     const deepest = Math.max(...secs.map((q) => q.depthShare));
@@ -204,8 +259,15 @@ export function photoDeckDesign(base: DeckDesign, read: PhotoDeckRead, sizes: Ph
         const x0 = i === 0 ? 0 : half(q.from * W);
         const x1 = i === secs.length - 1 ? W : half(q.to * W);
         const y = Math.max(DECK_LIMITS.legFt.min, half((D * q.depthShare) / deepest));
-        const clip = clamp(half(Math.min(x1 - x0, y) * 0.3), 1, 4);
-        return { x0Ft: x0, x1Ft: x1, yFt: y, ...(q.clipLeft ? { clipLeftFt: clip } : {}), ...(q.clipRight ? { clipRightFt: clip } : {}) };
+        // A corner cut at the deck's own end: about a third of the part; one toward a shallower neighbour runs back to
+        // that neighbour's front (a 45° jog from one depth to the other — 2026-11-21).
+        const yOf = (n: PdSection | undefined) => (n ? Math.max(DECK_LIMITS.legFt.min, half((D * n.depthShare) / deepest)) : null);
+        const own = clamp(half(Math.min(x1 - x0, y) * 0.3), 1, 4);
+        const toward = (n: PdSection | undefined) => {
+          const ny = yOf(n);
+          return ny !== null && ny < y - 0.5 ? clamp(y - ny, 1, x1 - x0) : own;
+        };
+        return { x0Ft: x0, x1Ft: x1, yFt: y, ...(q.clipLeft ? { clipLeftFt: toward(secs[i - 1]) } : {}), ...(q.clipRight ? { clipRightFt: toward(secs[i + 1]) } : {}) };
       }),
     };
     assumed.push(`The front is drawn in ${secs.length === 1 ? "one part" : `${secs.length} parts`} as the photo shows it — each part's width and depth are judged from the photo. Set them in the Size step (Any shape).`);

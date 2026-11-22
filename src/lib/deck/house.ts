@@ -725,6 +725,9 @@ export interface DrawnOpening {
   upFt?: number;
 }
 
+/** How far a window drawn by rule stays clear of a rail's end at the wall, ft: the post and the window's casing. */
+const RAIL_CLEAR_FT = 0.75;
+
 /** A roof's piece in the scene: 0 hip, 1 gable (ridge along the wall), 2 gable to the yard, 3 shed (down toward the
  *  yard), 4 flat — over the body; 5 hip, 6 gable, 7 shed, 8 flat — a bump-out's, its back against the body; 9 an
  *  existing cover (2026-11-13): a lean-to slab against the wall on posts of its own, open under it. */
@@ -778,6 +781,9 @@ export function upperWindowsOver(openings: ReadonlyArray<Pick<HouseOpening, "kin
 /** What the house is drawn against: the deck's floor, the roof's peak, the deck's main back edge — and a double deck's lower floor with its own back edge (2026-11-15). Ft. */
 export interface HouseSceneCtx {
   deckHeightFt: number;
+  /** The deck's guard over its boards, ft; absent = no guard. The windows drawn by rule keep clear of where its side
+   *  rails meet the wall (2026-11-21). */
+  railFt?: number;
   peakFt: number;
   mainEdge: { x0: number; x1: number } | null;
   lower?: { floorFt: number; x0: number; x1: number } | null;
@@ -897,6 +903,10 @@ export function houseScene(shape: DeckShape, house: HouseDesign, ctx: HouseScene
   // second-storey deck's door stood in the middle of the upper row of windows, which only the first row kept clear).
   const doorY = door ? { y0: ctx.deckHeightFt, y1: ctx.deckHeightFt + door[2] } : null;
   const windows: number[][] = [];
+  /** Where the deck's two sides meet the wall: its ends, where the house runs on past them. */
+  const houseX0 = Math.min(...parts.map((p) => p.x0));
+  const houseX1 = Math.max(...parts.map((p) => p.x1));
+  const railEnds = [0, shape.widthFt].filter((x) => x > houseX0 + 0.25 && x < houseX1 - 0.25);
   const WIN_W = 3;
   const PITCH = 5;
   const EDGE = 1;
@@ -914,8 +924,39 @@ export function houseScene(shape: DeckShape, house: HouseDesign, ctx: HouseScene
         const d1 = door[0] + door[1] / 2 + 1.5;
         runs.push({ x0: p.x0, x1: Math.min(p.x1, d0) }, { x0: Math.max(p.x0, d1), x1: p.x1 });
       } else runs.push({ x0: p.x0, x1: p.x1 });
+      // CLEAR OF THE RAILS' ENDS (2026-11-21 — owner, of a deck whose side rails ran up to the wall right across a
+      // window: "rails against windows, fix"). A row at the deck's own floor — its glass between the boards and the top
+      // of the guard — keeps its windows off the two places the deck's sides meet the wall: one there is moved aside
+      // just clear of the rail, where its stretch of wall has room, and left out where it has none.
+      const railRow = ctx.railFt !== undefined && ctx.railFt > 0 && sill < ctx.deckHeightFt + ctx.railFt && sill + wh > ctx.deckHeightFt;
+      const row: number[] = [];
       for (const run of runs) {
-        for (let x = run.x0 + EDGE + WIN_W / 2; x + WIN_W / 2 <= run.x1 - EDGE + 1e-9; x += PITCH) windows.push([r2(x), p.depthFt, WIN_W, r2(wh), r2(sill)]);
+        const xs: number[] = [];
+        for (let x = run.x0 + EDGE + WIN_W / 2; x + WIN_W / 2 <= run.x1 - EDGE + 1e-9; x += PITCH) xs.push(x);
+        for (const x0 of xs) {
+          let x = x0;
+          let w = WIN_W;
+          if (railRow) {
+            const end = railEnds.find((e) => Math.abs(x - e) < WIN_W / 2 + RAIL_CLEAR_FT);
+            if (end !== undefined) {
+              // Beside the rail, the nearer side first; a narrower window (2½, then 2 ft) where the full one has no room.
+              let placed: { c: number; w: number } | null = null;
+              for (const ww of [WIN_W, 2.5, 2]) {
+                const fits = (c: number) => c - ww / 2 >= run.x0 + EDGE / 2 - 1e-9 && c + ww / 2 <= run.x1 - EDGE / 2 + 1e-9 && !railEnds.some((e) => Math.abs(c - e) < ww / 2 + RAIL_CLEAR_FT - 1e-9) && row.every((o) => Math.abs(o - c) >= WIN_W + 1 - 1e-9) && xs.every((o) => o === x0 || Math.abs(o - c) >= WIN_W + 1 - 1e-9);
+                const c = [end - ww / 2 - RAIL_CLEAR_FT, end + ww / 2 + RAIL_CLEAR_FT].sort((a, b) => Math.abs(a - x0) - Math.abs(b - x0)).find(fits);
+                if (c !== undefined) {
+                  placed = { c, w: ww };
+                  break;
+                }
+              }
+              if (!placed) continue;
+              x = placed.c;
+              w = placed.w;
+            }
+          }
+          row.push(x);
+          windows.push([r2(x), p.depthFt, w, r2(wh), r2(sill)]);
+        }
       }
     }
   });

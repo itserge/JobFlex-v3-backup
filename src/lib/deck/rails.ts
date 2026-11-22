@@ -299,14 +299,19 @@ export function buildRails(input: RailInput): RailBuild {
         openings.push([Math.max(0, Math.min(t0, t1)), Math.min(L, Math.max(t0, t1))]);
       }
       openings.sort((a, b) => a[0] - b[0]);
-      // The runs left between the openings.
+      // The runs left between the openings. A piece of edge too short for a section of its own (under a foot) beside a
+      // stair's opening was left open (2026-11-21 — owner, of a stair 6 in. in from the deck's corner: "gaps between
+      // rails"): a gap a child could step through between the corner post and the stair's newel. Now any piece of edge
+      // wider than the 4 in. a guard may leave open is railed — a short run between the post at its corner and the
+      // stair's post, its rails and balusters closing it (its own posts give way to the ones already there).
       const runs: Array<[number, number]> = [];
       let at = 0;
+      const MIN_RUN_IN = 4;
       for (const [a, b] of openings) {
-        if (a - at >= 12) runs.push([at, a]);
+        if (a - at >= MIN_RUN_IN) runs.push([at, a]);
         at = Math.max(at, b);
       }
-      if (L - at >= 12) runs.push([at, L]);
+      if (L - at >= MIN_RUN_IN) runs.push([at, L]);
       for (const [a, b] of runs) {
         const len = b - a;
         const n = Math.max(2, Math.ceil(len / spacing - 1e-9) + 1);
