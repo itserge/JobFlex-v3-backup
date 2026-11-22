@@ -10,6 +10,10 @@ import "server-only";
 // Unsubscribe link, the one-click headers and JobFlex's postal address (lib/email/optOutFooter) — without that
 // address (JOBFLEX_POSTAL_ADDRESS) nothing is sent.
 //
+// SWITCHED OFF (owner, 2026-11-22): nothing is sent, first letter or repeat, unless LEAD_SETUP_REMINDERS=on. Off, the
+// sweep reads and writes nothing, so the counts stay: switched back on, a shop goes on from its own count and one past
+// WINDOW_DAYS is no longer looked at.
+//
 // The record is one SyncState row per shop, `leadSetupReminder:<orgId>` = { count, lastAt } — `count` the letters
 // counted so far (a row from the old daily reminder, up to 14, reads as done). A failed send never stops the sweep.
 import { db } from "@/lib/db";
@@ -50,7 +54,16 @@ export function leadSetupStageDue(ageDays: number, count: number): number | null
   return due;
 }
 
+/** The one switch: off unless LEAD_SETUP_REMINDERS is "on". (Pure.) */
+export function leadSetupRemindersOn(env: Record<string, string | undefined> = process.env): boolean {
+  return env.LEAD_SETUP_REMINDERS?.trim().toLowerCase() === "on";
+}
+
 export async function runLeadSetupReminderSweep(now = new Date()): Promise<{ scanned: number; needing: number; sent: number; skipped: number; failed: number }> {
+  if (!leadSetupRemindersOn()) {
+    console.info("[leadSetup] switched off");
+    return { scanned: 0, needing: 0, sent: 0, skipped: 0, failed: 0 };
+  }
   const since = new Date(now.getTime() - WINDOW_DAYS * DAY_MS);
   const orgs = await db.organization.findMany({
     where: { createdAt: { gte: since } },
