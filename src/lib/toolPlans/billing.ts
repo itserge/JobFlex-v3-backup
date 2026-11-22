@@ -7,14 +7,21 @@ import "server-only";
 // ONLY THE NEW PLANS. Every function here refuses a shop whose plan isn't a "tools-" slug: a Classic shop's bill is
 // never touched (code "not-tools").
 //
-// FREE TRIES (owner, 2026-11-10: "if they didn't cancel any add-ons, it should charge"):
-//   · inside the sign-up's 7 free days a try ends WITH them — its line goes on the trialing subscription at once with
-//     no proration, so Stripe bills it with the plan when the trial ends, unless it was removed before;
-//   · after the free days a try runs 3 days with nothing on the bill; then the sweep (billEndedTries, hourly from
+// FREE TRIES (owner, 2026-11-21: "only charge what they came for … during the paying [period] give them more days
+// to test it, like 7 days, per each tool"; before: 2026-11-10 "if they didn't cancel any add-ons, it should charge"):
+//   · inside the sign-up's free days every tool but the main one is a free try that ends WITH them and is NEVER
+//     billed: no line on Stripe, no sweep, no reminder — it simply closes (sign-up extras, welcome-page and
+//     Subscription-page tries, and "Add" in the free days alike). Only the size, the main tool and the people are
+//     lines, and the trial's end bills those;
+//   · once the shop is paying, a try runs 7 days with nothing on the bill; then the sweep (billEndedTries, hourly from
 //     /api/cron/trials) puts the line on, charging the rest of the period at once — all or nothing on the card
-//     (pending_if_incomplete: a declined card adds nothing, the tool closes).
-// REMOVING: in a trial the line just goes; after it the line goes with no refund and the tool stays open until the
-// paid period ends (`closing`). PEOPLE: more → the rest of the period charged at once; fewer → no refund.
+//     (pending_if_incomplete: a declined card adds nothing, the tool closes). One such try per tool per company; a
+//     try of the free days doesn't use it up.
+//   · shops that signed up under the old rule (their tries rode the trial as lines): releaseTrialTools, hourly, takes
+//     those lines off a trialing subscription (nothing charged), and off an unpaid first bill after the trial with a
+//     credit note (owner's choice, 2026-11-21: "take them off"). A first bill already paid is left as it is.
+// REMOVING: after the free days the line goes with no refund and the tool stays open until the paid period ends
+// (`closing`). PEOPLE: more → the rest of the period charged at once; fewer → no refund.
 
 import type Stripe from "stripe";
 import { db } from "@/lib/db";
@@ -22,11 +29,14 @@ import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
 import type { StripeMode } from "@/lib/stripeMode";
 import { ensureRecurringPrice } from "@/lib/stripePriceCache";
 import { countPeoplePool } from "@/lib/limitsEngine";
+import { lineIsProration } from "@/lib/stripeCompat";
 import { readToolCatalog } from "./prices";
 import {
+  canTryPaying,
   chosenTradeFor,
   emptyToolsRecord,
   isToolsSlug,
+  isTrialTry,
   kindName,
   parseToolsRecord,
   planIdOfKind,
@@ -106,13 +116,14 @@ async function allItems(stripe: Stripe, sub: Stripe.Subscription): Promise<Strip
 
 /**
  * THE SIGN-UP'S LINES (used by the checkout in part 4): the plan, the main tool unless the plan includes it, and the
- * extra people. Optional pick-boxes never — the card page shows exactly what will be billed.
+ * extra people — exactly what will be billed. The other tools ticked are free tries, never lines here (owner,
+ * 2026-11-21: "only charge what they came for"); they still decide which two trade tools Advanced includes.
  */
 export async function toolsCheckoutItems(opts: {
   deps: Deps;
   plan: ToolPlanId;
   main: ToolId | null;
-  /** The other tools ticked in the builder (owner, 2026-11-12): each its own line, riding the trial with the plan. */
+  /** The other tools ticked in the builder: free tries (lib/toolPlans/cards firstToolsRecord), no line. */
   extras?: readonly ToolId[];
   interval: Interval;
   people?: number;
@@ -121,10 +132,11 @@ export async function toolsCheckoutItems(opts: {
   const cat = opts.catalog ?? (await readToolCatalog());
   const plan = cat.plans.find((p) => p.id === opts.plan)!;
   const items: Array<{ price: string; quantity: number }> = [{ price: await priceFor(opts.deps, cat, plan.slug, opts.interval), quantity: 1 }];
-  // The same tools the builder priced (lib/toolPlans/cards toolsBuild): Advanced holds the dearest two trade tools ticked.
+  // The same pick the builder priced (lib/toolPlans/cards toolsBuild): Advanced holds the dearest two trade tools ticked,
+  // so the main tool has a line only when the size doesn't hold it.
   const picks = [...new Set([...(opts.main ? [opts.main] : []), ...(opts.extras ?? [])])];
   const included = toolsOpen({ plan: opts.plan, main: null, kept: [], chosenTrade: chosenTradeFor(opts.plan, null, picks, cat) });
-  for (const id of picks) if (!included.has(id)) items.push({ price: await priceFor(opts.deps, cat, toolKind(id), opts.interval), quantity: 1 });
+  if (opts.main && !included.has(opts.main)) items.push({ price: await priceFor(opts.deps, cat, toolKind(opts.main), opts.interval), quantity: 1 });
   const extra = plan.seatCents === null ? 0 : Math.max(0, (opts.people ?? 1) - plan.seats);
   if (extra > 0) items.push({ price: await priceFor(opts.deps, cat, SEAT_KIND, opts.interval, opts.plan), quantity: extra });
   return items;
@@ -198,56 +210,45 @@ function lineOf(sub: Stripe.Subscription, kind: string): Stripe.SubscriptionItem
 
 // ── free tries ───────────────────────────────────────────────────────────────
 
-export type TryResult = { ok: true; endsAt: string; words: string; onLine: boolean } | { ok: false; code: ToolsFailure; error: string };
+export type TryResult = { ok: true; endsAt: string; words: string; onLine: boolean; /** A try of the free days: never billed. */ trial: boolean } | { ok: false; code: ToolsFailure; error: string };
 
-/** START A FREE TRY. One per tool per company. Its end and what happens then: lib/toolPlans/shared tryEndsAt. */
+/** In the sign-up's free days (the subscription row's trial still running). */
+const inFreeDays = (row: { status: string; trialEndsAt: Date | null }, now: Date) => row.status === "TRIALING" && !!row.trialEndsAt && row.trialEndsAt.getTime() > now.getTime();
+
+/** START A FREE TRY (owner, 2026-11-21). In the free days: any tool, any time — it ends with them and is never billed,
+ *  nothing goes on Stripe. Once paying: one free try of 7 days per tool per company (a try of the free days doesn't
+ *  count), then the sweep bills it unless removed. Its end: lib/toolPlans/shared tryEndsAt. */
 export async function startToolTry(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps): Promise<TryResult> {
   const r = await ready(organizationId, deps, { allowCardless: true });
   if (!r.ok) return r;
   const record = r.record;
   if (toolsOpen({ plan: record.plan, main: null, kept: [], chosenTrade: record.chosenTrade }).has(tool)) return { ok: false, code: "included", error: "Your plan already includes it." };
   if (toolsOpen(shopFromRecord(record, now)).has(tool)) return { ok: false, code: "already", error: "It's already on your plan." };
-  if (record.tries[tool]) return { ok: false, code: "tried", error: "You've already had a free try of this one. Add it from Subscription." };
+  const trial = inFreeDays(r.row, now);
+  if (!trial && !canTryPaying(record.tries[tool])) return { ok: false, code: "tried", error: "You've already had its 7 free days. Add it from Subscription." };
   const cat = await readToolCatalog();
-  const inTrial = r.row.status === "TRIALING" && !!r.row.trialEndsAt && r.row.trialEndsAt.getTime() > now.getTime();
-  const endsAt = tryEndsAt(now, inTrial ? r.row.trialEndsAt : null);
-  let onLine = false;
-  if ("sub" in r && r.sub.status === "trialing") {
-    // Inside the free days: the line rides the trial and is billed with the plan — unless removed before.
-    const interval = termOf(r.sub);
-    let price: string;
-    try {
-      price = await priceFor(r.deps, cat, toolKind(tool), interval);
-    } catch (err) {
-      console.warn("[toolPlans] the price could not be made:", err);
-      return { ok: false, code: "failed", error: "Couldn't start the try. Try again." };
-    }
-    const added = await addLine(r.deps, r.sub, organizationId, price);
-    if (!added.ok) return added;
-    const line = lineOf(added.sub, toolKind(tool));
-    if (line) record.lines[tool] = { itemId: line.id, cents: line.price?.unit_amount ?? 0, since: now.toISOString() };
-    onLine = true;
-  }
-  record.tries[tool] = { startedAt: now.toISOString(), endsAt: endsAt.toISOString(), onLine };
+  const endsAt = tryEndsAt(now, trial ? r.row.trialEndsAt : null);
+  // A try of the free days replaces an old one of the free days (it ended, or it was removed); nothing is on Stripe.
+  record.tries[tool] = { startedAt: now.toISOString(), endsAt: endsAt.toISOString(), onLine: false, ...(trial ? { trial: true } : {}) };
   await writeToolsRecord(organizationId, record);
-  return { ok: true, endsAt: endsAt.toISOString(), words: tryWords(tool, endsAt, undefined, cat), onLine };
+  return { ok: true, endsAt: endsAt.toISOString(), words: tryWords(tool, endsAt, undefined, cat, { trial }), onLine: false, trial };
 }
 
 /** REMOVE A TOOL. A try: it won't be billed and stays open until its end. On the bill: the line goes now, no refund,
  *  and the tool stays open until the paid period ends. THE MAIN TOOL (owner, 2026-11-12: "during the trial they can
  *  remove and leave what they needed"): in the sign-up's free days it comes off like a try — its line goes, nothing was
- *  paid, it stays open until the free days end and can be added back; the shop is left with no main tool (the other
- *  tools it ticked stay as they are). After the free days the main tool is a tool on the bill like any other. */
+ *  paid, it stays open until the free days end, never billed; the shop is left with no main tool (the other tools it
+ *  tried stay as they are). After the free days the main tool is a tool on the bill like any other. */
 export async function removeTool(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps): Promise<{ ok: true; openUntil: string | null; wasTry: boolean } | Fail> {
   const r = await ready(organizationId, deps, { allowCardless: true });
   if (!r.ok) return r;
   const record = r.record;
-  const freeDays = r.row.status === "TRIALING" && !!r.row.trialEndsAt && r.row.trialEndsAt.getTime() > now.getTime();
+  const freeDays = inFreeDays(r.row, now);
   const isMain = record.main === tool;
   if (isMain && sizeHolds(record).has(tool)) return { ok: false, code: "included", error: "Your plan includes it, so there's nothing to remove." };
-  if (isMain && freeDays && !record.tries[tool]) {
-    // In the free days the main tool is free like a try that ends with them: removed below as one.
-    record.tries[tool] = { startedAt: now.toISOString(), endsAt: r.row.trialEndsAt!.toISOString(), onLine: !!record.lines[tool] };
+  if (isMain && freeDays) {
+    // In the free days the main tool is free like any try of them, ending with them: removed below as one.
+    record.tries[tool] = { startedAt: record.tries[tool]?.startedAt ?? now.toISOString(), endsAt: r.row.trialEndsAt!.toISOString(), onLine: false, trial: true };
   }
   const tr = record.tries[tool];
   const trying = !!tr && !tr.billedAt && !tr.failedAt && !tr.removedAt && Date.parse(tr.endsAt) > now.getTime();
@@ -337,14 +338,15 @@ function periodEndOf(sub: Stripe.Subscription, item?: Stripe.SubscriptionItem): 
   return end ? new Date(end * 1000).toISOString() : null;
 }
 
-export type AddResult = { ok: true; chargedNow: boolean; backOnTry: boolean } | Fail;
+export type AddResult = { ok: true; chargedNow: boolean; backOnTry: boolean; /** In the free days: a free try of them, never billed. */ trial?: { endsAt: string } } | Fail;
 
 /**
- * ADD A TOOL NOW (owner, 2026-11-10) — without a try, or after its try was used. In the sign-up's free days it rides
- * the trial (billed with the plan); after them the rest of the month is charged at once, all or nothing on the card.
- * A tool removed from the bill but still open to the month's end goes back on with no second charge for the month.
- * A try removed but still running is simply taken back (it bills at its end, as if never removed). Buying needs a card:
- * a card-less trial is refused in words.
+ * ADD A TOOL NOW (owner, 2026-11-10) — without a try, or after its try was used. In the sign-up's free days nothing
+ * is added to the bill (owner, 2026-11-21: "only charge what they came for"): the tool opens as a free try of the free
+ * days, never billed. After them the rest of the month is charged at once, all or nothing on the card. A tool removed
+ * from the bill but still open to the month's end goes back on with no second charge for the month. A try removed but
+ * still running is simply taken back (it bills at its end, as if never removed). Buying needs a card: a card-less
+ * shop is refused in words.
  */
 export async function addTool(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps): Promise<AddResult> {
   const r = await ready(organizationId, deps, { allowCardless: true });
@@ -354,23 +356,22 @@ export async function addTool(organizationId: string, tool: ToolId, now = new Da
   if (sizeHolds(record).has(tool)) return { ok: false, code: "included", error: "Your plan already includes it." };
   if (record.lines[tool] && !running(record.tries[tool], now)) return { ok: false, code: "already", error: "It's on your bill already." };
   const tr = record.tries[tool];
-  if (running(tr, now)) {
-    if (!tr.removedAt) return { ok: false, code: "already", error: "It's on a free try. It goes on your bill by itself when the try ends." };
-    // Taken back: a try that rode the trial needs its line again; one after the free days bills at its end anyway.
-    if (tr.onLine && !record.lines[tool]) {
-      if (!("sub" in r)) return { ok: false, code: "no-subscription", error: "Adding a tool needs a card on file. Add a card on Subscription first." };
-      const cat = await readToolCatalog();
-      let price: string;
-      try {
-        price = await priceFor(r.deps, cat, toolKind(tool), termOf(r.sub));
-      } catch {
-        return { ok: false, code: "failed", error: "Couldn't add it. Try again." };
-      }
-      const added = await addLine(r.deps, r.sub, organizationId, price, 1, { charge: false });
-      if (!added.ok) return added;
-      const line = lineOf(added.sub, toolKind(tool));
-      if (line) record.lines[tool] = { itemId: line.id, cents: line.price?.unit_amount ?? 0, since: now.toISOString() };
+  if (inFreeDays(r.row, now)) {
+    // The free days: a try of them (open now, closes with them, never billed) — taken back if it was removed.
+    if (running(tr, now) && isTrialTry(tr)) {
+      delete tr.removedAt;
+    } else {
+      const started = await startToolTry(organizationId, tool, now, deps);
+      if (!started.ok) return started;
+      return { ok: true, chargedNow: false, backOnTry: false, trial: { endsAt: started.endsAt } };
     }
+    await writeToolsRecord(organizationId, record);
+    return { ok: true, chargedNow: false, backOnTry: true, trial: { endsAt: tr!.endsAt } };
+  }
+  // A paying shop's try (a try of the free days still open is never billed: adding the tool buys it, below).
+  if (running(tr, now) && !isTrialTry(tr)) {
+    if (!tr.removedAt) return { ok: false, code: "already", error: "It's on a free try. It goes on your bill by itself when the try ends." };
+    // Taken back: it bills at its end, as if never removed.
     delete tr.removedAt;
     await writeToolsRecord(organizationId, record);
     return { ok: true, chargedNow: false, backOnTry: true };
@@ -446,6 +447,10 @@ export async function switchMainTool(organizationId: string, tool: ToolId, now =
   for (const id of [tool, ...holds]) {
     const tr = record.tries[id];
     if (running(tr, now) && !tr.removedAt) tr.removedAt = now.toISOString();
+  }
+  // The old main tool stays open as a try of the free days — until they end, never billed (owner, 2026-11-21).
+  if (old && old !== tool && !holds.has(old) && r.row.trialEndsAt) {
+    record.tries[old] = { startedAt: record.tries[old]?.startedAt ?? now.toISOString(), endsAt: r.row.trialEndsAt.toISOString(), onLine: false, trial: true };
   }
   record.main = tool;
   record.chosenTrade = chosen;
@@ -593,8 +598,9 @@ export async function sendTryReminders(now = new Date()): Promise<ReminderResult
   const rows = await db.syncState.findMany({ where: { key: { startsWith: TOOLS_RECORD_PREFIX } }, select: { key: true, cursor: true } });
   const dueOf = (record: ToolsRecord) => {
     const holds = sizeHolds(record);
+    // A try of the free days is never billed, so there is nothing to warn about (owner, 2026-11-21).
     return (Object.entries(record.tries) as Array<[ToolId, ToolTry]>)
-      .filter(([id, tr]) => id !== record.main && !holds.has(id) && !tr.removedAt && !tr.billedAt && !tr.failedAt && !tr.remindedAt)
+      .filter(([id, tr]) => !isTrialTry(tr) && id !== record.main && !holds.has(id) && !tr.removedAt && !tr.billedAt && !tr.failedAt && !tr.remindedAt)
       .filter(([, tr]) => Date.parse(tr.endsAt) > now.getTime() && tryReminderAt(new Date(tr.startedAt), new Date(tr.endsAt)).getTime() <= now.getTime())
       .map(([id]) => id);
   };
@@ -654,6 +660,184 @@ export async function sendTryReminders(now = new Date()): Promise<ReminderResult
   return out;
 }
 
+// ── the old rule's tries come off the bill (owner, 2026-11-21) ───────────────
+
+export interface ReleaseResult {
+  scanned: number;
+  /** Trialing shops whose tried tools came off the coming bill. */
+  released: number;
+  /** Shops whose unpaid first bill had the tried tools taken off it (a credit note). */
+  credited: number;
+  /** Tool lines taken off, over both. */
+  lines: number;
+  /** A first bill already paid: left as it is (the owner's choice); the tries are marked so they're not looked at again. */
+  settled: number;
+  /** A first bill Stripe hasn't finalized yet: looked at again next hour. */
+  waiting: number;
+  failed: number;
+}
+
+/** The tools on the bill only because they were tried in the free days under the old rule (their try rode the trial
+ *  as a line): not the main tool, not held by the size. */
+function trialLinesOf(record: ToolsRecord): ToolId[] {
+  const holds = sizeHolds(record);
+  return (Object.keys(record.lines) as ToolId[]).filter((id) => id !== record.main && !holds.has(id) && isTrialTry(record.tries[id]));
+}
+
+/**
+ * THE OLD RULE'S TRIES COME OFF THE BILL (owner, 2026-11-21: "those people who already add some tools, as additional
+ * besides their original subscription … make it for them already in the new rules"). Before that day a try in the
+ * free days rode the trial as a Stripe line and the trial's end billed it. Hourly from /api/cron/trials, before
+ * billEndedTries, for every new-plan shop holding such a line:
+ *   · TRIALING — the lines come off at once with no proration (nothing has been charged); each tool stays open as a try
+ *     of the free days until they end, never billed;
+ *   · the trial is over and the FIRST BILL IS UNPAID (open: the card failed, or not tried yet) — the owner's choice
+ *     ("take them off"): those lines come off that bill with a credit note (no money moves; the next retry charges only
+ *     the plan, the main tool and the people), then off the subscription, and those tools close;
+ *   · a first bill already PAID is left exactly as it is (owner: "leave it as it is"): tools on the bill like any other,
+ *     removed only by the shop. A bill Stripe hasn't finalized yet (a draft) is looked at again next hour.
+ * It reads Stripe's own lines each time and is safe to run again; a shop with nothing to release costs no Stripe call.
+ */
+export async function releaseTrialTools(now = new Date(), deps?: Deps): Promise<ReleaseResult> {
+  const out: ReleaseResult = { scanned: 0, released: 0, credited: 0, lines: 0, settled: 0, waiting: 0, failed: 0 };
+  const rows = await db.syncState.findMany({ where: { key: { startsWith: TOOLS_RECORD_PREFIX } }, select: { key: true, cursor: true } });
+  const candidates: string[] = [];
+  for (const row of rows) {
+    const record = parseToolsRecord(row.cursor);
+    if (!record) continue;
+    out.scanned++;
+    if (trialLinesOf(record).length) candidates.push(row.key.slice(TOOLS_RECORD_PREFIX.length));
+  }
+  if (!candidates.length) return out;
+  const subs = await db.subscription.findMany({
+    where: { organizationId: { in: candidates } },
+    select: { organizationId: true, plan: true, provider: true, externalSubId: true },
+  });
+  let d: Deps | null = deps ?? null;
+  for (const row of subs) {
+    if (!isToolsSlug(row.plan) || row.provider !== "STRIPE" || !row.externalSubId) continue;
+    try {
+      if (!d) {
+        if (!isStripeEnabled()) return out;
+        d = await getStripeClient();
+      }
+      const res = await releaseOne(d, row.organizationId, row.externalSubId, now);
+      if (res.kind === "released") out.released++;
+      else if (res.kind === "credited") out.credited++;
+      out.lines += res.lines;
+      out.settled += res.settled;
+      out.waiting += res.waiting;
+    } catch (err) {
+      out.failed++;
+      console.warn(`[toolPlans] releasing tried tools ${row.organizationId}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return out;
+}
+
+const DAY_MS = 86_400_000;
+
+async function releaseOne(d: Deps, organizationId: string, subId: string, now: Date): Promise<{ kind: "released" | "credited" | "none"; lines: number; settled: number; waiting: number }> {
+  const none = { kind: "none" as const, lines: 0, settled: 0, waiting: 0 };
+  const sub = await d.stripe.subscriptions.retrieve(subId);
+  if (!["trialing", "active", "past_due", "unpaid"].includes(sub.status)) return none; // an ended plan: the mirror clears it
+  const items = await allItems(d.stripe, sub);
+  const record = await readToolsRecord(organizationId);
+  if (!record || (record.subId && record.subId !== sub.id)) return none;
+  const tools = trialLinesOf(record);
+  if (!tools.length) return none;
+  const itemOf = new Map<ToolId, Stripe.SubscriptionItem>();
+  for (const i of items) {
+    const t = toolIdOfKind(kindOf(i));
+    if (t && tools.includes(t)) itemOf.set(t, i);
+  }
+  const live = tools.filter((t) => itemOf.has(t));
+  const gone = tools.filter((t) => !itemOf.has(t));
+  /** A try of the free days again: no line, never billed; open until `endsAt` (the trial's end), closed after it. */
+  const asTrialTry = (ids: readonly ToolId[], endsAt?: string) => {
+    for (const id of ids) {
+      delete record.lines[id];
+      const tr = record.tries[id];
+      record.tries[id] = {
+        startedAt: tr?.startedAt ?? now.toISOString(),
+        endsAt: endsAt ?? tr?.endsAt ?? now.toISOString(),
+        onLine: false,
+        trial: true,
+        ...(tr?.removedAt ? { removedAt: tr.removedAt } : {}),
+        ...(tr?.remindedAt ? { remindedAt: tr.remindedAt } : {}),
+      };
+    }
+  };
+
+  if (sub.status === "trialing") {
+    // Nothing has been charged: the lines simply go (no proration), the tools stay open to the trial's end.
+    if (live.length) {
+      await d.stripe.subscriptions.update(sub.id, { items: live.map((t) => ({ id: itemOf.get(t)!.id, deleted: true })), proration_behavior: "none" });
+    }
+    asTrialTry([...live, ...gone], sub.trial_end ? new Date(sub.trial_end * 1000).toISOString() : undefined);
+    await writeToolsRecord(organizationId, record);
+    return { kind: live.length ? "released" : "none", lines: live.length, settled: 0, waiting: 0 };
+  }
+
+  // The trial is over: the first bill, which started where those tries ended (the free days' end).
+  const itemTool = new Map<string, ToolId>(live.map((t) => [itemOf.get(t)!.id, t]));
+  const firstBillLine = (l: Stripe.InvoiceLineItem): ToolId | null => {
+    const si = l.parent?.subscription_item_details?.subscription_item;
+    const tool = si ? itemTool.get(si) : undefined;
+    if (!tool || lineIsProration(l)) return null;
+    const startMs = (l.period?.start ?? 0) * 1000;
+    return Math.abs(startMs - Date.parse(record.tries[tool]!.endsAt)) <= 2 * DAY_MS ? tool : null;
+  };
+  const linesOf = async (inv: Stripe.Invoice): Promise<Stripe.InvoiceLineItem[]> => {
+    if (!inv.lines?.has_more) return inv.lines?.data ?? [];
+    const all: Stripe.InvoiceLineItem[] = [];
+    for await (const l of d.stripe.invoices.listLineItems(inv.id!, { limit: 100 })) all.push(l);
+    return all;
+  };
+  const credited = new Set<ToolId>();
+  const open = await d.stripe.invoices.list({ subscription: sub.id, status: "open", limit: 10 });
+  for (const inv of open.data) {
+    const mine = (await linesOf(inv)).map((l) => ({ l, tool: firstBillLine(l) })).filter((x): x is { l: Stripe.InvoiceLineItem; tool: ToolId } => !!x.tool);
+    if (!mine.length) continue;
+    // Never twice: a line a credit note already covers (a run that credited, then failed to take the line off) is done.
+    const notes = await d.stripe.creditNotes.list({ invoice: inv.id!, limit: 100 });
+    const done = new Set(notes.data.flatMap((n) => (n.lines?.data ?? []).map((x) => x.invoice_line_item ?? "")).filter(Boolean));
+    const todo = mine.filter(({ l }) => !done.has(l.id));
+    if (todo.length) {
+      await d.stripe.creditNotes.create({
+        invoice: inv.id!,
+        lines: todo.map(({ l }) => ({ type: "invoice_line_item" as const, invoice_line_item: l.id, quantity: l.quantity ?? 1 })),
+        reason: "order_change",
+        memo: "Tools tried in the free trial are not billed.",
+      });
+    }
+    for (const { tool } of mine) credited.add(tool);
+  }
+  const waitingTools = new Set<ToolId>();
+  const rest = live.filter((t) => !credited.has(t));
+  if (rest.length) {
+    const drafts = await d.stripe.invoices.list({ subscription: sub.id, status: "draft", limit: 10 });
+    for (const inv of drafts.data) for (const l of await linesOf(inv)) {
+      const tool = firstBillLine(l);
+      if (tool && rest.includes(tool)) waitingTools.add(tool);
+    }
+  }
+  if (credited.size) {
+    await d.stripe.subscriptions.update(sub.id, { items: [...credited].map((t) => ({ id: itemOf.get(t)!.id, deleted: true })), proration_behavior: "none" });
+  }
+  // Taken off the unpaid bill: a try of the free days that has ended (closed, never billed). Paid (or no first bill
+  // with them on it): tools on the bill like any other — a plain billed try, never looked at again.
+  asTrialTry([...credited, ...gone]);
+  const settled = rest.filter((t) => !waitingTools.has(t));
+  for (const t of settled) {
+    const tr = record.tries[t]!;
+    record.tries[t] = { ...tr, onLine: false, billedAt: tr.billedAt ?? tr.endsAt };
+    delete record.tries[t]!.trial;
+  }
+  await writeToolsRecord(organizationId, record);
+  return { kind: credited.size ? "credited" : "none", lines: credited.size, settled: settled.length, waiting: waitingTools.size };
+}
+
 // ── the hourly sweep ─────────────────────────────────────────────────────────
 
 export interface SweepResult {
@@ -665,8 +849,9 @@ export interface SweepResult {
   failed: number;
 }
 
-/** TRIES THAT ENDED: not removed → on the bill (the owner's rule). A try that rode the trial is already a line —
- *  it is marked billed. Removed-from-bill tools whose paid period ran out are closed. */
+/** TRIES THAT ENDED: a paying shop's try not removed → on the bill (the owner's rule); a try of the free days never
+ *  (triesToBill). An old-rule try still on the bill after the trial (its first bill paid, or not finalized yet — see
+ *  releaseTrialTools, which runs first) is marked billed. Removed-from-bill tools whose paid period ran out are closed. */
 export async function billEndedTries(now = new Date(), deps?: Deps): Promise<SweepResult> {
   const out: SweepResult = { scanned: 0, billed: 0, declined: 0, settled: 0, closed: 0, failed: 0 };
   const rows = await db.syncState.findMany({ where: { key: { startsWith: TOOLS_RECORD_PREFIX } }, select: { key: true, cursor: true } });

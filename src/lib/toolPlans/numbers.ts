@@ -8,7 +8,8 @@
 //   by size    the plan's line and the extra-people line of each subscription that counts toward MRR
 //   by tool    each "tool-<id>" line of those subscriptions, a month's worth (a yearly line ÷ 12)
 //   tries      every free try in every record: started, still open, kept (billed — or it became the main tool, or
-//              the size now includes it), removed, declined (the card failed), and the reminders sent
+//              the size now includes it, or it's on the bill now), removed, declined (the card failed), ended with
+//              the free days (a try of them is never billed — owner, 2026-11-21), and the reminders sent
 //
 // The by-size and by-tool amounts are the lines' list amounts, before any coupon; when a coupon makes the MRR smaller
 // than its lines, `coupons` says by how much, so the page never shows two totals that silently disagree.
@@ -21,6 +22,7 @@ import {
   chosenTradeFor,
   emptyToolsRecord,
   isToolsSlug,
+  isTrialTry,
   planIdOfKind,
   toolById,
   toolIdOfKind,
@@ -79,7 +81,9 @@ export interface TryStats {
   kept: number;
   removed: number;
   declined: number;
-  /** kept ÷ (kept + removed + declined); null before any try is decided. */
+  /** A try of the free days that closed with them and wasn't kept (never billed — owner, 2026-11-21). */
+  ended: number;
+  /** kept ÷ (kept + removed + declined + ended); null before any try is decided. */
   keepRate: number | null;
 }
 
@@ -144,27 +148,33 @@ export type ToolPlansReport = ToolPlansNumbers & {
 const LIVE = new Set(["ACTIVE", "TRIALING", "PAST_DUE"]);
 
 function emptyTries(): TryStats {
-  return { started: 0, open: 0, kept: 0, removed: 0, declined: 0, keepRate: null };
+  return { started: 0, open: 0, kept: 0, removed: 0, declined: 0, ended: 0, keepRate: null };
 }
 
 function withRate(t: TryStats): TryStats {
-  const decided = t.kept + t.removed + t.declined;
+  const decided = t.kept + t.removed + t.declined + t.ended;
   return { ...t, keepRate: decided ? t.kept / decided : null };
 }
 
 /** How a try ended (or that it hasn't): billed, declined, removed — and a try whose tool became the shop's main tool
  *  or one its size now includes counts as kept (lib/toolPlans/billing switchMainTool stamps it removed so it is never
- *  billed twice; the shop kept the tool all the same). */
-export function tryOutcome(id: ToolId, tr: ToolTry, record: Pick<ToolsRecord, "plan" | "main" | "chosenTrade">): "kept" | "declined" | "removed" | "open" {
+ *  billed twice; the shop kept the tool all the same). A try of the free days is never billed: kept when the tool is
+ *  the main one, the size's or on the bill now (the shop added it after), else open until they end, then ended. */
+export function tryOutcome(id: ToolId, tr: ToolTry, record: Pick<ToolsRecord, "plan" | "main" | "chosenTrade"> & { lines?: ToolsRecord["lines"] }, now: Date = new Date()): "kept" | "declined" | "removed" | "ended" | "open" {
   if (tr.billedAt) return "kept";
   if (tr.failedAt) return "declined";
   const holds = toolsOpen({ plan: record.plan, main: null, kept: [], chosenTrade: record.chosenTrade });
   if (id === record.main || holds.has(id)) return "kept";
+  if (isTrialTry(tr)) {
+    if (record.lines?.[id]) return "kept";
+    return Date.parse(tr.endsAt) > now.getTime() ? "open" : "ended";
+  }
   if (tr.removedAt) return "removed";
   return "open";
 }
 
-export function toolPlansNumbers(input: { rows: readonly NumbersRow[]; records: ReadonlyArray<{ organizationId: string; record: ToolsRecord }> }): ToolPlansNumbers {
+export function toolPlansNumbers(input: { rows: readonly NumbersRow[]; records: ReadonlyArray<{ organizationId: string; record: ToolsRecord }>; now?: Date }): ToolPlansNumbers {
+  const now = input.now ?? new Date();
   const rows = input.rows.filter((r) => !r.onFree);
   // A shop is counted once: the subscribers read can list a company twice — Stripe's subscription and the platform's
   // record of an older one Stripe didn't return (never in MRR). The row that counts toward MRR wins, then Stripe's.
@@ -245,7 +255,7 @@ export function toolPlansNumbers(input: { rows: readonly NumbersRow[]; records: 
     if (record.main && liveOrgs.has(organizationId)) tool(record.main).mainOf++;
     for (const [id, tr] of Object.entries(record.tries) as Array<[ToolId, ToolTry]>) {
       const t = tool(id).tries;
-      const outcome = tryOutcome(id, tr, record);
+      const outcome = tryOutcome(id, tr, record, now);
       t.started++;
       all.started++;
       t[outcome]++;
@@ -384,14 +394,17 @@ export interface ToolsFirstBill {
   parts: string[];
   /** Every tool the shop has when the free days end, in the catalog's order (its size's included tools too). */
   tools: string[];
+  /** The tools on a try of the free days still open: they close when the free days end and are never billed (owner,
+   *  2026-11-21) — the letter says so, and how to keep one. */
+  trying: string[];
 }
 
 /**
  * A NEW-PLAN SHOP'S FIRST BILL, in words (Base + Tools, part 5 — the "two days left" letter, lib/trialEndingMail): the
- * Subscription page's month at the prices in force (catalogToolsLines — the tries that rode the trial are lines on
- * the bill by then, a removed one isn't), a yearly term ten months for twelve. Null for a Classic slug.
+ * Subscription page's month at the prices in force (catalogToolsLines — the size, the main tool, the people; a try of
+ * the free days is never on it, owner 2026-11-21), a yearly term ten months for twelve. Null for a Classic slug.
  */
-export function toolsFirstBill(record: ToolsRecord | null, planSlug: string, cat: Catalog = DEFAULT_CATALOG, yearly = false): ToolsFirstBill | null {
+export function toolsFirstBill(record: ToolsRecord | null, planSlug: string, cat: Catalog = DEFAULT_CATALOG, yearly = false, now: Date = new Date()): ToolsFirstBill | null {
   const def = toolPlanBySlug(planSlug);
   if (!def || !isToolsSlug(planSlug)) return null;
   const size = cat.plans.find((p) => p.id === def.id) ?? def;
@@ -406,11 +419,16 @@ export function toolsFirstBill(record: ToolsRecord | null, planSlug: string, cat
   const picks = typeof size.includedTrade === "number" && size.includedTrade > 0;
   const chosen = picks ? (r.chosenTrade.length ? r.chosenTrade : chosenTradeFor(def.id, r.main, lineIds, cat)) : [];
   const has = toolsOpen({ plan: def.id, main: r.main, kept: lineIds, chosenTrade: chosen });
+  const trying = TOOLS.filter((t) => {
+    const tr = r.tries[t.id];
+    return !!tr && isTrialTry(tr) && !has.has(t.id) && !tr.billedAt && !tr.failedAt && Date.parse(tr.endsAt) > now.getTime();
+  }).map((t) => (cat.tools.find((x) => x.id === t.id) ?? t).label);
   return {
     name: main && mainBilled ? `${size.name} + ${main.label}` : size.name,
     cents,
     price: `${money(cents)}/${yearly ? "year" : "month"}`,
     parts: priced.map((p) => `${p.words} ${money(p.cents)}`),
     tools: TOOLS.filter((t) => has.has(t.id)).map((t) => (cat.tools.find((x) => x.id === t.id) ?? t).label),
+    trying,
   };
 }

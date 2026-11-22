@@ -11,8 +11,10 @@
 //
 // THE PICK ON THE WIRE. A pick travels as the tools' ids, comma-separated, in the order ticked ("deck,fence"): the
 // register link's `?tools=`, the sign-up's `tool` on its way to the checkout, the pending card-less trial and the
-// Stripe metadata (`mainTool` the first, `extraTools` the rest). The first is the shop's main tool; the others ride
-// the 7 free days as free tries (lib/toolPlans/billing) — each on the bill when the trial ends unless removed before.
+// Stripe metadata (`mainTool` the first, `extraTools` the rest). The first is the shop's main tool — the one tool
+// billed with the size. The others are free tries (owner, 2026-11-21: "only charge what they came for"): in the free
+// days they end with them and are never billed; with no free days (a company that had a plan before) each runs 7
+// days, then goes on the bill unless removed. None of them is a line on the Stripe page.
 // The server prices a pick again from the plan and the ids alone (toolsSignupPick), never from a number the browser
 // sent. The switch off: nothing here is read; the surfaces show the Classic catalog exactly as before.
 
@@ -32,6 +34,7 @@ import {
   toolForAdKey,
   toolPlanBySlug,
   toolsOpen,
+  tryEndsAt,
   YEAR_MONTHS,
   type Catalog,
   type ToolId,
@@ -125,19 +128,25 @@ export interface ToolsBuild {
   picks: ToolId[];
   /** The first ticked: the shop's main tool. */
   main: ToolId | null;
-  /** The rest: free tries in the trial, on the bill after it unless removed. */
+  /** The rest of the ticked tools. */
   extras: ToolId[];
   /** Advanced's two included trade tools: the dearest ticked (the most the size can save). */
   chosenTrade: ToolId[];
-  /** The ticked tools with a line of their own (the size doesn't include them). */
+  /** What goes on the bill with the size: the main tool, when the size doesn't include it (owner, 2026-11-21: "only
+   *  charge what they came for"). */
   billed: Array<{ id: ToolId; label: string; cents: number }>;
+  /** The other ticked tools with a price of their own: free tries — never billed in the free days, 7 days and then
+   *  on the bill unless removed when there are none. */
+  tries: Array<{ id: ToolId; label: string; cents: number }>;
   /** Every tool, in the catalog's order, with its state on this size. */
   tools: ToolsBuildTool[];
-  /** A month: the size and the billed tools (one person — the sign-up is the owner alone). */
+  /** A month of the bill: the size and the main tool (one person — the sign-up is the owner alone). */
   cents: number;
   /** A year: ten months. */
   yearlyCents: number;
-  /** "Professional + Deck Studio + Fence estimator" · "Advanced" (everything ticked included) · "Basic". */
+  /** A month with every ticked tool kept — what the bigger-size hint compares. */
+  allCents: number;
+  /** "Professional + Deck Studio" · "Advanced" (the main tool included) · "Basic" — what is billed. */
   label: string;
   /** The size's own lines, the extra-person price last. */
   lines: string[];
@@ -151,9 +160,20 @@ function and(items: readonly string[]): string {
 }
 
 /** "Advanced costs less for these tools: $249/mo, and it adds AI desk, Smart CRM and up to 10 people." — or, when it
- *  is a little dearer, "For $17 more a month, Advanced: $249/mo, …". */
-function betterWords(name: string, cents: number, now: number, adds: readonly string[]): { lead: string; rest: string } {
-  const lead = cents < now ? `${name} costs less for these tools:` : cents === now ? `${name} costs the same for these tools:` : `For ${money(cents - now)} more a month, ${name}:`;
+ *  is a little dearer, "For $17 more a month, Advanced: $249/mo, …". With tools ticked to try (they close when the
+ *  free days end), the hint is about keeping them all: "To keep all these tools, Advanced costs less: …". */
+function betterWords(name: string, cents: number, now: number, adds: readonly string[], keepAll = false): { lead: string; rest: string } {
+  const lead = keepAll
+    ? cents < now
+      ? `To keep all these tools, ${name} costs less:`
+      : cents === now
+        ? `To keep all these tools, ${name} costs the same:`
+        : `To keep all these tools, for ${money(cents - now)} more a month, ${name}:`
+    : cents < now
+      ? `${name} costs less for these tools:`
+      : cents === now
+        ? `${name} costs the same for these tools:`
+        : `For ${money(cents - now)} more a month, ${name}:`;
   return { lead, rest: `${money(cents)}/mo${adds.length ? `, and it adds ${and(adds)}` : ""}.` };
 }
 
@@ -169,11 +189,15 @@ function buildOne(planId: ToolPlanId, picks: readonly ToolId[], cat: Catalog): O
   const chosenTrade = chosenTradeFor(planId, null, valid, cat);
   const holds = toolsOpen({ plan: planId, main: null, kept: [], chosenTrade });
   const tools: ToolsBuildTool[] = cat.tools.map((t) => ({ id: t.id, label: t.label, note: t.note, kind: t.kind, cents: t.cents, picked: valid.includes(t.id), included: holds.has(t.id) }));
-  const billed = valid.filter((id) => !holds.has(id)).map((id) => {
+  const own = (id: ToolId) => {
     const t = cat.tools.find((x) => x.id === id)!;
     return { id, label: t.label, cents: t.cents };
-  });
-  const cents = monthlyCents({ plan: planId, main, kept: extras, chosenTrade }, 1, cat);
+  };
+  // Only the main tool is billed with the size; every other ticked tool with a price of its own is a free try.
+  const billed = valid.filter((id) => id === main && !holds.has(id)).map(own);
+  const tries = valid.filter((id) => id !== main && !holds.has(id)).map(own);
+  const cents = monthlyCents({ plan: planId, main, kept: [], chosenTrade }, 1, cat);
+  const allCents = monthlyCents({ plan: planId, main, kept: extras, chosenTrade }, 1, cat);
   return {
     plan: planId,
     slug: plan.slug,
@@ -184,16 +208,19 @@ function buildOne(planId: ToolPlanId, picks: readonly ToolId[], cat: Catalog): O
     extras,
     chosenTrade,
     billed,
+    tries,
     tools,
     cents,
     yearlyCents: cents * YEAR_MONTHS,
+    allCents,
     label: billed.length ? `${plan.name} + ${billed.map((b) => b.label).join(" + ")}` : plan.name,
     lines: cardLines(planId, null, cat),
   };
 }
 
 /** THE BUILDER'S PRICE: a size with the ticked tools — and a bigger size to point at when it costs less for the same
- *  tools, or at most BETTER_SIZE_MARGIN_CENTS more ("Advanced costs less: $249/mo, and adds AI desk, …"). */
+ *  tools, or at most BETTER_SIZE_MARGIN_CENTS more ("Advanced costs less: $249/mo, and adds AI desk, …"). The hint
+ *  compares every ticked tool kept (allCents): the tries close when the free days end, the bigger size keeps them. */
 export function toolsBuild(planId: ToolPlanId, picks: readonly ToolId[], cat: Catalog = DEFAULT_CATALOG): ToolsBuild {
   const here = buildOne(planId, picks, cat);
   let better: ToolsBuild["better"] = null;
@@ -201,10 +228,10 @@ export function toolsBuild(planId: ToolPlanId, picks: readonly ToolId[], cat: Ca
     for (const p of cat.plans) {
       if (sizeRank(p.id) <= sizeRank(planId)) continue;
       const there = buildOne(p.id, here.picks, cat);
-      if (there.cents > here.cents + BETTER_SIZE_MARGIN_CENTS) continue;
+      if (there.allCents > here.allCents + BETTER_SIZE_MARGIN_CENTS) continue;
       const gained = there.tools.filter((t) => t.included && !here.tools.find((h) => h.id === t.id)!.picked && !here.tools.find((h) => h.id === t.id)!.included).map((t) => t.label);
       const adds = [...(gained.length > 4 ? [`${gained.length} more tools`] : gained), ...(p.seats > (cat.plans.find((x) => x.id === planId)?.seats ?? 1) ? [`up to ${p.seats} people`] : [])];
-      better = { plan: p.id, name: p.name, cents: there.cents, less: there.cents <= here.cents, adds, words: betterWords(p.name, there.cents, here.cents, adds) };
+      better = { plan: p.id, name: p.name, cents: there.allCents, less: there.allCents <= here.allCents, adds, words: betterWords(p.name, there.allCents, here.allCents, adds, here.tries.length > 0) };
       break;
     }
   }
@@ -233,8 +260,8 @@ export function toolsSignupPick(input: { plan: string | null | undefined; tool: 
   return { plan: plan.id, main: ids[0], extras: ids.slice(1) };
 }
 
-/** What a shop on the new plans will pay when its free days end: the size, its main tool and the tools still on the
- *  bill (a removed try has no line) — "Professional + Deck Studio + Fence estimator", a month. */
+/** What a shop on the new plans will pay when its free days end: the size, its main tool and the tools on its bill
+ *  (a try has no line — the free days' tries are never billed) — "Professional + Deck Studio", a month. */
 export function recordBill(record: ToolsRecord, cat: Catalog = DEFAULT_CATALOG): { label: string; cents: number } {
   const kept = (Object.keys(record.lines) as ToolId[]).filter((id) => id !== record.main && isToolId(id));
   const picks = [...(record.main ? [record.main] : []), ...kept];
@@ -248,21 +275,22 @@ export function recordBill(record: ToolsRecord, cat: Catalog = DEFAULT_CATALOG):
 /**
  * THE SHOP'S FIRST RECORD ON THE NEW PLANS (lib/toolPlans/billing): the size, the main tool, Advanced's two included
  * trade tools (the dearest ticked, as the builder priced it — lib/toolPlans/cards toolsBuild) and, for each other tool
- * ticked that has a line of its own, a free try that ends with the trial: removed before then it is never billed;
- * otherwise the trial's end bills it with the plan (owner, 2026-11-12: "during the trial they can remove and leave
- * what they needed"). No trial (a plan bought outright): those tools are simply on the bill. The lines themselves
- * join from Stripe (mirrorToolLines). Written by the sign-up (actions/signupCheckout createAccountFromPending).
+ * ticked that has a price of its own, a free try (owner, 2026-11-21: "only charge what they came for"): with free days
+ * it ends with them and is never billed — it simply closes; with none (a company that had a plan before) it runs 7
+ * days, then goes on the bill unless removed. Only the size, the main tool and the people are lines; they join from
+ * Stripe (mirrorToolLines). Written by the sign-up (actions/signupCheckout createAccountFromPending) and the
+ * complimentary plan's upgrade (lib/compPlan/upgrade).
  */
 export function firstToolsRecord(input: { plan: ToolsRecord["plan"]; main: ToolId | null; extras: readonly ToolId[]; subId: string | null; trialEnd: Date | null; now: Date }): ToolsRecord {
   const picks = [...new Set([...(input.main ? [input.main] : []), ...input.extras])];
   const chosenTrade = chosenTradeFor(input.plan, null, picks);
   const record: ToolsRecord = { ...emptyToolsRecord(input.plan, input.main), subId: input.subId, chosenTrade };
   const build = toolsBuild(input.plan, picks);
-  if (input.trialEnd && input.trialEnd.getTime() > input.now.getTime()) {
-    for (const b of build.billed) {
-      if (b.id === input.main) continue;
-      record.tries[b.id] = { startedAt: input.now.toISOString(), endsAt: input.trialEnd.toISOString(), onLine: !!input.subId };
-    }
+  const freeDays = !!input.trialEnd && input.trialEnd.getTime() > input.now.getTime();
+  for (const b of build.tries) {
+    record.tries[b.id] = freeDays
+      ? { startedAt: input.now.toISOString(), endsAt: input.trialEnd!.toISOString(), onLine: false, trial: true }
+      : { startedAt: input.now.toISOString(), endsAt: tryEndsAt(input.now, null).toISOString(), onLine: false };
   }
   return record;
 }
