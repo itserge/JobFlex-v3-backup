@@ -281,10 +281,59 @@ export function tryReminderAt(now: Date, endsAt: Date): Date {
 
 /** The words on the try button's line and in its answer. A try in the free days: "Free until Nov 17, then it closes.
  *  It's never billed." A paying shop's try: "Free until Nov 28, then $49/mo on your bill. Remove it any time before." */
-export function tryWords(tool: ToolId, endsAt: Date, timeZone?: string, cat: Catalog = DEFAULT_CATALOG, opts: { trial?: boolean } = {}): string {
+export function tryWords(tool: ToolId, endsAt: Date, timeZone?: string, cat: Catalog = DEFAULT_CATALOG, opts: { trial?: boolean; waiting?: boolean } = {}): string {
   const day = endsAt.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(timeZone ? { timeZone } : {}) });
   if (opts.trial) return `Free until ${day}, then it closes. It's never billed.`;
+  if (opts.waiting) return waitingWords(tool, cat);
   return `Free until ${day}, then ${money(catTool(cat, tool).cents)}/mo on your bill. Remove it any time before.`;
+}
+
+// ── a tool that needs the company's number first (owner, 2026-11-22) ──────────
+// Texts can leave only from the company's own number once the carriers approve it (lib/sms/registration: Twilio's
+// toll-free verification, days). Owner: "they will have to request that number first, and get approved, and usually
+// it takes 3-5 days … maybe on those tools the trial will start after the Twilio will get approved … and we should
+// give him a note for that". So Text messaging is never billed before it can send: a paying shop's try WAITS until
+// the number is approved, and its 7 free days count from that day. (The AI desk needs no approval — a number answers
+// calls the minute it is bought — so its try is an ordinary one.)
+
+/** The tools whose free days count from the day the company's texting number is approved. */
+export const NUMBER_FIRST_TOOLS: readonly ToolId[] = ["texting"];
+
+export function isNumberFirst(tool: ToolId): boolean {
+  return NUMBER_FIRST_TOOLS.includes(tool);
+}
+
+/** How long a try waits for its number before it closes — unbilled, and free to be started again. */
+export const NUMBER_WAIT_DAYS = 30;
+
+/** The line under a waiting try: "Your 7 free days start the day your texting number is approved. Then $29/mo on your
+ *  bill. Nothing is billed while you wait." */
+export function waitingWords(tool: ToolId, cat: Catalog = DEFAULT_CATALOG): string {
+  return `Your ${TOOL_TRY_DAYS} free days start the day your texting number is approved. Then ${money(catTool(cat, tool).cents)}/mo on your bill. Nothing is billed while you wait.`;
+}
+
+/**
+ * A paying shop's try of a tool, as it starts. An ordinary tool: TOOL_TRY_DAYS from now. A number-first tool whose
+ * number isn't approved yet: WAITING — open (the shop needs its Texting page to register the number), never billed,
+ * `endsAt` only how long it waits. With the number approved already it is an ordinary try from now.
+ */
+export function payingTry(tool: ToolId, now: Date, numberApprovedAt: Date | null): ToolTry {
+  if (isNumberFirst(tool) && !numberApprovedAt) {
+    return { startedAt: now.toISOString(), endsAt: new Date(now.getTime() + NUMBER_WAIT_DAYS * DAY_MS).toISOString(), onLine: false, waiting: true };
+  }
+  return { startedAt: now.toISOString(), endsAt: tryEndsAt(now, null).toISOString(), onLine: false };
+}
+
+/** THE NUMBER IS APPROVED: a waiting try's free days start. They end TOOL_TRY_DAYS after the approval (after the try's
+ *  own start, when the number was approved before it) — never sooner than a day from now, so a late notice (an
+ *  approval the hourly check read late) still leaves time to remove it. */
+export function startWaitingTry(tr: ToolTry, approvedAt: Date, now: Date): ToolTry {
+  const from = Math.max(approvedAt.getTime(), Date.parse(tr.startedAt) || 0);
+  const end = Math.max(from + TOOL_TRY_DAYS * DAY_MS, now.getTime() + DAY_MS);
+  const next: ToolTry = { ...tr, endsAt: new Date(end).toISOString() };
+  delete next.waiting;
+  delete next.remindedAt;
+  return next;
 }
 
 // ── what a shop has ──────────────────────────────────────────────────────────
@@ -513,6 +562,10 @@ export interface ToolTry {
   /** A try in the sign-up's free days (owner, 2026-11-21): it ends with them and is NEVER billed — no line, no sweep, no
    *  reminder. It doesn't use up the tool's one free try for a paying shop. */
   trial?: boolean;
+  /** A paying shop's try of a number-first tool (Text messaging) whose number isn't approved yet (owner, 2026-11-22):
+   *  the free days haven't started. Open, never billed, no reminder; `endsAt` is only how long it waits. The approval
+   *  starts the clock (startWaitingTry). */
+  waiting?: boolean;
   removedAt?: string;
   billedAt?: string;
   /** The card was declined when the try ended: nothing was added, the tool closed. */
@@ -573,7 +626,7 @@ function parseTries(raw: Partial<Record<ToolId, unknown>>): Partial<Record<ToolI
     const t = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
     if (typeof t.startedAt !== "string" || typeof t.endsAt !== "string") continue;
     const stamp = (k: "removedAt" | "billedAt" | "failedAt" | "remindedAt") => (typeof t[k] === "string" ? { [k]: t[k] as string } : {});
-    out[id] = { startedAt: t.startedAt, endsAt: t.endsAt, onLine: t.onLine === true, ...(t.trial === true ? { trial: true } : {}), ...stamp("removedAt"), ...stamp("billedAt"), ...stamp("failedAt"), ...stamp("remindedAt") };
+    out[id] = { startedAt: t.startedAt, endsAt: t.endsAt, onLine: t.onLine === true, ...(t.trial === true ? { trial: true } : {}), ...(t.waiting === true ? { waiting: true } : {}), ...stamp("removedAt"), ...stamp("billedAt"), ...stamp("failedAt"), ...stamp("remindedAt") };
   }
   return out;
 }
@@ -692,14 +745,21 @@ export const TOOLS_DESK_MINUTES_INCLUDED = 500;
 export const TOOLS_DESK_MINUTES_ADDED = 150;
 
 /** Tries whose time is up and that nobody removed: the sweep puts them on the bill (lib/toolPlans/billing). Never a
- *  try of the free days (owner, 2026-11-21: never billed), never the main tool — a try that became the main tool
- *  (switched to in the free days) is billed as the main, not as a try — and never a tool the size includes. */
+ *  try of the free days (owner, 2026-11-21: never billed), never one still waiting for its number (owner, 2026-11-22:
+ *  its free days haven't started), never the main tool — a try that became the main tool (switched to in the free
+ *  days) is billed as the main, not as a try — and never a tool the size includes. */
 export function triesToBill(record: ToolsRecord, now: Date): ToolId[] {
   // …nor a tool the size now includes (the shop moved up to a size that holds it while it was being tried).
   const sizeHolds = toolsOpen({ plan: record.plan, main: null, kept: [], chosenTrade: record.chosenTrade });
   return (Object.entries(record.tries) as Array<[ToolId, ToolTry]>)
-    .filter(([id, x]) => !isTrialTry(x) && id !== record.main && !sizeHolds.has(id) && !x.removedAt && !x.billedAt && !x.failedAt && Date.parse(x.endsAt) <= now.getTime() && !record.lines[id])
+    .filter(([id, x]) => !isTrialTry(x) && !x.waiting && id !== record.main && !sizeHolds.has(id) && !x.removedAt && !x.billedAt && !x.failedAt && Date.parse(x.endsAt) <= now.getTime() && !record.lines[id])
     .map(([id]) => id);
+}
+
+/** Waiting tries whose wait ran out (NUMBER_WAIT_DAYS with no approved number): the sweep drops them — never billed,
+ *  and the tool can be tried again. */
+export function waitsOver(record: ToolsRecord, now: Date): ToolId[] {
+  return (Object.entries(record.tries) as Array<[ToolId, ToolTry]>).filter(([, x]) => x.waiting && !x.billedAt && Date.parse(x.endsAt) <= now.getTime()).map(([id]) => id);
 }
 
 // ── the Subscription page and the welcome page (part 3b) ─────────────────────
@@ -757,6 +817,9 @@ export interface ToolsModelTool {
   trial?: boolean;
   /** trying: removed — it stays open until endsAt and isn't billed. */
   removed?: boolean;
+  /** trying: waiting for the company's texting number (owner, 2026-11-22) — the free days start the day it is approved;
+   *  no end day yet, nothing billed meanwhile. */
+  waiting?: boolean;
   /** closing: removed from the bill, open until the paid month ends. */
   until?: string;
   /** trying / closing: that day, "Nov 17", in the shop's time zone (said on the row). */
@@ -788,8 +851,27 @@ export interface ToolsModelOffer {
    *  (owner, 2026-11-21: "they will remember, hey, where is those tools … come back to this subscription and pick those
    *  tools again"). */
   triedInTrial: boolean;
+  /** A paying shop's try of it would WAIT for the texting number's approval (owner, 2026-11-22): the 7 free days start
+   *  that day, so the button names no date. */
+  waits: boolean;
+  /** The tool can't work the minute it is tried: Text messaging sends only from an approved number ("texts"), the AI
+   *  desk answers once the company has a number ("calls" — one click). Null when the number is ready, or wasn't read. */
+  numberHint: "texts" | "calls" | null;
   /** One of the main tool's "works well with". */
   pair: boolean;
+}
+
+/** The company's own number, as the plan pages need it (lib/sms/registration): a number answers calls the minute it is
+ *  bought; texts leave from it only once the carriers approve it. */
+export interface ToolsNumberState {
+  /** A number is on the company (bought, or a line JobFlex lent it). */
+  has: boolean;
+  /** The carriers approved it for texts. */
+  approved: boolean;
+  /** Its registration is with Twilio now. */
+  pending: boolean;
+  /** When it was approved (ISO), for a waiting try the sweep starts. */
+  approvedAt?: string | null;
 }
 
 export interface ToolsModelPlan {
@@ -841,6 +923,12 @@ export interface ToolsSubscriptionModel {
   plans: ToolsModelPlan[];
   /** The tools the main tool can be switched to in the free days (none a size already includes). */
   switchTo: Array<{ id: ToolId; label: string }>;
+  /**
+   * "Get your number now" (owner, 2026-11-22): the shop holds a tool that needs the company's number and the number
+   * isn't ready for it — the AI desk with no number at all (`calls`), Text messaging with no approved one (`texts`).
+   * Null when nothing is owed (or the number's state wasn't read).
+   */
+  numberAsk: { calls: boolean; texts: boolean; pending: boolean; has: boolean } | null;
 }
 
 export interface ToolsModelInput {
@@ -855,6 +943,8 @@ export interface ToolsModelInput {
   trialEndsAt: Date | string | null | undefined;
   hasCard?: boolean;
   timeZone?: string;
+  /** The company's own number (lib/sms/registration), when the loader read it: which tries wait, and "Get your number". */
+  number?: ToolsNumberState | null;
 }
 
 /** The Subscription page's and the welcome page's view of a new-plan shop; null for a Classic slug. */
@@ -892,7 +982,9 @@ export function toolsSubscriptionModel(input: ToolsModelInput): ToolsSubscriptio
     if (tr && !tr.billedAt && !tr.failedAt && Date.parse(tr.endsAt) > t) {
       // A try of the free days is never billed: "removed" means nothing for it, so it is never drawn as removed.
       const trial = isTrialTry(tr);
-      push(id, "trying", { endsAt: tr.endsAt, trial, removed: !trial && !!tr.removedAt, day: shortDay(tr.endsAt, tz) });
+      // Waiting for its number (owner, 2026-11-22): no end day to say — the free days start at the approval.
+      if (tr.waiting && !trial) push(id, "trying", { waiting: true, trial: false, removed: false });
+      else push(id, "trying", { endsAt: tr.endsAt, trial, removed: !trial && !!tr.removedAt, day: shortDay(tr.endsAt, tz) });
     }
   }
   for (const id of lineIds) push(id, "on-bill", { cents: record.lines[id]!.cents || catTool(cat, id).cents });
@@ -908,20 +1000,31 @@ export function toolsSubscriptionModel(input: ToolsModelInput): ToolsSubscriptio
     const tr = record.tries[d.id];
     // In the free days any tool can be tried (it ends with them, never billed); once paying, one free try per tool.
     const canTry = inTrial || canTryPaying(tr);
+    // A paying shop's try of Text messaging waits for the number's approval (owner, 2026-11-22): no date to promise.
+    const waits = canTry && !inTrial && isNumberFirst(d.id) && !!input.number && !input.number.approved;
     return {
       id: d.id,
       label: d.label,
       note: d.note,
       cents: d.cents,
       canTry,
-      tryWords: canTry ? tryWords(d.id, tryEnd, tz, cat, { trial: inTrial }) : null,
-      tryEndsAt: canTry ? tryEnd.toISOString() : null,
-      tryDay: canTry ? shortDay(tryEnd, tz) : null,
+      tryWords: canTry ? tryWords(d.id, tryEnd, tz, cat, { trial: inTrial, waiting: waits }) : null,
+      tryEndsAt: canTry && !waits ? tryEnd.toISOString() : null,
+      tryDay: canTry && !waits ? shortDay(tryEnd, tz) : null,
       trial: inTrial,
       triedInTrial: !inTrial && isTrialTry(tr),
+      waits,
+      numberHint: !input.number ? null : isNumberFirst(d.id) && !input.number.approved ? "texts" : d.id === "aidesk" && !input.number.has ? "calls" : null,
       pair: pairs.has(d.id),
     };
   });
+
+  // "Get your number now": the shop holds the AI desk with no number, or Text messaging with no approved one.
+  const holdsNow = toolsOpen(shopFromRecord({ ...record, plan: size.id }, now));
+  const num = input.number ?? null;
+  const askCalls = !!num && holdsNow.has("aidesk") && !num.has;
+  const askTexts = !!num && holdsNow.has("texting") && !num.approved;
+  const numberAsk = num && (askCalls || askTexts) ? { calls: askCalls, texts: askTexts, pending: num.pending, has: num.has } : null;
 
   const extraPeople = size.seatCents === null ? 0 : Math.max(0, record.seat?.quantity ?? 0);
   const paidPeople = size.seatCents === null ? 1 : size.seats + extraPeople;
@@ -975,6 +1078,7 @@ export function toolsSubscriptionModel(input: ToolsModelInput): ToolsSubscriptio
     offer,
     plans,
     switchTo: inTrial ? cat.tools.filter((d) => d.id !== main && !sizeOnly.has(d.id)).map((d) => ({ id: d.id, label: d.label })) : [],
+    numberAsk,
   };
 }
 
@@ -1006,5 +1110,27 @@ export function tryReminderWords(items: ReadonlyArray<{ label: string; cents: nu
   return {
     subject: same ? `Your free tries end ${day === "later today" ? "today" : day}` : "Your free tries end soon",
     line: `${lead} Nothing to do to keep them. Don't want one? Remove it on Subscription.`,
+  };
+}
+
+/**
+ * The owner's note when the carriers approve the company's texting number (owner, 2026-11-22: "we should give him a
+ * note for that"): the number sends now — and, for a try that waited for it, that its 7 free days start today, until
+ * when, and what it costs after. One line for the bell and the email, a shorter one for the text.
+ */
+export function numberApprovedWords(input: { number: string | null; started: ReadonlyArray<{ label: string; cents: number; day: string }> }): { subject: string; line: string; text: string } {
+  const num = input.number ? ` ${input.number}` : "";
+  const t = input.started[0];
+  if (!t) {
+    return {
+      subject: "Your texting number is approved",
+      line: `Your texting number${num} is approved. Texts to your team, clients and crew go out from it now.`,
+      text: "your texting number is approved. Texts to your clients and crew go out from it now.",
+    };
+  }
+  return {
+    subject: `Your texting number is approved: your ${TOOL_TRY_DAYS} free days start today`,
+    line: `Your texting number${num} is approved, so ${t.label} can send now. Your ${TOOL_TRY_DAYS} free days start today and run until ${t.day}; then ${money(t.cents)}/mo on your bill. Nothing to do to keep it. Don't want it? Remove it on Subscription before then.`,
+    text: `your texting number is approved. Your ${TOOL_TRY_DAYS} free days of ${t.label} run until ${t.day}, then ${money(t.cents)}/mo unless you remove it on Subscription.`,
   };
 }

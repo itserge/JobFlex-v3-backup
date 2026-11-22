@@ -24,6 +24,13 @@ import {
   TOOL_TRY_DAYS,
   isTrialTry,
   canTryPaying,
+  isNumberFirst,
+  NUMBER_WAIT_DAYS,
+  payingTry,
+  startWaitingTry,
+  waitingWords,
+  waitsOver,
+  numberApprovedWords,
   emptyToolsRecord,
   isToolsExtraKind,
   kindName,
@@ -546,6 +553,54 @@ check("the letter two days before: the bill is the size and the main tool ($154)
 const fbY = toolsFirstBill(billRec, "tools-professional", undefined, true)!;
 check("…a yearly term: ten months for twelve, per year", fbY.cents === 222980 && fbY.price === "$2,229.80/year" && fbY.parts[0] === "Professional $750", fbY);
 check("…Advanced with the main tool included says the size alone; Classic is no tools bill", toolsFirstBill({ ...emptyToolsRecord("advanced", "deck"), chosenTrade: ["deck"] }, "tools-advanced")?.name === "Advanced" && toolsFirstBill({ ...emptyToolsRecord("advanced", "deck"), chosenTrade: ["deck"] }, "tools-advanced")?.cents === 24900 && toolsFirstBill(null, "PROFESSIONAL") === null && toolsFirstBill(null, "tools-basic")?.price === "$39.99/month");
+
+// ── owner, 2026-11-22: Text messaging needs the company's number first — its free days start at the approval ──
+check("only Text messaging waits for a number (the AI desk answers calls the minute a number is bought)", isNumberFirst("texting") && !isNumberFirst("aidesk") && !isNumberFirst("deck") && NUMBER_WAIT_DAYS === 30);
+const pRoof = payingTry("roof", nov(20), null);
+check("a paying shop's try of an ordinary tool: 7 days from now, as before", !pRoof.waiting && (Date.parse(pRoof.endsAt) - nov(20).getTime()) / 86_400_000 === 7);
+const pWait = payingTry("texting", nov(20), null);
+check("…of Text messaging with no approved number: WAITING — open, no free days counted yet", pWait.waiting === true && pWait.onLine === false && !pWait.trial && (Date.parse(pWait.endsAt) - nov(20).getTime()) / 86_400_000 === 30, pWait);
+const pReady = payingTry("texting", nov(20), nov(15));
+check("…with the number approved already: an ordinary 7 days from now", !pReady.waiting && (Date.parse(pReady.endsAt) - nov(20).getTime()) / 86_400_000 === 7);
+const started = startWaitingTry({ ...pWait, remindedAt: "x" }, nov(24), nov(24));
+check("the approval starts the clock: 7 days from the approval day, the wait mark gone", !started.waiting && started.endsAt === new Date(nov(24).getTime() + 7 * 86_400_000).toISOString() && started.remindedAt === undefined && started.startedAt === pWait.startedAt, started);
+check("…a number approved BEFORE the try began: 7 days from the try's own start", startWaitingTry(pWait, nov(10), nov(20, 16)).endsAt === new Date(nov(20).getTime() + 7 * 86_400_000).toISOString());
+check("…an approval read late: never less than a day from now to remove it", startWaitingTry(pWait, nov(21), new Date(Date.UTC(2026, 11, 5, 15))).endsAt === new Date(Date.UTC(2026, 11, 6, 15)).toISOString());
+const waitRec = { ...emptyToolsRecord("professional", "deck"), tries: { texting: pWait, roof: { startedAt: nov(1).toISOString(), endsAt: nov(8).toISOString(), onLine: false } } };
+check("a waiting try is never billed, however long it waits; an ordinary one still is", triesToBill(waitRec, new Date(Date.UTC(2027, 0, 30))).join() === "roof");
+check("…it stays open meanwhile (the shop needs its Texting page to register the number)", toolsOpen(shopFromRecord(waitRec, nov(25))).has("texting") && toolsPagesOpen(waitRec, "tools-professional", nov(25)).has("texting"));
+check("…and after 30 days with no approved number it is dropped (never billed, free to try again)", waitsOver(waitRec, new Date(nov(20).getTime() + 29 * 86_400_000)).length === 0 && waitsOver(waitRec, new Date(nov(20).getTime() + 30 * 86_400_000 + 1)).join() === "texting");
+check("…its mark survives the record's round trip", parseToolsRecord(JSON.stringify(waitRec))?.tries.texting?.waiting === true && parseToolsRecord(JSON.stringify(waitRec))?.tries.roof?.waiting === undefined);
+check("the words under a waiting try: when the days start, the price, nothing billed meanwhile", waitingWords("texting") === "Your 7 free days start the day your texting number is approved. Then $29/mo on your bill. Nothing is billed while you wait." && tryWords("texting", nov(27), "UTC", undefined, { waiting: true }) === waitingWords("texting"));
+const mWait = toolsSubscriptionModel({ record: waitRec, planSlug: "TOOLS-PROFESSIONAL", people: 1, now: nov(25), status: "ACTIVE", trialEndsAt: nov(17), hasCard: true, timeZone: "UTC", number: { has: false, approved: false, pending: false } })!;
+const tWait = Object.fromEntries(mWait.tools.map((t) => [t.id, t]));
+check("the page: the waiting try is a row with no end day; the bill is the plan and the main tool", tWait.texting?.state === "trying" && tWait.texting.waiting === true && tWait.texting.day === undefined && !tWait.texting.trial && mWait.plan.monthlyCents === 15400, mWait.tools);
+check("…and it asks for the number: Text messaging held, none approved", mWait.numberAsk?.texts === true && mWait.numberAsk.calls === false && mWait.numberAsk.pending === false, mWait.numberAsk);
+const mAskDesk = toolsSubscriptionModel({ record: emptyToolsRecord("basic", "aidesk"), planSlug: "TOOLS-BASIC", people: 1, now: nov(12), status: "TRIALING", trialEndsAt: nov(17), timeZone: "UTC", number: { has: false, approved: false, pending: false } })!;
+check("the AI desk with no number asks for one (one click); with a number, nothing", mAskDesk.numberAsk?.calls === true && mAskDesk.numberAsk.texts === false && toolsSubscriptionModel({ record: emptyToolsRecord("basic", "aidesk"), planSlug: "TOOLS-BASIC", people: 1, now: nov(12), status: "TRIALING", trialEndsAt: nov(17), timeZone: "UTC", number: { has: true, approved: false, pending: false } })!.numberAsk === null);
+check("…a shop with neither tool, or a page that didn't read the number, is asked nothing", m1.numberAsk === null && toolsSubscriptionModel({ record: emptyToolsRecord("basic", "deck"), planSlug: "TOOLS-BASIC", people: 1, now: nov(12), status: "TRIALING", trialEndsAt: nov(17), timeZone: "UTC", number: { has: false, approved: false, pending: false } })!.numberAsk === null);
+const mOfferPaid = toolsSubscriptionModel({ record: emptyToolsRecord("basic", "deck"), planSlug: "TOOLS-BASIC", people: 1, now: nov(20), status: "ACTIVE", trialEndsAt: nov(17), hasCard: true, timeZone: "UTC", number: { has: true, approved: false, pending: true } })!;
+const oText = mOfferPaid.offer.find((o) => o.id === "texting")!;
+check("a paying shop's offer of Text messaging with no approved number: the try waits — no date promised", oText.canTry && oText.waits && oText.tryDay === null && oText.tryEndsAt === null && oText.tryWords === waitingWords("texting") && oText.numberHint === "texts", oText);
+const oTextTrial = toolsSubscriptionModel({ record: emptyToolsRecord("basic", "deck"), planSlug: "TOOLS-BASIC", people: 1, now: nov(12), status: "TRIALING", trialEndsAt: nov(17), timeZone: "UTC", number: { has: false, approved: false, pending: false } })!.offer;
+check("…in the free days it is a try of them like any tool (never billed), with the number hint; the AI desk's hint is the one click", oTextTrial.find((o) => o.id === "texting")!.waits === false && oTextTrial.find((o) => o.id === "texting")!.trial && oTextTrial.find((o) => o.id === "texting")!.numberHint === "texts" && oTextTrial.find((o) => o.id === "aidesk")!.numberHint === "calls" && oTextTrial.find((o) => o.id === "roof")!.numberHint === null);
+const oTextReady = toolsSubscriptionModel({ record: emptyToolsRecord("basic", "deck"), planSlug: "TOOLS-BASIC", people: 1, now: nov(20), status: "ACTIVE", trialEndsAt: nov(17), hasCard: true, timeZone: "UTC", number: { has: true, approved: true, pending: false } })!.offer.find((o) => o.id === "texting")!;
+check("…with the number approved: an ordinary 7-day try, dated", !oTextReady.waits && oTextReady.tryDay === "Nov 27" && oTextReady.numberHint === null);
+// the builder and the first record
+const bText = toolsBuild("professional", ["texting"]);
+check("the builder with Text messaging as the main tool: billed LATER — the first bill is the plan alone, $75", bText.main === "texting" && bText.cents === 7500 && bText.billed.length === 0 && bText.later.map((x) => `${x.id}:${x.cents}`).join() === "texting:2900" && bText.label === "Professional" && bText.allCents === 10400, bText);
+const bTextExtra = toolsBuild("professional", ["deck", "texting"]);
+check("…ticked beside another main tool it is a free try like any other; an ordinary main tool is billed as before", bTextExtra.later.length === 0 && bTextExtra.tries.map((x) => x.id).join() === "texting" && bTextExtra.cents === 15400 && toolsBuild("advanced", ["texting"]).later.length === 0 && toolsBuild("professional", ["aidesk"]).later.length === 0 && toolsBuild("professional", ["aidesk"]).cents === 17400);
+const firstText = firstToolsRecord({ plan: "professional", main: "texting", extras: ["deck"], subId: "sub_t", trialEnd: nov(18), now: nov(11) });
+check("the first record: Text messaging the tool they came for is a WAITING try — no main tool on the bill, billed only after the approval", firstText.main === null && firstText.tries.texting?.waiting === true && !firstText.tries.texting.trial && firstText.tries.deck?.trial === true && triesToBill(firstText, nov(30)).length === 0, firstText);
+check("…approved on day 4: free until day 11 — past the plan's own free days — then on the bill", (() => { const r = { ...firstText, tries: { ...firstText.tries, texting: startWaitingTry(firstText.tries.texting!, nov(15), nov(15)) } }; return triesToBill(r, nov(21)).length === 0 && triesToBill(r, nov(22, 16)).join() === "texting"; })());
+const firstTextNoTrial = firstToolsRecord({ plan: "professional", main: "deck", extras: ["texting", "roof"], subId: "sub_u", trialEnd: null, now: nov(11) });
+check("…no free days: Text messaging ticked beside the main tool waits for its number; an ordinary tool gets its 7 days", firstTextNoTrial.main === "deck" && firstTextNoTrial.tries.texting?.waiting === true && firstTextNoTrial.tries.roof?.waiting === undefined && firstTextNoTrial.tries.roof?.endsAt === nov(18).toISOString());
+const approvedNote = numberApprovedWords({ number: "(866) 555-0142", started: [{ label: "Text messaging", cents: 2900, day: "Dec 1" }] });
+check("the owner's note at the approval: the number, the 7 free days from today, the last day, the price, where to remove", approvedNote.subject === "Your texting number is approved: your 7 free days start today" && approvedNote.line === "Your texting number (866) 555-0142 is approved, so Text messaging can send now. Your 7 free days start today and run until Dec 1; then $29/mo on your bill. Nothing to do to keep it. Don't want it? Remove it on Subscription before then." && /7 free days of Text messaging run until Dec 1, then \$29\/mo unless you remove it/.test(approvedNote.text), approvedNote);
+const fbWait = toolsFirstBill(firstText, "tools-professional", undefined, false, nov(16))!;
+check("the letter two days before, signed up for Text messaging: the bill is the plan alone ($75), and it names what waits for its number", fbWait.cents === 7500 && fbWait.name === "Professional" && fbWait.waiting.join() === "Text messaging" && fbWait.trying.join() === "Deck Studio" && fb.waiting.length === 0, fbWait);
+check("…with no try waiting: only the number's news", numberApprovedWords({ number: null, started: [] }).line === "Your texting number is approved. Texts to your team, clients and crew go out from it now." && numberApprovedWords({ number: null, started: [] }).subject === "Your texting number is approved");
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");
 process.exit(bad ? 1 : 0);

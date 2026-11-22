@@ -3,7 +3,7 @@ import { isCronAuthorized } from "@/lib/cronAuth";
 import { runCrewTexts } from "@/lib/sms/crew";
 import { runClientReminders } from "@/lib/sms/clients";
 import { runTimedTextRules } from "@/lib/sms/rulesEngine";
-import { refreshPendingRegistrations } from "@/lib/sms/registration";
+import { refreshPendingRegistrations, releaseTrialNumbers } from "@/lib/sms/registration";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -23,5 +23,11 @@ export async function GET(req: Request) {
   // Companies' own numbers waiting on Twilio (2026-10-02): an approval puts
   // the number on the company within the hour, with nobody opening Settings.
   const registrations = await refreshPendingRegistrations().catch(() => 0);
-  return NextResponse.json({ ok: true, ...r, clientReminders, ownTexts, registrations });
+  // A number got in the free days by a company that never paid goes back to Twilio a week after its plan lapsed
+  // (2026-11-22): a trial shop gets its number at once, and each number is a monthly cost.
+  const trialNumbers = await releaseTrialNumbers(now).catch((err) => {
+    console.warn("[cron/sms-crew] trial numbers failed:", err instanceof Error ? err.message : err);
+    return { failed: true };
+  });
+  return NextResponse.json({ ok: true, ...r, clientReminders, ownTexts, registrations, trialNumbers });
 }

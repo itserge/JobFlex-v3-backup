@@ -449,7 +449,7 @@ async function houseNumber(organizationId: string): Promise<string | null> {
 /** The company's own texting number (2026-10-02, lib/sms/registration): its state in words, the form prefilled. */
 async function loadRegistrationView(organizationId: string, myUserId: string | null): Promise<SmsRegistrationView | null> {
   try {
-    const { companyIsPaying, refreshRegistration } = await import("@/lib/sms/registration");
+    const { numberAccess, refreshRegistration } = await import("@/lib/sms/registration");
     const { prefillDetails, smsPagesFor, isTollFree } = await import("@/lib/sms/registrationShared");
     const { settingsOf } = await import("@/lib/bookingBook");
     const { readDeskSettings, numbersAssignedTo } = await import("@/lib/aiDesk/numbers");
@@ -458,9 +458,10 @@ async function loadRegistrationView(organizationId: string, myUserId: string | n
     const { toE164 } = await import("@/lib/phone");
     const { jobflexSender } = await import("@/lib/sms/jobflexSender");
     const { houseLineFor } = await import("@/lib/sms/houseLine");
-    const [state, paying, org, me, desk, phoneLocked, lent, jobflexOwn] = await Promise.all([
+    const [state, access, org, me, desk, phoneLocked, lent, jobflexOwn] = await Promise.all([
       refreshRegistration(organizationId),
-      companyIsPaying(organizationId),
+      // A paying company — or a new plan's free days with a card and the AI desk or Text messaging (2026-11-22).
+      numberAccess(organizationId).catch(() => ({ ok: false as const, error: "Your own number comes with a paid plan." })),
       db.organization.findUnique({ where: { id: organizationId }, select: { name: true, website: true, address: true, phone: true, slug: true, smsFromNumber: true, tradeTypesJson: true, bookingSettingsJson: true } }),
       myUserId ? db.user.findUnique({ where: { id: myUserId }, select: { name: true, email: true } }) : Promise.resolve(null),
       readDeskSettings(organizationId),
@@ -490,7 +491,8 @@ async function loadRegistrationView(organizationId: string, myUserId: string | n
       editUntil: state.editUntil ?? null,
       canEdit,
       error: state.error ?? null,
-      paying,
+      paying: access.ok,
+      blocked: access.ok ? null : access.error,
       legacy,
       bookingOn: settingsOf(org).enabled,
       calls,

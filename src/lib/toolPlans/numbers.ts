@@ -397,6 +397,9 @@ export interface ToolsFirstBill {
   /** The tools on a try of the free days still open: they close when the free days end and are never billed (owner,
    *  2026-11-21) — the letter says so, and how to keep one. */
   trying: string[];
+  /** The tools waiting for the company's texting number (owner, 2026-11-22): not on this bill — their 7 free days
+   *  start at the approval, and they are billed only after them. */
+  waiting: string[];
 }
 
 /**
@@ -430,5 +433,9 @@ export function toolsFirstBill(record: ToolsRecord | null, planSlug: string, cat
     parts: priced.map((p) => `${p.words} ${money(p.cents)}`),
     tools: TOOLS.filter((t) => has.has(t.id)).map((t) => (cat.tools.find((x) => x.id === t.id) ?? t).label),
     trying,
+    waiting: TOOLS.filter((t) => {
+      const tr = r.tries[t.id];
+      return !!tr?.waiting && !tr.billedAt && !has.has(t.id) && Date.parse(tr.endsAt) > now.getTime();
+    }).map((t) => (cat.tools.find((x) => x.id === t.id) ?? t).label),
   };
 }

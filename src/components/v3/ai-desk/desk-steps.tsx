@@ -24,6 +24,7 @@ import { DeskLeadCalls } from "./desk-lead-calls";
 import { DeskMinutes } from "./desk-minutes";
 import { DeskNumbers } from "./desk-numbers";
 import { DeskVoiceAndTest } from "./desk-voice";
+import { useDeskNumber } from "./use-desk-number";
 import s from "./ai-desk.module.css";
 
 const TABS: DeskTab[] = ["numbers", "business", "booking", "voice", "minutes"];
@@ -115,6 +116,7 @@ export function DeskSteps({
   const [pauseAsk, setPauseAsk] = useState(false);
   const [pauseBusy, setPauseBusy] = useState(false);
   const [pauseErr, setPauseErr] = useState("");
+  const numberAsk = useDeskNumber();
   const togglePause = async (next: boolean) => {
     setPauseBusy(true);
     setPauseErr("");
@@ -174,14 +176,12 @@ export function DeskSteps({
   const b = desk.minutes.balance;
   const minutesLeft = Math.max(0, Math.floor(b.remainingSeconds / 60));
   const minutesTone = b.out ? "bad" : b.low || minutesLeft < FEW_MINUTES ? "warn" : undefined;
-  const getNumber = onNumber ? (
-    <button type="button" className={s.btn} onClick={onNumber} data-desk-get-number>
-      {C.getNumber}
+  // One click, no form (owner, 2026-11-22): the number is bought and answers calls within a minute. `onNumber` (the
+  // way to Texting) stays for changing a number the desk already has.
+  const getNumber = (
+    <button type="button" className={s.btn} onClick={numberAsk.get} disabled={numberAsk.busy} data-desk-get-number>
+      {numberAsk.busy ? C.gettingNumber : C.getNumber}
     </button>
-  ) : (
-    <a className={s.btn} href="/dashboard/texting#texting-own-number" data-desk-get-number>
-      {C.getNumber}
-    </a>
   );
 
   // The one next thing to do: the first step not done, or — all four done — a call to the desk. Drawn only while
@@ -202,7 +202,7 @@ export function DeskSteps({
 
   const body = (k: DeskTab) => (
     <>
-      {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} /> : null}
+      {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} ask={numberAsk} /> : null}
       {k === "business" ? (
         <DeskBrief
           desk={desk}
@@ -268,6 +268,16 @@ export function DeskSteps({
       {pauseErr ? (
         <p className={`${s.note} ${s.noteErr}`} role="alert">
           {pauseErr}
+        </p>
+      ) : null}
+      {/* The open Phone & forwarding step says the error under its own button; here only when it is closed. */}
+      {numberAsk.error && !isOpen("numbers") ? (
+        <p className={`${s.note} ${s.noteErr}`} role="alert" data-desk-number-error>
+          {numberAsk.error}
+        </p>
+      ) : numberAsk.note ? (
+        <p className={s.note} role="status" data-desk-number-note>
+          {numberAsk.note}
         </p>
       ) : null}
 

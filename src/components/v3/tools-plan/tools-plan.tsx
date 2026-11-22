@@ -18,6 +18,12 @@
 // the plan). Once paying, a try runs 7 days, then goes on the bill unless removed, and the tools tried in the free
 // days come first under Upgrade your plan, so a shop finds them again.
 //
+// A TOOL THAT NEEDS THE COMPANY'S NUMBER (owner, 2026-11-22: "the trial will start after the Twilio will get approved
+// … and we should give him a note for that"): a paying shop's try of Text messaging WAITS until the carriers approve
+// its number — its row says so, with the way to the number and a Remove — and its 7 free days start that day. "Get
+// your number now" (NumberCard) sits on the welcome page and on Subscription while the AI desk has no number or
+// Text messaging no approved one: the desk's is one click (calls need no approval), texting's is the short form.
+//
 // Styles: ./tools-plan.module.css (every rule under `.tp`, controls at 0,3,0 — see its header).
 
 import * as React from "react";
@@ -36,7 +42,11 @@ import {
 import { type ToolId, type ToolsModelOffer, type ToolsModelPlan, type ToolsModelTool, type ToolsSubscriptionModel } from "@/lib/toolPlans/shared";
 import { sourceInfo, type ImportSource } from "@/lib/import/sources";
 import { Price } from "@/components/price/price";
+import { useDeskNumber } from "@/components/v3/ai-desk/use-desk-number";
 import s from "./tools-plan.module.css";
+
+/** Where the company's number is got and registered for texts. */
+const TEXTING_NUMBER_HREF = "/dashboard/texting#texting-own-number";
 
 export type ToolsView = ToolsSubscriptionModel & { lapsed: boolean };
 
@@ -186,6 +196,59 @@ function FreeDaysNote({ model }: { model: ToolsView }) {
   );
 }
 
+// ── the company's number ─────────────────────────────────────────────────────
+
+/** "GET YOUR NUMBER NOW" (owner, 2026-11-22): the shop holds the AI desk with no number, or Text messaging with no
+ *  approved one. The desk's number is one click — calls need no approval, it answers within a minute. Texting's is the
+ *  short form on the Texting page; Twilio takes 3–5 days, so the sooner the better. Drawn on the welcome page and on
+ *  Subscription; nothing when the number is ready. */
+function NumberCard({ model }: { model: ToolsView }) {
+  const num = useDeskNumber();
+  const a = model.numberAsk;
+  if (!a || model.lapsed) return null;
+  const title = a.calls ? "Get your number now" : a.pending ? "Your number is with the carriers" : "Get your texting number approved";
+  return (
+    <div className={s.block} data-tools-number-card={a.calls ? "calls" : a.pending ? "pending" : "texts"}>
+      <h2 className={s.h2}>{title}</h2>
+      {a.calls ? (
+        <>
+          <p className={s.lead}>Your AI desk needs a phone number. One click, and it answers calls within a minute. JobFlex gets the number and pays for it.</p>
+          <div className={s.acts}>
+            <button type="button" className={cx(s.btn, s.btnPrimary)} onClick={num.get} disabled={num.busy} data-tools-number-get="">
+              {num.busy ? "Getting your number…" : "Get my number"}
+            </button>
+          </div>
+          {num.error ? (
+            <p className={cx(s.msg, s.msgBad)} role="alert" data-tools-msg="">
+              {num.error}
+            </p>
+          ) : num.note ? (
+            <p className={s.msg} role="status" data-tools-msg="">
+              {num.note}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+      {a.texts ? (
+        <>
+          <p className={a.calls ? s.note : s.lead}>
+            {a.pending
+              ? "Twilio is checking your business for texting, usually 3–5 days. Texts start by themselves once it’s approved, and we’ll tell you that day."
+              : a.has
+                ? "Your number already answers calls. To text clients from it, the carriers must approve it, which takes 3–5 days. It’s one short form, so start now."
+                : "To text clients, the carriers must approve your number, which takes 3–5 days. It’s one short form, so start now."}
+          </p>
+          <div className={s.acts}>
+            <Link className={cx(s.btn, !a.calls && !a.pending && s.btnPrimary)} href={TEXTING_NUMBER_HREF as Route} data-tools-number-register="">
+              {a.pending ? "See your number" : "Register my number"}
+            </Link>
+          </div>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 // ── your tools ───────────────────────────────────────────────────────────────
 
 function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: Act }) {
@@ -211,7 +274,21 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
       if (live) button = <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.ask(k)} data-tools-remove={t.id}>Remove</button>;
       break;
     case "trying":
-      if (t.trial) {
+      if (t.waiting) {
+        // Waiting for the company's texting number (owner, 2026-11-22): the free days start at its approval.
+        tag = <span className={cx(s.tag, s.tagTry)}>Waiting for your number</span>;
+        state = <>Your 7 free days start the day your texting number is approved. Then {per(t.cents)} on your bill. Nothing is billed while you wait.</>;
+        if (live) {
+          button = (
+            <>
+              <Link className={s.btn} href={TEXTING_NUMBER_HREF as Route} data-tools-number-go={t.id}>
+                {model.numberAsk?.pending ? "See your number" : model.numberAsk?.has ? "Register my number" : "Get your number"}
+              </Link>
+              <button type="button" className={cx(s.btn, s.btnQuiet)} onClick={() => act.ask(k)} data-tools-remove={t.id}>Remove</button>
+            </>
+          );
+        }
+      } else if (t.trial) {
         // A try of the free days: free until they end, then it closes by itself — never billed, nothing to remove.
         tag = <span className={cx(s.tag, s.tagTry)}>Free in your trial</span>;
         state = <>Free until {t.day}, then it closes. Never billed.</>;
@@ -235,7 +312,9 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
       break;
   }
   const removeWords =
-    t.state === "trying"
+    t.state === "trying" && t.waiting
+      ? `Remove ${t.label}? It closes now. Nothing was billed, and you can try it again later.`
+      : t.state === "trying"
       ? `Remove the ${t.label} try? It stays open until ${t.day} and won't be billed.`
       : t.state === "main" && model.inTrial
         ? `Remove ${t.label} as your main tool? It stays open free until ${t.day ?? "your free days end"}, then closes, and is never billed. You can make it your main tool again before then.`
@@ -248,7 +327,7 @@ function ToolRow({ t, model, act }: { t: ToolsModelTool; model: ToolsView; act: 
     </>
   );
   return (
-    <li className={s.row} data-tool-row={t.id} data-tool-state={t.removed ? "removed" : t.trial ? "trial" : t.state}>
+    <li className={s.row} data-tool-row={t.id} data-tool-state={t.removed ? "removed" : t.waiting ? "waiting" : t.trial ? "trial" : t.state}>
       <div className={s.rowMain}>
         <p className={s.rowName}>
           {tag}
@@ -337,19 +416,29 @@ function OfferCard({ o, model, act }: { o: ToolsModelOffer; model: ToolsView; ac
         <>
           <div className={s.acts}>
             <button type="button" className={cx(s.btn, s.btnPrimary)} disabled={act.busy !== null} onClick={() => void act.run(k, () => tryToolAction(o.id))} data-tools-try={o.id}>
-              {busy ? "Starting…" : `Try free until ${o.tryDay}`}
+              {busy ? "Starting…" : o.waits ? "Try free for 7 days" : `Try free until ${o.tryDay}`}
             </button>
           </div>
-          {/* The free days: it closes with them and is never billed. Paying: 7 days, then on the bill (owner, 2026-11-21). */}
-          <p className={s.cardFine}>
+          {/* The free days: it closes with them and is never billed. Paying: 7 days, then on the bill (owner, 2026-11-21).
+              Text messaging, paying, its number not approved yet: the 7 days start at the approval (owner, 2026-11-22). */}
+          <p className={s.cardFine} data-tools-try-fine={o.waits ? "waits" : o.trial ? "trial" : "paying"}>
             {o.trial ? (
               "Free in your trial. It closes by itself then and is never billed."
+            ) : o.waits ? (
+              <>
+                {o.triedInTrial ? "You tried it in your trial. " : ""}Your 7 free days start the day your texting number is approved. Then {per(o.cents)} on your bill. Nothing is billed while you wait.
+              </>
             ) : (
               <>
                 {o.triedInTrial ? "You tried it in your trial. " : ""}7 days free, then {per(o.cents)} on your bill. Remove it any time before.
               </>
             )}
           </p>
+          {o.numberHint ? (
+            <p className={s.cardFine} data-tools-number-hint={o.numberHint}>
+              {o.numberHint === "texts" ? "Texts go out once the carriers approve your number (3–5 days). You register it right after you start." : "It answers calls once your company has a number: one click, right after you start."}
+            </p>
+          ) : null}
         </>
       ) : asking ? (
         <Confirm act={act} words={addWords} yes={<>Add · {per(o.cents)}</>} busyWords="Adding…" onYes={() => void act.run(k, () => addToolAction(o.id))} />
@@ -589,6 +678,7 @@ export function ToolsSubscriptionSection({ model, className, comeBack = false }:
     <section id="tools" className={cx(s.tp, className)} aria-label="Your plan and tools" data-tools-section="">
       <PlanBlock model={model} act={act} comeBack={comeBack} />
       <FreeDaysNote model={model} />
+      <NumberCard model={model} />
       <ToolsBlock model={model} act={act} />
       {model.inTrial && model.switchTo.length && !model.lapsed ? <SwitchBox model={model} act={act} /> : null}
       {model.lapsed ? null : <UpgradeBlock model={model} act={act} />}
@@ -618,6 +708,7 @@ export function ToolsWelcome({ model, movingFrom = null }: { model: ToolsView; m
       </p>
       <PlanBlock model={model} act={act} />
       <FreeDaysNote model={model} />
+      <NumberCard model={model} />
       <MovingCard from={movingFrom} />
       {/* The tools the shop built its plan with (owner, 2026-11-12): each with its Remove, here on day one. */}
       {model.tools.length ? <ToolsBlock model={model} act={act} /> : null}

@@ -11,6 +11,7 @@ import type { ForwardCheck, ForwardStatus } from "@/lib/aiDesk/forwardCheck";
 import { callsGo, forwardingCodes, type DeskForwarding, type DeskMode } from "@/lib/aiDesk/shared";
 import type { SmsRegistrationView } from "@/lib/sms/registrationShared";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
+import { useDeskNumber, type DeskNumberAsk } from "./use-desk-number";
 import s from "./ai-desk.module.css";
 
 const TEXTING_NUMBER = "/dashboard/texting#texting-own-number";
@@ -221,8 +222,10 @@ function ForwardCodes({ number, kind, phone }: { number: string; kind: "all" | "
   );
 }
 
-export function DeskNumbers({ desk, registration, onNumber }: { desk: DeskSettingsData; registration: SmsRegistrationView | null; onNumber?: () => void }) {
+export function DeskNumbers({ desk, registration, onNumber, ask }: { desk: DeskSettingsData; registration: SmsRegistrationView | null; onNumber?: () => void; /** "Get your number", one click (the steps' own, so one answer shows for both buttons). */ ask?: DeskNumberAsk }) {
   const router = useRouter();
+  const ownAsk = useDeskNumber();
+  const numberAsk = ask ?? ownAsk;
   const [mode, setMode] = useState<DeskMode>(desk.mode);
   const [forwarding, setForwarding] = useState<DeskForwarding>(desk.forwarding);
   const [phone, setPhone] = useState(desk.businessPhone ?? "");
@@ -352,17 +355,18 @@ export function DeskNumbers({ desk, registration, onNumber }: { desk: DeskSettin
               <Phone size={17} strokeWidth={2.2} aria-hidden />
               {C.noNumber}
             </span>
-            {onNumber ? (
-              <button type="button" className={`${s.btn} ${s.btnPrimary}`} onClick={onNumber} data-desk-get-number>
-                {C.getNumber}
-              </button>
-            ) : (
-              <a className={`${s.btn} ${s.btnPrimary}`} href={TEXTING_NUMBER} data-desk-get-number>
-                {C.getNumber}
-              </a>
-            )}
+            {/* One click, no form (owner, 2026-11-22): calls need no approval, so the number answers within a minute. */}
+            <button type="button" className={`${s.btn} ${s.btnPrimary}`} onClick={numberAsk.get} disabled={numberAsk.busy} data-desk-get-number>
+              {numberAsk.busy ? C.gettingNumber : C.getNumber}
+            </button>
           </div>
         )}
+        {!number ? <p className={s.note} data-desk-number-how>{C.numberOneClick}</p> : null}
+        {numberAsk.error ? (
+          <p className={`${s.note} ${s.noteErr}`} role="alert" data-desk-number-error>
+            {numberAsk.error}
+          </p>
+        ) : null}
         {!desk.assistantOnPlan ? <p className={s.banner}>{C.notOnPlan}</p> : null}
       </div>
 

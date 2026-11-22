@@ -160,6 +160,9 @@
 .b .mainTag { padding: 2px 6px; border-radius: 2px; background: var(--blue); color: #fff; font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
 .b .makeMain { min-height: 24px; padding: 0; border: 0; background: none; color: var(--blue); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 .b .makeMain:hover { color: var(--ink); }
+/* Text messaging as the main tool (owner, 2026-11-22): billed 7 days after its number is approved, said under the total. */
+.b .later { margin: 0; padding: 10px 12px; border: 1.5px dashed var(--blue); border-radius: 2px; background: #f1f6fd; font-size: 13px; font-weight: 500; line-height: 1.45; }
+.b .later b { font-weight: 800; }
 .b .total { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 14px; font-weight: 700; }
 .b .total b { font-size: 30px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
 .b .fine { margin: -6px 0 0; font-size: 12px; font-weight: 600; color: var(--ok); }

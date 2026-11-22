@@ -10,7 +10,7 @@ import { db } from "@/lib/db";
 import { requireOrg, requireOwner, requirePlatformAdmin, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
 import { addTool, changeToolsPlan, removeTool, setPeople, startToolTry, switchMainTool } from "@/lib/toolPlans/billing";
 import { readToolCatalog, setToolPrices, type ToolPriceSetting } from "@/lib/toolPlans/prices";
-import { isToolId, shortDay, toolById, toolPlanById, tryWords, type ToolId, type ToolPlanId } from "@/lib/toolPlans/shared";
+import { isToolId, shortDay, toolById, toolPlanById, tryWords, waitingWords, type ToolId, type ToolPlanId } from "@/lib/toolPlans/shared";
 
 export async function saveToolPricesAction(input: unknown): Promise<{ ok: true; setting: ToolPriceSetting } | { ok: false; problems: string[] }> {
   const admin = await requirePlatformAdmin();
@@ -66,7 +66,7 @@ export async function tryToolAction(tool: unknown): Promise<ToolActionResult> {
     const res = await startToolTry(who.organizationId, tool);
     if (!res.ok) return { ok: false, message: res.error };
     const cat = await readToolCatalog();
-    return { ok: true, message: `${toolById(tool).label} is open. ${tryWords(tool, new Date(res.endsAt), who.tz, cat, { trial: res.trial })}` };
+    return { ok: true, message: `${toolById(tool).label} is open. ${tryWords(tool, new Date(res.endsAt), who.tz, cat, { trial: res.trial, waiting: !!res.waiting })}` };
   } catch (err) {
     console.error("[toolPlans] try:", err);
     return { ok: false, message: TRY_AGAIN };
@@ -84,6 +84,8 @@ export async function addToolAction(tool: unknown): Promise<ToolActionResult> {
     const label = toolById(tool).label;
     // In the free days nothing goes on the bill: the tool is open as a free try of them (owner, 2026-11-21).
     if (res.trial) return { ok: true, message: `${label} is open. ${tryWords(tool, new Date(res.trial.endsAt), who.tz, undefined, { trial: true })}` };
+    // Text messaging with no approved number (owner, 2026-11-22): open, not bought — its free days start at the approval.
+    if (res.waiting) return { ok: true, message: `${label} is open. ${waitingWords(tool, await readToolCatalog())}` };
     if (res.backOnTry) return { ok: true, message: `${label} is back on. It goes on your bill when its free try ends.` };
     return { ok: true, message: res.chargedNow ? `${label} is on your plan. Today's charge covers the days left this month.` : `${label} is on your plan. It's billed with your next bill.` };
   } catch (err) {
@@ -151,7 +153,17 @@ export async function switchMainToolAction(tool: unknown): Promise<ToolActionRes
   try {
     const res = await switchMainTool(who.organizationId, tool);
     if (!res.ok) return { ok: false, message: res.error };
-    return { ok: true, message: `${toolById(tool).label} is your main tool now. It's the tool billed with your plan when your free days end.` };
+    const label = toolById(tool).label;
+    // Text messaging is billed only 7 days after its number's approval (owner, 2026-11-22), not with the plan.
+    if (res.later) {
+      return {
+        ok: true,
+        message: res.later.waiting
+          ? `${label} is the tool you keep. It isn't billed yet: its 7 free days start the day your texting number is approved, then it goes on your bill.`
+          : `${label} is the tool you keep. It's free until ${shortDay(res.later.endsAt, who.tz)}, then it goes on your bill.`,
+      };
+    }
+    return { ok: true, message: `${label} is your main tool now. It's the tool billed with your plan when your free days end.` };
   } catch (err) {
     console.error("[toolPlans] switch:", err);
     return { ok: false, message: TRY_AGAIN };

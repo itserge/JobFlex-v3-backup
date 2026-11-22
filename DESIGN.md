@@ -735,6 +735,32 @@ monthly" is one 12px line (weight 600) under the price.
   group **Tools you tried in your trial** (the same cards, "You tried it in
   your trial. 7 days free, then $49/mo on your bill…"), before "Works well
   with" and "More tools".
+- A tool that needs the company's number (owner, 2026-11-22 — "the trial will
+  start after the Twilio will get approved … and we should give him a note
+  for that"). On the Subscription and welcome pages a try of Text messaging
+  whose number isn't approved yet is a row with the amber **WAITING FOR YOUR
+  NUMBER** tag (the try tag) and no date: "Your 7 free days start the day
+  your texting number is approved. Then $29/mo on your bill. Nothing is
+  billed while you wait." — with a plain **Get your number** button
+  (**Register my number** when the shop already holds a number for calls,
+  **See your number** once it is with Twilio) and a quiet **Remove**. Its offer
+  card's button reads **Try free for 7 days** (no date to promise) and a
+  second fine line says what the tool needs ("Texts go out once the carriers
+  approve your number (3–5 days)…"; the AI desk's: "…one click, right after
+  you start."). **Get your number now** is a card of the page's own blocks
+  (the block frame, an h2, one paragraph, one button) drawn under the
+  free-days note while the AI desk has no number or Text messaging no
+  approved one: the desk's button is the primary **Get my number** — one
+  click, the answer said under it; texting's is **Register my number**
+  (a link to the Texting page's number card), and once the form is with
+  Twilio the card's head is "Your number is with the carriers" and the button
+  **See your number**. In the plan builder a main tool billed later reads
+  **Billed later** on the right in the green of "Included", and a dashed blue
+  note under the total says why ("Text messaging isn't on your first bill…").
+  On the AI desk, **Get your number** is one click on every screen that
+  offers it ("Getting your number…" while it works, the answer or the reason
+  in the page's note style under it), with one line under the empty number
+  row: "One click: JobFlex gets you a toll-free number and pays for it…".
 - Gravel, pressure washing and the roof in the lawn estimator (owner,
   2026-11-20 — "if something needs to be regraveled or add gravel, like
   driveways or something else, that you can measure and this is where the

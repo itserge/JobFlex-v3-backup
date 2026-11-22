@@ -16,17 +16,40 @@ import { planLapsed } from "@/lib/planStatus";
 import { readAccessSubscription } from "@/lib/subscriptionAccess";
 import { readToolsRecord } from "./billing";
 import { readToolCatalog } from "./prices";
-import { isToolsSlug, toolsSubscriptionModel, type ToolsSubscriptionModel } from "./shared";
+import { isToolsSlug, toolsSubscriptionModel, type ToolsNumberState, type ToolsSubscriptionModel } from "./shared";
+
+/**
+ * THE COMPANY'S NUMBER, for the plan pages (owner, 2026-11-22): the AI desk answers a number the minute it is bought,
+ * Text messaging sends only once the carriers approve it (lib/sms/registration) — so the pages say which try waits and
+ * offer "Get your number now". Null when it can't be read: the pages then say nothing about it.
+ */
+async function numberState(organizationId: string): Promise<ToolsNumberState | null> {
+  try {
+    const [{ readRegistration }, { numbersAssignedTo }] = await Promise.all([import("@/lib/sms/registration"), import("@/lib/aiDesk/numbers")]);
+    const [state, lent, org] = await Promise.all([
+      readRegistration(organizationId),
+      numbersAssignedTo(organizationId).catch(() => [] as string[]),
+      db.organization.findUnique({ where: { id: organizationId }, select: { smsFromNumber: true } }).catch(() => null),
+    ]);
+    // A number on the company in any way — its own, a line JobFlex lent it, or one from before registrations existed:
+    // the same test "Get your number" itself makes (lib/sms/registration getNumberForCalls), so the card never offers
+    // a number the server would answer "you already have one" to.
+    return { has: Boolean(state.number) || lent.length > 0 || Boolean(org?.smsFromNumber), approved: state.stage === "approved", pending: state.stage === "pending", approvedAt: state.approvedAt ?? null };
+  } catch {
+    return null;
+  }
+}
 
 /** The view, or null for a Classic shop (or one whose plan can't be read). */
 export async function loadToolsModel(organizationId: string, now = new Date()): Promise<(ToolsSubscriptionModel & { lapsed: boolean }) | null> {
   const sub = await readAccessSubscription(organizationId).catch(() => null);
   if (!sub || !isToolsSlug(sub.plan)) return null;
-  const [record, catalog, pool, org] = await Promise.all([
+  const [record, catalog, pool, org, number] = await Promise.all([
     readToolsRecord(organizationId),
     readToolCatalog(),
     countPeoplePool(organizationId).catch(() => 0),
     db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }).catch(() => null),
+    numberState(organizationId),
   ]);
   const model = toolsSubscriptionModel({
     record,
@@ -38,6 +61,7 @@ export async function loadToolsModel(organizationId: string, now = new Date()): 
     trialEndsAt: sub.trialEndsAt,
     hasCard: sub.provider === "STRIPE" && !!sub.externalSubId,
     timeZone: org?.timezone || undefined,
+    number,
   });
   return model ? { ...model, lapsed: planLapsed(sub) } : null;
 }
