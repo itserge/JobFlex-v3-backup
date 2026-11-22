@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isCronAuthorized } from "@/lib/cronAuth";
 import { runCardlessTrialSweep } from "@/lib/cardlessTrial";
 import { runCardTrialReminders } from "@/lib/trialEndingMail";
-import { billEndedTries, releaseTrialTools, sendTryReminders } from "@/lib/toolPlans/billing";
+import { billEndedTries, releaseTrialTools, sendTryReminders, settleWaitingTries } from "@/lib/toolPlans/billing";
 import { sweepSignupCardHolds } from "@/lib/signupCardHold";
 import { runAdminTrialSweep } from "@/lib/adminTrial";
 
@@ -33,6 +33,12 @@ export async function GET(req: Request) {
     console.warn("[cron/trials] tool try reminders failed:", err instanceof Error ? err.message : err);
     return { failed: true };
   });
+  // A try of Text messaging waits for the company's number (owner, 2026-11-22): the approval itself starts its free
+  // days; this is the net under it — and a try that waited out its time with no approved number is dropped, unbilled.
+  const waitingTries = await settleWaitingTries().catch((err) => {
+    console.warn("[cron/trials] waiting tries failed:", err instanceof Error ? err.message : err);
+    return { failed: true };
+  });
   const toolTries = await billEndedTries().catch((err) => {
     console.warn("[cron/trials] tool tries failed:", err instanceof Error ? err.message : err);
     return { failed: true };
@@ -49,5 +55,5 @@ export async function GET(req: Request) {
     console.warn("[cron/trials] admin trials sweep failed:", err instanceof Error ? err.message : err);
     return { failed: true };
   });
-  return NextResponse.json({ ok: true, ...res, cardTrials, trialTools, toolReminders, toolTries, cardHolds, adminTrials });
+  return NextResponse.json({ ok: true, ...res, cardTrials, trialTools, toolReminders, waitingTries, toolTries, cardHolds, adminTrials });
 }

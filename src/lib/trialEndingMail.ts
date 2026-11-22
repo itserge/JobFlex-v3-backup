@@ -46,7 +46,7 @@ async function priceWords(stripePriceId: string | null, planSlug: string): Promi
  *  bill and the extra people, from its record (SyncState `orgTools:<orgId>`) at the prices in force — never only the
  *  plan's line; a yearly term from the subscription's own price. And the tools it is trying (owner, 2026-11-21): they
  *  close with the free days and are never billed. */
-export async function toolsTrialWords(organizationId: string, planSlug: string, stripePriceId: string | null): Promise<{ planName: string; price: string; tools: string[]; bill: string[]; trying: string[] } | null> {
+export async function toolsTrialWords(organizationId: string, planSlug: string, stripePriceId: string | null): Promise<{ planName: string; price: string; tools: string[]; bill: string[]; trying: string[]; waiting: string[] } | null> {
   if (!isToolsSlug(planSlug)) return null;
   const [{ readToolsRecord }, { readToolCatalog }, { toolsFirstBill }, { priceInterval }] = await Promise.all([
     import("@/lib/toolPlans/billing"),
@@ -60,7 +60,7 @@ export async function toolsTrialWords(organizationId: string, planSlug: string, 
     stripePriceId ? priceInterval(stripePriceId).catch(() => null) : Promise.resolve(null),
   ]);
   const bill = toolsFirstBill(record, planSlug, catalog, interval === "YEAR");
-  return bill ? { planName: bill.name, price: bill.price, tools: bill.tools, bill: bill.parts, trying: bill.trying } : null;
+  return bill ? { planName: bill.name, price: bill.price, tools: bill.tools, bill: bill.parts, trying: bill.trying, waiting: bill.waiting } : null;
 }
 
 export async function runCardTrialReminders(now = new Date()): Promise<{ scanned: number; sent: number }> {
@@ -101,7 +101,7 @@ export async function runCardTrialReminders(now = new Date()): Promise<{ scanned
         toolsWords ? toolsWords.tools : planTools(row.plan),
       ]);
       const { subject, html } = renderEmail(
-        buildTrialEndingSoon({ name: to.name, planName, price, endsAt: row.trialEndsAt!, href: `${base}/dashboard/subscription`, shop, tools, ...(toolsWords ? { bill: toolsWords.bill, trying: toolsWords.trying } : {}) }),
+        buildTrialEndingSoon({ name: to.name, planName, price, endsAt: row.trialEndsAt!, href: `${base}/dashboard/subscription`, shop, tools, ...(toolsWords ? { bill: toolsWords.bill, trying: toolsWords.trying, waiting: toolsWords.waiting } : {}) }),
       );
       await sendEmail({ mailClass: "transactional", to: to.email, subject, html, kind: "dunning" });
       out.sent++;

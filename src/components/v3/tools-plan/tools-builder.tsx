@@ -236,8 +236,10 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
                 const isMain = id === build.main;
                 // A ticked tool the size doesn't hold, other than the main tool: a free try, never on this bill.
                 const isTry = !isMain && build.tries.some((x) => x.id === id);
+                // The main tool that needs the company's number first (Text messaging): billed later, not on this bill.
+                const isLater = build.later.some((x) => x.id === id);
                 return (
-                  <li key={id} className={s.row} data-tools-sum-row={id} data-tools-sum-kind={isMain ? "main" : isTry ? "try" : "included"}>
+                  <li key={id} className={s.row} data-tools-sum-row={id} data-tools-sum-kind={isLater ? "later" : isMain ? "main" : isTry ? "try" : "included"}>
                     <span className={s.rowLabel}>
                       {`+ ${t.label}`}
                       {isMain && build.picks.length > 1 ? <span className={s.mainTag}>Main tool</span> : null}
@@ -247,7 +249,7 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
                         </button>
                       ) : null}
                     </span>
-                    <span className={t.included || isTry ? s.rowFree : undefined}>{t.included ? "Included" : isTry ? (noTrial ? "7 days free" : "Free to try") : <><Price cents={t.cents} />/mo</>}</span>
+                    <span className={t.included || isTry || isLater ? s.rowFree : undefined}>{t.included ? "Included" : isTry ? (noTrial ? "7 days free" : "Free to try") : isLater ? "Billed later" : <><Price cents={t.cents} />/mo</>}</span>
                   </li>
                 );
               })}
@@ -258,6 +260,12 @@ export function ToolsBuilder({ catalog, plan, picks, onPlan, onPicks, term, onTe
               <b>{year ? <><Price cents={totalYear} />/yr</> : <><Price cents={build.cents} />/mo</>}</b>
             </div>
             {year ? <p className={s.fine}>A year is 10 months: 2 months free.</p> : null}
+            {/* Text messaging as the main tool (owner, 2026-11-22): never billed before it can send. */}
+            {build.later.map((t) => (
+              <p key={t.id} className={s.later} data-tools-later={t.id}>
+                <b>{t.label} isn’t on your first bill.</b> Texts need your number approved by the carriers (3–5 days). Its 7 free days start that day; then <Price cents={t.cents} />/mo.
+              </p>
+            ))}
             {below ? below(build) : null}
             {noTrial ? (
               /* No free days (a company that has had a plan — it comes back, or leaves the complimentary plan again):

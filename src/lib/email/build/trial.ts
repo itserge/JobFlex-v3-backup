@@ -102,6 +102,8 @@ export interface TrialEndingSoonInput {
   bill?: string[];
   /** The new plans (owner, 2026-11-21): the tools on a free try of the trial — they close on the day, never billed. */
   trying?: string[];
+  /** The new plans (owner, 2026-11-22): the tools waiting for the company's texting number — not on this bill. */
+  waiting?: string[];
 }
 
 const SHORT_DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "America/Los_Angeles" });
@@ -138,6 +140,9 @@ export function buildTrialEndingSoon(i: TrialEndingSoonInput): EmailDoc {
         ? [
             `The ${trying.length === 1 ? "tool" : "tools"} you tried ${trying.length === 1 ? "closes" : "close"} on ${day} and ${trying.length === 1 ? "is" : "are"} never billed. Want to keep one? Make it your main tool before ${day}, or add it on the Subscription page after: 7 days free, then its own price.`,
           ]
+        : []),
+      ...((i.waiting ?? []).length
+        ? [`${listWords(i.waiting ?? [])} isn't on this bill. Its 7 free days start the day your texting number is approved, and it's billed only after them.`]
         : []),
       `Want a smaller or bigger plan? Change it any time on the same page. Not for you? Cancel on the Subscription page before ${day} and nothing is charged.`,
       "Questions? Reply to this email and we'll help.",
@@ -176,6 +181,41 @@ export function buildToolTryEnding(i: ToolTryEndingInput): EmailDoc {
     box,
     cta: { label: "Open Subscription", href: i.href },
     after: ["Questions? Reply to this email and we'll help."],
+    footer: PLATFORM_FOOTER,
+  };
+}
+
+/* THE TEXTING NUMBER IS APPROVED (owner, 2026-11-22: "the trial will start after the Twilio will get approved … and we
+   should give him a note for that"). The carriers approved the company's own number: texts go out from it now. For a
+   try of Text messaging that waited for it, the letter says its 7 free days start today, the last free day, the price
+   after, and where to remove it (lib/sms/approvalNotice; the words are lib/toolPlans/shared numberApprovedWords). */
+export interface NumberApprovedInput {
+  name: string | null;
+  subject: string;
+  line: string;
+  /** "(866) 555-0142" — the company's number, when known. */
+  number: string | null;
+  /** The tries whose free days start today: the tool, its price, its last free day. Empty: only the number's news. */
+  items: ReadonlyArray<{ label: string; cents: number; day: string }>;
+  /** Absolute link: Subscription when free days started, else the Texting page. */
+  href: string;
+}
+
+export function buildNumberApproved(i: NumberApprovedInput): EmailDoc {
+  const first = i.name?.trim().split(/\s+/)[0] || "there";
+  const box: BoxRow[] = [
+    ...(i.number ? [{ type: "field" as const, label: "Your number", value: `${i.number} · approved for texts` }] : []),
+    ...i.items.map((t) => ({ type: "field" as const, label: t.label, value: `Free until ${t.day}, then ${usd(t.cents)}/mo` })),
+  ];
+  return {
+    subject: i.subject,
+    lockup: PLATFORM_LOCKUP,
+    kicker: { text: "Texting number", tone: "neutral" },
+    headline: i.items.length ? "Your number is approved. Your free days start today" : "Your texting number is approved",
+    prose: [`Hi ${first}. ${i.line}`],
+    box,
+    cta: { label: i.items.length ? "Open Subscription" : "Open Texting", href: i.href },
+    after: ["Clients get texts only after they tick the texting box when they book online.", "Questions? Reply to this email and we'll help."],
     footer: PLATFORM_FOOTER,
   };
 }

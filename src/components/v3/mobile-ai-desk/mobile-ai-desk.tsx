@@ -74,6 +74,7 @@ import { DESK_COPY as C } from "@/components/v3/settings-blueprint/settings-data
 import type { DeskFaq } from "@/lib/aiDesk/profile";
 import { deskOverview, SETUP_TABS, type DeskTab, type TabState } from "@/components/v3/ai-desk/desk-overview";
 import { DeskNumbers } from "@/components/v3/ai-desk/desk-numbers";
+import { useDeskNumber } from "@/components/v3/ai-desk/use-desk-number";
 import { DeskBrief } from "@/components/v3/ai-desk/desk-brief";
 import { DeskBooking } from "@/components/v3/ai-desk/desk-booking";
 import { DeskVoiceAndTest } from "@/components/v3/ai-desk/desk-voice";
@@ -276,6 +277,8 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
     }, 60);
   };
   const onNumber = () => router.push("/dashboard/texting#texting-own-number");
+  // "Get your number": one click, no form (owner, 2026-11-22) — the way to Texting stays for changing one.
+  const numberAsk = useDeskNumber();
 
   /* ── the desk's state (DeskSteps' own wiring) ── */
   const number = registration?.number ?? desk?.assigned?.number ?? null;
@@ -514,9 +517,16 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
                   {C.fwdBannerBtn}
                 </button>
               ) : desk && !number && desk.assistantOnPlan ? (
-                <button type="button" className="mad-btn mad-btn--primary mad-btn--wide" onClick={onNumber} data-desk-get-number>
-                  {C.getNumber}
-                </button>
+                <>
+                  <button type="button" className="mad-btn mad-btn--primary mad-btn--wide" onClick={numberAsk.get} disabled={numberAsk.busy} data-desk-get-number>
+                    {numberAsk.busy ? C.gettingNumber : C.getNumber}
+                  </button>
+                  {numberAsk.error ? (
+                    <p className={`${desk$.note} ${desk$.noteErr}`} role="alert" data-desk-number-error>
+                      {numberAsk.error}
+                    </p>
+                  ) : null}
+                </>
               ) : null}
             </section>
           ) : null}
@@ -726,7 +736,7 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
                   <div className={desk$.desk} data-nest="">
                     <div className="mad-stepcard">
                       <div className={desk$.panelBody}>
-                        {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} /> : null}
+                        {k === "numbers" ? <DeskNumbers desk={desk} registration={registration} onNumber={onNumber} ask={numberAsk} /> : null}
                         {k === "business" ? (
                           <DeskBrief
                             desk={desk}

@@ -20,6 +20,12 @@ import "server-only";
 //   · shops that signed up under the old rule (their tries rode the trial as lines): releaseTrialTools, hourly, takes
 //     those lines off a trialing subscription (nothing charged), and off an unpaid first bill after the trial with a
 //     credit note (owner's choice, 2026-11-21: "take them off"). A first bill already paid is left as it is.
+//   · TEXT MESSAGING NEEDS THE COMPANY'S NUMBER FIRST (owner, 2026-11-22: "the trial will start after the Twilio will
+//     get approved … and we should give him a note"): texts leave only from the company's own number once the carriers
+//     approve it (lib/sms/registration, days). So a paying shop's try of it WAITS — open, nothing billed, no end date —
+//     and its 7 free days start at the approval (startWaitingTries, called by the registration; settleWaitingTries
+//     hourly is the net under it). As the MAIN tool it has no line at sign-up: it is that same try, billed when it
+//     ends, and the record's `main` stays empty meanwhile (lib/toolPlans/cards firstToolsRecord, switchMainTool).
 // REMOVING: after the free days the line goes with no refund and the tool stays open until the paid period ends
 // (`closing`). PEOPLE: more → the rest of the period charged at once; fewer → no refund.
 
@@ -35,9 +41,13 @@ import {
   canTryPaying,
   chosenTradeFor,
   emptyToolsRecord,
+  isNumberFirst,
   isToolsSlug,
   isTrialTry,
   kindName,
+  payingTry,
+  startWaitingTry,
+  waitsOver,
   parseToolsRecord,
   planIdOfKind,
   SEAT_KIND,
@@ -136,7 +146,9 @@ export async function toolsCheckoutItems(opts: {
   // so the main tool has a line only when the size doesn't hold it.
   const picks = [...new Set([...(opts.main ? [opts.main] : []), ...(opts.extras ?? [])])];
   const included = toolsOpen({ plan: opts.plan, main: null, kept: [], chosenTrade: chosenTradeFor(opts.plan, null, picks, cat) });
-  if (opts.main && !included.has(opts.main)) items.push({ price: await priceFor(opts.deps, cat, toolKind(opts.main), opts.interval), quantity: 1 });
+  // A main tool that needs the company's number first (Text messaging, owner 2026-11-22) has no line here: it is billed
+  // 7 days after the number's approval, by the sweep (lib/toolPlans/cards toolsBuild `later`, firstToolsRecord).
+  if (opts.main && !included.has(opts.main) && !isNumberFirst(opts.main)) items.push({ price: await priceFor(opts.deps, cat, toolKind(opts.main), opts.interval), quantity: 1 });
   const extra = plan.seatCents === null ? 0 : Math.max(0, (opts.people ?? 1) - plan.seats);
   if (extra > 0) items.push({ price: await priceFor(opts.deps, cat, SEAT_KIND, opts.interval, opts.plan), quantity: extra });
   return items;
@@ -210,15 +222,34 @@ function lineOf(sub: Stripe.Subscription, kind: string): Stripe.SubscriptionItem
 
 // ── free tries ───────────────────────────────────────────────────────────────
 
-export type TryResult = { ok: true; endsAt: string; words: string; onLine: boolean; /** A try of the free days: never billed. */ trial: boolean } | { ok: false; code: ToolsFailure; error: string };
+export type TryResult =
+  | { ok: true; endsAt: string; words: string; onLine: boolean; /** A try of the free days: never billed. */ trial: boolean; /** Waiting for the texting number: the free days haven't started. */ waiting?: boolean }
+  | { ok: false; code: ToolsFailure; error: string };
 
 /** In the sign-up's free days (the subscription row's trial still running). */
 const inFreeDays = (row: { status: string; trialEndsAt: Date | null }, now: Date) => row.status === "TRIALING" && !!row.trialEndsAt && row.trialEndsAt.getTime() > now.getTime();
 
+/** When the carriers approved the company's texting number (lib/sms/registration), or null while they haven't. Read
+ *  only for a tool that needs the number first; a hiccup reads as "not approved" — the try then waits, and the hourly
+ *  sweep starts it. Imported on demand: that module asks this one when an approval arrives. */
+export type NumberApproval = (organizationId: string) => Promise<Date | null>;
+const numberApprovedAt: NumberApproval = async (organizationId) => {
+  try {
+    const { readRegistration } = await import("@/lib/sms/registration");
+    const state = await readRegistration(organizationId);
+    if (state.stage !== "approved") return null;
+    const at = Date.parse(state.approvedAt ?? state.checkedAt ?? "");
+    return new Date(Number.isFinite(at) ? at : 0);
+  } catch {
+    return null;
+  }
+};
+
 /** START A FREE TRY (owner, 2026-11-21). In the free days: any tool, any time — it ends with them and is never billed,
  *  nothing goes on Stripe. Once paying: one free try of 7 days per tool per company (a try of the free days doesn't
- *  count), then the sweep bills it unless removed. Its end: lib/toolPlans/shared tryEndsAt. */
-export async function startToolTry(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps): Promise<TryResult> {
+ *  count), then the sweep bills it unless removed. Its end: lib/toolPlans/shared tryEndsAt. A paying shop's try of
+ *  Text messaging WAITS while its number isn't approved (owner, 2026-11-22): the 7 days start at the approval. */
+export async function startToolTry(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps, approval: NumberApproval = numberApprovedAt): Promise<TryResult> {
   const r = await ready(organizationId, deps, { allowCardless: true });
   if (!r.ok) return r;
   const record = r.record;
@@ -227,11 +258,13 @@ export async function startToolTry(organizationId: string, tool: ToolId, now = n
   const trial = inFreeDays(r.row, now);
   if (!trial && !canTryPaying(record.tries[tool])) return { ok: false, code: "tried", error: "You've already had its 7 free days. Add it from Subscription." };
   const cat = await readToolCatalog();
-  const endsAt = tryEndsAt(now, trial ? r.row.trialEndsAt : null);
   // A try of the free days replaces an old one of the free days (it ended, or it was removed); nothing is on Stripe.
-  record.tries[tool] = { startedAt: now.toISOString(), endsAt: endsAt.toISOString(), onLine: false, ...(trial ? { trial: true } : {}) };
+  const tr: ToolTry = trial
+    ? { startedAt: now.toISOString(), endsAt: tryEndsAt(now, r.row.trialEndsAt).toISOString(), onLine: false, trial: true }
+    : payingTry(tool, now, isNumberFirst(tool) ? await approval(organizationId) : null);
+  record.tries[tool] = tr;
   await writeToolsRecord(organizationId, record);
-  return { ok: true, endsAt: endsAt.toISOString(), words: tryWords(tool, endsAt, undefined, cat, { trial }), onLine: false, trial };
+  return { ok: true, endsAt: tr.endsAt, words: tryWords(tool, new Date(tr.endsAt), undefined, cat, { trial, waiting: !!tr.waiting }), onLine: false, trial, ...(tr.waiting ? { waiting: true } : {}) };
 }
 
 /** REMOVE A TOOL. A try: it won't be billed and stays open until its end. On the bill: the line goes now, no refund,
@@ -271,8 +304,13 @@ export async function removeTool(organizationId: string, tool: ToolId, now = new
     }
   }
   if (trying && tr) {
-    tr.removedAt = now.toISOString();
-    openUntil = tr.endsAt;
+    if (tr.waiting) {
+      // Still waiting for its number: it never worked, so it simply goes — closed now, and free to be tried again.
+      delete record.tries[tool];
+    } else {
+      tr.removedAt = now.toISOString();
+      openUntil = tr.endsAt;
+    }
   }
   // The main tool removed: the shop has none now (it is open through its try or its paid month, as any removed tool).
   if (isMain) record.main = null;
@@ -338,7 +376,9 @@ function periodEndOf(sub: Stripe.Subscription, item?: Stripe.SubscriptionItem): 
   return end ? new Date(end * 1000).toISOString() : null;
 }
 
-export type AddResult = { ok: true; chargedNow: boolean; backOnTry: boolean; /** In the free days: a free try of them, never billed. */ trial?: { endsAt: string } } | Fail;
+export type AddResult =
+  | { ok: true; chargedNow: boolean; backOnTry: boolean; /** In the free days: a free try of them, never billed. */ trial?: { endsAt: string }; /** Text messaging with no approved number: open, waiting — its free days start at the approval. */ waiting?: boolean }
+  | Fail;
 
 /**
  * ADD A TOOL NOW (owner, 2026-11-10) — without a try, or after its try was used. In the sign-up's free days nothing
@@ -348,7 +388,7 @@ export type AddResult = { ok: true; chargedNow: boolean; backOnTry: boolean; /**
  * still running is simply taken back (it bills at its end, as if never removed). Buying needs a card: a card-less
  * shop is refused in words.
  */
-export async function addTool(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps): Promise<AddResult> {
+export async function addTool(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps, approval: NumberApproval = numberApprovedAt): Promise<AddResult> {
   const r = await ready(organizationId, deps, { allowCardless: true });
   if (!r.ok) return r;
   const record = r.record;
@@ -361,7 +401,7 @@ export async function addTool(organizationId: string, tool: ToolId, now = new Da
     if (running(tr, now) && isTrialTry(tr)) {
       delete tr.removedAt;
     } else {
-      const started = await startToolTry(organizationId, tool, now, deps);
+      const started = await startToolTry(organizationId, tool, now, deps, approval);
       if (!started.ok) return started;
       return { ok: true, chargedNow: false, backOnTry: false, trial: { endsAt: started.endsAt } };
     }
@@ -370,6 +410,7 @@ export async function addTool(organizationId: string, tool: ToolId, now = new Da
   }
   // A paying shop's try (a try of the free days still open is never billed: adding the tool buys it, below).
   if (running(tr, now) && !isTrialTry(tr)) {
+    if (tr.waiting) return { ok: false, code: "already", error: "It's open and waiting for your texting number. Its 7 free days start the day the number is approved." };
     if (!tr.removedAt) return { ok: false, code: "already", error: "It's on a free try. It goes on your bill by itself when the try ends." };
     // Taken back: it bills at its end, as if never removed.
     delete tr.removedAt;
@@ -377,6 +418,13 @@ export async function addTool(organizationId: string, tool: ToolId, now = new Da
     return { ok: true, chargedNow: false, backOnTry: true };
   }
   if (!("sub" in r)) return { ok: false, code: "no-subscription", error: "Adding a tool needs a card on file. Add a card on Subscription first." };
+  // Text messaging is never bought before it can send (owner, 2026-11-22): with no approved number it opens as a
+  // waiting try — its 7 free days start at the approval, and only then does it go on the bill.
+  if (isNumberFirst(tool) && !record.lines[tool] && !(await approval(organizationId))) {
+    record.tries[tool] = payingTry(tool, now, null);
+    await writeToolsRecord(organizationId, record);
+    return { ok: true, chargedNow: false, backOnTry: false, waiting: true };
+  }
   const until = record.closing[tool];
   const paidThisMonth = !!until && Date.parse(until) > now.getTime();
   const cat = await readToolCatalog();
@@ -401,8 +449,19 @@ export async function addTool(organizationId: string, tool: ToolId, now = new Da
  * often as they like"). The old main tool's line goes and the new one's goes on, with no proration (nothing has been
  * paid yet); a line the size includes is never put on, and one it now includes comes off. Advanced's two included
  * trade tools follow the main tool. A card-less trial: the record alone. After the free days: refused in words.
+ *
+ * TEXT MESSAGING AS THE MAIN TOOL (owner, 2026-11-22): it is billed only after 7 free days counted from its number's
+ * approval. When those days fit inside the plan's own free days it is an ordinary main tool (its line rides the
+ * trial). Otherwise no line goes on: it is kept as a try the sweep bills at its end — waiting while the number isn't
+ * approved — and the shop has no main tool on the bill (`later` says so).
  */
-export async function switchMainTool(organizationId: string, tool: ToolId, now = new Date(), deps?: Deps): Promise<{ ok: true; main: ToolId } | Fail> {
+export async function switchMainTool(
+  organizationId: string,
+  tool: ToolId,
+  now = new Date(),
+  deps?: Deps,
+  approval: NumberApproval = numberApprovedAt,
+): Promise<{ ok: true; main: ToolId; /** Billed later, as a try: waiting for the number, or until that day. */ later?: { waiting: boolean; endsAt: string } } | Fail> {
   const r = await ready(organizationId, deps, { allowCardless: true });
   if (!r.ok) return r;
   const freeDays = r.row.status === "TRIALING" && !!r.row.trialEndsAt && r.row.trialEndsAt.getTime() > now.getTime();
@@ -419,8 +478,16 @@ export async function switchMainTool(organizationId: string, tool: ToolId, now =
     chosen = [...(toolById(tool).kind === "trade" ? [tool] : []), ...others].slice(0, size.includedTrade);
   }
   const holds = sizeHolds(record, record.plan, chosen);
+  // Billed later (see above): the try it is kept as, or null for an ordinary main tool.
+  let later: ToolTry | null = null;
+  if (isNumberFirst(tool) && !holds.has(tool) && !record.lines[tool]) {
+    const approvedAt = await approval(organizationId);
+    const dated = approvedAt ? startWaitingTry({ startedAt: approvedAt.toISOString(), endsAt: now.toISOString(), onLine: false }, approvedAt, now) : null;
+    if (!dated) later = payingTry(tool, now, null);
+    else if (Date.parse(dated.endsAt) > r.row.trialEndsAt!.getTime()) later = { ...dated, startedAt: now.toISOString() };
+  }
   const drop = (Object.keys(record.lines) as ToolId[]).filter((id) => id === old || holds.has(id));
-  const needLine = !holds.has(tool) && !record.lines[tool];
+  const needLine = !later && !holds.has(tool) && !record.lines[tool];
   if ("sub" in r && (drop.length || needLine)) {
     let price: string | null = null;
     try {
@@ -444,7 +511,7 @@ export async function switchMainTool(organizationId: string, tool: ToolId, now =
     if (line) record.lines[tool] = { itemId: line.id, cents: line.price?.unit_amount ?? 0, since: now.toISOString() };
   }
   // The new main tool and the tools the size now includes are never billed as tries.
-  for (const id of [tool, ...holds]) {
+  for (const id of [...(later ? [] : [tool]), ...holds]) {
     const tr = record.tries[id];
     if (running(tr, now) && !tr.removedAt) tr.removedAt = now.toISOString();
   }
@@ -452,10 +519,12 @@ export async function switchMainTool(organizationId: string, tool: ToolId, now =
   if (old && old !== tool && !holds.has(old) && r.row.trialEndsAt) {
     record.tries[old] = { startedAt: record.tries[old]?.startedAt ?? now.toISOString(), endsAt: r.row.trialEndsAt.toISOString(), onLine: false, trial: true };
   }
-  record.main = tool;
+  // Billed later: the tool is that try, and no main tool is on the bill meanwhile.
+  if (later) record.tries[tool] = later;
+  record.main = later ? null : tool;
   record.chosenTrade = chosen;
   await writeToolsRecord(organizationId, record);
-  return { ok: true, main: tool };
+  return { ok: true, main: tool, ...(later ? { later: { waiting: !!later.waiting, endsAt: later.endsAt } } : {}) };
 }
 
 export type PlanChangeResult = { ok: true; plan: ToolPlanId; chargedNow: boolean; leftover: boolean } | Fail;
@@ -598,9 +667,10 @@ export async function sendTryReminders(now = new Date()): Promise<ReminderResult
   const rows = await db.syncState.findMany({ where: { key: { startsWith: TOOLS_RECORD_PREFIX } }, select: { key: true, cursor: true } });
   const dueOf = (record: ToolsRecord) => {
     const holds = sizeHolds(record);
-    // A try of the free days is never billed, so there is nothing to warn about (owner, 2026-11-21).
+    // A try of the free days is never billed, so there is nothing to warn about (owner, 2026-11-21); one waiting for
+    // its number has no end yet (owner, 2026-11-22).
     return (Object.entries(record.tries) as Array<[ToolId, ToolTry]>)
-      .filter(([id, tr]) => !isTrialTry(tr) && id !== record.main && !holds.has(id) && !tr.removedAt && !tr.billedAt && !tr.failedAt && !tr.remindedAt)
+      .filter(([id, tr]) => !isTrialTry(tr) && !tr.waiting && id !== record.main && !holds.has(id) && !tr.removedAt && !tr.billedAt && !tr.failedAt && !tr.remindedAt)
       .filter(([, tr]) => Date.parse(tr.endsAt) > now.getTime() && tryReminderAt(new Date(tr.startedAt), new Date(tr.endsAt)).getTime() <= now.getTime())
       .map(([id]) => id);
   };
@@ -655,6 +725,87 @@ export async function sendTryReminders(now = new Date()): Promise<ReminderResult
     } catch (err) {
       out.failed++;
       console.warn(`[toolPlans] try reminder ${organizationId}:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return out;
+}
+
+// ── a try that waits for the company's number (owner, 2026-11-22) ────────────
+
+export type StartedTry = { tool: ToolId; label: string; cents: number; endsAt: string };
+
+/**
+ * THE TEXTING NUMBER WAS APPROVED (called by lib/sms/registration at the approval): the tries that waited for it start
+ * their free days — 7 from the approval (lib/toolPlans/shared startWaitingTry). Returns what started, for the notice
+ * the owner gets (the tool, its price, its last free day). Never throws: an approval must not fail on this.
+ */
+export async function startWaitingTries(organizationId: string, approvedAt: Date, now = new Date()): Promise<StartedTry[]> {
+  try {
+    const record = await readToolsRecord(organizationId);
+    if (!record) return [];
+    const started: ToolId[] = [];
+    for (const [id, tr] of Object.entries(record.tries) as Array<[ToolId, ToolTry]>) {
+      if (!tr.waiting || tr.billedAt || tr.failedAt || !isNumberFirst(id)) continue;
+      record.tries[id] = startWaitingTry(tr, approvedAt, now);
+      started.push(id);
+    }
+    if (!started.length) return [];
+    await writeToolsRecord(organizationId, record);
+    const cat = await readToolCatalog();
+    return started.map((id) => {
+      const d = cat.tools.find((t) => t.id === id) ?? toolById(id);
+      return { tool: id, label: d.label, cents: d.cents, endsAt: record.tries[id]!.endsAt };
+    });
+  } catch (err) {
+    console.warn(`[toolPlans] starting the waiting tries of ${organizationId}:`, err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
+export interface WaitingResult {
+  scanned: number;
+  /** Waiting tries whose number turned out approved (the approval's own call missed them): their free days started. */
+  started: number;
+  /** Waited NUMBER_WAIT_DAYS with no approved number: gone — never billed, free to be tried again. */
+  closed: number;
+  failed: number;
+}
+
+/**
+ * THE HOURLY LOOK AT WAITING TRIES (/api/cron/trials, before billEndedTries). A try of Text messaging waits for the
+ * company's number (owner, 2026-11-22: "the trial will start after the Twilio will get approved"); the approval itself
+ * starts it (startWaitingTries, with the owner's notice). This is the net under it: a waiting try whose number is
+ * approved by now starts (and the owner is told), and one that waited out its time with no approved number is dropped.
+ */
+export async function settleWaitingTries(now = new Date(), approval: NumberApproval = numberApprovedAt): Promise<WaitingResult> {
+  const out: WaitingResult = { scanned: 0, started: 0, closed: 0, failed: 0 };
+  const rows = await db.syncState.findMany({ where: { key: { startsWith: TOOLS_RECORD_PREFIX } }, select: { key: true, cursor: true } });
+  for (const row of rows) {
+    const first = parseToolsRecord(row.cursor);
+    if (!first) continue;
+    out.scanned++;
+    if (!(Object.values(first.tries) as ToolTry[]).some((tr) => tr.waiting && !tr.billedAt)) continue;
+    const organizationId = row.key.slice(TOOLS_RECORD_PREFIX.length);
+    try {
+      const approvedAt = await approval(organizationId);
+      if (approvedAt) {
+        const started = await startWaitingTries(organizationId, approvedAt, now);
+        if (started.length) {
+          out.started += started.length;
+          const { notifyNumberApproved } = await import("@/lib/sms/approvalNotice");
+          await notifyNumberApproved(organizationId, started).catch((err) => console.warn(`[toolPlans] approval notice ${organizationId}:`, err instanceof Error ? err.message : err));
+        }
+        continue;
+      }
+      const record = (await readToolsRecord(organizationId)) ?? first;
+      const over = waitsOver(record, now);
+      if (!over.length) continue;
+      for (const id of over) delete record.tries[id];
+      await writeToolsRecord(organizationId, record);
+      out.closed += over.length;
+    } catch (err) {
+      out.failed++;
+      console.warn(`[toolPlans] waiting tries ${organizationId}:`, err instanceof Error ? err.message : err);
     }
   }
   return out;

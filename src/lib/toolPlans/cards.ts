@@ -25,6 +25,7 @@ import {
   chosenTradeFor,
   DEFAULT_CATALOG,
   emptyToolsRecord,
+  isNumberFirst,
   isToolId,
   isToolsSlug,
   money,
@@ -33,8 +34,8 @@ import {
   sizeRank,
   toolForAdKey,
   toolPlanBySlug,
+  payingTry,
   toolsOpen,
-  tryEndsAt,
   YEAR_MONTHS,
   type Catalog,
   type ToolId,
@@ -138,9 +139,13 @@ export interface ToolsBuild {
   /** The other ticked tools with a price of their own: free tries — never billed in the free days, 7 days and then
    *  on the bill unless removed when there are none. */
   tries: Array<{ id: ToolId; label: string; cents: number }>;
+  /** The main tool when it needs the company's number first (Text messaging — owner, 2026-11-22): not on the first
+   *  bill. Its 7 free days start the day the texting number is approved; it is billed only after them. */
+  later: Array<{ id: ToolId; label: string; cents: number }>;
   /** Every tool, in the catalog's order, with its state on this size. */
   tools: ToolsBuildTool[];
-  /** A month of the bill: the size and the main tool (one person — the sign-up is the owner alone). */
+  /** A month of the first bill: the size and the main tool, unless it is billed later (one person — the sign-up is
+   *  the owner alone). */
   cents: number;
   /** A year: ten months. */
   yearlyCents: number;
@@ -194,9 +199,13 @@ function buildOne(planId: ToolPlanId, picks: readonly ToolId[], cat: Catalog): O
     return { id, label: t.label, cents: t.cents };
   };
   // Only the main tool is billed with the size; every other ticked tool with a price of its own is a free try.
-  const billed = valid.filter((id) => id === main && !holds.has(id)).map(own);
+  // A main tool that needs the company's number first (Text messaging, owner 2026-11-22) is billed LATER: its free days
+  // start when the number is approved, so it is on no first bill.
+  const mainOwn = valid.filter((id) => id === main && !holds.has(id));
+  const later = mainOwn.filter((id) => isNumberFirst(id)).map(own);
+  const billed = mainOwn.filter((id) => !isNumberFirst(id)).map(own);
   const tries = valid.filter((id) => id !== main && !holds.has(id)).map(own);
-  const cents = monthlyCents({ plan: planId, main, kept: [], chosenTrade }, 1, cat);
+  const cents = monthlyCents({ plan: planId, main: later.length ? null : main, kept: [], chosenTrade }, 1, cat);
   const allCents = monthlyCents({ plan: planId, main, kept: extras, chosenTrade }, 1, cat);
   return {
     plan: planId,
@@ -209,6 +218,7 @@ function buildOne(planId: ToolPlanId, picks: readonly ToolId[], cat: Catalog): O
     chosenTrade,
     billed,
     tries,
+    later,
     tools,
     cents,
     yearlyCents: cents * YEAR_MONTHS,
@@ -280,17 +290,23 @@ export function recordBill(record: ToolsRecord, cat: Catalog = DEFAULT_CATALOG):
  * days, then goes on the bill unless removed. Only the size, the main tool and the people are lines; they join from
  * Stripe (mirrorToolLines). Written by the sign-up (actions/signupCheckout createAccountFromPending) and the
  * complimentary plan's upgrade (lib/compPlan/upgrade).
+ *
+ * A MAIN TOOL THAT NEEDS THE NUMBER FIRST (Text messaging — owner, 2026-11-22: "the trial will start after the Twilio
+ * will get approved"): it has no line and is not the record's `main` — it is a WAITING try that the sweep bills 7 days
+ * after the texting number's approval (lib/toolPlans/billing), whatever the plan's own free days are. The same for
+ * such a tool ticked beside the main one with no free days.
  */
 export function firstToolsRecord(input: { plan: ToolsRecord["plan"]; main: ToolId | null; extras: readonly ToolId[]; subId: string | null; trialEnd: Date | null; now: Date }): ToolsRecord {
   const picks = [...new Set([...(input.main ? [input.main] : []), ...input.extras])];
   const chosenTrade = chosenTradeFor(input.plan, null, picks);
-  const record: ToolsRecord = { ...emptyToolsRecord(input.plan, input.main), subId: input.subId, chosenTrade };
   const build = toolsBuild(input.plan, picks);
+  // The main tool billed later is no main tool on the bill: the record's `main` stays empty until its try bills.
+  const main = input.main && build.later.some((b) => b.id === input.main) ? null : input.main;
+  const record: ToolsRecord = { ...emptyToolsRecord(input.plan, main), subId: input.subId, chosenTrade };
   const freeDays = !!input.trialEnd && input.trialEnd.getTime() > input.now.getTime();
+  for (const b of build.later) record.tries[b.id] = payingTry(b.id, input.now, null);
   for (const b of build.tries) {
-    record.tries[b.id] = freeDays
-      ? { startedAt: input.now.toISOString(), endsAt: input.trialEnd!.toISOString(), onLine: false, trial: true }
-      : { startedAt: input.now.toISOString(), endsAt: tryEndsAt(input.now, null).toISOString(), onLine: false };
+    record.tries[b.id] = freeDays ? { startedAt: input.now.toISOString(), endsAt: input.trialEnd!.toISOString(), onLine: false, trial: true } : payingTry(b.id, input.now, null);
   }
   return record;
 }

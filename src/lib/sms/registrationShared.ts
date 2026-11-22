@@ -56,6 +56,9 @@ export type SmsRegistrationState = {
   /** Our own step that failed (buying the number, sending the form), in words. */
   error?: string | null;
   details?: SmsRegistrationDetails | null;
+  /** Bought in the sign-up's free days (owner, 2026-11-22: a trial shop gets its number at once). A company that never
+   *  becomes a paying one has it given back (registration.ts releaseTrialNumbers); the mark comes off once it pays. */
+  gotInTrial?: boolean;
 };
 
 export const BUSINESS_TYPES: readonly { value: SmsBusinessType; label: string }[] = [
@@ -271,6 +274,12 @@ export const REGISTRATION_COPY = {
   doneRegisters: (n: string) => `Registers ${n} — the line you already have — in your company's name. No new number`,
   get: "Get your number",
   paidOnly: "Your own number comes with a paid plan.",
+  // The free days of a new plan (owner, 2026-11-22): a number at once, with a card on file and the AI desk or Text messaging.
+  needsCard: "Add a card first (Subscription → Add a card). Your number comes once a card is on file.",
+  needsTool: "Your number comes with the AI desk or Text messaging. Try one under Upgrade your plan.",
+  // A number held for calls, its texts not registered yet (the AI desk's one click).
+  textsNotRegistered: "Not registered yet — fill in the short form below; texts start once the carriers approve it (3–5 days)",
+  heldForCalls: (n: string) => `No new number: JobFlex registers ${n} — the number you already have — in your company's name. It keeps answering calls meanwhile.`,
   // What the number does right now (owner, 2026-10-13: "voice gets no approval … for SMS you have to wait").
   usesCalls: "Calls",
   usesTexts: "Texts",
@@ -361,8 +370,11 @@ export type SmsRegistrationView = {
   /** Rejected, and Twilio still takes a correction. */
   canEdit: boolean;
   error: string | null;
-  /** A paid plan: the only companies that can get a number. */
+  /** The company may get a number: a paid plan — or (owner, 2026-11-22) a new plan's free days with a card on file and
+   *  the AI desk or Text messaging (registration.ts numberAccess). */
   paying: boolean;
+  /** Why it may not, in words ("…comes with a paid plan.", "Add a card first…"); null when it may. */
+  blocked: string | null;
   /** A number bought before registration existed (the old instant button): release it first. */
   legacy: boolean;
   /** Online booking is on — the page where clients agree to texts; a registration waits for it. */
