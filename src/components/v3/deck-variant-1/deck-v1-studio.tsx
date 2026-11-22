@@ -122,7 +122,7 @@ import { DECK_RATES, DECK_RATE_GROUP_LABEL, deckRate, sanitizeDeckRateBook, type
 import { convertDeckEstimateToProposal, updateDeckProposal, deleteDeckDraft, listDeckDrafts, loadDeckDraft, readDeckSite, saveDeckDraft, saveDeckRateBook, type DeckDraftRow, type ReturnedClientDesign } from "@/actions/deckEstimator";
 import { deckClientInbox } from "@/actions/deckClientDesign";
 import { jobLine, type ClientLinkRow } from "@/lib/deck/clientDesign";
-import { HOUSE_LIMITS, HOUSE_MATERIALS, HOUSE_MATERIAL_LABEL, HOUSE_PITCH_LIMITS, HOUSE_ROOF_LABEL, HOUSE_ROOFS, roofPitch, QUICK_WALLS, QUICK_WALL_LABEL, ROOF_COLOURS, SIDINGS, isHouseHex, levelUnderDeck, wallDeckWords, deckPast, setDeckPast, houseForShape, houseNotes, houseWords, nextJogId, quickWall, quickWallOf, stepWords, wallWords, type HouseDesign, type HouseJog, type HouseMaterial, type HouseRoof, wallHighlight, type WallFocus } from "@/lib/deck/house";
+import { HOUSE_LIMITS, HOUSE_MATERIALS, HOUSE_MATERIAL_LABEL, HOUSE_PITCH_LIMITS, HOUSE_ROOF_LABEL, HOUSE_ROOFS, roofPitch, QUICK_WALLS, QUICK_WALL_LABEL, ROOF_COLOURS, SIDINGS, isHouseHex, levelUnderDeck, wallDeckWords, deckPast, setDeckPast, wrapRound, houseForShape, houseNotes, houseWords, nextJogId, quickWall, quickWallOf, stepWords, wallWords, type HouseDesign, type HouseJog, type HouseMaterial, type HouseRoof, wallHighlight, type WallFocus } from "@/lib/deck/house";
 import { DECK_LOCK_WORDS, PROPOSAL_STATUS_WORDS, type LinkedDeckProposal } from "@/lib/deck/proposalEdit";
 import type { DeckSample } from "@/lib/deck/samples";
 import { reportPlanLimitResult } from "@/stores/usePlanLimitStore";
@@ -735,6 +735,14 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
         case "width":
           patch({ shape: { ...design.shape, widthFt: Math.min(DECK_LIMITS.widthFt.max, Math.max(DECK_LIMITS.widthFt.min, toHalfFt(e.value))) } });
           break;
+        case "wrap": {
+          // (2026-11-21) Round the house's corner: the deck's end there back along the house's side (lib/deck/house
+          // wrapRound — run a walkway's width past the corner the first time it turns it).
+          const side = e.id === "left" ? "left" : "right";
+          const r = wrapRound(design.house, design.shape, side, toHalfFt(Math.max(0, e.value)), { minWidthFt: DECK_LIMITS.widthFt.min, maxWidthFt: DECK_LIMITS.widthFt.max });
+          if (r) patch({ house: r.house, shape: r.shape });
+          break;
+        }
         case "width-left": {
           // (2026-11-14) The deck's LEFT end: the house stays put, the left part of a front in parts takes the change.
           const moved = leftEndPatch(design, e.value);
@@ -4426,7 +4434,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                 {editing && !placing ? (
                   <p className="v1-edit-hint" data-deck-editing>
                     <span className="v1-edit-hint-knob" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12h16M8 7.5 3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5" /></svg></span>
-                    <span>Drag a knob the way its arrow points — or take hold of a post or a beam itself and pull it, an inch at a time. The price follows.{wallLocked && design.placement !== "detached" ? " The house wall is locked, so it has no knobs: pull the deck past its corner and the deck runs on beyond it." : ""}</span>
+                    <span>Drag a knob the way its arrow points — or take hold of a post or a beam itself and pull it, an inch at a time. The price follows.{wallLocked && design.placement !== "detached" ? " The house wall is locked, so it has no knobs: pull the deck past its corner and the deck runs on beyond it, and “Round the house” takes it back along the house’s side." : ""}</span>
                   </p>
                 ) : null}
                 <div className="v1-playback" hidden={editing && !placing}>

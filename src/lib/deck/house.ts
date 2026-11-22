@@ -618,6 +618,46 @@ export function setDeckPast(house: HouseDesign, shape: DeckShape, side: "left" |
   return { house: { ...house, leftFt: reach, wrapLeftFt: wrap > 0 ? wrap : undefined, jogs: house.jogs.map((j) => ({ ...j, atFt: half(j.atFt + d) })), ...shiftHouseThings(house, d) }, shape: { ...shape, widthFt } };
 }
 
+/** A walkway round the house's corner is this wide at the least, ft: the first time a deck turns a corner it is run
+ *  this far past it when it was less (2026-11-21). */
+export const WRAP_WALK_FT = 4;
+
+/** How far back along the house's side the deck can run on that side, ft: no farther than the house is deep, nor than
+ *  a deck is deep (the deck's own depth and the wrap together). */
+export function wrapMaxFt(shape: Pick<DeckShape, "depthFt">): number {
+  return Math.max(0, Math.min(HOUSE_LIMITS.wrapFt.max, HOUSE_BODY_FT, Math.floor((DECK_LIMITS.depthFt.max - shape.depthFt) * 2) / 2));
+}
+
+/**
+ * ROUND THE HOUSE'S CORNER (2026-11-21 — owner, of a deck on a locked wall run past the house's corner: "make me the
+ * option if I can go on the side of the wall, kind of walk around the house — make it smart"). The deck's end on
+ * `side` turns the house's corner and runs `wrapFt` back along the house's side wall (0: back to the corner only).
+ *   · A deck that stops short of that corner is run to it and past it;
+ *   · a deck past the corner by less than a walkway (WRAP_WALK_FT) is run that far past it the first time it turns the
+ *     corner — a 1½-ft strip down the side of a house is no path; a walkway already set narrower by hand is kept;
+ *   · never farther back than the house's side is deep, nor than a deck can be deep.
+ * The house stays where it stands (setDeckPast). Back come the house, the deck's shape and, when the walkway was
+ * widened, what was done in words; null when nothing moves.
+ */
+export function wrapRound(house: HouseDesign, shape: DeckShape, side: "left" | "right", wrapFt: number, limits: { minWidthFt: number; maxWidthFt: number }): { house: HouseDesign; shape: DeckShape; words: string | null } | null {
+  const past = deckPast(house);
+  const nowPast = side === "left" ? past.leftFt : past.rightFt;
+  const nowWrap = side === "left" ? past.wrapLeftFt : past.wrapRightFt;
+  const want = half(clamp(wrapFt, 0, wrapMaxFt(shape)));
+  if (want === nowWrap) return null;
+  if (want === 0) {
+    const r = setDeckPast(house, shape, side, nowPast, 0, limits);
+    return r.house === house && r.shape === shape ? null : { ...r, words: null };
+  }
+  const widen = nowWrap === 0 && nowPast < WRAP_WALK_FT;
+  const pastFt = widen ? WRAP_WALK_FT : nowPast;
+  const r = setDeckPast(house, shape, side, pastFt, want, limits);
+  const got = deckPast(r.house);
+  if ((side === "left" ? got.wrapLeftFt : got.wrapRightFt) <= 0) return null;
+  const words = widen ? `The deck runs ${ftWords(pastFt)} past the house's ${side} corner — a walkway's width${nowPast > 0 ? ` (it was ${ftWords(nowPast)})` : ""} — and ${ftWords(want)} back along its side.` : null;
+  return { house: r.house, shape: r.shape, words };
+}
+
 /** A bump-out at one end of the deck: the L's back notch, as before 2026-10-19. */
 function endNotch(shape: DeckShape, t: WallPart, atRight: boolean, rect: () => DeckShape): { shape: DeckShape; note: string | null } {
   const W = shape.widthFt;
