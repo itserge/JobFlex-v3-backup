@@ -1,0 +1,117 @@
+// BUSINESS ADVISOR · THE LOCK (owner, 2026-11-23: the prompt "JobFlex AI Business Advisor", its admin-only release
+// override; stage 2 of the staged plan). Pure: no database, no clock — the page, the admin page, the server actions
+// and the checks read one set of rules.
+//
+// The Advisor is built in the open code but shown to nobody: a switch that is OFF until someone turns it on, and a
+// list of testers that is empty until someone is put on it. A tester is ONE PERSON IN ONE COMPANY — the pair — so a
+// tester who steps into another company (a platform admin can) does not carry the Advisor there, and no customer's
+// records are ever read by it during the test. Being a platform admin does not open it: production has several, and
+// the owner's word was "only me". Only the founder decides when it is released.
+//
+//   · allowed            — the one rule: the switch is on AND this person-in-this-company is on the list.
+//   · cleanTesters / cleanLog — what is kept, read back tolerantly (anything odd is dropped: the lock fails closed).
+//   · withTester / withoutTester / pushLog — the changes, checked.
+
+export const ADVISOR_HREF = "/dashboard/advisor";
+export const ADVISOR_ADMIN_HREF = "/admin/advisor";
+export const ADVISOR_LABEL = "Business Advisor";
+/** The words every Advisor screen carries until the founder releases it (the prompt's own). */
+export const INTERNAL_TEST = "Internal test · Not released";
+
+export type AdvisorTester = { userId: string; organizationId: string; addedBy: string | null; addedAt: string };
+export type AdvisorLogRow = { at: string; by: string | null; what: string };
+export type AdvisorGate = { on: boolean; testers: AdvisorTester[] };
+
+export const TESTERS_MAX = 20;
+export const LOG_MAX = 100;
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const isId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
+const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+const iso = (v: unknown): string => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : new Date(0).toISOString());
+
+/** The switch as it is stored: "1" is on; anything else — nothing, "0", rubbish — is off. */
+export const switchOn = (cursor: string | null | undefined): boolean => cursor === "1";
+
+export function cleanTesters(raw: unknown): AdvisorTester[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AdvisorTester[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    if (!r || typeof r !== "object") continue;
+    const t = r as Record<string, unknown>;
+    if (!isId(t.userId) || !isId(t.organizationId)) continue;
+    const key = `${t.userId}:${t.organizationId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ userId: t.userId, organizationId: t.organizationId, addedBy: text(t.addedBy, 120), addedAt: iso(t.addedAt) });
+    if (out.length >= TESTERS_MAX) break;
+  }
+  return out;
+}
+
+export function cleanLog(raw: unknown): AdvisorLogRow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AdvisorLogRow[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object") continue;
+    const x = r as Record<string, unknown>;
+    const what = text(x.what, 300);
+    if (!what) continue;
+    out.push({ at: iso(x.at), by: text(x.by, 120), what });
+    if (out.length >= LOG_MAX) break;
+  }
+  return out;
+}
+
+/** THE RULE. On, and this person in this company is on the list. Nothing else opens the Advisor. */
+export function allowed(gate: AdvisorGate, userId: string | null | undefined, organizationId: string | null | undefined): boolean {
+  if (!gate.on || !userId || !organizationId) return false;
+  return gate.testers.some((t) => t.userId === userId && t.organizationId === organizationId);
+}
+
+export type TestersChange = { ok: true; testers: AdvisorTester[] } | { ok: false; error: string };
+
+export function withTester(testers: AdvisorTester[], add: { userId: string; organizationId: string }, by: string | null, now: string): TestersChange {
+  if (!isId(add.userId) || !isId(add.organizationId)) return { ok: false, error: "That account could not be read." };
+  if (testers.some((t) => t.userId === add.userId && t.organizationId === add.organizationId)) return { ok: false, error: "That account is already a tester in that company." };
+  if (testers.length >= TESTERS_MAX) return { ok: false, error: `The test has room for ${TESTERS_MAX} testers. Remove one first.` };
+  return { ok: true, testers: [...testers, { userId: add.userId, organizationId: add.organizationId, addedBy: by, addedAt: now }] };
+}
+
+export function withoutTester(testers: AdvisorTester[], userId: string, organizationId: string): TestersChange {
+  const next = testers.filter((t) => !(t.userId === userId && t.organizationId === organizationId));
+  if (next.length === testers.length) return { ok: false, error: "That account is not on the list." };
+  return { ok: true, testers: next };
+}
+
+/** Newest first, capped. */
+export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow[] => [row, ...log].slice(0, LOG_MAX);
+
+// ── where the build stands, said on the page and in Admin ────────────────────
+
+export const ADVISOR_STAGE = { now: 2, of: 25, name: "The lock, and the empty page" } as const;
+
+export const ADVISOR_TODAY: readonly string[] = [
+  "The Advisor is switched off for everyone until it is turned on in Admin.",
+  "Only the people on the testers list see it, and only inside the company they were added in.",
+  "For everyone else the menu row is not drawn and the page is “not found”, typed address included.",
+  "One switch in Admin turns it off at once.",
+];
+
+export const ADVISOR_NOT_YET: readonly string[] = [
+  "No advice yet: nothing here reads your records or talks to an AI model.",
+  "No goals, no talking or typing, no “Here’s what I understood” (stages 3 to 6).",
+  "No floating button (stage 12).",
+  "No price, no billing, no emails to anyone. Those stay off until you release it.",
+];
+
+/** The blocking admin-only tests of the prompt, in words a person can follow by hand. */
+export const ADVISOR_CHECKLIST: readonly { id: string; what: string; how: string }[] = [
+  { id: "ADMIN-01", what: "An approved tester sees and opens the Advisor.", how: "Switch on, your account on the list: “Business Advisor” is in the menu and the page opens." },
+  { id: "ADMIN-02", what: "Nobody else sees it, and the typed address is refused.", how: "Sign in as any other account and open /dashboard/advisor: “not found”, and no menu row." },
+  { id: "ADMIN-03", what: "Testing cannot charge, notify or change anyone’s records.", how: "Nothing in this stage bills, sends or writes to a customer record; the checks hold that for every stage." },
+  { id: "ADMIN-04", what: "Changing company, role or session does not get around the lock.", how: "Step into another company as the same person: the Advisor is not there." },
+  { id: "ADMIN-05", what: "Turning the switch off removes access at once; AI Operator keeps working.", how: "Turn it off here, reload the dashboard: the row and the page are gone, the Operator is as before." },
+  { id: "ADMIN-06", what: "No public release without your later, explicit approval.", how: "The switch is off after every deploy and for every new sign-up until you turn it on." },
+];

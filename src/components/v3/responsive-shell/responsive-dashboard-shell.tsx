@@ -331,6 +331,8 @@ const BLUEPRINT_HANDHELD = new Set([
   "/dashboard/welcome",
   // Wood Studio (2026-11-20, an admin test): one responsive page — the 3D on top, the sections one column at <=768px.
   "/dashboard/wood-studio",
+  // Business Advisor (2026-11-23, an internal test): one responsive page, everything in one column at <=768px.
+  "/dashboard/advisor",
 ]);
 
 export function ResponsiveDashboardShell({

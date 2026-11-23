@@ -67,6 +67,9 @@ export const NAV_SECTIONS: NavSection[] = [
     label: "Work",
     items: [
       { label: "Overview", icon: "i-grid", href: "/dashboard" },
+      // Business Advisor (owner, 2026-11-23 — an internal test): drawn only where the layout lists it, which is for the
+      // testers named in Admin → Business Advisor while its switch is on (lib/advisor/access). Nobody else has the row.
+      { label: "Business Advisor", icon: "i-bulb", href: "/dashboard/advisor", preview: true },
       { label: "Proposals", icon: "i-file", href: "/dashboard/proposals" },
       { label: "Clients", icon: "i-users", href: "/dashboard/clients" },
       { label: "Leads", icon: "i-target", href: "/dashboard/leads" },

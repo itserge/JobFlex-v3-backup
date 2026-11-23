@@ -1,0 +1,35 @@
+/* Admin → Business Advisor (2026-11-23). Scoped like the other admin modules; the card, the facts row, the table and
+   the chips are the shared admin kit's (admin-influencers/admin-ui) — these only lay the page out. */
+:global(.jf-blueprint .content) .root { display: grid; gap: 18px; }
+:global(.jf-blueprint .content) .facts { margin: 0 16px 14px; }
+:global(.jf-blueprint .content) .facts :global(.chip) { max-width: 100%; white-space: normal; text-align: left; }
+:global(.jf-blueprint .content) .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 16px 16px; }
+:global(.jf-blueprint .content) .ask { font-size: 13.5px; font-weight: 700; }
+:global(.jf-blueprint .content) .hint { font-size: 13px; color: var(--muted); max-width: 70ch; }
+:global(.jf-blueprint .content) .error { margin: 0; padding: 10px 14px; border: 1.5px solid var(--bad, #a83232); color: var(--bad, #a83232); font-size: 13.5px; font-weight: 600; background: var(--paper-deep, #fff); }
+:global(.jf-blueprint .content) .pad { margin: 0 16px 12px; }
+:global(.jf-blueprint .content) .cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.4fr) auto; gap: 12px; align-items: center; }
+:global(.jf-blueprint .content) .cell { font-size: 13px; min-width: 0; }
+:global(.jf-blueprint .content) .checks { margin: 0; padding: 0 16px 14px; display: grid; gap: 0; list-style: none; }
+:global(.jf-blueprint .content) .checks li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); font-size: 13.5px; }
+:global(.jf-blueprint .content) .checks li:last-child { border-bottom: 0; }
+:global(.jf-blueprint .content) .checkId { font-family: var(--font-mono); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+:global(.jf-blueprint .content) .how { display: block; margin-top: 2px; font-weight: 400; color: var(--muted); }
+:global(.jf-blueprint .content) .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+:global(.jf-blueprint .content) .list { margin: 0; padding: 4px 16px 16px 38px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.45; list-style: disc outside; }
+:global(.jf-blueprint .content) .list li { display: list-item; }
+:global(.jf-blueprint .content) .list li::marker { color: var(--ok, #1f7a4d); }
+:global(.jf-blueprint .content) .listNo { list-style-type: circle; }
+:global(.jf-blueprint .content) .listNo li::marker { color: var(--muted, #777); }
+:global(.jf-blueprint .content) .log { margin: 0; padding: 0 16px 8px; display: grid; list-style: none; }
+:global(.jf-blueprint .content) .log li { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); font-size: 13.5px; }
+:global(.jf-blueprint .content) .log li:last-child { border-bottom: 0; }
+:global(.jf-blueprint .content) .logAt { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+:global(.jf-blueprint .content) .log .how { display: inline; }
+:global(.jf-blueprint .content) .meta { margin: 0 16px 16px; }
+
+@media (max-width: 860px) {
+  :global(.jf-blueprint .content) .two { grid-template-columns: minmax(0, 1fr); }
+  :global(.jf-blueprint .content) .cols { grid-template-columns: minmax(0, 1fr); }
+  :global(.jf-blueprint .content) .checks li, :global(.jf-blueprint .content) .log li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

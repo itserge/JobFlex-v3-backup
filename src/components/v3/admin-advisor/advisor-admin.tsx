@@ -1,0 +1,252 @@
+"use client";
+
+// ADMIN → BUSINESS ADVISOR (owner, 2026-11-23; stage 2). The lock, in one page: the switch, the testers, the tests
+// to walk by hand, the log. The rule itself is lib/advisor/gate `allowed`; the three buttons call actions/advisorAdmin.
+
+import { useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Chip, Empty, Meta, cx, useReveal } from "@/components/v3/admin-influencers/admin-ui";
+import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
+import { addThisAccountAsAdvisorTester, removeAdvisorTesterAction, setAdvisorEnabled } from "@/actions/advisorAdmin";
+import { ADVISOR_HREF, INTERNAL_TEST, type AdvisorLogRow } from "@/lib/advisor/gate";
+import type { TesterNamed } from "@/lib/advisor/access";
+import s from "./admin-advisor.module.css";
+
+type Here = { userId: string; organizationId: string; name: string; company: string } | null;
+
+const when = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) || d.getTime() === 0 ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
+
+export function AdvisorAdmin({ on, testers, here, log, stage, today, notYet, checklist }: { on: boolean; testers: TesterNamed[]; here: Here; log: AdvisorLogRow[]; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; checklist: { id: string; what: string; how: string }[] }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  useReveal(rootRef);
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [askOff, setAskOff] = useState(false);
+
+  const run = (call: () => Promise<{ ok: true } | { ok: false; error: string }>) =>
+    start(async () => {
+      setError(null);
+      try {
+        const res = await call();
+        if (!res.ok) setError(res.error);
+        else router.refresh();
+      } catch {
+        setError("That did not go through. Check the connection and try again.");
+      }
+    });
+
+  const hereIsTester = !!here && testers.some((t) => t.userId === here.userId && t.organizationId === here.organizationId);
+  const canOpen = on && hereIsTester;
+
+  return (
+    <div ref={rootRef} className={s.root} data-admin-advisor data-advisor-on={on ? "yes" : "no"}>
+      <div className="page-head rv">
+        <div>
+          <div className="kicker">Platform · Tools · {INTERNAL_TEST}</div>
+          <h1 className="page-title">Business Advisor</h1>
+        </div>
+        {canOpen ? (
+          <a className="btn btn-primary" href={ADVISOR_HREF} data-advisor-open>
+            Open the Advisor
+          </a>
+        ) : null}
+      </div>
+
+      {error ? (
+        <p className={s.error} role="alert" data-advisor-error>
+          {error}
+        </p>
+      ) : null}
+
+      <section className="card rv" data-advisor-switch>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">The switch</div>
+            <div className="card-sub">Off means nobody sees the Advisor, testers included. It is off after every deploy until you turn it on, and turning it off works at once.</div>
+          </div>
+        </div>
+        <div className={cx(ui.facts, ui.facts4, s.facts)}>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Right now</div>
+            <div className={ui.factV} data-advisor-state>
+              <Chip tone={on ? "ok" : "mute"}>{on ? "On for testers" : "Off for everyone"}</Chip>
+            </div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Testers</div>
+            <div className={ui.factV} data-advisor-count>
+              {testers.length}
+            </div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Customers who see it</div>
+            <div className={ui.factV}>
+              <Chip tone="bp">None</Chip>
+            </div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Build</div>
+            <div className={ui.factV} data-advisor-stage>
+              Stage {stage.now} of {stage.of}
+            </div>
+          </div>
+        </div>
+        <div className={s.actions}>
+          {on ? (
+            askOff ? (
+              <>
+                <span className={s.ask}>Turn it off for every tester now?</span>
+                <button className="btn btn-primary" type="button" disabled={busy} onClick={() => { setAskOff(false); run(() => setAdvisorEnabled(false)); }} data-advisor-off-yes>
+                  Yes, turn it off
+                </button>
+                <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setAskOff(false)}>
+                  Keep it on
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setAskOff(true)} data-advisor-off>
+                Turn it off
+              </button>
+            )
+          ) : (
+            <button className="btn btn-primary" type="button" disabled={busy} onClick={() => run(() => setAdvisorEnabled(true))} data-advisor-on-btn>
+              Turn it on for the testers
+            </button>
+          )}
+          {on && !testers.length ? <span className={s.hint}>It is on, but the list is empty, so still nobody sees it.</span> : null}
+        </div>
+      </section>
+
+      <section className="card rv" data-advisor-testers>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">Testers</div>
+            <div className="card-sub">Each tester is one person in one company. Being a platform admin does not put anyone on this list, and a tester who steps into another company does not take the Advisor along.</div>
+          </div>
+        </div>
+        {testers.length === 0 ? (
+          <div className={s.pad}>
+            <Empty>Nobody is on the list yet.</Empty>
+          </div>
+        ) : (
+          <div className={cx(ui.tbl, s.pad)} role="table" aria-label="Advisor testers">
+            {testers.map((t) => (
+              <div key={`${t.userId}:${t.organizationId}`} className={cx(ui.tr, s.cols)} role="row" data-advisor-tester={t.userId}>
+                <span>
+                  <span className={ui.tdName}>{t.name}</span>
+                  <span className={ui.tdSub}>{t.email && t.email !== t.name ? `${t.email} · ` : ""}{t.company}</span>
+                </span>
+                <span className={s.cell}>{t.gone ? <Chip tone="bad">No longer in that company</Chip> : <span className={ui.tdSub}>Added {when(t.addedAt)}{t.addedBy ? ` by ${t.addedBy}` : ""}</span>}</span>
+                <span>
+                  <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => run(() => removeAdvisorTesterAction(t.userId, t.organizationId))} data-advisor-remove>
+                    Remove
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className={s.actions}>
+          {here ? (
+            hereIsTester ? (
+              <span className={s.hint} data-advisor-here="tester">
+                The dashboard account on this browser, {here.name} at {here.company}, is on the list.
+              </span>
+            ) : (
+              <>
+                <button className="btn btn-primary" type="button" disabled={busy} onClick={() => run(() => addThisAccountAsAdvisorTester())} data-advisor-add>
+                  Add this account
+                </button>
+                <span className={s.hint} data-advisor-here="not-yet">
+                  The dashboard account on this browser: {here.name} at {here.company}.
+                </span>
+              </>
+            )
+          ) : (
+            <span className={s.hint} data-advisor-here="none">
+              To add a tester, sign in to the JobFlex dashboard on this browser with the account that should test, then come back to this page.
+            </span>
+          )}
+        </div>
+      </section>
+
+      <section className="card rv" data-advisor-checklist>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">Tests to walk by hand</div>
+            <div className="card-sub">The admin-only tests from your prompt. All six must hold before any wider release.</div>
+          </div>
+        </div>
+        <ol className={s.checks}>
+          {checklist.map((c) => (
+            <li key={c.id}>
+              <span className={s.checkId}>{c.id}</span>
+              <span>
+                <b>{c.what}</b>
+                <span className={s.how}>{c.how}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <div className={s.two}>
+        <section className="card rv" data-advisor-today>
+          <div className={cx("card-head", ui.cardHead)}>
+            <div className="card-titles">
+              <div className="card-title">What works today</div>
+            </div>
+          </div>
+          <ul className={s.list}>
+            {today.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+        <section className="card rv" data-advisor-not-yet>
+          <div className={cx("card-head", ui.cardHead)}>
+            <div className="card-titles">
+              <div className="card-title">What is not there yet</div>
+            </div>
+          </div>
+          <ul className={cx(s.list, s.listNo)}>
+            {notYet.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      <section className="card rv" data-advisor-log>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">Log</div>
+            <div className="card-sub">Every change to the switch and the list, newest first.</div>
+          </div>
+        </div>
+        {log.length === 0 ? (
+          <div className={s.pad}>
+            <Empty>Nothing has been changed yet.</Empty>
+          </div>
+        ) : (
+          <ul className={s.log}>
+            {log.map((r, i) => (
+              <li key={`${r.at}:${i}`}>
+                <span className={s.logAt}>{when(r.at)}</span>
+                <span>
+                  {r.what}
+                  {r.by ? <span className={s.how}> — {r.by}</span> : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Meta className={s.meta}>Errors from the Advisor itself will be listed here from the first stage that asks a model anything (stage 5).</Meta>
+      </section>
+    </div>
+  );
+}

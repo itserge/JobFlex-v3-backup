@@ -147,6 +147,9 @@ export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
       // Added 2026-11-11: the roof facet engine's test bench (lib/roofFacets) — facets, ridges, hips and valleys drawn
       // on a saved roof, beside EagleView's figures. Admins only; contractors see none of it.
       { label: "Roof facets (test)", icon: "i-wrench", kind: "setup", href: "/admin/roof-lab" },
+      // Added 2026-11-23: the Business Advisor's lock (lib/advisor) — its switch, its testers, the tests to walk and the
+      // log. Admins only; no contractor sees the Advisor until the founder releases it.
+      { label: "Business Advisor (test)", icon: "i-bulb", kind: "setup", href: "/admin/advisor" },
       { label: "Integrations", icon: "i-plug", kind: "setup", href: "/admin/integrations" },
       // Texting is the one integration set up for every contractor at once
       // (2026-09-24) — a door of its own beside Integrations.
