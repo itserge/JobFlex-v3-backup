@@ -147,6 +147,9 @@ async function main() {
   await page.locator(CARD).waitFor({ timeout: 90_000 });
   await page.locator(`${CARD} [data-operator-engine='new']`).click();
   await page.locator(`${CARD} [data-operator-engine='new'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
+  // The conversation these checks are about is the one before the live voice line (operator-live-call.walk has that one).
+  await page.locator(`${CARD} [data-operator-voice='classic']`).click();
+  await page.locator(`${CARD} [data-operator-voice='classic'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
   await page.waitForTimeout(5500);
 
   // ── the panel opens: the server gets ready before the first request ──

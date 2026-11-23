@@ -418,6 +418,20 @@ monthly" is one 12px line (weight 600) under the price.
   answer's bubble as they are written. On the phone's sheet the same lines in white
   on the blueprint, the tick mint. Spoken turns say "One sec." / "Let me check." /
   "Checking." the moment a look-up starts (English only), then the answer.
+- The AI Operator's live voice (owner, 2026-11-22, after the AI desk's first real
+  calls: "can you make ai operator speak like that as well?";
+  [use-operator-call.ts](src/components/v3/assistant/use-operator-call.ts)). No new
+  look: a tap on the dial is still "live", and the sheet says which kind it is where
+  the listening block stands — a mint stamp "● Live voice" with the clock (mm:ss),
+  one line that is the person's words while they talk and the voice's while it
+  does ("Connecting…" until the line is open, "Listening — just talk." in a quiet),
+  and the 11px caps line "Talk any time — you can talk over it · tap the dial to
+  end". The head's stamp reads "Connecting" while the line opens. The dial, its
+  mint "live" state and the End hint are the ones the live conversation always had.
+  In the desk panel the same line stands where "Listening — just talk." did
+  ("Live voice — just talk. You can talk over it."). Settings → AI Operator →
+  Speed test gains "Live voice": a paragraph that says what it is and what a minute
+  costs, and two buttons, "Live voice on" / "Off", the pressed one primary.
 - The AI Operator on a phone, Rev 2 (owner, 2026-11-05 — THE ONE WRITTEN
   EXCEPTION to the handheld's light paper;
   [operator.css](src/components/v3/assistant/operator.css)). While the Operator
