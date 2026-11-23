@@ -27,7 +27,8 @@ export default async function AdminProductTrafficPage({ params, searchParams }: 
     productTraffic(typeof sp.range === "string" ? sp.range : null),
     // The Traffic page's live read (cached a minute, lib/posthog-cache) — not a new PostHog question. The product's
     // page shows the same live panel and map, narrowed to its visitors (owner, 2026-11-17: "a map like in the picture").
-    getLiveTraffic().catch(() => null),
+    // Read FOR the product (2026-11-23): its own sign-ups and its own spend today; the visitors are narrowed on the page.
+    getLiveTraffic({ product: key }).catch(() => null),
     liveScopeFor(key),
   ]);
   if (data.ready && !data.products.some((p) => p.key === key)) notFound();

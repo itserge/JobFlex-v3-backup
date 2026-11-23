@@ -65,7 +65,7 @@ function placeOfVisitor(v: LiveVisitor): string {
   return v.place || v.city || v.country || "";
 }
 
-export function SignupRail({ initial, timezone, fullHistory = false, liveSignups, adNames }: {
+export function SignupRail({ initial, timezone, fullHistory = false, liveSignups, adNames, product = null, title = "Signed up" }: {
   /** The page's ledger, when it covers the rail's whole read; else the rail reads its own. */
   initial: SignupLedger | null;
   timezone: string;
@@ -73,6 +73,10 @@ export function SignupRail({ initial, timezone, fullHistory = false, liveSignups
   /** The signed-up visitors the live poll knows (the window's and today's). */
   liveSignups: LiveVisitor[];
   adNames: Record<string, string>;
+  /** A product's page (owner, 2026-11-23): only the companies that product brought (lib/ads/attribution); null = every
+   *  sign-up, complimentary claims too. */
+  product?: string | null;
+  title?: string;
 }) {
   const usable = initial && initial.days >= READ_DAYS ? initial : null;
   const [days, setDays] = useState<number>(1);
@@ -88,7 +92,7 @@ export function SignupRail({ initial, timezone, fullHistory = false, liveSignups
     const id = ++request.current;
     setPending(true);
     try {
-      const next = await getSignupLedger({ days: READ_DAYS, fullHistory });
+      const next = await getSignupLedger({ days: READ_DAYS, fullHistory, ...(product ? { product } : {}) });
       if (id !== request.current) return;
       setLedger(next);
       setError("");
@@ -108,7 +112,7 @@ export function SignupRail({ initial, timezone, fullHistory = false, liveSignups
     } finally {
       if (id === request.current) setPending(false);
     }
-  }, [fullHistory]);
+  }, [fullHistory, product]);
   useEffect(() => () => { if (arrivalTimer.current !== null) window.clearTimeout(arrivalTimer.current); }, []);
 
   // Read on mount unless the page's ledger already serves; again whenever the
@@ -155,6 +159,8 @@ export function SignupRail({ initial, timezone, fullHistory = false, liveSignups
   const since = useMemo(() => (minute ? dayStart(minute, days - 1) : null), [minute, days]);
   const records = useMemo(() => (ledger && since !== null ? ledger.records.filter((r) => Date.parse(r.createdAt) >= since) : []), [ledger, since]);
   const summary = useMemo(() => signupLedgerSummary(records), [records]);
+  // All traffic counts every sign-up together (2026-11-23); how many of them took the Complimentary plan, said beside.
+  const comps = useMemo(() => (product ? 0 : records.filter((r) => /^Complimentary/.test(r.planLabel)).length), [records, product]);
   const groups = useMemo(() => {
     const out: Array<{ label: string; items: SignupRecord[] }> = [];
     const yesterdayStart = todayStart ? dayStart(todayStart, 1) : 0;
@@ -183,8 +189,8 @@ export function SignupRail({ initial, timezone, fullHistory = false, liveSignups
       <div className={s.in}>
         <div className={s.head}>
           <div className={s.titleRow}>
-            <b className={s.title}>Signed up</b>
-            {ready && <span className={s.count} data-signup-rail-count={summary.total}>{summary.total}{summary.fromAds ? ` · ${summary.fromAds} from ads` : ""}</span>}
+            <b className={s.title}>{title}</b>
+            {ready && <span className={s.count} data-signup-rail-count={summary.total}>{summary.total}{summary.fromAds ? ` · ${summary.fromAds} from ads` : ""}{comps ? ` · ${comps} complimentary` : ""}</span>}
             <button type="button" className={s.refresh} onClick={() => void load()} disabled={pending} aria-label="Refresh the signups" title="Refresh"><RefreshCw size={13}/></button>
           </div>
           <div className={s.tabs} role="group" aria-label="How far back">

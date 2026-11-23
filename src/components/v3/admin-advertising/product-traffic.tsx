@@ -24,7 +24,7 @@ const n = (v: number | null) => (v === null ? "—" : v.toLocaleString("en-US"))
 const pct = (a: number | null, b: number | null) => (a === null || b === null || !b ? "—" : `${((a / b) * 100).toFixed(a / b < 0.1 ? 1 : 0)}%`);
 const per = (cents: number, count: number) => (count ? usd(Math.round(cents / count)) : "—");
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-const RANGE_WORDS: Record<string, string> = { "7": "7 days", "30": "30 days", "90": "90 days", all: "Since Sep 30" };
+const RANGE_WORDS: Record<string, string> = { "1": "Today", "7": "7 days", "30": "30 days", "90": "90 days", all: "Since Sep 30" };
 const SOURCE_WORDS: Record<CustomerRow["source"], string> = { "first-touch": "First ad", "signup-tags": "Signup tags", unknown: "Unknown", "before-tracking": "Before first-ad tracking" };
 
 export function ProductTabs({ data, active }: { data: ProductTraffic; active: string | null }) {
@@ -63,9 +63,11 @@ function Tile({ label, value, sub, from }: { label: string; value: string; sub?:
   );
 }
 
-function Tiles({ b, visitorsError }: { b: Pick<ProductBlock, "money" | "funnel">; visitorsError: string | null }) {
+function Tiles({ b, visitorsError }: { b: Pick<ProductBlock, "money" | "funnel" | "comp">; visitorsError: string | null }) {
   const m = b.money;
   const f = b.funnel;
+  // The giveaway's product (lib/ads/attribution): its sign-ups are the Complimentary plan's claims.
+  const signups = b.comp ? "Complimentary sign-ups" : "Sign-ups";
   return (
     <>
       <div className="pt-tiles" data-meta-tiles>
@@ -78,10 +80,10 @@ function Tiles({ b, visitorsError }: { b: Pick<ProductBlock, "money" | "funnel">
       </div>
       <div className="pt-tiles" data-jobflex-tiles>
         <Tile label="Website visitors" value={n(f.visitors)} sub={f.visitorsFromAds === null ? (visitorsError ?? "PostHog") : `${n(f.visitorsFromAds)} from ads`} from="JobFlex" />
-        <Tile label="Sign-ups" value={n(f.signups)} sub={`${pct(f.signups, f.visitors)} of visitors`} from="JobFlex" />
-        <Tile label="Trials started" value={n(f.trials)} sub={`${pct(f.trials, f.signups)} of sign-ups`} from="JobFlex" />
-        <Tile label="Paying now" value={n(f.paying)} sub={`${pct(f.paying, f.trials)} of trials`} from="JobFlex" />
-        <Tile label="Cost per sign-up" value={per(m.spendCents, f.signups)} sub="Meta spend ÷ sign-ups" from="JobFlex" />
+        <Tile label={signups} value={n(f.signups)} sub={`${pct(f.signups, f.visitors)} of visitors`} from="JobFlex" />
+        <Tile label={b.comp ? "Started a paid plan" : "Trials started"} value={n(f.trials)} sub={`${pct(f.trials, f.signups)} of ${b.comp ? "claims" : "sign-ups"}`} from="JobFlex" />
+        <Tile label="Paying now" value={n(f.paying)} sub={`${pct(f.paying, f.trials)} of ${b.comp ? "those" : "trials"}`} from="JobFlex" />
+        <Tile label={b.comp ? "Cost per complimentary sign-up" : "Cost per sign-up"} value={per(m.spendCents, f.signups)} sub={`Meta spend ÷ ${signups.toLowerCase()}`} from="JobFlex" />
         <Tile label="Cost per paying customer" value={per(m.spendCents, f.paying)} sub="Meta spend ÷ paying" from="JobFlex" />
         <Tile label="New MRR" value={usd0(f.newMrr)} sub="of these sign-ups, paying now" from="JobFlex" />
       </div>
@@ -101,7 +103,7 @@ export function ProductsOverview({ data }: { data: ProductTraffic }) {
         </div>
       </div>
       <ProductTabs data={data} active={null} />
-      <p className="ads-lead">Each company counted once, under the product of the ad that first brought it — whatever it uses later. Spend and clicks are Meta&apos;s; visitors, sign-ups, trials and paying are JobFlex&apos;s own.</p>
+      <p className="ads-lead">Each company counted once, under the product of the ad that first brought it — whatever it uses later; a company that claimed the Complimentary plan, under the giveaway&apos;s product. Spend and clicks are Meta&apos;s; visitors, sign-ups, trials and paying are JobFlex&apos;s own. The totals hold every product, the giveaway&apos;s too.</p>
       <Ranges data={data} base="/admin/traffic/products" />
       {!data.ready ? <p className="ads-error">The advertising tables aren&apos;t in this database yet.</p> : null}
       <section className="ads-step">
@@ -122,6 +124,7 @@ export function ProductsOverview({ data }: { data: ProductTraffic }) {
                   <td>
                     <span className="ads-dot" style={{ background: p.color }} aria-hidden="true" />{" "}
                     {p.key ? <Link href={`/admin/traffic/products/${p.key}?range=${data.range.key}` as Route}><b>{p.name}</b></Link> : <b>{p.name}</b>}
+                    {p.comp ? <small data-comp-row="">Complimentary giveaway · sign-ups are the plan&apos;s claims</small> : null}
                   </td>
                   <td>{usd(p.money.spendCents)}</td>
                   <td>{n(p.money.clicks)}</td>
@@ -159,6 +162,7 @@ export function ProductDashboard({ data, productKey, live = null, scope = null }
       </div>
       <ProductTabs data={data} active={b.key} />
       <Ranges data={data} base={`/admin/traffic/products/${b.key}`} />
+      {b.comp ? <p className="ads-lead" data-comp-lead="">The Complimentary giveaway&apos;s page: the money its ads spent (every campaign named Complimentary, Thanksgiving or Giveaway), the visitors of its ads and of its page, and only the companies that claimed the Complimentary plan — each once, whatever ad brought it.</p> : null}
 
       <section className="ads-step" data-accounts-strip>
         <h2 className="ads-h">Meta accounts · {b.accounts.length}</h2>
@@ -191,7 +195,7 @@ export function ProductDashboard({ data, productKey, live = null, scope = null }
         ) : (
           <p className="ads-empty">The live view isn&apos;t answering — see <Link href={"/admin/traffic" as Route}>All traffic</Link>.</p>
         )}
-        <p className="ads-hint">The Traffic page&apos;s own live view and map, with only the visitors whose ad campaign or landing link is {b.name}&apos;s. &ldquo;Whole site&rdquo; tiles count everyone.</p>
+        <p className="ads-hint">The Traffic page&apos;s own live view and map, with only the visitors whose ad campaign or landing link is {b.name}&apos;s{b.comp ? ", or who opened the giveaway page" : ""}. Its sign-ups today and the list beside the map are the companies {b.name} brought{b.comp ? " (the Complimentary claims)" : ""}; the spend today is its own campaigns&apos;, every Meta account read again when 15 minutes old.</p>
       </section>
 
       <section className="ads-step" data-days>
@@ -223,7 +227,7 @@ export function ProductDashboard({ data, productKey, live = null, scope = null }
               <tbody>
                 {b.campaigns.map((c) => (
                   <tr key={c.id}>
-                    <td><b>{c.name || "(no name)"}</b><small className="ads-mono">{c.externalId} · act_{c.accountExternalId}</small>{c.apart ? <small data-campaign-apart="">The Complimentary giveaway — kept apart: not in this product&apos;s spend, clicks or sign-ups</small> : null}</td>
+                    <td><b>{c.name || "(no name)"}</b><small className="ads-mono">{c.externalId} · act_{c.accountExternalId}</small>{c.apart ? <small data-campaign-apart="">The Complimentary giveaway — kept apart: not in this product&apos;s spend, clicks or sign-ups</small> : null}{b.comp ? <small data-campaign-comp="">Complimentary giveaway{c.accountName ? ` · ${c.accountName}` : ""}</small> : null}</td>
                     <td>{c.status ? c.status.charAt(0) + c.status.slice(1).toLowerCase().replace(/_/g, " ") : "—"}</td>
                     <td>{usd(c.money.spendCents)}</td><td>{n(c.money.impressions)}</td><td>{n(c.money.clicks)}</td><td>{pct(c.money.clicks, c.money.impressions)}</td>
                     <td>{c.signups}</td><td>{c.paying}</td><td>{per(c.money.spendCents, c.signups)}</td>
@@ -233,7 +237,13 @@ export function ProductDashboard({ data, productKey, live = null, scope = null }
             </table>
           </div>
         ) : <p className="ads-empty">No campaigns read for {b.name} yet.</p>}
-        <p className="ads-hint">Every campaign is listed — running, paused, archived, or with nothing spent in these dates. Sign-ups and paying are JobFlex&apos;s first-ad count; Meta&apos;s own conversion count can differ (its attribution window).</p>
+        {/* The rows add up to the page's sign-ups (owner, 2026-11-23: "the exact count of sign-ups per campaign"): those whose
+            link named no campaign Meta lists here are said, not dropped. */}
+        {(() => {
+          const off = b.funnel.signups - b.campaigns.reduce((n, c) => n + c.signups, 0);
+          return off > 0 ? <p className="ads-hint" data-no-campaign={off}><b>{off} of the {b.funnel.signups} sign-ups</b> came by no campaign listed here — a link without a campaign, a tag typed by hand, or {b.comp ? "another product's ad (the Complimentary claims count here whatever ad brought them)" : "a campaign Meta has not listed"}. Their own tags are in the companies&apos; Ad column below.</p> : null;
+        })()}
+        <p className="ads-hint">Every campaign is listed — running, paused, archived, or with nothing spent in these dates. Spent is Meta&apos;s, read from each account every hour (and every 15 minutes while a traffic page is open). Sign-ups are the companies {b.name} counts whose first ad was that campaign — found by its id or its name — each once; Meta&apos;s own conversion count can differ (its attribution window).</p>
       </section>
 
       <section className="ads-step" data-states>
@@ -257,7 +267,7 @@ function Customers({ b, products }: { b: ProductBlock; products: ProductBlock[] 
   const [open, setOpen] = useState<string | null>(null);
   return (
     <section className="ads-step" data-customers>
-      <h2 className="ads-h">Companies {b.name} brought · {b.customers.length}</h2>
+      <h2 className="ads-h">{b.comp ? "Companies that claimed the Complimentary plan" : `Companies ${b.name} brought`} · {b.customers.length}</h2>
       {b.customers.length ? (
         <div className="ads-table-wrap">
           <table className="ads-table">
@@ -280,8 +290,10 @@ function Customers({ b, products }: { b: ProductBlock; products: ProductBlock[] 
             </tbody>
           </table>
         </div>
-      ) : <p className="ads-empty">No sign-ups whose first ad was {b.name}&apos;s in these dates.</p>}
-      <p className="ads-hint">A company stays here for good once its first ad was {b.name}&apos;s — using Deck Studio, Roofing or any other tool later never moves it. &ldquo;Uses now&rdquo; is what it opens today.</p>
+      ) : <p className="ads-empty">{b.comp ? "Nobody claimed the Complimentary plan in these dates." : `No sign-ups whose first ad was ${b.name}'s in these dates.`}</p>}
+      <p className="ads-hint">{b.comp
+        ? "A company that claimed the Complimentary plan stays here for good, on the day it claimed it — buying a plan later shows on its row (plan, MRR), it never moves it. “Uses now” is what it opens today."
+        : <>A company stays here for good once its first ad was {b.name}&apos;s — using Deck Studio, Roofing or any other tool later never moves it. &ldquo;Uses now&rdquo; is what it opens today.</>}</p>
     </section>
   );
 }
