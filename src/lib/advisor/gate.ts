@@ -90,18 +90,19 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 3, of: 25, name: "Your focus, and what JobFlex already knows" } as const;
+export const ADVISOR_STAGE = { now: 4, of: 25, name: "Your numbers, each meaning one thing" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
-  "You pick what you want help with first, and up to two more. You can change it any time; every change is kept.",
-  "It shows what JobFlex already holds about your company, each fact with where it comes from and the time it was read.",
-  "It says whether there is enough history to start from your records, or whether it will start from what you tell it.",
+  "You pick what you want help with first, and up to two more. Every change is kept.",
+  "It shows what JobFlex already holds about your company, each fact with where it comes from.",
+  "Your numbers for 30 days, 90 days or 12 months: sold, invoiced, collected, win rate, reply speed and costs recorded. Each says which records it comes from and what it leaves out.",
+  "Who owes you: unpaid invoices by how late they are.",
 ];
 
 export const ADVISOR_NOT_YET: readonly string[] = [
-  "No advice yet: nothing here talks to an AI model.",
-  "No money figures: sold, invoiced, collected and owed come with stage 4.",
+  "No advice yet: nothing here talks to an AI model. The numbers are counted by plain code.",
+  "No profit figure: without the cost of every job and your overhead it would be a guess.",
   "No talking or typing about your business, no “Here’s what I understood” (stages 5 and 6).",
   "No floating button (stage 12).",
   "No price, no billing, no emails to anyone. Those stay off until you release it.",

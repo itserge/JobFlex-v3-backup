@@ -4,14 +4,15 @@
 // role, a platform admin who is not on the list, a tester who stepped into another company — it is "not found",
 // and the menu shows no row. One responsive page; the shell frames it for a phone.
 //
-// So far: the welcome, the choice of what to get help with first, and what JobFlex already holds about the company
-// (counted, never changed). Nothing here asks a model anything.
+// So far: the welcome, the choice of what to get help with first, what JobFlex already holds about the company, and
+// its numbers for a period (?w=30|90|365) — all read, never changed. Nothing here asks a model anything.
 
 import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { isLimitedRole, requireOrg, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
 import { canUseAdvisor } from "@/lib/advisor/access";
 import { ADVISOR_HREF, ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "@/lib/advisor/gate";
+import { cleanWindow } from "@/lib/advisor/numbers";
 import { loadAdvisor } from "@/lib/advisor/server";
 import { AdvisorPage } from "@/components/v3/advisor/advisor-page";
 
@@ -23,7 +24,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function BusinessAdvisorPage() {
+export default async function BusinessAdvisorPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   let open = false;
   let org = "";
   let limited = false;
@@ -40,7 +41,8 @@ export default async function BusinessAdvisorPage() {
   if (!open) notFound();
   // A tester in a limited seat (crew, sales, estimator): the Advisor is the owner's and the managers'.
   if (limited) redirect("/dashboard?error=forbidden");
-  const view = await loadAdvisor(org);
+  const { w } = await searchParams;
+  const view = await loadAdvisor(org, cleanWindow(Array.isArray(w) ? w[0] : w));
   if (!view) notFound();
   return <AdvisorPage initial={view} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} />;
 }
