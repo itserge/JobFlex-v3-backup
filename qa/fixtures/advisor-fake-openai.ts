@@ -16,6 +16,10 @@
 //     "timeout"                 → a 504                             (the page's error line)
 //     anything else             → no fields                         ("I could not pick a fact out of that")
 //   Every call is logged with what was sent, so a walk can read the log and see that no record went with the words.
+//   The speech model too (stage 6): POST /v1/audio/transcriptions answers with the next line a walk queued through
+//   POST /v1/__say {"text": "…"} — or {"status": 500} to fail once, {"text": ""} for a quiet room. With nothing
+//   queued it answers "Thank you." (what a speech model makes of silence), which the Advisor must throw away. What
+//   the upload carried is logged as its field names and the sound's size, never the sound.
 //   NODE_PATH="" npx --no-install tsx qa/fixtures/advisor-fake-openai.ts     (FAKE_OPENAI_PORT, default 4599;
 //                                                                              FAKE_OPENAI_LOG, a file to append to)
 import fs from "node:fs";
@@ -65,11 +69,43 @@ function completion(model: string, content: string) {
   };
 }
 
+/** What the speech model will answer next, queued by a walk. */
+const lines: { text?: string; status?: number }[] = [];
+
 const server = http.createServer((req, res) => {
   const send = (status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   };
+  if (req.method === "POST" && req.url?.endsWith("/__say")) {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      try {
+        lines.push(JSON.parse(raw));
+        send(200, { queued: lines.length });
+      } catch {
+        send(400, { error: { message: "bad json" } });
+      }
+    });
+    return;
+  }
+  if (req.method === "POST" && req.url?.endsWith("/audio/transcriptions")) {
+    const parts: Buffer[] = [];
+    req.on("data", (c: Buffer) => parts.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(parts);
+      const head = body.toString("latin1");
+      const fields = [...head.matchAll(/(?<![a-z])name="([^"]+)"/g)].map((m) => m[1]);
+      const value = (name: string) => head.match(new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`))?.[1] ?? null;
+      const next = lines.shift() ?? { text: "Thank you." };
+      console.log(`[fake-openai] advisor hears ${body.length} bytes → ${next.status ?? 200}`);
+      if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), heard: true, bytes: body.length, fields, model: value("model"), language: value("language"), answered: next.status ?? 200 })}\n`);
+      if (next.status && next.status !== 200) return send(next.status, { error: { message: "upstream failed", type: "server_error" } });
+      return send(200, { text: next.text ?? "" });
+    });
+    return;
+  }
   if (req.method === "GET" && req.url?.includes("/models")) {
     const id = decodeURIComponent(req.url.split("/models/")[1] ?? "");
     return send(200, id ? { id, object: "model" } : { object: "list", data: [{ id: "gpt-4o", object: "model" }] });

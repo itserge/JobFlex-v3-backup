@@ -112,8 +112,8 @@ function main() {
     ok(!/stripe|square|sendEmail|sendSMS|sendText|twilio|resend|enforcePlanLimit|subscription/i.test(words), "ADMIN-03: no billing and no message anywhere in the Advisor");
     // A model is asked in exactly one file, and that file touches no database and no company.
     const askers = fs.readdirSync(path.join(ROOT, "src/lib/advisor")).filter((f) => /getOpenAI\(|anthropic/i.test(read(`src/lib/advisor/${f}`)));
-    eq(askers, fs.existsSync(path.join(ROOT, "src/lib/advisor/understandServer.ts")) ? ["understandServer.ts"] : [], "a model is asked from one file only (understandServer)");
-    ok(!/getOpenAI|anthropic/i.test(["src/actions/advisor.ts", "src/actions/advisorAdmin.ts", "src/components/v3/advisor/advisor-page.tsx", "src/app/dashboard/advisor/page.tsx"].map(read).join("\n")), "no page or action calls a model itself");
+    eq(askers, ["hearServer.ts", "understandServer.ts"], "a model is asked from two files only: the reader of the owner's words (understandServer) and the writer-down of a recording (hearServer)");
+    ok(!/getOpenAI|anthropic/i.test(["src/actions/advisor.ts", "src/actions/advisorAdmin.ts", "src/components/v3/advisor/advisor-page.tsx", "src/components/v3/advisor/use-advisor-mic.ts", "src/app/dashboard/advisor/page.tsx", "src/app/api/advisor/transcribe/route.ts"].map(read).join("\n")), "no page, action or route calls a model itself");
     ok(!/db\.(project|proposal|invoice|payment|client|lead|job)\b/.test(lock), "ADMIN-03: the lock itself reads and writes no company record");
     ok(!/db\.(?!syncState|advisorThread|advisorMessage|advisorFact)\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/.test(all), "ADMIN-03: the Advisor writes only its own rows and tables (SyncState advisor:*, AdvisorThread, AdvisorMessage, AdvisorFact) — never a company\'s records");
   }
@@ -173,7 +173,7 @@ function main() {
 
   // ── nowhere else: nothing public points at the Advisor (ADMIN-06) ────────────
   {
-    const allowedFiles = new Set([...fs.readdirSync(path.join(ROOT, "src/lib/advisor")).map((f) => `src/lib/advisor/${f}`), "src/actions/advisor.ts", "src/actions/advisorAdmin.ts", "src/app/dashboard/advisor/page.tsx", "src/app/dashboard/layout.tsx", "src/components/v3/advisor/advisor-page.tsx", "src/app/(admin)/admin/advisor/page.tsx", "src/components/v3/admin-advisor/advisor-admin.tsx", "src/components/v3/admin-shell/admin-nav.ts", "src/components/v3/blueprint-shell/nav-map.ts", "src/components/v3/responsive-shell/responsive-dashboard-shell.tsx"]);
+    const allowedFiles = new Set([...fs.readdirSync(path.join(ROOT, "src/lib/advisor")).map((f) => `src/lib/advisor/${f}`), "src/actions/advisor.ts", "src/actions/advisorAdmin.ts", "src/app/dashboard/advisor/page.tsx", "src/app/dashboard/layout.tsx", "src/components/v3/advisor/advisor-page.tsx", "src/components/v3/advisor/use-advisor-mic.ts", "src/app/api/advisor/transcribe/route.ts", "src/lib/micOwner.ts", "src/app/(admin)/admin/advisor/page.tsx", "src/components/v3/admin-advisor/advisor-admin.tsx", "src/components/v3/admin-shell/admin-nav.ts", "src/components/v3/blueprint-shell/nav-map.ts", "src/components/v3/responsive-shell/responsive-dashboard-shell.tsx"]);
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
