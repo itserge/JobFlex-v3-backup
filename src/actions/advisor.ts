@@ -1,9 +1,11 @@
 "use server";
 
-// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stage 3). One thing a person can do so far: choose what they
-// want help with first. The action asks the lock first (lib/advisor/access canUseAdvisor — the same rule as the page
-// and the menu), then the role, then keeps the choice for the company. It changes no record of the company's, bills
-// nothing, sends nothing and asks no model anything.
+// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3 and 5). What a person can do: choose what they want
+// help with first; tell the Advisor about the business in their own words; answer what it will not guess; untick a
+// row; and Save. Every action asks the lock first (lib/advisor/access canUseAdvisor — the same rule as the page and
+// the menu), then the role. One of them — tellAdvisor — asks a model, after the day's spending limit, and with the
+// owner's typed words alone. Nothing becomes a fact of the company until saveAdvisorProfile, and what is saved goes to
+// the Advisor's own tables: no JobFlex record is changed, nothing is billed and nothing is sent to anyone.
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -13,10 +15,15 @@ import { canUseAdvisor } from "@/lib/advisor/access";
 import { ADVISOR_HREF } from "@/lib/advisor/gate";
 import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { readFocus, writeFocus } from "@/lib/advisor/server";
+import { LIMIT_REACHED } from "@/lib/advisor/meter";
+import { addSpend, readMeter } from "@/lib/advisor/meterServer";
+import { addMessage, confirmDraft, lastOwnerMessageId, savedFacts, threadOf, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
+import { readOwnerWords } from "@/lib/advisor/understandServer";
 
 export type AdvisorResult = { ok: true; focus: FocusRecord } | { ok: false; error: string };
 
-type Gate = { ok: true; org: string; who: string | null } | { ok: false; error: string };
+type Gate = { ok: true; org: string; userId: string; who: string | null } | { ok: false; error: string };
 
 async function gate(): Promise<Gate> {
   try {
@@ -25,7 +32,7 @@ async function gate(): Promise<Gate> {
     if (!(await canUseAdvisor(ctx.user, ctx.organizationId))) return { ok: false, error: "Not found." };
     if (isLimitedRole(ctx.role)) return { ok: false, error: "The Business Advisor is for the owner and managers." };
     const who = await db.user.findUnique({ where: { id: ctx.user.id }, select: { name: true, email: true } }).catch(() => null);
-    return { ok: true, org: ctx.organizationId, who: who?.name?.trim() || who?.email || null };
+    return { ok: true, org: ctx.organizationId, userId: ctx.user.id, who: who?.name?.trim() || who?.email || null };
   } catch {
     return { ok: false, error: "Sign in again to use the Business Advisor." };
   }
@@ -50,5 +57,103 @@ export async function saveAdvisorFocus(input: { primary: string; also?: string[]
   } catch (err) {
     logServerError("advisor:focus", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not save your focus. Try again." };
+  }
+}
+
+// ── stage 5: tell me about your business → here's what I understood → save ───
+
+export type TellResult = { ok: true; draft: DraftView; understood: number; note: string | null } | { ok: false; error: string };
+export type DraftResult = { ok: true; draft: DraftView } | { ok: false; error: string };
+export type SaveResult = { ok: true; saved: number; told: SavedFact[]; draft: DraftView } | { ok: false; error: string };
+
+const NOTHING_UNDERSTOOD = "I could not pick a fact out of that. Try saying what kind of work you do, how many crews you have, and about how much you sell in a month.";
+
+/** The owner's own words. They are kept first; then, inside today's limit, a model reads them and code checks what it read. */
+export async function tellAdvisor(text: string): Promise<TellResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const said = typeof text === "string" ? text.trim().slice(0, TEXT_MAX) : "";
+  if (said.length < TEXT_MIN) return { ok: false, error: "Type a sentence or two about your business first." };
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    await addMessage(g.org, thread.id, "owner", said);
+    const meter = await readMeter();
+    if (!meter.open) return { ok: false, error: LIMIT_REACHED };
+    const read = await readOwnerWords(said, thread.draft);
+    if (read.cents > 0) await addSpend(read.cents).catch(() => {});
+    if (!read.ok) return { ok: false, error: read.error };
+    const draft = mergeDraft(thread.draft, read.fields, new Date().toISOString());
+    await writeDraft(g.org, thread.id, draft);
+    await addMessage(g.org, thread.id, "advisor", read.fields.length ? `Understood ${read.fields.length} ${read.fields.length === 1 ? "thing" : "things"} from that. Nothing is saved until you press Save.` : NOTHING_UNDERSTOOD, { model: read.model, promptTokens: read.promptTokens, completionTokens: read.completionTokens, cents: read.cents });
+    return { ok: true, draft: draftView(draft), understood: read.fields.length, note: read.fields.length ? null : NOTHING_UNDERSTOOD };
+  } catch (err) {
+    logServerError("advisor:tell", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not go through. What you typed may not be kept; try again." };
+  }
+}
+
+/** An answer to a question the Advisor will not guess (what "sales" means; whether the people are the crews). No model. */
+export async function answerAdvisor(key: string, value: string): Promise<DraftResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    const next = answer(thread.draft, key, value, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeDraft(g.org, thread.id, next.draft);
+    return { ok: true, draft: draftView(next.draft) };
+  } catch (err) {
+    logServerError("advisor:answer", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not keep that answer. Try again." };
+  }
+}
+
+/** Tick or untick a row of the draft: an unticked row is not saved. No model. */
+export async function tickAdvisorRow(id: string, on: boolean): Promise<DraftResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    const next = toggle(thread.draft, id, on, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeDraft(g.org, thread.id, next.draft);
+    return { ok: true, draft: draftView(next.draft) };
+  } catch (err) {
+    logServerError("advisor:tick", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not change that row. Try again." };
+  }
+}
+
+/** "Looks right — save": the ticked rows become the company's facts in the Advisor's notes. Nothing else is written. */
+export async function saveAdvisorProfile(): Promise<SaveResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    if (!thread.draft.fields.some((f) => f.on)) return { ok: false, error: "There is nothing ticked to save." };
+    const done = await confirmDraft(g.org, thread.id, g.userId, thread.draft, await lastOwnerMessageId(g.org, thread.id));
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, saved: done.saved, told: await savedFacts(g.org), draft: draftView({ v: 1, fields: [], answers: {}, updatedAt: null }) };
+  } catch (err) {
+    logServerError("advisor:save", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not save. Nothing was changed; try again." };
+  }
+}
+
+/** "Start over": the draft is thrown away. What was already saved stays. */
+export async function discardAdvisorDraft(): Promise<DraftResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    await writeDraft(g.org, thread.id, null);
+    return { ok: true, draft: draftView({ v: 1, fields: [], answers: {}, updatedAt: null }) };
+  } catch (err) {
+    logServerError("advisor:discard", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not clear the draft. Try again." };
   }
 }

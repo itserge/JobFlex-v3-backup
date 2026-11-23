@@ -7,7 +7,9 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Chip, Empty, Meta, cx, useReveal } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
-import { addThisAccountAsAdvisorTester, removeAdvisorTesterAction, setAdvisorEnabled } from "@/actions/advisorAdmin";
+import { addThisAccountAsAdvisorTester, removeAdvisorTesterAction, setAdvisorCeiling, setAdvisorEnabled } from "@/actions/advisorAdmin";
+import { dollars, spentWords } from "@/lib/advisor/meter";
+import type { MeterRead } from "@/lib/advisor/meterServer";
 import { ADVISOR_HREF, INTERNAL_TEST, type AdvisorLogRow } from "@/lib/advisor/gate";
 import type { TesterNamed } from "@/lib/advisor/access";
 import s from "./admin-advisor.module.css";
@@ -19,13 +21,14 @@ const when = (iso: string) => {
   return Number.isNaN(d.getTime()) || d.getTime() === 0 ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 };
 
-export function AdvisorAdmin({ on, testers, here, log, stage, today, notYet, checklist }: { on: boolean; testers: TesterNamed[]; here: Here; log: AdvisorLogRow[]; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; checklist: { id: string; what: string; how: string }[] }) {
+export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notYet, checklist }: { meter: MeterRead; on: boolean; testers: TesterNamed[]; here: Here; log: AdvisorLogRow[]; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; checklist: { id: string; what: string; how: string }[] }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useReveal(rootRef);
   const router = useRouter();
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [askOff, setAskOff] = useState(false);
+  const [limit, setLimit] = useState(String(meter.ceilingCents / 100));
 
   const run = (call: () => Promise<{ ok: true } | { ok: false; error: string }>) =>
     start(async () => {
@@ -174,6 +177,49 @@ export function AdvisorAdmin({ on, testers, here, log, stage, today, notYet, che
         </div>
       </section>
 
+      <section className="card rv" data-advisor-meter data-meter-open={meter.open ? "yes" : "no"}>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">AI spending</div>
+            <div className="card-sub">What the Advisor&apos;s AI reading cost today, and the most it may cost in a day. At the limit it stops reading new text until the next day (UTC); nothing else in JobFlex is affected.</div>
+          </div>
+        </div>
+        <div className={cx(ui.facts, ui.facts4, s.facts)}>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Spent today</div>
+            <div className={ui.factV} data-meter-spent>
+              {spentWords(meter.spentCents)}
+            </div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Daily limit</div>
+            <div className={ui.factV} data-meter-ceiling>
+              {dollars(meter.ceilingCents)}
+            </div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Right now</div>
+            <div className={ui.factV}>
+              <Chip tone={meter.open ? "ok" : "wait"}>{meter.open ? "Under the limit" : meter.ceilingCents === 0 ? "AI reading is off" : "Limit reached"}</Chip>
+            </div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Day</div>
+            <div className={ui.factV}>{meter.day} UTC</div>
+          </div>
+        </div>
+        <div className={s.actions}>
+          <label className={s.limit}>
+            <span>Daily limit, in dollars</span>
+            <input className={s.input} inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value.replace(/[^0-9.]/g, ""))} aria-label="Daily limit in dollars" data-meter-input />
+          </label>
+          <button className="btn btn-ghost" type="button" disabled={busy || limit.trim() === "" || Number(limit) * 100 === meter.ceilingCents} onClick={() => run(() => setAdvisorCeiling(Number(limit)))} data-meter-save>
+            Save the limit
+          </button>
+          <span className={s.hint}>The limit is checked before each reading, and a reading&apos;s price is known only after it, so one reading can pass the line by its own cost. Never a second one.</span>
+        </div>
+      </section>
+
       <section className="card rv" data-advisor-checklist>
         <div className={cx("card-head", ui.cardHead)}>
           <div className="card-titles">
@@ -245,7 +291,7 @@ export function AdvisorAdmin({ on, testers, here, log, stage, today, notYet, che
             ))}
           </ul>
         )}
-        <Meta className={s.meta}>Errors from the Advisor itself will be listed here from the first stage that asks a model anything (stage 5).</Meta>
+        <Meta className={s.meta}>The Advisor&apos;s own errors are in the server error log under “advisor:”.</Meta>
       </section>
     </div>
   );

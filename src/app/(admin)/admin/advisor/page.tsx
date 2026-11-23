@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { requireOrg, requirePlatformAdmin } from "@/lib/orgContext";
 import { ADVISOR_CHECKLIST, ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "@/lib/advisor/gate";
 import { advisorTestersNamed, readAdvisorGate, readAdvisorLog } from "@/lib/advisor/access";
+import { readMeter } from "@/lib/advisor/meterServer";
 import { AdvisorAdmin } from "@/components/v3/admin-advisor/advisor-admin";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
 
 export default async function AdminAdvisorPage() {
   await requirePlatformAdmin();
-  const [gate, log] = await Promise.all([readAdvisorGate(), readAdvisorLog()]);
+  const [gate, log, meter] = await Promise.all([readAdvisorGate(), readAdvisorLog(), readMeter()]);
   const testers = await advisorTestersNamed(gate.testers);
   // The dashboard account signed in on this browser: the one "Add this account" would put on the list.
   let here: { userId: string; organizationId: string; name: string; company: string } | null = null;
@@ -31,5 +32,5 @@ export default async function AdminAdvisorPage() {
   } catch {
     here = null;
   }
-  return <AdvisorAdmin on={gate.on} testers={testers} here={here} log={log.slice(0, 20)} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} checklist={ADVISOR_CHECKLIST.map((c) => ({ ...c }))} />;
+  return <AdvisorAdmin meter={meter} on={gate.on} testers={testers} here={here} log={log.slice(0, 20)} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} checklist={ADVISOR_CHECKLIST.map((c) => ({ ...c }))} />;
 }

@@ -188,6 +188,9 @@ model Organization {
   assistantLinks         AssistantLink[]
   assistantMessages      AssistantMessage[]
   assistantActions       AssistantAction[]
+  advisorThreads         AdvisorThread[]
+  advisorMessages        AdvisorMessage[]
+  advisorFacts           AdvisorFact[]
   contractors            Contractor[]
   subRequests            SubRequest[]
   subDocuments           SubDocument[]
@@ -401,6 +404,7 @@ model User {
   assistantLinks    AssistantLink[]
   assistantMessages AssistantMessage[]
   assistantActions  AssistantAction[]
+  advisorThreads    AdvisorThread[]
   clientPromises    ClientPromise[]
   clientThreads     ClientThread[]
   clientMessages    ClientMessage[]
@@ -5206,4 +5210,64 @@ model AdGeoStat {
 
   @@unique([campaignId, date, region])
   @@index([accountId, date])
+}
+
+/// BUSINESS ADVISOR (2026-11-23, stage 5 — an internal test; lib/advisor). One conversation per person per company.
+/// `draftJson` is what the Advisor understood from the owner's latest words and has NOT been confirmed: nothing in it
+/// is a fact of the company until the owner presses Save (it then becomes AdvisorFact rows and the draft is emptied).
+model AdvisorThread {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  draftJson      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages     AdvisorMessage[]
+
+  @@unique([organizationId, userId])
+}
+
+/// What was said in an Advisor conversation: the owner's words (typed; spoken from stage 6) and the Advisor's lines.
+/// `metaJson` keeps, for a line a model helped with, the model's name, its token counts and the cost in cents.
+model AdvisorMessage {
+  id             String   @id @default(cuid())
+  threadId       String
+  organizationId String
+  role           String // owner | advisor
+  kind           String   @default("text") // text | voice
+  body           String
+  metaJson       String?
+  createdAt      DateTime @default(now())
+
+  thread       AdvisorThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@index([organizationId, createdAt])
+}
+
+/// A fact about the company that its owner told the Advisor AND confirmed. The Advisor's own notes: never a JobFlex
+/// record, and never written from a model's output without that confirmation. A newer confirmed fact with the same
+/// key retires the older one (status RETIRED — kept, so the history of what the company said is never lost).
+model AdvisorFact {
+  id             String    @id @default(cuid())
+  organizationId String
+  key            String
+  text           String
+  valueJson      String
+  source         String // owner_text | owner_voice
+  quote          String?
+  messageId      String?
+  status         String    @default("CONFIRMED") // CONFIRMED | RETIRED
+  confirmedById  String?
+  confirmedAt    DateTime  @default(now())
+  retiredAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status, key])
 }
