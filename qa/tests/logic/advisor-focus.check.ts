@@ -168,10 +168,10 @@ function main() {
     eq([...server.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => `${m[1]}.${m[2]}`), ["syncState.upsert"], "the one write is the Advisor's own row");
     ok(/const focusKey = \(org: string\) => `advisor:focus:\$\{org\}`;/.test(server), "the focus is kept per company");
     const code = server.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-    ok(!/amount|total|subtotal|netAmount|billedAmount/i.test(code), "no amount of money is read at this stage (counts only)");
+    ok(!/amount|subtotal|netAmount|billedAmount|taxTotal/i.test(code), "the company card reads counts only: every amount of money is the numbers' own file (numbersServer)");
     ok(!/getOpenAI|anthropic|openai/i.test(server + action + read("src/lib/advisor/focus.ts") + read("src/lib/advisor/known.ts")), "no model is asked anything");
     const page = read("src/app/dashboard/advisor/page.tsx");
-    ok(page.indexOf("if (!open) notFound();") < page.indexOf("loadAdvisor(org)"), "the page reads the company only after the lock said yes");
+    ok(page.indexOf("loadAdvisor(org") > 0 && page.indexOf("if (!open) notFound();") < page.indexOf("loadAdvisor(org"), "the page reads the company only after the lock said yes");
     const view = read("src/components/v3/advisor/advisor-page.tsx");
     ok(/data-advisor-asof/.test(view) && /Nothing was changed/.test(view), "the card says when it was read, and that nothing was changed");
     ok(/JobFlex-recorded/.test(view) && /Not set in JobFlex/.test(view) && /not checked accounting/.test(view), "the labels: JobFlex-recorded / not set, and 'recorded' is not 'checked accounting'");

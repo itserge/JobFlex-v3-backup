@@ -2,8 +2,8 @@
 
 // BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stage 3). One thing a person can do so far: choose what they
 // want help with first. The action asks the lock first (lib/advisor/access canUseAdvisor — the same rule as the page
-// and the menu), then the role, then keeps the choice for the company. It reads the company's records to answer with
-// the page's whole view; it changes none of them, bills nothing, sends nothing and asks no model anything.
+// and the menu), then the role, then keeps the choice for the company. It changes no record of the company's, bills
+// nothing, sends nothing and asks no model anything.
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
@@ -11,10 +11,10 @@ import { isLimitedRole, requireOrg } from "@/lib/orgContext";
 import { logServerError } from "@/lib/server-events";
 import { canUseAdvisor } from "@/lib/advisor/access";
 import { ADVISOR_HREF } from "@/lib/advisor/gate";
-import { applyFocus } from "@/lib/advisor/focus";
-import { readFocus, readKnown, viewOf, writeFocus, type AdvisorView } from "@/lib/advisor/server";
+import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
+import { readFocus, writeFocus } from "@/lib/advisor/server";
 
-export type AdvisorResult = { ok: true; view: AdvisorView } | { ok: false; error: string };
+export type AdvisorResult = { ok: true; focus: FocusRecord } | { ok: false; error: string };
 
 type Gate = { ok: true; org: string; who: string | null } | { ok: false; error: string };
 
@@ -36,8 +36,8 @@ export async function saveAdvisorFocus(input: { primary: string; also?: string[]
   const g = await gate();
   if (!g.ok) return g;
   try {
-    const [focus, raw] = await Promise.all([readFocus(g.org), readKnown(g.org)]);
-    if (!raw) return { ok: false, error: "Not found." };
+    const [focus, company] = await Promise.all([readFocus(g.org), db.organization.findFirst({ where: { id: g.org, deletedAt: null }, select: { id: true } })]);
+    if (!company) return { ok: false, error: "Not found." };
     const next = applyFocus(focus, { primary: input?.primary, also: input?.also }, g.who, new Date().toISOString());
     if (!next.ok) return next;
     if (next.changed) await writeFocus(g.org, next.record);
@@ -46,7 +46,7 @@ export async function saveAdvisorFocus(input: { primary: string; also?: string[]
     } catch {
       /* outside a request: nothing to refresh */
     }
-    return { ok: true, view: viewOf(next.record, raw) };
+    return { ok: true, focus: next.record };
   } catch (err) {
     logServerError("advisor:focus", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not save your focus. Try again." };

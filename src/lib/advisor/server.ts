@@ -8,6 +8,8 @@ import { db } from "@/lib/db";
 import { parseTradeTypes } from "@/lib/tradeTypes";
 import { cleanFocus, type FocusRecord } from "./focus";
 import { asOfLabel, dataState, knownFacts, knownTiles, placeOf, ASK_YOU, type DataState, type KnownFact, type KnownRaw } from "./known";
+import { WINDOW_LABEL, aging, metrics, type Aging, type Metric, type NumbersRaw, type WindowDays } from "./numbers";
+import { readNumbers } from "./numbersServer";
 
 const focusKey = (org: string) => `advisor:focus:${org}`;
 const FIELD_ROLES = ["INSTALLER", "WORKER"];
@@ -67,14 +69,18 @@ export type AdvisorView = {
   tiles: { label: string; value: string; note: string }[];
   facts: KnownFact[];
   askYou: string[];
+  /** The numbers for one period (./numbers): each a single meaning, with where it comes from and what it leaves out. */
+  numbers: { windowDays: WindowDays; windowLabel: string; metrics: Metric[]; aging: Aging };
 };
 
-export function viewOf(focus: FocusRecord, raw: KnownRaw): AdvisorView {
-  return { focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU] };
+export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw): AdvisorView {
+  return { focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) } };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */
-export async function loadAdvisor(org: string): Promise<AdvisorView | null> {
-  const [focus, raw] = await Promise.all([readFocus(org), readKnown(org)]);
-  return raw ? viewOf(focus, raw) : null;
+export async function loadAdvisor(org: string, windowDays: WindowDays): Promise<AdvisorView | null> {
+  const now = new Date();
+  const [focus, raw] = await Promise.all([readFocus(org), readKnown(org, now)]);
+  if (!raw) return null;
+  return viewOf(focus, raw, await readNumbers(org, windowDays, now));
 }

@@ -2,14 +2,18 @@
 
 // BUSINESS ADVISOR · THE PAGE (2026-11-23, stages 2–3 — an internal test). Three screens so far, as the owner
 // approved them in the tap-through preview: the welcome; "What would you like help with first?"; and the company's
-// card — its focus and what JobFlex already holds about it, each fact with where it comes from. The one thing a
-// person can change here is the focus (actions/advisor saveAdvisorFocus); every record shown is read, never changed.
+// card — its focus, what JobFlex already holds about it, and its numbers for a period, each with where it comes from
+// and what it leaves out. The one thing a person can change here is the focus (actions/advisor saveAdvisorFocus);
+// every record shown is read, never changed, and every figure is counted by code (lib/advisor/numbers).
 
+import Link from "next/link";
+import type { Route } from "next";
 import { useState, useTransition } from "react";
 import { saveAdvisorFocus } from "@/actions/advisor";
-import { INTERNAL_TEST } from "@/lib/advisor/gate";
+import { ADVISOR_HREF, INTERNAL_TEST } from "@/lib/advisor/gate";
 import { ADVISOR_GOALS, ALSO_MAX, CHECKUP_GOAL, LATER_GOAL, goalName, type GoalId } from "@/lib/advisor/focus";
 import type { KnownFact, KnownGroup } from "@/lib/advisor/known";
+import { LABEL_WORD, WINDOWS, money, type AgeBucket, type Metric } from "@/lib/advisor/numbers";
 import type { AdvisorView } from "@/lib/advisor/server";
 import s from "./advisor.module.css";
 
@@ -80,7 +84,9 @@ const GROUPS: KnownGroup[] = ["Company", "Team", "Records in JobFlex"];
 type Step = "welcome" | "focus" | "home";
 
 export function AdvisorPage({ initial, stage, today, notYet }: { initial: AdvisorView; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[] }) {
-  const [view, setView] = useState(initial);
+  // Everything but the focus is the server's: a new period in the address re-reads it and hands it down again.
+  const view = initial;
+  const [focus, setFocus] = useState(initial.focus);
   const [step, setStep] = useState<Step>(initial.focus.primary ? "home" : "welcome");
   const [first, setFirst] = useState<GoalId | null>(initial.focus.primary);
   const [also, setAlso] = useState<GoalId[]>(initial.focus.also);
@@ -105,9 +111,9 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
       try {
         const res = await saveAdvisorFocus({ primary, also: more });
         if (!res.ok) return setError(res.error);
-        setView(res.view);
-        setFirst(res.view.focus.primary);
-        setAlso(res.view.focus.also);
+        setFocus(res.focus);
+        setFirst(res.focus.primary);
+        setAlso(res.focus.also);
         setStep("home");
       } catch {
         setError("That did not save. Check the connection and try again.");
@@ -115,8 +121,8 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
     });
 
   const changeFocus = () => {
-    setFirst(view.focus.primary);
-    setAlso(view.focus.also);
+    setFirst(focus.primary);
+    setAlso(focus.also);
     setError(null);
     setStep("focus");
   };
@@ -215,7 +221,7 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
             <button className={s.quiet} type="button" disabled={busy} onClick={() => save(CHECKUP_GOAL, [])} data-advisor-checkup>
               Not sure? Start with a business checkup
             </button>
-            {view.focus.primary ? (
+            {focus.primary ? (
               <button className={s.quiet} type="button" disabled={busy} onClick={() => setStep("home")} data-advisor-cancel>
                 Keep my focus as it is
               </button>
@@ -241,8 +247,8 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
               <Icon name="goal" />
               <div>
                 <span className={s.lab}>Your focus</span>
-                <b data-advisor-primary>{goalName(view.focus.primary)}</b>
-                {view.focus.also.length ? <small data-advisor-also>Also: {view.focus.also.map((g) => goalName(g)).join(", ")}</small> : null}
+                <b data-advisor-primary>{goalName(focus.primary)}</b>
+                {focus.also.length ? <small data-advisor-also>Also: {focus.also.map((g) => goalName(g)).join(", ")}</small> : null}
               </div>
               <button className={cx(s.btn, s.small)} type="button" onClick={changeFocus} data-advisor-change>
                 Change
@@ -301,6 +307,82 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
               </div>
               <p className={s.fine}>“Recorded” means this is what JobFlex holds. It is not checked accounting, and no money is shown yet.</p>
             </div>
+          </section>
+
+          <section className={s.card} data-advisor-numbers data-window={view.numbers.windowDays}>
+            <div className={s.cardHead}>
+              <h2>Your numbers</h2>
+              <div className={s.seg} role="group" aria-label="Period">
+                {WINDOWS.map((d) => (
+                  <Link key={d} href={`${ADVISOR_HREF}?w=${d}` as Route} scroll={false} className={s.segBtn} aria-current={d === view.numbers.windowDays ? "true" : undefined} data-advisor-window={d}>
+                    {d === 365 ? "12 months" : `${d} days`}
+                  </Link>
+                ))}
+              </div>
+            </div>
+            <p className={s.rule}>Sold, invoiced and collected are three different numbers. I never add them together, and none of them is profit.</p>
+            <div className={s.metrics}>
+              {view.numbers.metrics.map((m: Metric) => (
+                <article className={s.metric} key={m.id} data-metric={m.id} data-label={m.label}>
+                  <div className={s.mTop}>
+                    <h3>{m.title}</h3>
+                    <span className={cx(s.tag, m.label === "unknown" ? s.tUnknown : m.label === "calculated" ? s.tCalc : s.tRec)}>{LABEL_WORD[m.label]}</span>
+                  </div>
+                  <p className={cx(s.mValue, m.value === null && s.mUnknown)} data-metric-value>
+                    {m.value ?? "Unknown"}
+                  </p>
+                  {m.count ? <p className={s.mCount}>{m.count}</p> : null}
+                  <p className={s.mWhat}>{m.what}</p>
+                  <p className={s.mFrom}>
+                    <span>From</span> {m.from}
+                  </p>
+                  {m.caveats.length ? (
+                    <ul className={s.mCaveats}>
+                      {m.caveats.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+            <div className={s.aging} data-advisor-aging data-known={view.numbers.aging.known ? "yes" : "no"}>
+              <div className={s.mTop}>
+                <h3>Who owes you: unpaid invoices by age</h3>
+                <span className={cx(s.tag, view.numbers.aging.known ? s.tRec : s.tUnknown)}>{view.numbers.aging.known ? LABEL_WORD.recorded : LABEL_WORD.unknown}</span>
+              </div>
+              {view.numbers.aging.known ? (
+                <>
+                  <p className={s.agingTotal} data-aging-total>
+                    <b>{money(view.numbers.aging.total)}</b> on {view.numbers.aging.n} unpaid {view.numbers.aging.n === 1 ? "invoice" : "invoices"}
+                    {view.numbers.aging.late > 0 ? (
+                      <>
+                        {" "}
+                        · <b className={s.late}>{money(view.numbers.aging.late)}</b> is late
+                      </>
+                    ) : null}
+                  </p>
+                  <div className={s.ageRows}>
+                    {view.numbers.aging.buckets.map((b: AgeBucket) => (
+                      <div className={s.ageRow} key={b.key} data-age={b.key} data-late={b.key === "notDue" || b.key === "noDate" ? "no" : "yes"}>
+                        <span className={s.ageLabel}>{b.label}</span>
+                        <span className={s.ageBar}>
+                          <i style={{ width: `${view.numbers.aging.total > 0 ? Math.round((b.amount / view.numbers.aging.total) * 100) : 0}%` }} />
+                        </span>
+                        <span className={s.ageN}>{b.n}</span>
+                        <span className={s.ageAmt}>{money(b.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className={cx(s.mValue, s.mUnknown)}>Unknown</p>
+              )}
+              <p className={s.fine}>{view.numbers.aging.note}</p>
+            </div>
+            <p className={s.asOf}>
+              {view.numbers.windowLabel}, read from JobFlex on {view.asOfLabel}. Counted by plain code, not by AI. Nothing was changed.
+            </p>
           </section>
 
           <section className={s.card} data-advisor-ask>
