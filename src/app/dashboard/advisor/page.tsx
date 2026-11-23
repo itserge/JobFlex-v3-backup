@@ -1,16 +1,18 @@
-// BUSINESS ADVISOR — /dashboard/advisor (owner, 2026-11-23: the prompt "JobFlex AI Business Advisor"; stage 2 of the
-// staged plan). The Advisor's own page. Until the founder releases it, it exists only for the testers named in
+// BUSINESS ADVISOR — /dashboard/advisor (owner, 2026-11-23: the prompt "JobFlex AI Business Advisor"; stages 2–3 of
+// the staged plan). The Advisor's own page. Until the founder releases it, it exists only for the testers named in
 // Admin → Business Advisor while the switch there is on (lib/advisor/access): for everyone else — any plan, any
 // role, a platform admin who is not on the list, a tester who stepped into another company — it is "not found",
 // and the menu shows no row. One responsive page; the shell frames it for a phone.
 //
-// This stage is the lock and an empty room: nothing here reads a company's records or asks a model anything.
+// So far: the welcome, the choice of what to get help with first, and what JobFlex already holds about the company
+// (counted, never changed). Nothing here asks a model anything.
 
 import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
-import { requireOrg, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
+import { isLimitedRole, requireOrg, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
 import { canUseAdvisor } from "@/lib/advisor/access";
 import { ADVISOR_HREF, ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "@/lib/advisor/gate";
+import { loadAdvisor } from "@/lib/advisor/server";
 import { AdvisorPage } from "@/components/v3/advisor/advisor-page";
 
 export const dynamic = "force-dynamic";
@@ -23,14 +25,22 @@ export const metadata: Metadata = {
 
 export default async function BusinessAdvisorPage() {
   let open = false;
+  let org = "";
+  let limited = false;
   try {
     const ctx = await requireOrg();
     open = await canUseAdvisor(ctx.user, ctx.organizationId);
+    org = ctx.organizationId;
+    limited = isLimitedRole(ctx.role);
   } catch (err) {
     if (err instanceof UnauthorizedError) redirect(`/auth/login?next=${encodeURIComponent(ADVISOR_HREF)}`);
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");
     throw err;
   }
   if (!open) notFound();
-  return <AdvisorPage stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} />;
+  // A tester in a limited seat (crew, sales, estimator): the Advisor is the owner's and the managers'.
+  if (limited) redirect("/dashboard?error=forbidden");
+  const view = await loadAdvisor(org);
+  if (!view) notFound();
+  return <AdvisorPage initial={view} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} />;
 }

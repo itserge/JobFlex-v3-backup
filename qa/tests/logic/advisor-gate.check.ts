@@ -105,10 +105,12 @@ function main() {
     ok(!/isPlatformAdmin|readAdminCookie|canSeeEarlyAccess|hasFullAccess|toolPlans|planLimits/.test(access), "no admin flag, early-access list, plan or tool opens the Advisor");
     ok(!/from "@\/lib\/assistant/.test(access) && !/["'`]assistant:/.test(access), "the AI Operator's switch and code are not touched or read");
     ok(/deleteMany\(\{ where: \{ key: ON_KEY \} \}\)/.test(access), "off deletes the row: no row and off are one state");
-    const all = ["src/lib/advisor/gate.ts", "src/lib/advisor/access.ts", "src/actions/advisorAdmin.ts", "src/app/dashboard/advisor/page.tsx", "src/components/v3/advisor/advisor-page.tsx", "src/app/(admin)/admin/advisor/page.tsx", "src/components/v3/admin-advisor/advisor-admin.tsx"].map(read).join("\n");
+    const lock = ["src/lib/advisor/gate.ts", "src/lib/advisor/access.ts", "src/actions/advisorAdmin.ts", "src/app/(admin)/admin/advisor/page.tsx", "src/components/v3/admin-advisor/advisor-admin.tsx"].map(read).join("\n");
+    const all = lock + "\n" + fs.readdirSync(path.join(ROOT, "src/lib/advisor")).filter((f) => !["gate.ts", "access.ts"].includes(f)).map((f) => read(`src/lib/advisor/${f}`)).join("\n") + "\n" + ["src/actions/advisor.ts", "src/app/dashboard/advisor/page.tsx", "src/components/v3/advisor/advisor-page.tsx"].filter((f) => fs.existsSync(path.join(ROOT, f))).map(read).join("\n");
     // ADMIN-03: nothing in the Advisor can bill, message or call a model.
     ok(!/stripe|square|sendEmail|sendSMS|sendText|twilio|resend|getOpenAI|anthropic|enforcePlanLimit|subscription/i.test(all.replace(/No price, no billing, no emails[^"]*"/g, "").replace(/bills, sends[^"]*"/g, "").replace(/Nothing here bills[^\n]*\n/g, "")), "ADMIN-03: no billing, no message, no model call anywhere in the Advisor");
-    ok(!/db\.(project|proposal|invoice|payment|client|lead|job)\b/.test(all), "ADMIN-03: no company record is read or written at this stage");
+    ok(!/db\.(project|proposal|invoice|payment|client|lead|job)\b/.test(lock), "ADMIN-03: the lock itself reads and writes no company record");
+    ok(!/db\.(?!syncState)\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/.test(all), "ADMIN-03: nothing in the Advisor writes to a company\'s records (its own SyncState rows only)");
   }
 
   // ── the page: the gate before anything else, "not found" for everyone else ───
@@ -116,6 +118,7 @@ function main() {
     const page = read("src/app/dashboard/advisor/page.tsx");
     ok(/open = await canUseAdvisor\(ctx\.user, ctx\.organizationId\);/.test(page) && /if \(!open\) notFound\(\);/.test(page), "ADMIN-02: the page is 'not found' unless the gate says yes");
     ok(page.indexOf("if (!open) notFound();") < page.indexOf("return <AdvisorPage"), "nothing is drawn before the gate");
+    ok(!/loadAdvisor\(/.test(page) || page.indexOf("if (!open) notFound();") < page.indexOf("loadAdvisor("), "and no record is read before the gate");
     ok(/robots: \{ index: false, follow: false \}/.test(page), "never a search result");
     const view = read("src/components/v3/advisor/advisor-page.tsx");
     ok(/INTERNAL_TEST/.test(view) && /data-advisor-internal/.test(view), "the page carries the INTERNAL TEST label");
@@ -123,7 +126,6 @@ function main() {
     ok(/Internal test — no charge/.test(view) && /No price is set yet/.test(view), "it says there is no charge and no price yet (no invented price)");
     ok(!/\$\s?\d/.test(view), "no dollar figure on the page");
     ok(/data-nest=""/.test(view), "the page's root is nested for the shell's reset (CLAUDE.md)");
-    ok(!/"use client"/.test(view) && !/<button|onClick/.test(view), "nothing on the page does anything yet: no dead button");
     const css = read("src/components/v3/advisor/advisor.module.css");
     ok(css.split("\n").filter((l) => /^\.root/.test(l)).every((l) => /^\.root\[data-nest\]/.test(l)), "every rule sits under .root[data-nest]");
   }
@@ -166,7 +168,7 @@ function main() {
 
   // ── nowhere else: nothing public points at the Advisor (ADMIN-06) ────────────
   {
-    const allowedFiles = new Set(["src/lib/advisor/gate.ts", "src/lib/advisor/access.ts", "src/actions/advisorAdmin.ts", "src/app/dashboard/advisor/page.tsx", "src/app/dashboard/layout.tsx", "src/components/v3/advisor/advisor-page.tsx", "src/app/(admin)/admin/advisor/page.tsx", "src/components/v3/admin-advisor/advisor-admin.tsx", "src/components/v3/admin-shell/admin-nav.ts", "src/components/v3/blueprint-shell/nav-map.ts", "src/components/v3/responsive-shell/responsive-dashboard-shell.tsx"]);
+    const allowedFiles = new Set([...fs.readdirSync(path.join(ROOT, "src/lib/advisor")).map((f) => `src/lib/advisor/${f}`), "src/actions/advisor.ts", "src/actions/advisorAdmin.ts", "src/app/dashboard/advisor/page.tsx", "src/app/dashboard/layout.tsx", "src/components/v3/advisor/advisor-page.tsx", "src/app/(admin)/admin/advisor/page.tsx", "src/components/v3/admin-advisor/advisor-admin.tsx", "src/components/v3/admin-shell/admin-nav.ts", "src/components/v3/blueprint-shell/nav-map.ts", "src/components/v3/responsive-shell/responsive-dashboard-shell.tsx"]);
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
@@ -181,7 +183,7 @@ function main() {
 
   // ── what the page and Admin say about the build ──────────────────────────────
   {
-    eq([ADVISOR_STAGE.now, ADVISOR_STAGE.of], [2, 25], "stage 2 of the 25");
+    ok(ADVISOR_STAGE.now >= 2 && ADVISOR_STAGE.now <= ADVISOR_STAGE.of && ADVISOR_STAGE.of === 25, `a stage of the 25 (${ADVISOR_STAGE.now})`);
     ok(ADVISOR_TODAY.length >= 3 && ADVISOR_NOT_YET.length >= 3, "both lists have something to say");
     eq(new Set([...ADVISOR_TODAY, ...ADVISOR_NOT_YET]).size, ADVISOR_TODAY.length + ADVISOR_NOT_YET.length, "no line is printed twice");
     ok(/No advice yet/i.test(ADVISOR_NOT_YET[0]), "first thing it is not: advice");
