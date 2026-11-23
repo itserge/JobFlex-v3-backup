@@ -19,7 +19,8 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-const askInput = z.object({ text: z.string().trim().min(1).max(1200), spoken: z.boolean().optional() });
+// `heard` (2026-11-22): on the live voice line, what a speech-to-text model wrote for the words the voice model made the request from.
+const askInput = z.object({ text: z.string().trim().min(1).max(1200), spoken: z.boolean().optional(), heard: z.string().trim().max(600).optional() });
 
 /** A page of this site asked: a browser sends Origin with every POST, and another site's is refused (the session
  *  cookie alone is never the whole permission to start a turn). */
@@ -78,7 +79,7 @@ export async function POST(req: Request) {
   };
   const work = (async () => {
     try {
-      const turn = await handleTurn({ actor, text: parsed.data.text, spoken: parsed.data.spoken, onEvent: (ev: TurnEvent) => send(ev) });
+      const turn = await handleTurn({ actor, text: parsed.data.text, spoken: parsed.data.spoken, heard: parsed.data.heard || null, onEvent: (ev: TurnEvent) => send(ev) });
       // The words first: the page says them while the conversation is read.
       send({ t: "reply", reply: turn.reply, proposed: turn.proposed, running: turn.running ?? null });
       const feed = await readFeed(actor);

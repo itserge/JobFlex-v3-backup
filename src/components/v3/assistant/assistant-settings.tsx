@@ -89,9 +89,9 @@ export function AssistantSettings({ mobile = false }: { mobile?: boolean }) {
 
   const savePrefs = (next: AssistantPrefs) => run(async () => setView(await setAssistantPrefs(next)));
   /** The speed test: the engine picked, with the words as they stand in the box. */
-  const saveSpeed = (engine: "new" | "classic") =>
+  const saveSpeed = (engine: "new" | "classic", voice?: "live" | "classic") =>
     run(async () => {
-      const next = await setAssistantSpeed({ engine, words: wordsDraft ?? view?.speed?.words.join("\n") ?? "" });
+      const next = await setAssistantSpeed({ engine, words: wordsDraft ?? view?.speed?.words.join("\n") ?? "", ...(voice ? { voice } : {}) });
       setView(next);
       setWordsDraft(null);
     });
@@ -170,6 +170,24 @@ export function AssistantSettings({ mobile = false }: { mobile?: boolean }) {
                 Engine before
               </button>
             </div>
+            {view.speed.engine === "new" ? (
+              <>
+                <p className={s.rowMain}>Live voice</p>
+                <p className={s.rowSub}>
+                  {view.speed.liveVoice
+                    ? "On: a tap on the dial (or Talk) opens a live voice line — it hears you directly, answers within a second in the AI desk's voice, and you can talk over it. The work still goes through the same Operator, and a change is still read back and waits for your yes. About 2 to 5 cents a minute while you talk."
+                    : "Off: it records you, writes it down, thinks, then reads the answer out — the way before."}
+                </p>
+                <div className={s.actions} role="group" aria-label="Operator live voice">
+                  <button type="button" className={view.speed.liveVoice ? s.primary : s.secondary} aria-pressed={view.speed.liveVoice} disabled={busy} data-operator-voice="live" onClick={() => saveSpeed("new", "live")}>
+                    Live voice on
+                  </button>
+                  <button type="button" className={!view.speed.liveVoice ? s.primary : s.secondary} aria-pressed={!view.speed.liveVoice} disabled={busy} data-operator-voice="classic" onClick={() => saveSpeed("new", "classic")}>
+                    Off
+                  </button>
+                </div>
+              </>
+            ) : null}
             <label className={s.rowMain} htmlFor="operator-my-words">
               My words
             </label>

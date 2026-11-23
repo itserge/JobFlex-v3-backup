@@ -21,7 +21,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import Link from "next/link";
 import type { Route } from "next";
 import { AudioLines, Headphones, Keyboard, Mic, Pencil, Send, Square, Volume2, VolumeX, X } from "lucide-react";
-import { useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
+import { unlockVoice, useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
 import { BUILD_STEPS, PIN_TOOLS, stepIndex, type FeedAction, type FeedMessage } from "@/lib/assistant/shared";
 import { forSpeech, shownBody, type AssistantState } from "./use-assistant";
 import { speedLine } from "@/lib/assistant/words";
@@ -29,6 +29,7 @@ import { wantsAck } from "@/lib/assistant/stream";
 import { nextAck, prepareAcks } from "./ack";
 import { LiveTurnLines, type LiveTurnClasses } from "./live-turn";
 import { Dial, type DialMode } from "./dial";
+import { useOperatorCall } from "./use-operator-call";
 import { TaskList, TOOL_LABEL, stampOf, type Tone } from "./task-list";
 import "./operator.css";
 
@@ -59,7 +60,7 @@ const LIVE_CLASSES: LiveTurnClasses = { live: "op-live", step: "op-step", stepDo
 const STAMP: Record<Tone, string> = { warn: "yel", ok: "mnt", bad: "red", quiet: "dim", info: "wht" };
 
 export const OperatorSheet = forwardRef<OperatorHandle, Props>(function OperatorSheet({ state, variant, start = null, onClose }, ref) {
-  const { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, speed, noteHandOn, noteVoiceStart, load, warm, loadTasks, ask, answer } = state;
+  const { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, liveVoice, speed, noteHandOn, noteVoiceStart, load, warm, loadTasks, ask, answer } = state;
   const [tab, setTab] = useState<"talk" | "tasks">("talk");
   const [heard, setHeard] = useState("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -89,6 +90,12 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   /** A live conversation is on (read by talkTurn, which outlives a render). */
   const liveRef = useRef(false);
   const talkTurnRef = useRef<(said: string) => Promise<void>>(async () => {});
+  const startLiveRef = useRef<() => void>(() => {});
+  /** The live voice line is open (./use-operator-call), and what tells it news from the app. */
+  const onCallRef = useRef(false);
+  const tellRef = useRef<(news: string) => void>(() => {});
+  /** The line could not be opened a moment ago: this visit talks the way before, without trying it at every tap. */
+  const lineOff = useRef(false);
 
   /** What was said while a request was out goes now (after a spoken turn, a typed one, or a Do it). */
   const sendQueued = useCallback(() => {
@@ -197,9 +204,15 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   const listening = speech.mic === "listening" || speech.mic === "recording";
   /** The server's ears are writing down what was just said (live: while the microphone stays on). */
   const writing = speech.mic === "sending" || speech.writing;
-  const canTalk = speech.mode !== "none";
-  /** A live conversation is on (listening, thinking or speaking, until it is ended). */
-  const live = speech.hearing === "live";
+  // THE LIVE VOICE LINE (2026-11-22, the owner after the AI desk's calls: "can you make ai operator speak like that
+  // as well?"): a tap on the dial opens a realtime conversation — the voice hears the person itself, answers within a
+  // second and can be talked over; what it is asked for goes through the same `ask` as everything else. For whoever
+  // has it on (`liveVoice`); when the line cannot be opened, the tap gets the conversation of before.
+  const call = useOperatorCall({ ask, isBusy, onError: setVoiceError });
+  const onCall = call.phase !== "off";
+  const canTalk = speech.mode !== "none" || (liveVoice && call.supported);
+  /** A live conversation is on (listening, thinking or speaking, until it is ended) — on the voice line or the way before. */
+  const live = speech.hearing === "live" || onCall;
   /** The microphone is coming on: the server gets ready for the request, and the "one sec" clips are made. */
   const getReady = () => {
     warm();
@@ -207,11 +220,26 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   };
   const startLive = () => {
     setVoiceError(null);
+    if (onCallRef.current) return;
+    if (liveVoice && call.supported && !lineOff.current) {
+      warm();
+      // Inside the tap, so the way before can still speak on a phone if the line does not open.
+      unlockVoice();
+      void call.start().then((how) => {
+        if (how !== "fallback") return;
+        lineOff.current = true;
+        if (speech.mode === "none") return;
+        getReady();
+        speech.start("live");
+      });
+      return;
+    }
     getReady();
     speech.start("live");
   };
   // Ended: the ears off first, then the voice (so cutting the reply short doesn't start them again).
   const endLive = () => {
+    call.end();
     speech.cancel();
     speech.hush();
   };
@@ -227,6 +255,9 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     speakingRef.current = speech.speaking;
     liveRef.current = live;
     talkTurnRef.current = talkTurn;
+    startLiveRef.current = startLive;
+    onCallRef.current = onCall;
+    tellRef.current = call.tell;
   });
 
   // The conversation, read as the sheet opens; listening at once when asked to.
@@ -235,13 +266,15 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     load();
     warm();
     const how = startRef.current;
-    if (!how || speech.mode === "none") return;
+    // A hold needs the ears of before; a tap may open the voice line where there are none.
+    if (!how || (how === "hold" && speech.mode === "none")) return;
     if (how === "hold") {
       holding.current = true;
       setIsHolding(true);
       drop.current = false;
     }
-    const t = setTimeout(() => speech.start(how === "hold" ? "hold" : "live"), 150);
+    // A tap opened the sheet: a live conversation — on the voice line for whoever has it.
+    const t = setTimeout(() => (how === "hold" ? speech.start("hold") : startLiveRef.current()), 150);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -271,7 +304,8 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     if (!landed) return;
     const on = setTimeout(() => setDoneFlash(true), 0);
     const off = setTimeout(() => setDoneFlash(false), 3000);
-    if (!mutedRef.current) speakRef.current(forSpeech(landed.text));
+    if (onCallRef.current) tellRef.current(forSpeech(landed.text));
+    else if (!mutedRef.current) speakRef.current(forSpeech(landed.text));
     return () => {
       clearTimeout(on);
       clearTimeout(off);
@@ -328,11 +362,15 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     if (words === undefined) setText("");
     const reply = await ask(t);
     if (reply === null && words === undefined) setText(t);
+    // Typed in the middle of a live conversation: the voice says the answer.
+    if (reply && onCallRef.current) tellRef.current(forSpeech(reply));
     sendQueued();
   };
   const onAnswer = async (id: string, yes: boolean, pin?: string) => {
     const reply = await answer(id, yes, pin);
-    if (reply && !mutedRef.current && (live || listening)) speakRef.current(forSpeech(reply));
+    // On the voice line the tap is news for the voice to tell; the way before reads the reply out.
+    if (reply && onCallRef.current) tellRef.current(`They tapped ${yes ? "Do it" : "Cancel"} on the screen. ${forSpeech(reply)}`);
+    else if (reply && !mutedRef.current && (live || listening)) speakRef.current(forSpeech(reply));
     if (tab === "tasks") loadTasks();
     sendQueued();
   };
@@ -355,6 +393,8 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     holding.current = true;
     setIsHolding(true);
     drop.current = false;
+    // A browser with no ears of its own but with the voice line: the touch is a tap (onCoreUp opens the line).
+    if (speech.mode === "none") return;
     getReady();
     speech.start("hold");
   };
@@ -379,7 +419,7 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     if (!holding.current) return;
     holding.current = false;
     setIsHolding(false);
-    if (d && Date.now() - d.t < 350) {
+    if ((d && Date.now() - d.t < 350) || speech.mode === "none") {
       // A tap, not a hold: live on.
       speech.cancel();
       startLive();
@@ -393,8 +433,10 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   };
 
   const awaiting = feed?.awaiting ?? null;
-  const dial: DialMode = listening ? (live ? "live" : "listen") : busy || building ? "work" : awaiting ? "need" : doneFlash ? "done" : live ? "live" : "idle";
-  const stamp = speech.speaking
+  const dial: DialMode = listening ? (live ? "live" : "listen") : busy || building || call.phase === "starting" ? "work" : awaiting ? "need" : doneFlash ? "done" : live ? "live" : "idle";
+  const stamp = call.phase === "starting"
+    ? { t: "Connecting", c: "wht" }
+    : speech.speaking || call.speaking
     ? { t: "Speaking", c: "wht" }
     : live && (busy || building)
       ? { t: "Working", c: "wht" }
@@ -480,7 +522,18 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
               <p className="op-dim">Next — as soon as this answer is in.</p>
             </>
           ) : null}
-          {listening || heard || writing ? (
+          {onCall ? (
+            <div className="op-listen" data-operator-call={call.phase}>
+              <div className="op-rec">
+                <span className="op-stp mnt">● Live voice</span>
+                <span className="op-clock">{`${String(Math.floor(call.seconds / 60)).padStart(2, "0")}:${String(call.seconds % 60).padStart(2, "0")}`}</span>
+              </div>
+              <p className="op-tx" data-operator-call-words>
+                {call.phase === "starting" ? "Connecting…" : call.userSpeaking || (call.heard && !call.speaking) ? call.heard || "Hearing you…" : call.speaking ? call.said || "…" : "Listening — just talk."}
+              </p>
+              <p className="op-under">Talk any time — you can talk over it · tap the dial to end</p>
+            </div>
+          ) : listening || heard || writing ? (
             <div className="op-listen">
               <div className="op-rec">
                 <span className="op-stp red">● Rec</span>

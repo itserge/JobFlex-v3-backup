@@ -17,6 +17,15 @@ export function engineFor(isPlatformAdmin: boolean, pick: OperatorEngine | null 
   return pick === "classic" ? "classic" : "new";
 }
 
+/** How the Operator talks in a live conversation: `live` — on a realtime voice line, as the AI desk does on the phone
+ *  (lib/assistant/liveCall, 2026-11-22); `classic` — recorded, written down, answered, read out. */
+export type OperatorVoice = "live" | "classic";
+
+/** The live voice is for whoever is on the new engine (platform admins while it is tested), unless they switched it off. */
+export function liveVoiceFor(engine: OperatorEngine, pick: OperatorVoice | null | undefined): boolean {
+  return engine === "new" && pick !== "classic";
+}
+
 /** OpenAI's models for the new engine (developers.openai.com/api/docs/models, read 2026-11-13). The ones before
  *  (gpt-4o-mini-transcribe, whisper-1, gpt-4o) are retired by OpenAI in January and February 2027. */
 export const NEW_EARS_MODEL = "gpt-transcribe";

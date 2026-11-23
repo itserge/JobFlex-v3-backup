@@ -50,6 +50,9 @@ export type AssistantState = {
   /** The new engine is on for this person (the speed test, platform admins): the ears go through the server on every
    *  device and wait less. Remembered on this device, like the language, so the ears have it before the feed loads. */
   fast: boolean;
+  /** A tap on the dial opens a live voice line for this person (./use-operator-call). Remembered on this device, like
+   *  `fast`, so the first tap after the page opens already knows. */
+  liveVoice: boolean;
   /** The last turn as it was timed — shown while the new engine is on. */
   speed: SpeedReadout | null;
   /** The ears are handing a request on (their timing of it), and a reply's sound started. */
@@ -62,8 +65,9 @@ export type AssistantState = {
   /** Sends a request; the reply's words, or null when it didn't go through. A build's first words come back at once.
    *  `spoken`: it was said aloud and the reply is read aloud — the Operator answers in a sentence.
    *  `onEvent`: each thing the turn says as it runs; `onReply`: the reply's words, the moment they exist (before the
-   *  conversation is read again) — at most once, and not at all on the way back. */
-  ask: (text: string, opts?: { spoken?: boolean; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }) => Promise<string | null>;
+   *  conversation is read again) — at most once, and not at all on the way back.
+   *  `heard`: on the live voice line, the written version of what they said (the engine weighs it with `text`). */
+  ask: (text: string, opts?: { spoken?: boolean; heard?: string | null; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }) => Promise<string | null>;
   /** Do it / Cancel on a read-back; the reply's words, or null. `pin`: the four digits a money card asks for. */
   answer: (actionId: string, yes: boolean, pin?: string) => Promise<string | null>;
 };
@@ -149,6 +153,33 @@ function rememberFast(fast: boolean) {
   window.dispatchEvent(new Event(FAST_EVENT));
 }
 
+const LIVE_KEY = "jf-operator-live";
+const LIVE_EVENT = "jf-operator-live";
+function readLive(): boolean {
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem(LIVE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+function subscribeLive(onChange: () => void) {
+  window.addEventListener(LIVE_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(LIVE_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+function rememberLive(live: boolean) {
+  if (readLive() === live) return;
+  try {
+    window.localStorage.setItem(LIVE_KEY, live ? "1" : "0");
+  } catch {
+    /* no storage here */
+  }
+  window.dispatchEvent(new Event(LIVE_EVENT));
+}
+
 export function useAssistant(): AssistantState {
   const [feed, setFeed] = useState<AssistantFeed | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -161,6 +192,7 @@ export function useAssistant(): AssistantState {
   const muted = useSyncExternalStore(subscribeMuted, readMuted, () => false);
   const lang = useSyncExternalStore(subscribeLang, readLang, () => DEFAULT_SPEECH_LANG);
   const fast = useSyncExternalStore(subscribeFast, readFast, () => false);
+  const liveVoice = useSyncExternalStore(subscribeLive, readLive, () => false);
   const [speed, setSpeed] = useState<SpeedReadout | null>(null);
   /** The ears' last hand-on (and when), and when the last answer arrived — the readout's two ends. */
   const handOn = useRef<(HandOn & { at: number }) | null>(null);
@@ -200,6 +232,7 @@ export function useAssistant(): AssistantState {
     setFeed(f);
     rememberLang(f.lang);
     rememberFast(f.fast === true);
+    rememberLive(f.liveVoice === true);
   }, []);
 
   const load = useCallback(() => {
@@ -224,10 +257,10 @@ export function useAssistant(): AssistantState {
   }, []);
 
   /** One request through the route that tells it as it happens. */
-  const askTold = useCallback(async (text: string, opts: { spoken?: boolean; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }): Promise<ToldOrNot> => {
+  const askTold = useCallback(async (text: string, opts: { spoken?: boolean; heard?: string | null; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }): Promise<ToldOrNot> => {
     let res: Response;
     try {
-      res = await fetch(TURN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...(opts.spoken ? { spoken: true } : {}) }) });
+      res = await fetch(TURN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, ...(opts.spoken ? { spoken: true } : {}), ...(opts.heard ? { heard: opts.heard } : {}) }) });
     } catch {
       return "unsure";
     }
@@ -301,7 +334,7 @@ export function useAssistant(): AssistantState {
   }, [takeFeed]);
 
   const ask = useCallback(
-    async (text: string, opts?: { spoken?: boolean; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }) => {
+    async (text: string, opts?: { spoken?: boolean; heard?: string | null; onEvent?: (ev: TurnEvent) => void; onReply?: (reply: string) => void }) => {
       const t = text.trim();
       if (!t || out.current) return null;
       out.current = true;
@@ -318,6 +351,7 @@ export function useAssistant(): AssistantState {
         const before = newestOf(feedNow.current);
         let told = await askTold(t, {
           spoken: opts?.spoken,
+          heard: opts?.heard,
           onEvent: opts?.onEvent,
           onReply: (reply) => {
             // The voice is timed from here: the words exist, the conversation is still being read.
@@ -390,7 +424,7 @@ export function useAssistant(): AssistantState {
     [takeFeed],
   );
 
-  return { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, speed, noteHandOn, noteVoiceStart, load, warm, loadTasks, ask, answer };
+  return { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, liveVoice, speed, noteHandOn, noteVoiceStart, load, warm, loadTasks, ask, answer };
 }
 
 /** A reply as it is read out: the read-back's tap prompt becomes a spoken one, a dash range "to", money in whole

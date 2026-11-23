@@ -479,6 +479,9 @@ export interface AssistantFeed {
   /** The new engine is on for this person (lib/assistant/speed): the page listens through the server's ears on
    *  every device, waits less after they stop, and shows how long each turn took. */
   fast?: boolean;
+  /** A live conversation runs on the realtime voice line for this person (lib/assistant/liveCall): the tap on the
+   *  dial opens it, and the way before is what it falls back to. */
+  liveVoice?: boolean;
 }
 
 /** A text message in the plain GSM alphabet (2026-11-05): one ×, — or curly quote turns a whole text into UCS-2,

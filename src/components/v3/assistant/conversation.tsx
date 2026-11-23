@@ -18,7 +18,8 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUp, AudioLines, Mic, Square } from "lucide-react";
-import { useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
+import { unlockVoice, useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
+import { useOperatorCall } from "./use-operator-call";
 import { isBuild, PIN_TOOLS, SCHEDULED_TOOLS, TOOL_LABEL, type ActionStatus, type FeedAction, type FeedMessage } from "@/lib/assistant/shared";
 import { forSpeech, shownBody, type AssistantState } from "./use-assistant";
 import { speedLine } from "@/lib/assistant/words";
@@ -69,7 +70,7 @@ export function Conversation({
   autoFocus?: boolean;
   variant: "panel" | "page";
 }) {
-  const { feed, pending, busy, isBusy, turn, building, landed, error, lang, fast, speed, noteHandOn, noteVoiceStart, warm, ask, answer } = state;
+  const { feed, pending, busy, isBusy, turn, building, landed, error, lang, fast, liveVoice, speed, noteHandOn, noteVoiceStart, warm, ask, answer } = state;
   const [text, setText] = useState("");
   const [talk, setTalk] = useState(false);
   const [heard, setHeard] = useState("");
@@ -145,29 +146,74 @@ export function Conversation({
   // Taken up while rendering, when the microphone is off (React's own way to follow a value from outside).
   if (fast !== earsFast && speech.mic === "off" && speech.hearing === "off" && !speech.speaking) setEarsFast(fast);
 
+  // THE LIVE VOICE LINE (2026-11-22; ./use-operator-call): Talk opens a realtime conversation for whoever has it on —
+  // the voice hears them itself, answers within a second and can be talked over; what it is asked for goes through
+  // the same `ask`. When the line cannot be opened, Talk is the conversation of before.
+  const call = useOperatorCall({
+    ask,
+    isBusy,
+    onError: (message) => {
+      setVoiceError(message);
+      talkRef.current = false;
+      setTalk(false);
+    },
+    // The line closed (a goodbye, a long quiet, its time limit, or Talk pressed again): Talk is off.
+    onEnd: () => {
+      talkRef.current = false;
+      setTalk(false);
+    },
+  });
+  const onCall = call.phase !== "off";
+  const onCallRef = useRef(false);
+  const tellRef = useRef<(news: string) => void>(() => {});
+  const lineOff = useRef(false);
+
   useEffect(() => {
     sayRef.current = speech.say;
     langRef.current = lang;
+    onCallRef.current = onCall;
+    tellRef.current = call.tell;
   });
   // A build that ran after its "On it…" lands later: in a spoken conversation it is read out when it does.
   useEffect(() => {
-    if (landed && talkRef.current) sayRef.current(forSpeech(landed.text));
+    if (!landed || !talkRef.current) return;
+    if (onCallRef.current) tellRef.current(forSpeech(landed.text));
+    else sayRef.current(forSpeech(landed.text));
   }, [landed]);
 
-  function startTalk() {
-    setVoiceError(null);
-    setHeard("");
-    talkRef.current = true;
-    setTalk(true);
+  function startClassic() {
     // The microphone is coming on: the server gets ready for the request, and the "one sec" clips are made.
     warm();
     prepareAcks();
     speech.start("live");
   }
+  function startTalk() {
+    setVoiceError(null);
+    setHeard("");
+    talkRef.current = true;
+    setTalk(true);
+    if (liveVoice && call.supported && !lineOff.current) {
+      warm();
+      unlockVoice();
+      void call.start().then((how) => {
+        if (how === "live") return;
+        if (how === "fallback" && talkRef.current && speech.mode !== "none") {
+          lineOff.current = true;
+          startClassic();
+          return;
+        }
+        talkRef.current = false;
+        setTalk(false);
+      });
+      return;
+    }
+    startClassic();
+  }
   function endTalk() {
     talkRef.current = false;
     setTalk(false);
     setHeard("");
+    call.end();
     // The ears off first, then the voice (so cutting the reply short doesn't start them again).
     speech.cancel();
     speech.hush();
@@ -214,12 +260,16 @@ export function Conversation({
     if (words === undefined) setText("");
     const reply = await ask(t);
     if (reply === null && words === undefined) setText(t);
+    // Typed in the middle of a live conversation: the voice says the answer.
+    if (reply && onCallRef.current) tellRef.current(forSpeech(reply));
     sendQueued();
   };
 
   const onAnswer = async (actionId: string, yes: boolean, pin?: string) => {
     const reply = await answer(actionId, yes, pin);
-    if (talkRef.current && reply) sayRef.current(forSpeech(reply));
+    // On the voice line the tap is news for the voice to tell; the way before reads the reply out.
+    if (reply && onCallRef.current) tellRef.current(`They tapped ${yes ? "Do it" : "Cancel"} on the screen. ${forSpeech(reply)}`);
+    else if (talkRef.current && reply) sayRef.current(forSpeech(reply));
     sendQueued();
   };
 
@@ -241,9 +291,11 @@ export function Conversation({
   const messages = feed?.messages ?? [];
   const waitingId = feed?.awaiting?.id ?? null;
   const empty = feed !== null && messages.length === 0 && !pending;
-  const canTalk = speech.mode !== "none";
+  const canTalk = speech.mode !== "none" || (liveVoice && call.supported);
   const listening = speech.mic === "listening" || speech.mic === "recording";
-  const talkLine = speech.speaking ? "Speaking…" : busy ? "Working on it…" : speech.mic === "sending" ? "Writing that down…" : heard || (listening ? "Listening — just talk." : "Starting the microphone…");
+  const callLine = call.phase === "starting" ? "Connecting the live voice…" : busy ? "Working on it…" : call.userSpeaking || (call.heard && !call.speaking) ? call.heard || "Hearing you…" : call.speaking ? call.said || "Speaking…" : "Live voice — just talk. You can talk over it.";
+  const speakingNow = speech.speaking || call.speaking;
+  const talkLine = onCall ? callLine : speech.speaking ? "Speaking…" : busy ? "Working on it…" : speech.mic === "sending" ? "Writing that down…" : heard || (listening ? "Listening — just talk." : "Starting the microphone…");
 
   return (
     <div className={`${s.root} ${variant === "page" ? s.onPage : s.inPanel}`} data-nest="">
@@ -304,7 +356,7 @@ export function Conversation({
       </div>
 
       {talk ? (
-        <p className={s.heard} data-speaking={speech.speaking ? "" : undefined} role="status">
+        <p className={s.heard} data-speaking={speakingNow ? "" : undefined} data-operator-call={onCall ? call.phase : undefined} role="status">
           {talkLine}
         </p>
       ) : null}
@@ -333,13 +385,13 @@ export function Conversation({
         {canTalk ? (
           <button
             type="button"
-            className={`${s.mic} ${talk ? (speech.speaking ? s.micSpeaking : s.micOn) : ""}`}
+            className={`${s.mic} ${talk ? (speakingNow ? s.micSpeaking : s.micOn) : ""}`}
             aria-pressed={talk}
             aria-label={talk ? "Stop talking" : "Talk to the AI Operator — it answers out loud"}
             title={talk ? "Stop talking" : "Talk"}
             onClick={() => (talk ? endTalk() : startTalk())}
           >
-            {talk ? speech.speaking ? <AudioLines /> : <Square /> : <Mic />}
+            {talk ? speakingNow ? <AudioLines /> : <Square /> : <Mic />}
           </button>
         ) : null}
         <button type="submit" className={s.send} disabled={busy || !text.trim()} aria-label="Send">
