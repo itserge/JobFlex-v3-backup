@@ -108,9 +108,14 @@ function main() {
     const lock = ["src/lib/advisor/gate.ts", "src/lib/advisor/access.ts", "src/actions/advisorAdmin.ts", "src/app/(admin)/admin/advisor/page.tsx", "src/components/v3/admin-advisor/advisor-admin.tsx"].map(read).join("\n");
     const all = lock + "\n" + fs.readdirSync(path.join(ROOT, "src/lib/advisor")).filter((f) => !["gate.ts", "access.ts"].includes(f)).map((f) => read(`src/lib/advisor/${f}`)).join("\n") + "\n" + ["src/actions/advisor.ts", "src/app/dashboard/advisor/page.tsx", "src/components/v3/advisor/advisor-page.tsx"].filter((f) => fs.existsSync(path.join(ROOT, f))).map(read).join("\n");
     // ADMIN-03: nothing in the Advisor can bill, message or call a model.
-    ok(!/stripe|square|sendEmail|sendSMS|sendText|twilio|resend|getOpenAI|anthropic|enforcePlanLimit|subscription/i.test(all.replace(/No price, no billing, no emails[^"]*"/g, "").replace(/bills, sends[^"]*"/g, "").replace(/Nothing here bills[^\n]*\n/g, "")), "ADMIN-03: no billing, no message, no model call anywhere in the Advisor");
+    const words = all.replace(/No price, no billing, no emails[^"]*"/g, "").replace(/bills, sends[^"]*"/g, "").replace(/Nothing here bills[^\n]*\n/g, "").replace(/nothing is billed and nothing is sent[^\n]*\n/g, "");
+    ok(!/stripe|square|sendEmail|sendSMS|sendText|twilio|resend|enforcePlanLimit|subscription/i.test(words), "ADMIN-03: no billing and no message anywhere in the Advisor");
+    // A model is asked in exactly one file, and that file touches no database and no company.
+    const askers = fs.readdirSync(path.join(ROOT, "src/lib/advisor")).filter((f) => /getOpenAI\(|anthropic/i.test(read(`src/lib/advisor/${f}`)));
+    eq(askers, fs.existsSync(path.join(ROOT, "src/lib/advisor/understandServer.ts")) ? ["understandServer.ts"] : [], "a model is asked from one file only (understandServer)");
+    ok(!/getOpenAI|anthropic/i.test(["src/actions/advisor.ts", "src/actions/advisorAdmin.ts", "src/components/v3/advisor/advisor-page.tsx", "src/app/dashboard/advisor/page.tsx"].map(read).join("\n")), "no page or action calls a model itself");
     ok(!/db\.(project|proposal|invoice|payment|client|lead|job)\b/.test(lock), "ADMIN-03: the lock itself reads and writes no company record");
-    ok(!/db\.(?!syncState)\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/.test(all), "ADMIN-03: nothing in the Advisor writes to a company\'s records (its own SyncState rows only)");
+    ok(!/db\.(?!syncState|advisorThread|advisorMessage|advisorFact)\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/.test(all), "ADMIN-03: the Advisor writes only its own rows and tables (SyncState advisor:*, AdvisorThread, AdvisorMessage, AdvisorFact) — never a company\'s records");
   }
 
   // ── the page: the gate before anything else, "not found" for everyone else ───
@@ -124,7 +129,7 @@ function main() {
     ok(/INTERNAL_TEST/.test(view) && /data-advisor-internal/.test(view), "the page carries the INTERNAL TEST label");
     eq(INTERNAL_TEST, "Internal test · Not released", "the label's words");
     ok(/Internal test — no charge/.test(view) && /No price is set yet/.test(view), "it says there is no charge and no price yet (no invented price)");
-    ok(!/\$\s?\d/.test(view), "no dollar figure on the page");
+    ok(!/\$\s?\d/.test(view.replace(/For example:[^<]*/g, "")), "no dollar figure on the page (the example sentence a person is shown apart)");
     ok(/data-nest=""/.test(view), "the page's root is nested for the shell's reset (CLAUDE.md)");
     const css = read("src/components/v3/advisor/advisor.module.css");
     ok(css.split("\n").filter((l) => /^\.root/.test(l)).every((l) => /^\.root\[data-nest\]/.test(l)), "every rule sits under .root[data-nest]");
@@ -154,7 +159,7 @@ function main() {
     ok(/await requirePlatformAdmin\(\);/.test(page) && page.indexOf("requirePlatformAdmin()") < page.indexOf("readAdvisorGate()"), "the admin page guards itself before it reads");
     const actions = read("src/actions/advisorAdmin.ts");
     const exported = [...actions.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]);
-    eq(exported, ["setAdvisorEnabled", "addThisAccountAsAdvisorTester", "removeAdvisorTesterAction"], "the three admin actions");
+    eq(exported, ["setAdvisorEnabled", "addThisAccountAsAdvisorTester", "removeAdvisorTesterAction", "setAdvisorCeiling"], "the four admin actions");
     for (const name of exported) {
       const body = actions.slice(actions.indexOf(`export async function ${name}(`));
       ok(/^[^\n]*\n\s*const a = await admin\(\);\n\s*if \(!a\.ok\) return a;/.test(body), `${name} asks for a platform admin before anything else`);

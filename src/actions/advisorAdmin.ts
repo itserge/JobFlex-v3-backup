@@ -1,8 +1,9 @@
 "use server";
 
-// BUSINESS ADVISOR · THE ADMIN SIDE OF THE LOCK (2026-11-23, stage 2). The three things a platform admin can do on
-// Admin → Business Advisor: turn the switch on or off, put the dashboard account signed in on this browser on the
-// testers list, take an account off it. Each asks requirePlatformAdmin first; each is written to the Advisor's log.
+// BUSINESS ADVISOR · THE ADMIN SIDE OF THE LOCK (2026-11-23, stages 2 and 5). The four things a platform admin can do
+// on Admin → Business Advisor: turn the switch on or off, put the dashboard account signed in on this browser on the
+// testers list, take an account off it, and set the day's AI spending limit. Each asks requirePlatformAdmin first;
+// each is written to the Advisor's log.
 // Nothing here bills, sends a message or touches a company's records.
 
 import { revalidatePath } from "next/cache";
@@ -10,7 +11,9 @@ import { db } from "@/lib/db";
 import { requireOrg, requirePlatformAdmin } from "@/lib/orgContext";
 import { logServerError } from "@/lib/server-events";
 import { ADVISOR_ADMIN_HREF } from "@/lib/advisor/gate";
-import { addAdvisorTester, removeAdvisorTester, setAdvisorSwitch } from "@/lib/advisor/access";
+import { addAdvisorTester, removeAdvisorTester, setAdvisorSwitch, logAdvisorChange } from "@/lib/advisor/access";
+import { CEILING_MAX_CENTS, dollars } from "@/lib/advisor/meter";
+import { setCeiling } from "@/lib/advisor/meterServer";
 
 type Res = { ok: true } | { ok: false; error: string };
 
@@ -82,5 +85,19 @@ export async function removeAdvisorTesterAction(userId: string, organizationId: 
     return res.ok ? done() : res;
   } catch (err) {
     return fail(err, "remove the tester");
+  }
+}
+
+/** The most the Advisor's model calls may cost in one day (UTC), in dollars. 0 = it asks no model at all. */
+export async function setAdvisorCeiling(amount: number): Promise<Res> {
+  const a = await admin();
+  if (!a.ok) return a;
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || amount * 100 > CEILING_MAX_CENTS) return { ok: false, error: `Type a daily limit from $0 to ${dollars(CEILING_MAX_CENTS)}.` };
+  try {
+    const cents = await setCeiling(Math.round(amount * 100));
+    await logAdvisorChange(a.by, `Set the daily AI limit to ${dollars(cents)}`);
+    return done();
+  } catch (err) {
+    return fail(err, "set the limit");
   }
 }

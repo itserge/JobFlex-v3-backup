@@ -27,11 +27,13 @@ export const metadata: Metadata = {
 export default async function BusinessAdvisorPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   let open = false;
   let org = "";
+  let userId = "";
   let limited = false;
   try {
     const ctx = await requireOrg();
     open = await canUseAdvisor(ctx.user, ctx.organizationId);
     org = ctx.organizationId;
+    userId = ctx.user.id;
     limited = isLimitedRole(ctx.role);
   } catch (err) {
     if (err instanceof UnauthorizedError) redirect(`/auth/login?next=${encodeURIComponent(ADVISOR_HREF)}`);
@@ -42,7 +44,7 @@ export default async function BusinessAdvisorPage({ searchParams }: { searchPara
   // A tester in a limited seat (crew, sales, estimator): the Advisor is the owner's and the managers'.
   if (limited) redirect("/dashboard?error=forbidden");
   const { w } = await searchParams;
-  const view = await loadAdvisor(org, cleanWindow(Array.isArray(w) ? w[0] : w));
+  const view = await loadAdvisor(org, userId, cleanWindow(Array.isArray(w) ? w[0] : w));
   if (!view) notFound();
   return <AdvisorPage initial={view} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} />;
 }

@@ -28,6 +28,9 @@
 :global(.jf-blueprint .content) .log .how { display: inline; }
 :global(.jf-blueprint .content) .meta { margin: 0 16px 16px; }
 
+:global(.jf-blueprint .content) .limit { display: grid; gap: 4px; font-size: 12px; font-weight: 700; }
+:global(.jf-blueprint .content) .input { width: 120px; min-height: 40px; padding: 6px 10px; border: 1.5px solid var(--ink, #0a0a0a); background: var(--paper-deep, #fff); font: 15px/1.4 var(--font-mono); }
+
 @media (max-width: 860px) {
   :global(.jf-blueprint .content) .two { grid-template-columns: minmax(0, 1fr); }
   :global(.jf-blueprint .content) .cols { grid-template-columns: minmax(0, 1fr); }

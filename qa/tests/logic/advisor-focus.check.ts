@@ -153,7 +153,8 @@ function main() {
   {
     const action = read("src/actions/advisor.ts");
     const exported = [...action.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]);
-    eq(exported, ["saveAdvisorFocus"], "one action so far");
+    eq(exported[0], "saveAdvisorFocus", "the focus action");
+    for (const name of exported) ok(/^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/.test(action.slice(action.indexOf(`export async function ${name}(`))), `${name} asks the gate before anything else`);
     const body = action.slice(action.indexOf("export async function saveAdvisorFocus("));
     ok(/^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/.test(body), "it asks the gate before anything else");
     const gate = action.slice(action.indexOf("async function gate()"), action.indexOf("export async function saveAdvisorFocus("));

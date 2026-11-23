@@ -45,6 +45,9 @@ export async function readAdvisorLog(): Promise<AdvisorLogRow[]> {
   return cleanLog(await readJson(LOG_KEY).catch(() => null));
 }
 
+/** A line for the Advisor's log from another part of it (the spending limit). */
+export const logAdvisorChange = (by: string | null, what: string): Promise<void> => log(by, what);
+
 async function log(by: string | null, what: string): Promise<void> {
   const rows = await readAdvisorLog();
   await writeJson(LOG_KEY, pushLog(rows, { at: new Date().toISOString(), by, what })).catch(() => {});

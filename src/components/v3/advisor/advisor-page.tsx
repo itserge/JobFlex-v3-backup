@@ -9,12 +9,13 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { useState, useTransition } from "react";
-import { saveAdvisorFocus } from "@/actions/advisor";
+import { answerAdvisor, discardAdvisorDraft, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
 import { ADVISOR_HREF, INTERNAL_TEST } from "@/lib/advisor/gate";
 import { ADVISOR_GOALS, ALSO_MAX, CHECKUP_GOAL, LATER_GOAL, goalName, type GoalId } from "@/lib/advisor/focus";
 import type { KnownFact, KnownGroup } from "@/lib/advisor/known";
 import { LABEL_WORD, WINDOWS, money, type AgeBucket, type Metric } from "@/lib/advisor/numbers";
 import type { AdvisorView } from "@/lib/advisor/server";
+import { FIELD_GROUPS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
 import s from "./advisor.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -92,6 +93,51 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
   const [also, setAlso] = useState<GoalId[]>(initial.focus.also);
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // What the owner told the Advisor: the draft it understood (not saved) and the facts already confirmed.
+  const [draft, setDraft] = useState(initial.draft);
+  const [told, setTold] = useState(initial.told);
+  const [words, setWords] = useState("");
+  const [tellError, setTellError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const tell = () =>
+    start(async () => {
+      setTellError(null);
+      setNote(null);
+      try {
+        const res = await tellAdvisor(words);
+        if (!res.ok) return setTellError(res.error);
+        setDraft(res.draft);
+        setNote(res.note);
+        if (res.understood) setWords("");
+      } catch {
+        setTellError("That did not go through. Check the connection and try again.");
+      }
+    });
+  const change = (call: () => Promise<{ ok: true; draft: typeof draft } | { ok: false; error: string }>) =>
+    start(async () => {
+      setTellError(null);
+      try {
+        const res = await call();
+        if (!res.ok) return setTellError(res.error);
+        setDraft(res.draft);
+      } catch {
+        setTellError("That did not go through. Check the connection and try again.");
+      }
+    });
+  const saveProfile = () =>
+    start(async () => {
+      setTellError(null);
+      try {
+        const res = await saveAdvisorProfile();
+        if (!res.ok) return setTellError(res.error);
+        setDraft(res.draft);
+        setTold(res.told);
+        setNote(`Saved ${res.saved} ${res.saved === 1 ? "fact" : "facts"}. They are in the Advisor's own notes, not in your JobFlex records.`);
+      } catch {
+        setTellError("That did not save. Check the connection and try again.");
+      }
+    });
 
   const pick = (id: GoalId) => {
     setError(null);
@@ -291,6 +337,28 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                 </div>
               );
             })}
+            {told.length ? (
+              <div data-advisor-told>
+                <div className={s.bizGroup}>
+                  <Icon name="goal" />
+                  <span>You told me</span>
+                </div>
+                <dl className={s.bizRows}>
+                  {told.map((f) => (
+                    <div className={s.bizRow} key={f.key} data-advisor-told-fact={f.key}>
+                      <dt>
+                        {f.label}
+                        <small>Your words, confirmed by you</small>
+                      </dt>
+                      <dd>
+                        <i className={cx(s.dot, s.dotTold)} />
+                        {f.text}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ) : null}
             <div className={s.bizFoot}>
               <p className={s.asOf} data-advisor-asof>
                 Read from JobFlex on {view.asOfLabel}. Nothing was changed.
@@ -299,6 +367,10 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                 <span>
                   <i className={s.dot} />
                   JobFlex-recorded
+                </span>
+                <span>
+                  <i className={cx(s.dot, s.dotTold)} />
+                  You told me
                 </span>
                 <span>
                   <i className={cx(s.dot, s.dotMissing)} />
@@ -385,17 +457,100 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
             </p>
           </section>
 
-          <section className={s.card} data-advisor-ask>
+          <section className={s.card} data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"}>
             <div className={s.cardHead}>
-              <h2>What I will ask you</h2>
-              <span className={s.sub}>JobFlex has no place for these</span>
+              <h2>{draft.rows.length ? "Here's what I understood" : "Tell me about your business"}</h2>
+              <span className={s.sub}>{draft.rows.length ? "Nothing is saved until you press Save" : "In your own words"}</span>
             </div>
-            <ul className={s.asks}>
-              {view.askYou.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            <p className={s.next}>Next: tell me about your business in your own words, by typing or talking (stages 5 and 6).</p>
+            {draft.rows.length ? (
+              <>
+                <p className={s.fine}>Ticked rows are what I propose to keep. Untick anything you do not want kept. Each row comes from your own words.</p>
+                {FIELD_GROUPS.map((group) => {
+                  const rows = draft.rows.filter((r: DraftRow) => r.group === group);
+                  if (!rows.length) return null;
+                  return (
+                    <div className={s.dGroup} key={group} data-draft-group={group}>
+                      <h3>{group}</h3>
+                      {rows.map((r) => (
+                        <div className={s.dRow} key={r.id} data-draft-row={r.id} data-on={r.on ? "yes" : "no"} data-tag={r.tag}>
+                          <button className={s.check} type="button" role="checkbox" aria-checked={r.on} aria-label={`Keep ${r.label}`} disabled={busy} onClick={() => change(() => tickAdvisorRow(r.id, !r.on))} data-draft-tick />
+                          <div className={s.dMain}>
+                            <div className={s.dLine}>
+                              <span className={s.lab}>{r.label}</span>
+                              <span className={cx(s.tag, r.tag === "unsure" ? s.tUnknown : r.tag === "fixed" ? s.tCalc : s.tRec)}>{r.tag === "unsure" ? "Not sure" : r.tag === "fixed" ? "Corrected" : "You said"}</span>
+                            </div>
+                            <p className={s.dVal} data-draft-value>
+                              {r.was ? (
+                                <>
+                                  <span className={s.was}>{r.was}</span>
+                                  <span className={s.arrow}>→</span>
+                                </>
+                              ) : null}
+                              {r.text}
+                            </p>
+                            {r.ask && r.on ? (
+                              <div className={s.ask} data-draft-ask={r.ask.key}>
+                                <span>{r.ask.question}</span>
+                                <div className={s.chips}>
+                                  {r.ask.options.map((o) => (
+                                    <button key={o.value} className={s.chip} type="button" disabled={busy} onClick={() => change(() => answerAdvisor(r.ask!.key, o.value))} data-draft-answer={o.value}>
+                                      {o.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </>
+            ) : (
+              <p className={s.quote}>For example: “We do roofing, have two crews, sell around $100K a month, and I want to grow but cash is tight.”</p>
+            )}
+            <label className={s.field}>
+              <span>{draft.rows.length ? "Add or correct something" : "Your words"}</span>
+              <textarea
+                className={s.textarea}
+                value={words}
+                maxLength={TEXT_MAX}
+                disabled={busy}
+                onChange={(e) => setWords(e.target.value)}
+                placeholder={draft.rows.length ? "For example: No, we have three crews, not two." : "What kind of work you do, how many crews, about how much you sell in a month, where your leads come from, what holds you back…"}
+                data-advisor-words
+              />
+            </label>
+            <p className={s.fine}>Only what you type here is sent to the AI reader. Your JobFlex records, clients and company name are not sent.</p>
+            {tellError ? (
+              <p className={s.error} role="alert" data-advisor-tell-error>
+                {tellError}
+              </p>
+            ) : note ? (
+              <p className={s.noteOk} role="status" data-advisor-tell-note>
+                {note}
+              </p>
+            ) : null}
+            <div className={s.actions}>
+              {draft.rows.length ? (
+                <>
+                  <button className={cx(s.btn, s.primary)} type="button" disabled={busy || draft.ticked === 0} onClick={saveProfile} data-advisor-save>
+                    {busy ? "Working…" : "Looks right — save my business profile"}
+                  </button>
+                  <button className={s.btn} type="button" disabled={busy || words.trim().length < 3} onClick={tell} data-advisor-send>
+                    Add this
+                  </button>
+                  <button className={s.quiet} type="button" disabled={busy} onClick={() => change(() => discardAdvisorDraft())} data-advisor-discard>
+                    Start over
+                  </button>
+                </>
+              ) : (
+                <button className={cx(s.btn, s.primary)} type="button" disabled={busy || words.trim().length < 3} onClick={tell} data-advisor-send>
+                  {busy ? "Reading…" : "Send"}
+                </button>
+              )}
+            </div>
           </section>
         </>
       ) : null}

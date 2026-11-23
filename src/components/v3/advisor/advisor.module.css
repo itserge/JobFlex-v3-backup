@@ -172,3 +172,40 @@
   .root[data-nest] .ageRow { grid-template-columns: minmax(0, 1fr) 28px minmax(0, 84px); }
   .root[data-nest] .ageBar { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* ── Tell me about your business → Here's what I understood ────────────────────────────────────────────── */
+.root[data-nest] .field { display: grid; gap: 4px; min-width: 0; }
+.root[data-nest] .field > span { font: 700 11px/1.35 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .textarea { width: 100%; min-width: 0; min-height: 110px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 15px/1.5 var(--font-sans); resize: vertical; }
+.root[data-nest] .quote { padding: 10px 12px; border-left: 4px solid var(--ink); background: var(--paper); color: var(--ink-soft); font-size: 14.5px; }
+.root[data-nest] .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.root[data-nest] .noteOk { color: var(--emerald); font-size: 13.5px; font-weight: 600; }
+.root[data-nest] .dGroup { display: grid; }
+.root[data-nest] .dGroup h3 { padding-bottom: 5px; border-bottom: 2px solid var(--ink); }
+.root[data-nest] .dRow { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 4px 10px; padding: 11px 0; border-bottom: 1px solid var(--ink-line); }
+.root[data-nest] .dRow:last-child { border-bottom: 0; }
+.root[data-nest] .check { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
+.root[data-nest] .check[aria-checked="true"] { background: var(--ink); }
+.root[data-nest] .check[aria-checked="true"]::after { content: ""; width: 12px; height: 6px; border-left: 3px solid #ffffff; border-bottom: 3px solid #ffffff; transform: rotate(-45deg) translate(1px, -1px); }
+.root[data-nest] .dMain { display: grid; gap: 4px; min-width: 0; }
+.root[data-nest] .dLine { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.root[data-nest] .dLine .lab { display: inline; }
+.root[data-nest] .dVal { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.root[data-nest] .dRow[data-on="no"] .dVal { color: var(--ink-muted); text-decoration: line-through; }
+.root[data-nest] .was { color: var(--ink-muted); font-weight: 600; text-decoration: line-through; }
+.root[data-nest] .arrow { padding: 0 6px; color: var(--emerald); font-weight: 900; }
+.root[data-nest] .ask { display: grid; gap: 8px; padding: 10px 12px; border: 1.5px solid var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--paper-deep)); font-size: 14px; }
+.root[data-nest] .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.root[data-nest] .chip { min-height: 40px; padding: 6px 12px; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); font-size: 13.5px; font-weight: 600; }
+.root[data-nest] .dotTold { background: var(--emerald); }
+
+@media (max-width: 768px) {
+  .root[data-nest] .chip { min-height: 44px; }
+  /* A 44px place to tap, with the same small box drawn inside it. */
+  .root[data-nest] .check,
+  .root[data-nest] .check[aria-checked="true"] { width: 44px; height: 44px; border: 0; background: transparent; }
+  .root[data-nest] .check::before { content: ""; grid-area: 1 / 1; box-sizing: border-box; width: 30px; height: 30px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
+  .root[data-nest] .check[aria-checked="true"]::before { background: var(--ink); }
+  .root[data-nest] .check[aria-checked="true"]::after { grid-area: 1 / 1; }
+  .root[data-nest] .dRow { grid-template-columns: 44px minmax(0, 1fr); }
+}
