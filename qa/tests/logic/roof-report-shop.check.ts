@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_PRICE_SETTING, FAILS_A_DAY, MIN_CENTS_A_REPORT, REPORT_PACKS, REPORT_SAMPLE, REPORT_SHOP_PATH, TOKEN_LENGTH, TRIES_A_DAY, allPacksFor, centsFromText, cleanPriceSetting, fromPrice, keptPerReport, packsFor, packsLine, priceProblems, WALLET_REPORTS_KEPT, addPack, addressKey, addressLine, centsEach, cleanAddress, parseAddressLine, sameAddressLine, cleanCompany, cleanEmail, dollars, failureWords, isWalletToken, mayTry, packById,
-  packSaves, reportFailed, reportMade, setAside, shopNumbers, tokenFrom, walletPath, walletView, type ReportOrder, type ReportPurchase, type ReportWallet,
+  packSaves, reportFailed, reportMade, reportSales, setAside, shopNumbers, tokenFrom, walletPath, walletView, type ReportOrder, type ReportPurchase, type ReportWallet,
 } from "../../../src/lib/roofReportShop/shared";
 import { isKeyPage, withoutKey } from "../../../src/lib/keyPages";
 
@@ -134,6 +134,24 @@ check("…by pack: one of each", n.byPack.map((p) => p.count).join() === "1,1,1"
 const test = shopNumbers(purchases, orders, "test");
 check("test-mode sales are kept apart from live money", test.packs === 1 && test.cents === 3900 && test.reportsMade === 1 && n.cents !== n.cents + test.cents);
 check("nothing sold reads as zeros, not as an error", shopNumbers([], [], "live").packs === 0 && shopNumbers([], [], "live").byPack.length === 3);
+
+// ── ADMIN → REVENUE: the sales on their own (owner, 2026-11-23: "then show separately in revenue") — what buyers paid
+// at checkout, all time and lately; the same money the admin's roof-report page counts.
+console.log("── the sales, for Admin → Revenue");
+const NOW = Date.parse("2026-11-23T20:00:00.000Z");
+const at = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
+const sale = (session: string, pack: "one" | "five" | "twenty", daysAgo: number, email: string, mode: "live" | "test" = "live"): ReportPurchase => ({ ...buy(session, pack, email, mode), at: at(daysAgo) });
+const sold = [sale("s1", "one", 0.5, "a@x.example"), sale("s2", "five", 6.9, " A@X.example "), sale("s3", "twenty", 12, "b@x.example"), sale("s4", "one", 40, "c@x.example"), sale("s5", "five", 2, "d@x.example", "test"), { ...sale("s6", "one", 1, "e@x.example"), at: "not a date" }, { ...sale("s7", "one", 1, "f@x.example"), cents: 0 }];
+const rs = reportSales(sold, "live", NOW);
+check("all time: four sales, 27 reports, $187.98 — test-mode money and broken rows are not sales", rs.sales === 4 && rs.reports === 27 && rs.cents === 999 + 3900 + 12900 + 999, JSON.stringify(rs));
+check("…the same money the admin's roof-report page counts for those rows", rs.cents === shopNumbers(sold.slice(0, 4), [], "live").cents && rs.sales === shopNumbers(sold.slice(0, 4), [], "live").packs);
+check("last 30 days leaves the sale of 40 days ago out: $177.99 from three sales", rs.last30.cents === 999 + 3900 + 12900 && rs.last30.sales === 3);
+check("last 7 days: the two newest, $48.99 — a sale just inside the week counts, one 12 days old does not", rs.last7.cents === 999 + 3900 && rs.last7.sales === 2);
+check("buyers are counted once whatever the case of their email: three", rs.buyers === 3);
+check("the newest sale's day is kept", rs.lastAt === at(0.5));
+check("the test mode's own sales read apart: one, $39", reportSales(sold, "test", NOW).sales === 1 && reportSales(sold, "test", NOW).cents === 3900 && reportSales(sold, "test", NOW).buyers === 1);
+check("nothing sold reads as zeros and no date, not as an error", JSON.stringify(reportSales([], "live", NOW)) === JSON.stringify({ cents: 0, sales: 0, reports: 0, buyers: 0, last30: { cents: 0, sales: 0 }, last7: { cents: 0, sales: 0 }, lastAt: null }));
+check("a sale stamped after 'now' (a clock a little ahead) is in the total, never in 'the last days'", reportSales([sale("s8", "one", -0.01, "g@x.example")], "live", NOW).sales === 1 && reportSales([sale("s8", "one", -0.01, "g@x.example")], "live", NOW).last7.sales === 0);
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");
 process.exit(bad ? 1 : 0);

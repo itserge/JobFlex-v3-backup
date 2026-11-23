@@ -400,6 +400,36 @@ export interface ShopNumbers {
   byPack: Array<{ pack: ReportPack["id"]; name: string; count: number; reports: number; cents: number }>;
 }
 
+/** ROOF REPORT SALES ON ADMIN → REVENUE (owner, 2026-11-23: "then show separately in revenue"). A pack is a one-time
+ *  card payment with no subscription behind it, so it is in none of MRR, ARR or Collected there; the page shows it on
+ *  its own. What buyers paid at checkout, before Stripe's fee — the same money Admin → Instant roof reports counts. */
+export interface ReportSales {
+  cents: number;
+  sales: number;
+  reports: number;
+  buyers: number;
+  last30: { cents: number; sales: number };
+  last7: { cents: number; sales: number };
+  /** When the newest sale was paid; null with none. */
+  lastAt: string | null;
+}
+export function reportSales(purchases: readonly ReportPurchase[], mode: "live" | "test", now: number = Date.now()): ReportSales {
+  const buys = purchases.filter((p) => p.mode === mode && Number.isFinite(p.cents) && p.cents > 0 && !Number.isNaN(Date.parse(p.at)));
+  const within = (days: number) => {
+    const of = buys.filter((p) => { const at = Date.parse(p.at); return at <= now && now - at < days * 86_400_000; });
+    return { cents: of.reduce((a, p) => a + p.cents, 0), sales: of.length };
+  };
+  return {
+    cents: buys.reduce((a, p) => a + p.cents, 0),
+    sales: buys.length,
+    reports: buys.reduce((a, p) => a + (p.reports > 0 ? p.reports : 0), 0),
+    buyers: new Set(buys.map((p) => (p.email ?? "").trim().toLowerCase())).size,
+    last30: within(30),
+    last7: within(7),
+    lastAt: buys.length ? buys.map((p) => p.at).sort().at(-1) ?? null : null,
+  };
+}
+
 /** The admin page's figures from the rows. `mode`: count only live money, or only the test mode's. */
 export function shopNumbers(purchases: readonly ReportPurchase[], orders: readonly ReportOrder[], mode: "live" | "test"): ShopNumbers {
   const buys = purchases.filter((p) => p.mode === mode);
