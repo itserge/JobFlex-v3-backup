@@ -34,6 +34,7 @@ import { browserErrorWords, durationWords, problemOf, reasonWords, screenName, t
 import { detectInAppBrowser } from "./inAppBrowser";
 import { toolPlanBySlug } from "@/lib/toolPlans/shared";
 import { COMP_LANDING_PATH } from "@/lib/compPlan/shared";
+import { isOfferPath } from "@/lib/ads/attributionRules";
 import type { SignupTool } from "@/lib/toolPlans/numbers";
 
 export const LIVE_WINDOW_MINUTES = 30;
@@ -264,6 +265,9 @@ export interface LiveVisitor {
    *  campaign id (`jf_c`), for telling a product's visitors apart (2026-11-17, lib/ads/liveScope). "" when none. */
   landingWord?: string;
   adCampaignId?: string;
+  /** The visit opened the Complimentary giveaway's page (lib/compPlan/shared COMP_LANDING_PATH) — the giveaway's live
+   *  view keeps it (2026-11-23, lib/ads/liveScope). */
+  offer?: boolean;
   /** A signed-in member's organization and user ids, from their events. */
   orgId: string;
   userId: string;
@@ -346,8 +350,9 @@ export interface LiveReport {
   headline: string;
   /** The ad platforms first (always), then any other platform with a visitor. */
   platforms: LivePlatform[];
-  /** The day's organizations from the database, and how many came from ads. */
-  today: { signups: number; fromAds: number };
+  /** The day's organizations from the database, and how many came from ads — and how many of them took the
+   *  Complimentary plan (All traffic counts every sign-up together, owner 2026-11-23). */
+  today: { signups: number; fromAds: number; complimentary?: number };
   /** Fresh organizations no live visitor could be tied to (their visit was
    *  before the window, or the browser blocked analytics). */
   otherSignups: Array<{ orgName: string; ownerEmail: string; at: string; source: string; planLabel: string }>;
@@ -367,8 +372,12 @@ export interface LiveReport {
   totalsStale?: StaleNote;
   /** Where a visit's session replay opens: this + the session id (2026-10-14). */
   replayBase?: string | null;
-  /** Spent on ads today (lib/adSpendToday, 2026-10-15) — filled in by the admin's server action. */
+  /** Spent on ads today (lib/adSpendToday, 2026-10-15) — filled in by the admin's server action. All traffic: every
+   *  connected ad account; a product's page: its own campaigns (lib/ads/spendToday, 2026-11-23). */
   adSpend?: AdSpendToday | null;
+  /** The product this report was read for (its sign-ups and its spend only — actions/trafficDashboard, 2026-11-23);
+   *  absent on All traffic. The visitors are still everyone's: the page narrows them (lib/ads/liveScope). */
+  scopeKey?: string;
 }
 
 /** The SyncState key a name for an ad or campaign id is kept under. */
@@ -1119,6 +1128,7 @@ export function shapeLive(events: LiveEvent[], signups: FreshSignup[], now = Dat
       lockedOut,
       trade: landingTradeOf(visit.map((e) => e.url)) || signupTrade,
       ...(() => { const la = landingAdOf(visit.map((e) => e.url)); return { landingWord: la.word, adCampaignId: la.cid }; })(),
+      ...(visit.some((e) => isOfferPath(pathOf(e))) ? { offer: true } : {}),
       orgId: [...list].reverse().find((e) => e.orgId)?.orgId ?? "",
       userId: [...list].reverse().find((e) => e.userId)?.userId ?? "",
       summary,
@@ -1162,7 +1172,7 @@ export function shapeLive(events: LiveEvent[], signups: FreshSignup[], now = Dat
     dayAgeMinutes: 0,
     headline: "",
     platforms: platformCards(visitors, todays),
-    today: { signups: todays.length, fromAds: todays.filter((s) => signupSource(s).fromAd).length },
+    today: { signups: todays.length, fromAds: todays.filter((s) => signupSource(s).fromAd).length, complimentary: todays.filter((s) => (s.plan ?? "").trim().toUpperCase() === "COMPLIMENTARY").length },
     otherSignups,
     converted: [],
   };
@@ -1184,7 +1194,7 @@ export function prospectsOf(visitors: LiveVisitor[], converted: LiveVisitor[], n
     const c = recent.get(v.id);
     if (c) {
       recent.delete(v.id);
-      out.push({ ...v, stage: "signed-up", signedUpAt: v.signedUpAt ?? c.signedUpAt, signup: v.signup ?? c.signup, trade: v.trade || c.trade, campaign: v.campaign || c.campaign, content: v.content || c.content, landingWord: v.landingWord || c.landingWord, adCampaignId: v.adCampaignId || c.adCampaignId });
+      out.push({ ...v, stage: "signed-up", signedUpAt: v.signedUpAt ?? c.signedUpAt, signup: v.signup ?? c.signup, trade: v.trade || c.trade, campaign: v.campaign || c.campaign, content: v.content || c.content, landingWord: v.landingWord || c.landingWord, adCampaignId: v.adCampaignId || c.adCampaignId, ...(v.offer || c.offer ? { offer: true } : {}) });
       continue;
     }
     if (v.stage === "member" || v.stage === "signing-in") continue;
@@ -1309,6 +1319,8 @@ export interface MapHistory {
   fetchedAt: string;
   /** PostHog did not answer: the span as it last read. */
   stale?: StaleNote;
+  /** The product whose sign-ups the visitors were tied to (as LiveReport.scopeKey). */
+  scopeKey?: string;
 }
 
 /** One HogQL query, one row per person over the span. Only functions the
