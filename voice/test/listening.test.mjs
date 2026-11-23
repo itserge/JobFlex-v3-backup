@@ -4,7 +4,7 @@
 // no sockets:   cd voice && node --test test/listening.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { asksDetail, Call, claimsBooked, figures, LISTEN_EVENT, looksUnfinished, overDeskSays, TURN, wrapsUp } from "../call.mjs";
+import { asksDetail, Call, claimsBooked, figures, LISTEN_EVENT, looksUnfinished, overDeskSays, roundHundredStreet, TURN, wrapsUp } from "../call.mjs";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function mk(app) {
@@ -73,6 +73,15 @@ test("numbers as figures: a numbered street said in words, and digits said one a
   assert.equal(figures("Two hundred seconds."), "202nd.", "what the transcriber wrote for \"two hundred second\"");
   assert.equal(figures("The street is three hundred second, 302, Southeast."), "The street is 302nd, 302, Southeast.");
   for (const [said, n] of [["One sixty-fourth Street", "164th Street"], ["two hundred twenty-first place", "221st place"], ["two twelfth street", "212th street"], ["three oh second street", "302nd street"], ["one hundred and fifth street", "105th street"], ["nine hundredth street", "900th street"], ["Forty-fifth Avenue", "45th Avenue"], ["one hundred eleventh street", "111th street"]]) assert.equal(figures(said), n);
+  // The hundreds in figures and the rest in a word — what the transcriber wrote on the owner's real call (read back as 200).
+  assert.equal(figures("It's 12103 200 Second Street Southeast, Snohomish."), "It's 12103 202nd Street Southeast, Snohomish.");
+  assert.equal(figures("12103 200 2nd St SE"), "12103 202nd St SE");
+  assert.equal(figures("200 seconds."), "202nd.");
+  assert.equal(figures("The street is 200 second, southeast."), "The street is 202nd, southeast.");
+  assert.equal(figures("300 2nd Street Southeast"), "302nd Street Southeast");
+  assert.equal(figures("100 twelfth Avenue"), "112th Avenue");
+  assert.equal(figures("200th second street"), "202nd street");
+  for (const t of ["200 second-hand chairs", "about 200 square feet", "wait 200 seconds please", "200 Street Southeast", "It's 200."]) assert.equal(figures(t), t, t);
   // Figures said one at a time are one number.
   assert.equal(figures("It's 1-4-1-0-3."), "It's 14103.");
   assert.equal(figures("It's one-four-one-zero-three."), "It's 14103.");
@@ -348,4 +357,39 @@ test("'the visit is set' with nothing booked: the desk is told at once, and book
   c.done();
   d.done();
   e.done();
+});
+
+
+test("a street written down as a round hundred is asked about before it is said back — 200th may be 202nd", async () => {
+  assert.equal(roundHundredStreet("It's 12103 200th Street Southeast"), 200);
+  assert.equal(roundHundredStreet("14103 300 Street SE"), 300);
+  assert.equal(roundHundredStreet("12103 202nd Street Southeast"), 0);
+  assert.equal(roundHundredStreet("about 200 square feet"), 0);
+  assert.equal(roundHundredStreet("1200th Street"), 0);
+  // The owner's real call: the transcriber wrote his "two hundred second" as "200th".
+  const c = mk();
+  await c.desk("What's the address for the job?");
+  await c.turn("i1");
+  await c.wrote("i1", "It's 12103 200th Street Southeast, Snohomish.");
+  const note = c.sent.ai.find((m) => m.type === "conversation.item.create" && m.item.role === "system").item.content[0].text;
+  assert.match(note, /CAREFUL — "200th" is how "two hundred second" \(202nd\) is often written down by mistake/);
+  assert.match(note, /Do not say this street back yet\. Ask which it is, once: "Is that two-zero-zero, or two-zero-two\?"/);
+  // Asked once: the same street written the same way again carries no second warning.
+  await c.ev({ type: "response.created" });
+  await c.desk("Is that two-zero-zero, or two-zero-two?");
+  await c.ev({ type: "response.done", response: { status: "completed" } });
+  assert.ok(asksDetail("Is that two-zero-zero, or two-zero-two?"), "digits are coming back: the answer is waited for like any detail");
+  await c.turn("i2");
+  await c.wrote("i2", "It's 200th Street.");
+  const notes = c.sent.ai.filter((m) => m.type === "conversation.item.create" && m.item.role === "system").map((m) => m.item.content[0].text);
+  assert.equal(notes.length, 2);
+  assert.ok(!/CAREFUL/.test(notes[1]));
+  c.done();
+  // A street that is not a round hundred gets no warning.
+  const d = mk();
+  await d.desk("What's the address for the job?");
+  await d.turn("i1");
+  await d.wrote("i1", "12103 two hundred second street southeast");
+  assert.ok(!/CAREFUL/.test(d.sent.ai.find((m) => m.type === "conversation.item.create" && m.item.role === "system").item.content[0].text));
+  d.done();
 });

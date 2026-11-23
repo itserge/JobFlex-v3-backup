@@ -27,8 +27,10 @@ const REALTIME_URL = process.env.OPENAI_REALTIME_URL || `wss://api.openai.com/v1
  *      write down stays in the record
  *   4  2026-11-22: an address or a number is listened to till its end and read a second time in writing; a short
  *      "No" over the desk is answered, not thrown away; no "you're all set" without a booking
+ *   5  2026-11-22: "200 second street" is one street number (202nd); a street written down as a round hundred is
+ *      asked about before it is said back; a question said in digits is answered like any detail
  */
-export const BUILD = 4;
+export const BUILD = 5;
 
 /** The socket to OpenAI: Node's own (22 and newer — what runs on Fly); the `ws` package's on an older Node, so the
  *  rehearsal (test/live.mjs) runs on a laptop that has not been updated. Both take the headers and speak the same events. */

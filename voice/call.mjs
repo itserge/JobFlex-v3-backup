@@ -126,7 +126,9 @@ export const TURN = {
 
 /** The desk has just asked for something people say in pieces — or read one back to be corrected. */
 const DETAIL_ASK = /\b(address|street|avenue|house number|zip|postal|phone|number to reach|best number|good number|callback number|digits?|e-?mail|spell|your (full |first |last )?name|say (it|that) again|one more time|piece by piece|slowly)\b/i;
-export const asksDetail = (text) => DETAIL_ASK.test(String(text || ""));
+/** …or said digits one by one ("Is that two-zero-zero, or two-zero-two?"): digits are coming back. */
+const SAID_DIGITS = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)-(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/i;
+export const asksDetail = (text) => DETAIL_ASK.test(String(text || "")) || SAID_DIGITS.test(String(text || ""));
 const NUMBER_WORD = { zero: "0", oh: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
 const SMALL_WORDS = new Set(["it", "its", "it's", "is", "the", "my", "our", "number", "house", "address", "phone", "at", "um", "uh", "okay", "ok", "so", "and", "yes", "yeah", "sure", "that's", "thats"]);
 /**
@@ -175,6 +177,8 @@ const ORDINALS = {
 const CARDINAL_WORD = `(?:${[...Object.keys(ONES), ...Object.keys(TEENS), ...Object.keys(TENS), "zero", "oh", "hundred", "and"].join("|")})`;
 const STREET_WORD = "(?:street|st|avenue|ave|place|pl|drive|dr|road|rd|way|court|ct|lane|ln|boulevard|blvd|circle|terrace|parkway)";
 const ORDINAL_PHRASE = new RegExp(`\\b((?:${CARDINAL_WORD}[\\s-]+)*)(${Object.keys(ORDINALS).join("|")})\\b(?=(\\s+${STREET_WORD}\\b)?)`, "gi");
+/** "200 second", "300 2nd", "100 twelfth" — where a street, a direction or the end of the sentence follows (never "200 second-hand", "200 square feet"). */
+const HUNDRED_AND_ORDINAL = new RegExp(`\\b([1-9])00(?:th)?[\\s-]+(${Object.keys(ORDINALS).filter((w) => w !== "hundredth").join("|")}|\\d{1,2}(?:st|nd|rd|th))\\b(?=\\s+(?:${STREET_WORD}|north|south|east|west|northeast|northwest|southeast|southwest|ne|nw|se|sw)\\b|\\s*[,.;!?]|\\s*$)`, "gi");
 const suffix = (n) => (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th");
 /** "three hundred" + "second" → 302; "one sixty" + "fourth" → 164; "two" + "twelfth" → 212. null = not a street number. */
 function ordinalValue(words, ordinal) {
@@ -200,7 +204,17 @@ function ordinalValue(words, ordinal) {
 }
 /** A caller's written words with their numbers as figures: numbered streets ("302nd Street"), and digits said one by one ("14103"). */
 export function figures(text) {
-  let out = String(text || "").replace(ORDINAL_PHRASE, (whole, before, ordinal, street) => {
+  // "200 Second Street", "200 2nd St", "200 seconds" — the hundreds in figures and the rest in a word is what the
+  // transcriber writes for "two hundred second" when it takes the first words for a number of their own (the owner's
+  // real call on build 4, 2026-11-22: the desk read his 202nd Street back as 200). One street number.
+  let out = String(text || "").replace(HUNDRED_AND_ORDINAL, (whole, hundreds, ordinal) => {
+    const word = ordinal.toLowerCase();
+    const rest = ORDINALS[word] ?? Number.parseInt(word, 10);
+    if (!Number.isFinite(rest) || rest < 1 || rest > 99) return whole;
+    const n = Number(hundreds) * 100 + rest;
+    return `${n}${suffix(n)}`;
+  });
+  out = out.replace(ORDINAL_PHRASE, (whole, before, ordinal, street) => {
     // The number words before the ordinal, each with where it starts: a house number said just before the street
     // ("one two one zero three two hundred second street") is not part of the street's number — the longest run that
     // reads as one is taken, and what stands before it is left as it was.
@@ -222,6 +236,18 @@ export function figures(text) {
   });
   return out;
 }
+
+/**
+ * A street written down as a round hundred — "200th Street" — is how "two hundred second Street" (202nd) comes out
+ * of a transcriber that drops the last word. It happened to the owner's own address on a real call (2026-11-22, the
+ * desk read 202nd back as 200), and the rehearsal's hear-back wrote the desk's own spoken "302nd" as "300th". Neither
+ * the ear nor the written version settles it; a question does. Returns the hundred (200), or 0.
+ */
+export function roundHundredStreet(text) {
+  const m = new RegExp(`\\b([1-9])00(?:th)?\\s+${STREET_WORD}\\b`, "i").exec(String(text || ""));
+  return m ? Number(m[1]) * 100 : 0;
+}
+const DIGIT_WORD = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
 
 /** Digits or number words in a row: what a second, written reading is worth having for. */
 const HAS_NUMBERS = /\d{3,}|\b(zero|oh|one|two|three|four|five|six|seven|eight|nine)\b[\s,.-]+\b(zero|oh|one|two|three|four|five|six|seven|eight|nine|hundred)\b/i;
@@ -356,6 +382,8 @@ export class Call {
     this.endHeld = false;
     this.addressAsked = false;
     this.nameAsked = false;
+    /** Round-hundred streets already asked about on this call ("Is that two-zero-zero, or two-zero-two?"). */
+    this.roundAsked = new Set();
     /** The desk just told the caller a visit is set, and none is booked: put right when its turn is done (twice at most). */
     this.claimPending = false;
     this.claimFixes = 0;
@@ -656,7 +684,15 @@ export class Call {
     this.stats.notes += 1;
     const said = lines.join(" ").slice(0, 400);
     const asFigures = figures(said);
-    const text = `NOTE-TAKER — the caller's last words, as a second listener wrote them down: "${said}"${asFigures !== said ? ` — with the numbers as figures: "${asFigures}"` : ""}`;
+    // A round-hundred street is asked about before it is said back — once for each such street on a call.
+    const round = roundHundredStreet(asFigures);
+    let careful = "";
+    if (round && !this.roundAsked.has(round)) {
+      this.roundAsked.add(round);
+      const d = DIGIT_WORD[round / 100];
+      careful = ` CAREFUL — "${round}th" is how "${d} hundred second" (${round + 2}nd) is often written down by mistake. Do not say this street back yet. Ask which it is, once: "Is that ${d}-zero-zero, or ${d}-zero-two?"`;
+    }
+    const text = `NOTE-TAKER — the caller's last words, as a second listener wrote them down: "${said}"${asFigures !== said ? ` — with the numbers as figures: "${asFigures}"` : ""}${careful}`;
     this.aiSend({ type: "conversation.item.create", item: { type: "message", role: "system", content: [{ type: "input_text", text }] } });
   }
 

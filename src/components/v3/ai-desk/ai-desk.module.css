@@ -2324,3 +2324,58 @@
 .checkBanner > .confirm {
   grid-column: 1 / -1;
 }
+
+/* QUICK SETUP (2026-11-22): the name callers hear, the whole desk from the website — and what is on the calls now. */
+.quick {
+  display: grid;
+  gap: 12px;
+}
+.quickHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+.quickLive {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.quickLive[data-desk-on-calls="1"]::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--k-ok);
+  vertical-align: 1px;
+}
+.quickRow {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.quickLabel {
+  font-size: 13px;
+  font-weight: 700;
+}
+.quickOk {
+  color: var(--k-ok-dark);
+  font-weight: 600;
+}
+/* What is on the screen and not on the calls yet. */
+.notLive {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--k-warn);
+  background: var(--k-warn-soft);
+  font-weight: 600;
+}
+.helloFix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}

@@ -166,6 +166,17 @@ The Blueprint estimator's result (owner, 2026-10-17): the estimate is the
 wide main column with a subtotal on every trade group; "Found on your plans"
 stands beside it and stays in view; the total and Create proposal sit at the
 top; the run's timing lives under "Notes and checks".
+"Your business" opens with **Quick setup** (owner, 2026-11-22: "more friendly
+and easy to set up"): one card, a row per answer — a bold label, the field
+with its button on the right, one plain line under them. First "The name
+callers hear" (an outline button, "Save the name"; the line under it is the
+hello word for word, or a red line when the account's name is one or two
+letters). Then "Your website" with the card's one filled button, "Set up my
+desk from my website". The card's head carries what is on the calls now at
+the right — a green dot and "On your calls now: <kind> · saved <date>". What
+is typed and not saved to the desk gets a warn-toned bar under its own field
+("Not on your calls yet — …"), never a modal. A press that replaces a desk
+already set up asks first in the card's own confirm row.
 
 Light mode only. Keep the existing drafting grid behind content, never over
 type. Resting cards have no shadow (`--shadow-sm` and `--shadow-md` are `none`).

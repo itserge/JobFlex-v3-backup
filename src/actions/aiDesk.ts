@@ -24,16 +24,16 @@ import { friendlyAIError, getOpenAI, isOpenAIEnabled, resolveOpenAIModel, sampli
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { notePaidCall } from "@/lib/trialMeter";
 import { readDeskSettings, saveDeskSettings } from "@/lib/aiDesk/numbers";
-import { cleanWebsiteWords, pageWords, siteName, sitePages, WEBSITE_SYSTEM, websitePrompt } from "@/lib/aiDesk/website";
+import { cleanWebsiteRead, pageWords, siteName, sitePages, WEBSITE_SYSTEM, websitePrompt } from "@/lib/aiDesk/website";
 import { siteUrl } from "@/lib/subFinder/email";
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
-import { cleanLeadCalls, clock, DESK_FORWARDING, DESK_LISTEN, DESK_MODES, DESK_PACK, dollars, LISTEN_WORDS, listenBrief, minutesLeftWords, minutesOf, transcribeBrief, validTimezone, VOICES, type DeskBalance, type DeskForwarding, type DeskLeadCalls, type DeskListen, type DeskMode, type DeskPackRecord, type DeskVoice } from "@/lib/aiDesk/shared";
+import { cleanLeadCalls, clock, DESK_FORWARDING, DESK_LISTEN, DESK_MODES, DESK_PACK, dollars, LISTEN_WORDS, listenBrief, minutesLeftWords, minutesOf, cleanSayName, nameLooksUnfinished, transcribeBrief, validTimezone, VOICES, type DeskBalance, type DeskForwarding, type DeskLeadCalls, type DeskListen, type DeskMode, type DeskPackRecord, type DeskVoice } from "@/lib/aiDesk/shared";
 import { leadCallReadiness } from "@/lib/aiDesk/leadCalls";
 import { answerHoursWords, checkAnswerHours, checkLeadCallHours, leadCallHoursWords, type DeskAnswerHours } from "@/lib/aiDesk/answerHours";
 import { deskBalanceFor, readDeskPacks, setAutoTopUp, settleDeskUse } from "@/lib/aiDesk/minutes";
 import { chargePackOnFile, finishPackCheckout, startPackPurchase, type PackStep } from "@/lib/aiDesk/packs";
-import { ASK_FORMAT, cleanCompose, cleanProfile, COMPOSE_SYSTEM, composePrompt, deskInstructions, EMPTY_PROFILE, gapQuestions, helloFor, profileFromFacts, withFinancingAnswer, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
+import { ASK_FORMAT, cleanCompose, cleanProfile, COMPOSE_SYSTEM, composePrompt, deskInstructions, EMPTY_PROFILE, gapQuestions, helloFor, profileFromFacts, renameGreeting, spokenName, withFinancingAnswer, type CompanyFacts, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
 import { deskFinancingAnswer } from "@/lib/financing/desk";
 import { companyFacts } from "@/lib/aiDesk/facts";
 import { currentForwardCheck, deskNumberFor, noteForwardCheck, startForwardTest } from "@/lib/aiDesk/forwardTest";
@@ -93,9 +93,15 @@ const uniq = (xs: string[]) => Array.from(new Set(xs.map((x) => x.trim()).filter
  */
 export async function readDeskWebsite(websiteRaw?: string): Promise<DeskActionResult<{ text: string; site: string; pages: number }>> {
   const { organizationId, user } = await requireManager();
-  if (!isOpenAIEnabled()) return { ok: false, error: "Reading your website needs the AI service, which is not set up on this workspace." };
   const facts = await companyFacts(organizationId);
   if (!facts) return { ok: false, error: "Not found." };
+  const r = await readSite(organizationId, user.id, facts, websiteRaw);
+  return r.ok ? { ok: true, text: r.text, site: r.site, pages: r.pages } : r;
+}
+
+/** The company's site, opened and read: its description, and its name and kind of business when the pages state them. */
+async function readSite(organizationId: string, actorId: string, facts: CompanyFacts, websiteRaw?: string): Promise<DeskActionResult<{ text: string; name: string; kind: string; site: string; pages: number }>> {
+  if (!isOpenAIEnabled()) return { ok: false, error: "Reading your website needs the AI service, which is not set up on this workspace." };
   const typed = (websiteRaw ?? "").trim().slice(0, 200);
   const start = siteUrl(typed || facts.website);
   if (!start) return { ok: false, error: typed ? "That doesn't look like a website address — try yourcompany.com. (A Facebook or Yelp page can't be read.)" : "Type your website's address — yourcompany.com." };
@@ -111,11 +117,11 @@ export async function readDeskWebsite(websiteRaw?: string): Promise<DeskActionRe
   const pages = [home, ...more].map((x) => ({ url: x.url, text: pageWords(x.html) })).filter((x) => x.text.length > 80);
   if (!pages.length) return { ok: false, error: `${siteName(start)} opened, but there were no words on it to read — describe your business in the box instead.` };
   try {
-    const text = cleanWebsiteWords(await askJson(WEBSITE_SYSTEM, websitePrompt(facts.name, pages), 0.2));
+    const { text, name, kind } = cleanWebsiteRead(await askJson(WEBSITE_SYSTEM, websitePrompt(facts.name, pages), 0.2));
     if (!text) return { ok: false, error: `${siteName(start)} doesn't say much about the business — describe it in the box instead.` };
     void notePaidCall("openai", "desk-website", { orgId: organizationId }).catch(() => null);
-    await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Read ${siteName(home.url)} for the AI desk's description (${pages.length} page${pages.length === 1 ? "" : "s"})` });
-    return { ok: true, text, site: siteName(home.url), pages: pages.length };
+    await logActivity({ organizationId, actorId, kind: TRAIL_KINDS.SETTINGS, summary: `Read ${siteName(home.url)} for the AI desk's description (${pages.length} page${pages.length === 1 ? "" : "s"})` });
+    return { ok: true, text, name, kind, site: siteName(home.url), pages: pages.length };
   } catch (err) {
     return { ok: false, error: friendlyAIError(err, "reading your website") };
   }
@@ -125,12 +131,18 @@ export async function readDeskWebsite(websiteRaw?: string): Promise<DeskActionRe
  * The owner's words about the company → the desk's profile. With nothing said, the
  * profile is the facts on file (no model call) and the questions are what is missing.
  */
-export async function composeDeskProfile(briefRaw: string): Promise<DeskActionResult<{ profile: DeskProfile; questions: string[]; samples: DeskFaq[]; review: DeskReviewItem[] }>> {
+export async function composeDeskProfile(briefRaw: string, businessRaw?: string): Promise<DeskActionResult<{ profile: DeskProfile; questions: string[]; samples: DeskFaq[]; review: DeskReviewItem[]; business: string }>> {
   const { organizationId, user } = await requireManager();
   const brief = (briefRaw ?? "").replace(/\r/g, "").trim().slice(0, 4000);
   const facts = await companyFacts(organizationId);
   if (!facts) return { ok: false, error: "Not found." };
-  const current = await readDeskSettings(organizationId);
+  const read = await readDeskSettings(organizationId);
+  // The kind of business on the screen is not the one the desk was preset for (owner, 2026-11-22: "when i change …
+  // different company set up and nature looks like its not getting and following new set up" — a desk moved from
+  // flooring to closets kept answering from the flooring write-up): the words start from a fresh preset for it.
+  const business = cleanBusiness(businessRaw);
+  const fresh = business.length >= 2 && !sameKind(business, read.business) ? await buildPreset(organizationId, business, facts) : null;
+  const current = fresh ? { ...read, business, profile: fresh.preset.profile, review: fresh.preset.review } : read;
   // The preset (or the instructions as last saved) is where the owner's words start — not a blank page.
   const base = current.profile ?? profileFromFacts(facts);
   let profile = base;
@@ -158,7 +170,7 @@ export async function composeDeskProfile(briefRaw: string): Promise<DeskActionRe
   await saveDeskSettings(organizationId, { ...current, brief, profile, review, profileUpdatedAt: new Date().toISOString(), questions });
   await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: brief ? "Wrote the AI desk's instructions from the company description" : "Started the AI desk's instructions from what JobFlex has on file" });
   revalidatePath(SETTINGS_PATH);
-  return { ok: true, profile, questions, samples, review, note: questions.length ? `Written. The desk still has ${questions.length} question${questions.length === 1 ? "" : "s"} for you below.` : "Written — the desk has what it needs." };
+  return { ok: true, profile, questions, samples, review, business: current.business, note: questions.length ? `Written. The desk still has ${questions.length} question${questions.length === 1 ? "" : "s"} for you below.` : "Written — the desk has what it needs." };
 }
 
 /**
@@ -168,10 +180,39 @@ export async function composeDeskProfile(briefRaw: string): Promise<DeskActionRe
  */
 export async function presetDeskProfile(businessRaw: string): Promise<DeskActionResult<{ profile: DeskProfile; review: DeskReviewItem[]; questions: string[]; business: string; trades: string[] }>> {
   const { organizationId, user } = await requireManager();
-  const business = (businessRaw ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const business = cleanBusiness(businessRaw);
   if (business.length < 2) return { ok: false, error: "Type what kind of business you are — roofing, remodeling, tile…" };
   const facts = await companyFacts(organizationId);
   if (!facts) return { ok: false, error: "Not found." };
+  const { preset, typed } = await buildPreset(organizationId, business, facts);
+  const { review, trades } = preset;
+  const current = await readDeskSettings(organizationId);
+  // A new preset for the same kind of business never throws away what the owner described: the write-up stays. For
+  // another kind of business (2026-11-22) it goes — a closet company must not answer from a flooring company's words.
+  const sameBusiness = !current.business || sameKind(business, current.business);
+  const profile = { ...preset.profile, knowledge: sameBusiness ? (current.profile?.knowledge ?? "") : "" };
+  const questions = gapQuestions(profile, new Set(review.map((r) => r.key)));
+  await saveDeskSettings(organizationId, { ...current, business, profile, review, questions, profileUpdatedAt: new Date().toISOString() });
+  const named = trades.length ? trades.join(", ") : business;
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Preset the AI desk for ${named}` });
+  revalidatePath(SETTINGS_PATH);
+  const missed = typed.length ? ` No preset for ${typed.join(", ")} yet — check the services.` : "";
+  const fresh = sameBusiness || !current.profile?.knowledge ? "" : ` Started fresh: what the desk knew about ${current.business.toLowerCase()} is gone.`;
+  return { ok: true, profile, review, questions, business, trades, note: `Preset for ${named.toLowerCase()}. ${review.length} part${review.length === 1 ? "" : "s"} to check — highlighted below.${fresh}${missed}` };
+}
+
+const cleanBusiness = (raw: unknown): string => (typeof raw === "string" ? raw : "").replace(/\s+/g, " ").trim().slice(0, 200);
+/** Two descriptions of a business are the same kind when they name the same trades (the presets they match) and the same other words. */
+function sameKind(a: string, b: string): boolean {
+  const key = (t: string) => {
+    const m = matchBusiness(t);
+    return [...m.packs.map((p) => p.key), ...m.unknown.map((u) => u.toLowerCase())].sort().join("|");
+  };
+  return key(a) === key(b);
+}
+
+/** The preset for a kind of business from the company's details; words no preset knows are written by the model in the same shape. */
+async function buildPreset(organizationId: string, business: string, facts: CompanyFacts): Promise<{ preset: ReturnType<typeof presetProfile>; typed: string[] }> {
   const { packs, unknown } = matchBusiness(business);
   const written: TradePack[] = [];
   const typed: string[] = [];
@@ -184,18 +225,82 @@ export async function presetDeskProfile(businessRaw: string): Promise<DeskAction
       typed.push(...unknown);
     }
   } else typed.push(...unknown);
-  const preset = presetProfile([...packs, ...written], facts, typed);
-  const { review, trades } = preset;
+  return { preset: presetProfile([...packs, ...written], facts, typed), typed };
+}
+
+/**
+ * THE NAME CALLERS HEAR (owner, 2026-11-22: the account was saved as "d" and the desk said "Hello, it's D" — "when i
+ * name comany name should say hello smartspace closet"). Kept with the desk, not on the account: invoices and the
+ * rest of JobFlex keep the account's name. The hello and the first line about the company follow it at once; a hello
+ * the owner wrote keeps their words (lib/aiDesk/profile renameGreeting).
+ */
+export async function setDeskName(nameRaw: string): Promise<DeskActionResult<{ name: string; sayName: string; profile: DeskProfile | null }>> {
+  const { organizationId, user } = await requireManager();
+  const facts = await companyFacts(organizationId);
+  if (!facts) return { ok: false, error: "Not found." };
+  const typed = cleanSayName(nameRaw);
+  // The account's own name typed back: the desk has no name of its own.
+  const sayName = typed && typed.toLowerCase() !== facts.accountName.trim().toLowerCase() ? typed : "";
+  const name = sayName || facts.accountName;
+  if (nameLooksUnfinished(name)) return { ok: false, error: "Type the name callers should hear — \"Smart Space Closet\"." };
   const current = await readDeskSettings(organizationId);
-  // A new preset never throws away what the owner described: the write-up stays.
-  const profile = { ...preset.profile, knowledge: current.profile?.knowledge ?? "" };
-  const questions = gapQuestions(profile, new Set(review.map((r) => r.key)));
-  await saveDeskSettings(organizationId, { ...current, business, profile, review, questions, profileUpdatedAt: new Date().toISOString() });
-  const named = trades.length ? trades.join(", ") : business;
-  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Preset the AI desk for ${named}` });
+  const profile = current.profile ? renamed(current.profile, facts.name, name) : null;
+  await saveDeskSettings(organizationId, { ...current, sayName, profile, profileUpdatedAt: profile ? new Date().toISOString() : current.profileUpdatedAt });
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Set the name the AI desk answers with to ${name}` });
   revalidatePath(SETTINGS_PATH);
-  const missed = typed.length ? ` No preset for ${typed.join(", ")} yet — check the services.` : "";
-  return { ok: true, profile, review, questions, business, trades, note: `Preset for ${named.toLowerCase()}. ${review.length} part${review.length === 1 ? "" : "s"} to check — highlighted below.${missed}` };
+  return { ok: true, name, sayName, profile, note: `Callers now hear "${spokenName(name)}".` };
+}
+
+/** A profile after the company's name changed: the hello, and the line about the company where it opens with the old name. */
+function renamed(p: DeskProfile, oldName: string, newName: string): DeskProfile {
+  const about = p.about.startsWith(`${oldName} `) ? `${newName}${p.about.slice(oldName.length)}` : p.about;
+  return { ...p, greeting: renameGreeting(p.greeting, oldName, newName), about };
+}
+
+/**
+ * "SET UP MY DESK FROM MY WEBSITE" (owner, 2026-11-22: "when applying link of the web side let option to read from web
+ * side and pre fill smart ai desk whats needed to unsfer call to bring more bussines"). One press: the site is read
+ * (readSite), the name callers hear is taken from it when the desk has none of its own, the desk is preset for the
+ * kind of business the site shows, and the site's own words are written up on top — saved, with the sensitive parts
+ * marked to check, like any preset. Nothing the pages do not state is added.
+ */
+export async function setupDeskFromWebsite(websiteRaw?: string): Promise<DeskActionResult<{ profile: DeskProfile; review: DeskReviewItem[]; questions: string[]; samples: DeskFaq[]; business: string; brief: string; name: string; sayName: string; site: string; pages: number }>> {
+  const { organizationId, user } = await requireManager();
+  const onFile = await companyFacts(organizationId);
+  if (!onFile) return { ok: false, error: "Not found." };
+  const site = await readSite(organizationId, user.id, onFile, websiteRaw);
+  if (!site.ok) return site;
+  const read = await readDeskSettings(organizationId);
+  // The site's name for the company is used when the desk has none of its own and the account's is not a name to
+  // answer the phone with, or is another name altogether.
+  const same = (a: string, b: string) => spokenName(a).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "") === spokenName(b).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const sayName = read.sayName || (site.name && !nameLooksUnfinished(site.name) && !same(site.name, onFile.accountName) ? site.name : "");
+  const facts: CompanyFacts = { ...onFile, name: sayName || onFile.accountName };
+  const business = cleanBusiness(site.kind) || read.business || facts.trades.join(", ");
+  if (business.length < 2) return { ok: false, error: `${site.site} doesn't say what kind of business this is — type it under "What kind of business are you?" and press Preset the desk.` };
+  const { preset } = await buildPreset(organizationId, business, facts);
+  const brief = site.text.slice(0, 4000);
+  let profile = preset.profile;
+  let questions: string[] = [];
+  let samples: DeskFaq[] = [];
+  try {
+    await enforceRateLimit(`aidesk-compose:${organizationId}`, 30, HOUR, "desk rewrites");
+    const composed = cleanCompose(await askJson(COMPOSE_SYSTEM, composePrompt(brief, facts, preset.profile), 0.3), preset.profile);
+    profile = composed.profile;
+    questions = composed.questions;
+    samples = composed.samples;
+  } catch (err) {
+    return { ok: false, error: err instanceof Error && /Too many/.test(err.message) ? err.message : friendlyAIError(err, "writing the desk's instructions") };
+  }
+  // The hello is ours for this name, whatever the model made of it: a site never dictates how the phone is answered.
+  profile = { ...profile, greeting: helloFor(facts) };
+  const review = reviewAfterCompose(preset.profile, profile, preset.review);
+  questions = uniq([...questions, ...gapQuestions(profile, new Set(review.map((r) => r.key)))]).slice(0, 6);
+  await saveDeskSettings(organizationId, { ...read, sayName, business, brief, profile, review, questions, profileUpdatedAt: new Date().toISOString() });
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Set the AI desk up from ${site.site} (${business})` });
+  revalidatePath(SETTINGS_PATH);
+  const named = spokenName(facts.name);
+  return { ok: true, profile, review, questions, samples, business, brief, name: facts.name, sayName, site: site.site, pages: site.pages, note: `Set up from ${site.site}: the desk answers as ${named} (${business.toLowerCase()}) and is on your calls now. ${review.length ? `${review.length} part${review.length === 1 ? " is" : "s are"} highlighted below to look over when you have a minute.` : "Nothing left to check."}` };
 }
 
 /**

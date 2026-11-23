@@ -159,6 +159,9 @@ export type DeskSettings = {
   questions: string[];
   /** The kind of business, as the contractor typed it ("roofing, gutters") — what the desk was preset for. */
   business: string;
+  /** The name callers hear, when it is not the account's own business name (owner, 2026-11-22: the account was saved
+   *  as "d" and the desk said "Hello, it's D" — "should say hello smartspace closet"). "" = the account's name. */
+  sayName: string;
   /** The parts of the profile the contractor should still check (lib/aiDesk/tradePresets), highlighted until they do. */
   review: DeskReviewItem[];
   /** The desk calls new leads (owner, 2026-10-31; lib/aiDesk/leadCalls): a lead with a phone that nobody reached
@@ -189,7 +192,7 @@ export function cleanLeadCalls(raw: unknown): DeskLeadCalls {
   };
 }
 
-export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", listen: "balanced", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, paused: false, answerHours: DEFAULT_ANSWER_HOURS };
+export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", listen: "balanced", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", sayName: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, paused: false, answerHours: DEFAULT_ANSWER_HOURS };
 
 /** The zones a US/Canadian contractor picks from; any IANA zone is accepted on save. */
 export const US_TIMEZONES: ReadonlyArray<{ id: string; label: string }> = [
@@ -232,6 +235,11 @@ const upgraded = (p: DeskProfile): DeskProfile => {
 };
 
 /** The stored JSON, read tolerantly: anything unreadable is the default. */
+/** A name as typed, fit to be said and stored: one line, no markup, 60 characters. */
+export const cleanSayName = (v: unknown): string => (typeof v === "string" ? v.replace(/[<>"\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60) : "");
+/** A business name nobody would answer the phone with — one or two letters, a test entry ("d", "x1"). */
+export const nameLooksUnfinished = (name: string): boolean => (name || "").replace(/[^\p{L}\p{N}]+/gu, "").length < 3;
+
 export function parseDeskSettings(json: string | null | undefined): DeskSettings {
   if (!json) return { ...DEFAULT_DESK };
   try {
@@ -248,6 +256,7 @@ export function parseDeskSettings(json: string | null | undefined): DeskSettings
       profileUpdatedAt: typeof raw.profileUpdatedAt === "string" ? raw.profileUpdatedAt : null,
       questions: Array.isArray(raw.questions) ? raw.questions.filter((x): x is string => typeof x === "string").slice(0, 8) : [],
       business: typeof raw.business === "string" ? raw.business.replace(/\s+/g, " ").trim().slice(0, 200) : "",
+      sayName: cleanSayName(raw.sayName),
       review: cleanReview(raw.review),
       leadCalls: cleanLeadCalls(raw.leadCalls),
       paused: raw.paused === true,
