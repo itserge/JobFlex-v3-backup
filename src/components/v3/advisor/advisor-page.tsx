@@ -1,6 +1,6 @@
 "use client";
 
-// BUSINESS ADVISOR · THE PAGE (2026-11-23, stages 2–3 — an internal test). Three screens so far, as the owner
+// BUSINESS ADVISOR · THE PAGE (2026-11-23, stages 2–6 — an internal test). Three screens so far, as the owner
 // approved them in the tap-through preview: the welcome; "What would you like help with first?"; and the company's
 // card — its focus, what JobFlex already holds about it, and its numbers for a period, each with where it comes from
 // and what it leaves out. The one thing a person can change here is the focus (actions/advisor saveAdvisorFocus);
@@ -16,7 +16,9 @@ import type { KnownFact, KnownGroup } from "@/lib/advisor/known";
 import { LABEL_WORD, WINDOWS, money, type AgeBucket, type Metric } from "@/lib/advisor/numbers";
 import type { AdvisorView } from "@/lib/advisor/server";
 import { FIELD_GROUPS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
+import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import s from "./advisor.module.css";
+import { useAdvisorMic } from "./use-advisor-mic";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -68,6 +70,12 @@ const ICONS: Record<string, React.ReactNode> = {
       <path d="M9 4V2.5h6V4M8.5 10h7M8.5 14h7M8.5 18h4" />
     </>
   ),
+  mic: (
+    <>
+      <path d="M9 3.5h6v10H9z" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" />
+    </>
+  ),
 };
 ICONS.team = ICONS.customers;
 
@@ -99,17 +107,37 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
   const [words, setWords] = useState("");
   const [tellError, setTellError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Were the words in the box spoken (at least in part)? Kept with the message, and with each fact read from it.
+  const [spoken, setSpoken] = useState(false);
+  // What was heard goes into the same box, after anything already typed there: read it, fix it, then Send.
+  const mic = useAdvisorMic((heard) => {
+    setWords((typed) => joinWords(typed, heard));
+    setSpoken(true);
+    setTellError(null);
+    setNote(null);
+  });
+  const typing = (text: string) => {
+    setWords(text);
+    if (!text.trim()) {
+      setSpoken(false);
+      mic.rest();
+    }
+  };
 
   const tell = () =>
     start(async () => {
       setTellError(null);
       setNote(null);
       try {
-        const res = await tellAdvisor(words);
+        const res = await tellAdvisor(words, spoken ? "voice" : "text");
         if (!res.ok) return setTellError(res.error);
         setDraft(res.draft);
         setNote(res.note);
-        if (res.understood) setWords("");
+        mic.rest();
+        if (res.understood) {
+          setWords("");
+          setSpoken(false);
+        }
       } catch {
         setTellError("That did not go through. Check the connection and try again.");
       }
@@ -348,7 +376,7 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                     <div className={s.bizRow} key={f.key} data-advisor-told-fact={f.key}>
                       <dt>
                         {f.label}
-                        <small>Your words, confirmed by you</small>
+                        <small>{f.source === "owner_voice" ? "You said it, and confirmed it" : "Your words, confirmed by you"}</small>
                       </dt>
                       <dd>
                         <i className={cx(s.dot, s.dotTold)} />
@@ -510,19 +538,95 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
             ) : (
               <p className={s.quote}>For example: “We do roofing, have two crews, sell around $100K a month, and I want to grow but cash is tight.”</p>
             )}
+            <div className={s.mic} data-advisor-mic data-mic-state={mic.state}>
+              {mic.state === "recording" ? (
+                <>
+                  <span className={s.recDot} aria-hidden="true" />
+                  <div className={s.micText}>
+                    <b>Recording</b>
+                    <span data-mic-clock>
+                      {clock(mic.seconds)} of {clock(TAKE_MAX_SECONDS)}
+                    </span>
+                  </div>
+                  <button className={cx(s.btn, s.primary)} type="button" onClick={mic.stop} data-mic-stop>
+                    Stop — I&apos;m done
+                  </button>
+                  <button className={s.quiet} type="button" onClick={mic.cancel} data-mic-cancel>
+                    Cancel
+                  </button>
+                </>
+              ) : mic.state === "processing" ? (
+                <>
+                  <span className={s.spin} aria-hidden="true" />
+                  <div className={s.micText}>
+                    <b>{MIC_WORDS.processing}</b>
+                    <span>This takes a few seconds.</span>
+                  </div>
+                </>
+              ) : mic.state === "asking" ? (
+                <>
+                  <span className={s.micWait} aria-hidden="true">
+                    <Icon name="mic" />
+                  </span>
+                  <div className={s.micText}>
+                    <b>Allow the microphone</b>
+                    <span>{MIC_WORDS.asking}</span>
+                  </div>
+                  <button className={s.quiet} type="button" onClick={mic.cancel} data-mic-cancel>
+                    Cancel
+                  </button>
+                </>
+              ) : mic.state === "failed" ? (
+                <>
+                  <div className={s.micText}>
+                    <b>Your recording is still here</b>
+                    <span>It was not turned into text yet.</span>
+                  </div>
+                  <button className={cx(s.btn, s.primary)} type="button" onClick={mic.retry} data-mic-retry>
+                    Try again
+                  </button>
+                  <button className={s.quiet} type="button" onClick={mic.discard} data-mic-discard>
+                    Discard it
+                  </button>
+                </>
+              ) : mic.state === "unsupported" ? (
+                <div className={s.micText}>
+                  <b>Type it below</b>
+                  <span>{MIC_WORDS.unsupported}</span>
+                </div>
+              ) : (
+                <>
+                  <button className={s.micBtn} type="button" disabled={busy} onClick={mic.start} aria-label={draft.rows.length ? "Record a correction or more about your business" : "Record yourself telling about your business"} data-mic-start>
+                    <Icon name="mic" />
+                  </button>
+                  <div className={s.micText}>
+                    <b>{mic.state === "heard" ? "Tap to add more" : draft.rows.length ? "Tap to say a correction, or more" : "Tap and tell me about your business"}</b>
+                    <span>Up to 2 minutes at a time. Or type it below — both work the same.</span>
+                  </div>
+                </>
+              )}
+            </div>
+            {mic.message && mic.state !== "processing" && mic.state !== "asking" && mic.state !== "unsupported" ? (
+              <p className={mic.trouble ? s.error : s.noteOk} role={mic.trouble ? "alert" : "status"} data-mic-message>
+                {mic.message}
+              </p>
+            ) : null}
             <label className={s.field}>
-              <span>{draft.rows.length ? "Add or correct something" : "Your words"}</span>
+              <span>{mic.state === "heard" ? "What I heard — fix anything" : draft.rows.length ? "Add or correct something" : "Your words"}</span>
               <textarea
                 className={s.textarea}
                 value={words}
                 maxLength={TEXT_MAX}
                 disabled={busy}
-                onChange={(e) => setWords(e.target.value)}
+                onChange={(e) => typing(e.target.value)}
                 placeholder={draft.rows.length ? "For example: No, we have three crews, not two." : "What kind of work you do, how many crews, about how much you sell in a month, where your leads come from, what holds you back…"}
                 data-advisor-words
+                data-spoken={spoken ? "yes" : "no"}
               />
             </label>
-            <p className={s.fine}>Only what you type here is sent to the AI reader. Your JobFlex records, clients and company name are not sent.</p>
+            <p className={s.fine}>
+              Only what you type or say here is sent to the AI reader. Your JobFlex records, clients and company name are not sent. {MIC_WORDS.kept}
+            </p>
             {tellError ? (
               <p className={s.error} role="alert" data-advisor-tell-error>
                 {tellError}

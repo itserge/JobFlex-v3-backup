@@ -1,6 +1,6 @@
 "use server";
 
-// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3 and 5). What a person can do: choose what they want
+// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3, 5 and 6). What a person can do: choose what they want
 // help with first; tell the Advisor about the business in their own words; answer what it will not guess; untick a
 // row; and Save. Every action asks the lock first (lib/advisor/access canUseAdvisor — the same rule as the page and
 // the menu), then the role. One of them — tellAdvisor — asks a model, after the day's spending limit, and with the
@@ -68,18 +68,22 @@ export type SaveResult = { ok: true; saved: number; told: SavedFact[]; draft: Dr
 
 const NOTHING_UNDERSTOOD = "I could not pick a fact out of that. Try saying what kind of work you do, how many crews you have, and about how much you sell in a month.";
 
-/** The owner's own words. They are kept first; then, inside today's limit, a model reads them and code checks what it read. */
-export async function tellAdvisor(text: string): Promise<TellResult> {
+/**
+ * The owner's own words — typed, or spoken and then read by them in the box (`how`; stage 6). They are kept first;
+ * then, inside today's limit, a model reads them and code checks what it read.
+ */
+export async function tellAdvisor(text: string, how: "text" | "voice" = "text"): Promise<TellResult> {
   const g = await gate();
   if (!g.ok) return g;
   const said = typeof text === "string" ? text.trim().slice(0, TEXT_MAX) : "";
-  if (said.length < TEXT_MIN) return { ok: false, error: "Type a sentence or two about your business first." };
+  if (said.length < TEXT_MIN) return { ok: false, error: "Type or say a sentence or two about your business first." };
+  const kind = how === "voice" ? "voice" : "text";
   try {
     const thread = await threadOf(g.org, g.userId);
-    await addMessage(g.org, thread.id, "owner", said);
+    await addMessage(g.org, thread.id, "owner", said, null, kind);
     const meter = await readMeter();
     if (!meter.open) return { ok: false, error: LIMIT_REACHED };
-    const read = await readOwnerWords(said, thread.draft);
+    const read = await readOwnerWords(said, thread.draft, kind === "voice" ? "owner_voice" : "owner_text");
     if (read.cents > 0) await addSpend(read.cents).catch(() => {});
     if (!read.ok) return { ok: false, error: read.error };
     const draft = mergeDraft(thread.draft, read.fields, new Date().toISOString());

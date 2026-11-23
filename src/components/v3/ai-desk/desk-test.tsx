@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 
 import { deskTestTool, endDeskTest, startDeskTest } from "@/actions/aiDesk";
 import { clock } from "@/lib/aiDesk/shared";
+import { noteMic } from "@/lib/micOwner";
 import { greetFirst, readRealtimeEvent, toolOutputEvents } from "@/lib/aiDesk/testCall";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 import s from "./ai-desk.module.css";
@@ -138,6 +139,7 @@ export function DeskTest({ desk }: { desk: DeskSettingsData }) {
       setPhase("idle");
       return;
     }
+    noteMic("The AI desk practice call", mic); // one microphone at a time (lib/micOwner): announced, nothing more
     setPhase("connecting");
     const pc = new RTCPeerConnection();
     const audio = new Audio();

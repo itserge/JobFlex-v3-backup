@@ -90,20 +90,22 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 5, of: 25, name: "Tell me about your business, and what I understood" } as const;
+export const ADVISOR_STAGE = { now: 6, of: 25, name: "Say it instead of typing it" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
   "You pick what you want help with first; it shows what JobFlex already holds about your company, and your numbers.",
-  "You type about your business in your own words. It shows what it understood, row by row, each from your own words.",
+  "You tell it about your business in your own words: tap the microphone and talk, or type. Both work the same.",
+  "What it heard goes into the box first, for you to read and fix. Then it shows what it understood, row by row.",
   "It asks instead of guessing: whether “sales” means sold, completed or collected, and whether your people are the crews.",
   "You fix or untick anything. Only what you save is kept, in the Advisor’s own notes, never in your JobFlex records.",
-  "An AI reads only what you type, inside a daily spending limit set in Admin.",
+  "A recording is turned into text and thrown away. It never records in the background, and stops by itself at 2 minutes.",
+  "An AI reads only what you type or say, inside a daily spending limit set in Admin.",
 ];
 
 export const ADVISOR_NOT_YET: readonly string[] = [
-  "No advice yet: the AI reads what you type, it does not give an opinion (that comes with stage 7).",
-  "No talking: the microphone comes with stage 6.",
+  "No advice yet: the AI reads what you tell it, it does not give an opinion (that comes with stage 7).",
+  "It does not talk back, and it hears English only for now.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
   "No floating button (stage 12).",
   "No price, no billing, no emails to anyone. Those stay off until you release it.",

@@ -10,6 +10,7 @@
 // or "failed" when there is nothing to fall back to (the microphone is refused).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { heardAs, heardForRequest, LIVE_HANG_UP, LIVE_NOTE_WAIT_MS, LIVE_TOOL, liveGreet, liveNews, liveNote, liveSay, liveToolOutput, liveToolResult, modeAfter, needsNote, readLiveEvent, type LiveMode, type LiveStart } from "@/lib/assistant/liveCall";
+import { noteMic } from "@/lib/micOwner";
 import { forSpeech } from "./use-assistant";
 
 export type CallPhase = "off" | "starting" | "live";
@@ -299,6 +300,7 @@ export function useOperatorCall(opts: {
       void keyed;
       return giveUp("failed", "The microphone is off for this site. Allow it in the browser's settings, then tap the dial again.");
     }
+    noteMic("The AI Operator's live call", c.mic); // one microphone at a time (lib/micOwner): announced, nothing more
     if (c.ended) return "failed";
     const r = await keyed;
     if (c.ended) return "failed";

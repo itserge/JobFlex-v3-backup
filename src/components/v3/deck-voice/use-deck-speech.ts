@@ -68,6 +68,10 @@
 // that no level could be read.
 
 import * as React from "react";
+import { holdMic } from "@/lib/micOwner";
+
+/** What another voice tool is told when this one is listening (lib/micOwner). */
+const MIC_NAME = "JobFlex voice (the AI Operator or Deck Studio)";
 
 interface SRAlternative {
   transcript: string;
@@ -1314,6 +1318,11 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     };
   }, [stopRecording]);
+
+  // One microphone at a time (lib/micOwner, 2026-11-23): while this hook listens — by the browser's own recogniser or
+  // by recording — it says so, and lets go the moment it stops. It only announces; nothing here waits on anyone.
+  const micHeld = mic !== "off";
+  React.useEffect(() => (micHeld ? holdMic(MIC_NAME) : undefined), [micHeld]);
 
   return { mode, mic, speaking, hearing, voiced, writing, start, stop, cancel, say, hush, resume };
 }

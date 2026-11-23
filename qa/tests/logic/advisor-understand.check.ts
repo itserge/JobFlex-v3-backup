@@ -234,7 +234,7 @@ function main() {
     const action = read("src/actions/advisor.ts");
     const tell = action.slice(action.indexOf("export async function tellAdvisor("), action.indexOf("/** An answer to a question"));
     const at = (needle: string) => { const i = tell.indexOf(needle); ok(i >= 0, `tellAdvisor has ${needle}`); return i; };
-    ok(at("await gate()") < at('addMessage(g.org, thread.id, "owner", said)') && at('addMessage(g.org, thread.id, "owner", said)') < at("readMeter()") && at("readMeter()") < at("readOwnerWords(") && at("readOwnerWords(") < at("addSpend(read.cents)") && at("addSpend(read.cents)") < at("writeDraft("), "tellAdvisor: the lock, the owner's words kept, the limit, the model, the price added, the draft kept — in that order");
+    ok(at("await gate()") < at('addMessage(g.org, thread.id, "owner", said, null, kind)') && at('addMessage(g.org, thread.id, "owner", said, null, kind)') < at("readMeter()") && at("readMeter()") < at("readOwnerWords(") && at("readOwnerWords(") < at("addSpend(read.cents)") && at("addSpend(read.cents)") < at("writeDraft("), "tellAdvisor: the lock, the owner's words kept, the limit, the model, the price added, the draft kept — in that order");
     ok(/if \(!meter\.open\) return \{ ok: false, error: LIMIT_REACHED \};/.test(tell), "at the limit no model is asked");
     ok(!/advisorFact|confirmDraft/.test(tell), "telling writes no fact");
     const others = action.slice(action.indexOf("export async function answerAdvisor("));
@@ -252,7 +252,7 @@ function main() {
     const sql = read("prisma/sql/prod-2026-11-23-advisor.sql");
     ok(/^BEGIN;/m.test(sql) && /^COMMIT;/m.test(sql) && (sql.match(/CREATE TABLE IF NOT EXISTS/g) ?? []).length === 3 && !/DROP|ALTER TABLE "(?!Advisor)/.test(sql), "the production SQL adds the three tables, can be run again, and touches nothing else");
     const view = read("src/components/v3/advisor/advisor-page.tsx");
-    ok(/Only what you type here is sent to the AI reader/.test(view) && /Nothing is saved until you press Save/.test(view), "the page says what is sent, and that nothing is saved before Save");
+    ok(/Only what you type or say here is sent to the AI reader/.test(view) && /Nothing is saved until you press Save/.test(view), "the page says what is sent, and that nothing is saved before Save");
   }
 
   console.log(fails ? `advisor-understand: ${fails} of ${n} FAILED` : `advisor-understand: ${n} checks ok`);
