@@ -1,0 +1,45 @@
+/* BUSINESS ADVISOR (2026-11-23, an internal test) — the Blueprint sheet (DESIGN.md): drafting paper, white cards in
+   ink frames, uppercase headings, mono annotations, near-square corners, no shadows. Every rule sits under
+   .root[data-nest] (CLAUDE.md: the shell's production reset; three deep so no sheet's own button or list reset can
+   take a frame off). One layout tree: at <=768px everything stacks and touch targets are 44px. */
+
+.root[data-nest] { display: grid; gap: 16px; min-width: 0; max-width: 980px; padding: 20px 24px 64px; color: var(--ink); font: 15px/1.5 var(--font-sans); }
+.root[data-nest] :is(h1, h2, h3, p, ul) { margin: 0; }
+.root[data-nest] ul { padding: 0; list-style: none; }
+
+.root[data-nest] .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 20px; }
+.root[data-nest] .kicker { display: block; color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.root[data-nest] .title { font-size: 30px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.05; text-transform: uppercase; }
+.root[data-nest] .stamp { display: inline-flex; align-items: center; padding: 3px 8px; border: 1.5px solid currentColor; color: var(--rose); background: color-mix(in srgb, var(--rose) 6%, var(--paper-deep)); font: 800 10px/1.5 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
+
+.root[data-nest] .hero, .root[data-nest] .card { display: grid; gap: 14px; min-width: 0; padding: 20px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .heroTitle { font-size: 28px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.1; text-transform: uppercase; text-wrap: balance; }
+.root[data-nest] .lead { max-width: 60ch; color: var(--ink-soft); font-size: 17px; line-height: 1.45; }
+.root[data-nest] .benefits { display: grid; border: 2px solid var(--ink); }
+.root[data-nest] .benefits li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--ink-line); }
+.root[data-nest] .benefits li:last-child { border-bottom: 0; }
+.root[data-nest] .bIc { display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid var(--ink); background: var(--accent-soft); color: var(--accent-ink); }
+.root[data-nest] .ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.root[data-nest] .benefits b { display: block; font-size: 15.5px; font-weight: 800; }
+.root[data-nest] .benefits span { color: var(--ink-muted); font-size: 13.5px; }
+.root[data-nest] .note { padding: 10px 12px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .noteWarn { border-color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--paper-deep)); }
+
+.root[data-nest] .cardHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; }
+.root[data-nest] .card h2 { font-size: 17px; font-weight: 900; letter-spacing: 0.02em; text-transform: uppercase; line-height: 1.2; }
+.root[data-nest] .card h3 { color: var(--ink-muted); font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root[data-nest] .sub { color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+.root[data-nest] .col { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.root[data-nest] .list { display: grid; gap: 6px; padding-left: 18px; font-size: 13.5px; line-height: 1.45; list-style: disc outside; }
+.root[data-nest] .list li { display: list-item; }
+.root[data-nest] .listNo { list-style-type: circle; color: var(--ink-soft); }
+.root[data-nest] .next { padding-top: 12px; border-top: 1px solid var(--ink-line); color: var(--ink-muted); font-size: 13.5px; }
+
+@media (max-width: 768px) {
+  .root[data-nest] { padding: 14px 12px 96px; }
+  .root[data-nest] .title { font-size: 24px; }
+  .root[data-nest] .heroTitle { font-size: 24px; }
+  .root[data-nest] .hero, .root[data-nest] .card { padding: 14px; }
+  .root[data-nest] .two { grid-template-columns: minmax(0, 1fr); }
+}
