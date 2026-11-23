@@ -43,3 +43,87 @@
   .root[data-nest] .hero, .root[data-nest] .card { padding: 14px; }
   .root[data-nest] .two { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── buttons, tags ─────────────────────────────────────────────────────────────────────────────────────── */
+.root[data-nest] :is(button, a):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.root[data-nest] button { font: inherit; color: inherit; cursor: pointer; }
+.root[data-nest] button:disabled { cursor: not-allowed; }
+.root[data-nest] .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 18px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 800 13px/1.2 var(--font-sans); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .btn:disabled { opacity: 0.5; }
+.root[data-nest] .primary { background: var(--accent); color: #ffffff; }
+.root[data-nest] .primary:hover:not(:disabled) { background: var(--accent-ink); }
+.root[data-nest] .wide { width: 100%; }
+.root[data-nest] .small { min-height: 40px; padding: 6px 14px; font-size: 11.5px; }
+.root[data-nest] .quiet { min-height: 44px; padding: 8px 2px; border: 0; background: transparent; color: var(--ink-soft); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+.root[data-nest] .row { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.root[data-nest] .error { color: var(--rose); font-size: 13.5px; font-weight: 600; }
+.root[data-nest] .tag { display: inline-flex; align-items: center; padding: 1px 7px; border: 1.5px solid currentColor; font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+.root[data-nest] .tFirst { color: var(--accent); background: var(--accent-soft); }
+.root[data-nest] .tAlso { color: var(--ink-muted); background: var(--paper-deep); }
+.root[data-nest] .tChip { flex: none; color: var(--accent-ink); background: #ffffff; border-color: #ffffff; }
+.root[data-nest] .lab { display: block; color: var(--ink-muted); font: 700 10.5px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+
+/* ── what would you like help with first ───────────────────────────────────────────────────────────────── */
+.root[data-nest] .goals { display: grid; gap: 8px; }
+.root[data-nest] .goal { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; min-height: 68px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); text-align: left; }
+.root[data-nest] .goal .gIc { grid-row: 1 / span 2; grid-column: 1; display: grid; place-items: center; width: 44px; height: 44px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .goal b { grid-column: 2; font-size: 15.5px; font-weight: 800; }
+.root[data-nest] .goal small { grid-column: 2; color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .goal .tag { grid-row: 1 / span 2; grid-column: 3; }
+.root[data-nest] .goal[data-pick="first"] { background: var(--accent-soft); box-shadow: inset 5px 0 0 var(--accent); }
+.root[data-nest] .goal[data-pick="first"] .gIc { background: var(--accent); color: #ffffff; }
+.root[data-nest] .goal[data-pick="also"] { box-shadow: inset 5px 0 0 var(--ink-muted); }
+.root[data-nest] .goal:disabled:not([aria-pressed]) { border-style: dashed; color: var(--ink-muted); }
+.root[data-nest] .goal:disabled:not([aria-pressed]) .gIc { border-style: dashed; }
+
+/* ── My business: the head, the focus, three figures, the facts by group ───────────────────────────────── */
+.root[data-nest] .biz { display: grid; min-width: 0; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .bizTop { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 16px 20px; background: var(--ink); color: #ffffff; }
+.root[data-nest] .bizKick { display: block; color: #9cc1f0; font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.root[data-nest] .bizName { margin-top: 4px; font-size: 22px; font-weight: 900; line-height: 1.15; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.root[data-nest] .bizWhere { margin-top: 3px; color: #c9c9c9; font-size: 13.5px; }
+.root[data-nest] .bizFocus { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 20px; border-bottom: 2px solid var(--ink); background: var(--accent-soft); color: var(--accent-ink); }
+.root[data-nest] .bizFocus b { display: block; color: var(--ink); font-size: 16px; font-weight: 800; }
+.root[data-nest] .bizFocus small { display: block; color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .bizTiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-bottom: 2px solid var(--ink); }
+.root[data-nest] .tile { display: grid; gap: 3px; align-content: start; min-width: 0; padding: 14px 10px 14px 20px; border-right: 1px solid var(--ink-line); }
+.root[data-nest] .tile:last-child { border-right: 0; }
+.root[data-nest] .tile b { font-size: 24px; font-weight: 900; letter-spacing: -0.02em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.root[data-nest] .tile small { color: var(--ink-muted); font-size: 12px; line-height: 1.3; }
+.root[data-nest] .state { margin: 16px 20px 4px; padding: 10px 12px; border: 1.5px solid currentColor; font-size: 13.5px; line-height: 1.45; }
+.root[data-nest] .state b { font-weight: 800; }
+.root[data-nest] .stateOk { color: var(--emerald); background: color-mix(in srgb, var(--emerald) 7%, var(--paper-deep)); }
+.root[data-nest] .stateSome { color: var(--amber); background: color-mix(in srgb, var(--amber) 9%, var(--paper-deep)); }
+.root[data-nest] .stateNew { color: var(--accent-ink); background: var(--accent-soft); }
+.root[data-nest] .state { color: var(--ink); }
+.root[data-nest] .stateOk, .root[data-nest] .stateSome, .root[data-nest] .stateNew { border-color: currentColor; }
+.root[data-nest] .stateOk { border-color: var(--emerald); }
+.root[data-nest] .stateSome { border-color: var(--amber); }
+.root[data-nest] .stateNew { border-color: var(--accent); }
+.root[data-nest] .bizGroup { display: flex; align-items: center; gap: 8px; padding: 16px 20px 2px; color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root[data-nest] .bizGroup .ic { width: 16px; height: 16px; }
+.root[data-nest] .bizRows { display: grid; margin: 0; padding: 0 20px 4px; }
+.root[data-nest] .bizRow { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--ink-line); }
+.root[data-nest] .bizRow:last-child { border-bottom: 0; }
+.root[data-nest] .bizRow dt { color: var(--ink-soft); font-size: 13.5px; }
+.root[data-nest] .bizRow dt small { display: block; color: var(--ink-faint, #888); font: 500 11px/1.4 var(--font-mono); }
+.root[data-nest] .bizRow dd { margin: 0; font-size: 14.5px; font-weight: 700; overflow-wrap: anywhere; }
+.root[data-nest] .bizRow[data-recorded="no"] dd { color: var(--ink-muted); font-weight: 500; }
+.root[data-nest] .dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+.root[data-nest] .dotMissing { background: var(--amber); }
+.root[data-nest] .bizFoot { display: grid; gap: 8px; margin-top: 10px; padding: 14px 20px 16px; border-top: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .asOf { font-size: 13.5px; font-weight: 700; }
+.root[data-nest] .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--ink-muted); font-size: 12.5px; }
+.root[data-nest] .fine { color: var(--ink-muted); font-size: 12.5px; }
+.root[data-nest] .asks { display: grid; gap: 8px; }
+.root[data-nest] .asks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; font-size: 15px; }
+.root[data-nest] .asks li::before { content: "?"; color: var(--amber); font: 800 15px/1.5 var(--font-mono); }
+
+@media (max-width: 768px) {
+  .root[data-nest] .bizTop, .root[data-nest] .bizFocus { padding-left: 14px; padding-right: 14px; }
+  .root[data-nest] .bizGroup, .root[data-nest] .bizRows, .root[data-nest] .bizFoot { padding-left: 14px; padding-right: 14px; }
+  .root[data-nest] .state { margin-left: 14px; margin-right: 14px; }
+  .root[data-nest] .tile { padding: 12px 6px 12px 14px; }
+  .root[data-nest] .tile b { font-size: 20px; }
+  .root[data-nest] .small { min-height: 44px; }
+}
