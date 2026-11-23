@@ -1667,6 +1667,9 @@ export interface DeskSettingsData {
   /** Call new leads (2026-10-31, lib/aiDesk/leadCalls): the switch, the wait, and whether the desk could dial now —
    *  `why` says what is missing when it could not. */
   leadCalls: { on: boolean; afterMinutes: number; hours: LeadCallHours; ready: boolean; why: string | null };
+  /** Call backs (2026-11-23, lib/aiDesk/callBack): the desk calls a caller back itself when they ask — the switch,
+   *  and whether the desk could dial now (the same test as Call new leads). */
+  callBacks: { on: boolean; ready: boolean; why: string | null };
 }
 
 export interface DeskMinutesData {

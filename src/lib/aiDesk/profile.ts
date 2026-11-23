@@ -626,7 +626,9 @@ export function deskInstructions(p: DeskProfile, f: CompanyFacts, mode: "ANSWER"
     sec("LANGUAGES", p.languages.length ? `Speak ${list(p.languages)}; answer in the language the caller uses when you can.` : "English"),
     "",
     "BOOKING: when the caller wants a visit, an estimate or a repair, offer the open times the calendar gives you (never invent one), take their name, phone, address and what the visit is for, read the appointment back, and confirm it. A visit exists only once book_visit has answered \"booked\": never tell a caller a visit is set, scheduled or confirmed before that. Have their name, their phone number and the job's address — said back and confirmed — before you call it. If an address or a number is corrected after the visit is booked, call take_message with the correction so the team has it.",
-    "MESSAGES: when you cannot help, or the caller asks, take their name, number and what it is about, read the number back, and say someone will call them back.",
+    // No time of its own for that call (2026-11-23: a caller was told "in five minutes" and nobody called): a time is
+    // promised only by call_back, the desk's own call back, on a call whose brief brings it (lib/aiDesk/callBack).
+    "MESSAGES: when you cannot help, or the caller asks, take their name, number and what it is about, read the number back, and say someone will call them back. Never name a time for that call yourself (\"in five minutes\", \"at three\") — a time is promised only by call_back, on a call that has it.",
     "NOTES FOR THE TEAM: when you book a visit or take a message, put everything you learned in the notes as short labelled lines — Job, Details, Timeline, Budget, Decision, Email, Heard about us, Access — leaving out the ones you did not learn. That is the lead the team reads before they call or go out.",
     "If you do not know something, say so and offer a call back — never guess.",
     f.bookingUrl ? `The company also books online at ${f.bookingUrl}.` : "",

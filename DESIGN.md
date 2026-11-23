@@ -432,6 +432,23 @@ monthly" is one 12px line (weight 600) under the price.
   ("Live voice — just talk. You can talk over it."). Settings → AI Operator →
   Speed test gains "Live voice": a paragraph that says what it is and what a minute
   costs, and two buttons, "Live voice on" / "Off", the pressed one primary.
+- The AI desk's scheduled calls (owner, 2026-11-23: "show in the ai desk scheduled
+  calls and when";
+  [desk-scheduled-calls.tsx](src/components/v3/ai-desk/desk-scheduled-calls.tsx)).
+  No new look: the setup cards' frame (2px ink on the sheet, the 3px offset
+  shadow, a headed card with the blue icon and a chip) on the Calls tab, above the
+  call log, in both editions — it rides in the workspace header. One row a
+  promised call: the time in mono ("Today at 12:21 PM") over a small outlined
+  state word (Waiting / Calling now in blue, Called in green, Not placed and
+  Called — no answer in amber, Called off in grey), then who and the number with
+  what it is about in muted text, then two outlined caps buttons — "Open lead"
+  in ink and "Don't call" in the danger colour, 44px tall on a phone, where the
+  three columns stack. Under a rule, "Last two days" keeps the ones that ended.
+  The chip reads "2 waiting" in blue, or "None waiting". AI desk setup gains a
+  "Call backs" card under Call new leads, the same card with one switch and the
+  rules list. The lead's Visits & calls card says the promise in the line where
+  the desk's blocker stands — ink while it waits, amber when the desk could not
+  place it — with "Don't call" as an underlined blue link.
 - The AI Operator on a phone, Rev 2 (owner, 2026-11-05 — THE ONE WRITTEN
   EXCEPTION to the handheld's light paper;
   [operator.css](src/components/v3/assistant/operator.css)). While the Operator

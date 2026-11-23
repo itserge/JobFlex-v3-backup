@@ -13,6 +13,7 @@ import { LeadStatus } from "@/lib/prismaEnums";
 import { enforcePlanLimit } from "@/lib/limitsEngine";
 import { requirePage } from "@/lib/customPageAccess";
 import { callLead } from "@/lib/aiDesk/leadCalls";
+import { cancelCallBack } from "@/lib/aiDesk/callBack";
 import { salesCanTouchLead } from "@/lib/leads/salesAccess";
 import { markLeadContacted } from "@/lib/leads/contacted";
 import { editLeadAs } from "@/lib/leads/edit";
@@ -78,6 +79,27 @@ export async function callLeadWithDesk(id: string): Promise<{ ok: true; message:
     if (err instanceof UnauthorizedError) return { ok: false, message: "Your role can't have the desk call leads." };
     console.warn("[leads] desk call failed:", err instanceof Error ? err.message : err);
     return { ok: false, message: "The desk couldn't call right now. Try again in a minute." };
+  }
+}
+
+// "Don't call" on a call back the AI desk has scheduled (owner, 2026-11-23: "show in the ai desk scheduled calls and
+// when"; lib/aiDesk/callBack) — from the AI desk's Scheduled calls list and from the lead's own page. The same people
+// who may have the desk call a lead may call one off. An envelope, never a throw.
+export async function cancelLeadCallBack(id: string): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+  try {
+    const { organizationId, user, role } = await requireSalesOrManager();
+    const lead = await db.lead.findUnique({ where: { id }, select: { organizationId: true, assignedToId: true, claimedById: true, status: true } });
+    if (!lead || lead.organizationId !== organizationId) return { ok: false, message: "That lead isn't here any more." };
+    if (isSalesRole(role) && !salesCanTouchLead(lead, user.id)) return { ok: false, message: "You can only call off the desk's calls to your own leads." };
+    const r = await cancelCallBack(organizationId, id, user.id);
+    if (!r.ok) return { ok: false, message: r.error };
+    revalidatePath(`/dashboard/leads/${id}`);
+    revalidatePath("/dashboard/phone");
+    return { ok: true, message: "Called off. The desk won't call them back — call them yourself when you can." };
+  } catch (err) {
+    if (err instanceof UnauthorizedError) return { ok: false, message: "Your role can't call off the desk's calls." };
+    console.warn("[leads] call back not called off:", err instanceof Error ? err.message : err);
+    return { ok: false, message: "That couldn't be called off right now. Try again in a minute." };
   }
 }
 

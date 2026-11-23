@@ -591,14 +591,16 @@ async function manageView(
 /** The AI desk (2026-10-13, lib/aiDesk): who answers and what the desk knows. A missing piece costs the pane, never the page. */
 /** The AI Desk workspace reuses the same reads without loading unrelated billing/integration settings. */
 export async function loadDeskWorkspace(ctx: SettingsOrgContext) {
+  // The calls the desk has promised to place (2026-11-23): on the Calls tab for everyone the page opens for.
+  const scheduled = await import("@/lib/aiDesk/callBack").then((m) => m.scheduledCalls(ctx.organizationId)).catch(() => []);
   if (!["OWNER", "ADMIN", "MANAGER"].includes(ctx.role)) {
-    return { desk: null, registration: null };
+    return { desk: null, registration: null, scheduled };
   }
   const [desk, registration] = await Promise.all([
     loadDeskSettings(ctx.organizationId, ctx.role),
     loadRegistrationView(ctx.organizationId, ctx.user.id),
   ]);
-  return { desk, registration };
+  return { desk, registration, scheduled };
 }
 
 /** The Texting page (2026-10-16: texting moved out of Settings onto /dashboard/texting, desk and handheld). The same
@@ -688,6 +690,7 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     forwardCheck: forwardCheckView(await readForwardCheck(organizationId).catch(() => null), { forwarding: d.forwarding, phone: toE164(orgRow?.phone ?? ""), desk: toE164(registration?.number ?? "") ?? toE164(assignedNumbers[0] ?? "") }),
     facts: facts ?? factsFor({ name: "", phone: null, address: null, website: null, trades: [], hours: [], services: [], bookingUrl: null, timezone: null }),
     leadCalls: { ...d.leadCalls, ready: leadCallsReady.ok, why: leadCallsReady.ok ? null : leadCallsReady.why },
+    callBacks: { on: d.callBacks.on, ready: leadCallsReady.ok, why: leadCallsReady.ok ? null : leadCallsReady.why },
   };
 }
 

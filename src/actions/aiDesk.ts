@@ -9,6 +9,8 @@
 //   saveDeskProfile     the profile as edited on the page
 //   setDeskMode         who answers: the desk, or the company phone first
 //   setDeskAnswerHours  when it answers: any time, or only the hours picked for each day (lib/aiDesk/answerHours)
+//   setDeskCallBacks    whether the desk calls a caller back itself when they ask ("call me back in five minutes" —
+//                       lib/aiDesk/callBack); off, it promises no time and takes a message for the team
 //   askDesk             "try it" — what the desk would say to a caller's question
 //   setDeskVoice        the voice the live desk speaks with; previewDeskVoice says the greeting in it
 //   startDeskTest       "test it here": a one-session key for the browser to call the desk over
@@ -793,4 +795,17 @@ export async function setDeskLeadCalls(onRaw: boolean, afterMinutesRaw: number, 
   await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: leadCalls.on ? `The AI desk calls new leads nobody reached within ${leadCalls.afterMinutes} minutes (${w.hours}, ${w.days})` : "The AI desk no longer calls new leads by itself" });
   revalidatePath(SETTINGS_PATH);
   return { ok: true, leadCalls, note: leadCalls.on ? `On. A new lead nobody reached in ${leadCalls.afterMinutes} minutes gets one call from the desk, ${w.hours}, ${w.days}.` : hoursRaw !== undefined ? `Saved: ${w.hours}, ${w.days}. The switch is off, so the desk calls a lead only when someone presses the button on its page.` : "Off. The desk calls a lead only when someone presses the button on its page." };
+}
+
+/** Call backs by the desk itself (owner, 2026-11-23): on, a caller who asks "call me back in five minutes" is called
+ *  by the desk at that time; off, the desk names no time and takes a message for the team. */
+export async function setDeskCallBacks(onRaw: boolean): Promise<DeskActionResult<{ on: boolean }>> {
+  const { organizationId, user } = await requireManager();
+  const current = await readDeskSettings(organizationId);
+  const on = onRaw === true;
+  await saveDeskSettings(organizationId, { ...current, callBacks: { on } });
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: on ? "The AI desk calls a caller back itself when they ask for a call back" : "The AI desk no longer calls callers back itself — it takes a message for the team" });
+  revalidatePath(SETTINGS_PATH);
+  revalidatePath("/dashboard/phone");
+  return { ok: true, on, note: on ? "On. When a caller asks to be called back at a time, the desk calls them then — between 8 AM and 8 PM." : "Off. The desk promises no time: it takes the message and says your team will call back." };
 }

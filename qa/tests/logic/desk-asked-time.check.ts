@@ -183,7 +183,7 @@ async function main() {
     check("the voice server sends a tool of its own list that it does not run itself to the app", /toolsFor\(this\.brief\)\.some\(\(t\) => t\.name === name\)/.test(call));
     check("…and passes on who is coming", /with: r\.with/.test(call));
     const live = read("src/lib/aiDesk/liveCall.ts");
-    check("every desk call's brief brings the desk's tools", /tools: smart \? smart\.tools : deskCallTools\(\)/.test(live));
+    check("every desk call's brief brings the desk's tools (and call_back beside them when the desk can dial, 2026-11-23)", /tools: \[\.\.\.\(smart \? smart\.tools : deskCallTools\(\)\), \.\.\.\(canBack \? \[CALL_BACK_TOOL\] : \[\]\)\]/.test(live));
     check("the caller's yes is kept before the confirmation goes", live.indexOf("recordTextConsent(organizationId, phone") > 0 && live.indexOf("recordTextConsent(organizationId, phone") < live.indexOf('kind: "desk-booked"'));
     const route = read("src/app/api/desk/tool/route.ts");
     check("check_time is answered only on an ordinary desk call", /!r\.token\.kind && name === "check_time"/.test(route));

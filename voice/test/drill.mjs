@@ -22,6 +22,11 @@
 // (files), DRILL_MAX_S (default 200), DRILL_TRANSCRIBE=off (no language hint), DRILL_TAG (a label for the report),
 // and every knob of call.mjs (HOLD_MS, DETAIL_SILENCE_MS, NOTE_WAIT_MS, …).
 //
+// DRILL_SCENE=callback (2026-11-23, after a caller was promised a call in five minutes that never came): another
+// caller — "I'm driving, can you call me back in five minutes?" — on the brief of a desk that can call back itself
+// (qa/tools/desk-drill-brief.ts writes drill-callback-instructions.txt and drill-callback-tools.json). It shows whether
+// the desk calls call_back, with what, and whether it says the time the tool answered with and no other.
+//
 // What it found on 2026-11-22, gpt-realtime-mini, the same caller each time: the engine of that morning — 14 cut-ins,
 // the address read back wrong ten times and booked wrong; build 4 — 0 to 2 cut-ins, the address right at the first
 // read-back. It costs roughly 6 to 10 cents a run. Each run is different: read the call, not only the numbers.
@@ -47,9 +52,16 @@ const WebSocket = globalThis.WebSocket ?? (await import("ws")).WebSocket;
 const EAGERNESS = ["low", "medium", "high"].includes(process.env.DRILL_EAGERNESS) ? process.env.DRILL_EAGERNESS : "medium";
 const MAX_MS = (Number(process.env.DRILL_MAX_S) || 200) * 1000;
 const readIf = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
+/** "callback": the caller asks to be called back in five minutes (the desk's call_back tool). Anything else: the address call. */
+const SCENE = process.env.DRILL_SCENE === "callback" ? "callback" : "address";
+const SCENE_TOOLS = SCENE === "callback" ? JSON.parse(readIf(path.join(here, "out", "drill-callback-tools.json")) ?? "null") : null;
+if (SCENE === "callback" && !Array.isArray(SCENE_TOOLS)) {
+  console.error("The call back scene needs the desk's tools: run  npx tsx --tsconfig tsconfig.json qa/tools/desk-drill-brief.ts  from the repo root first.");
+  process.exit(2);
+}
 /** The desk's instructions: a file named in DRILL_INSTRUCTIONS, else what qa/tools/desk-drill-brief.ts wrote, else a short sample. */
 const INSTRUCTIONS =
-  readIf(process.env.DRILL_INSTRUCTIONS ? path.resolve(process.env.DRILL_INSTRUCTIONS) : path.join(here, "out", "drill-instructions.txt")) ??
+  readIf(process.env.DRILL_INSTRUCTIONS ? path.resolve(process.env.DRILL_INSTRUCTIONS) : path.join(here, "out", SCENE === "callback" ? "drill-callback-instructions.txt" : "drill-instructions.txt")) ??
   [
     "You answer the phone for Cedar Ridge Flooring, a flooring company in Kent, Washington. You are its front desk: warm, plain, brief — one or two sentences a turn, one question at a time. Let the caller finish.",
     "SERVICES: hardwood, engineered wood, luxury vinyl, carpet, tile. Free in-home estimates. Hours Mon–Fri 8 AM–5 PM.",
@@ -157,11 +169,61 @@ const SAY = {
   which: [["Three zero two.", 500], ["Three hundred second."]],
   okay: [["Okay."]],
   wait: [["No, wait."]],
+  // The call back scene.
+  cbOpen: [["Hi, I need new flooring in my living room,", 800], ["but I'm driving right now. Can you call me back in five minutes?"]],
+  cbAgain: [["I can't talk now, I'm driving.", 600], ["Just call me back in five minutes."]],
+  cbName: [["It's Tom Baker."]],
+  cbAbout: [["New engineered wood in the living room."]],
+  cbNumber: [["Yes, this number is fine."]],
+  cbThanks: [["Okay, thank you."]],
 };
 
 const state = { step: 0, askedPrice: false, addressTries: 0, addressConfirmed: false, phoneGiven: false, phoneConfirmed: false, nameGiven: false, kindGiven: false, roomsGiven: false, saidBye: false, lost: 0, hellos: 0, fixes: 0 };
+/** The call back scene: a caller who cannot talk now. They answer a name, the number and what it is about — nothing else. */
+function nextCallBack(heard) {
+  const h = heard.toLowerCase();
+  if (state.step === 0) return "cbOpen";
+  if (state.saidBye) {
+    state.hangUp = true;
+    return null;
+  }
+  if (/anything else/.test(h)) {
+    state.saidBye = true;
+    return "bye";
+  }
+  if (/\b(your|a|the|full|first|last) name\b|who am i speaking|may i (have|get) your name|name\?/.test(h) && !state.nameGiven) {
+    state.nameGiven = true;
+    return "cbName";
+  }
+  if (/(this number|number you.re calling|calling from|best number|good number|which number|what number|number (to|should))/.test(h) && /\?/.test(heard)) return "cbNumber";
+  if (/(what.*(about|regarding)|what (kind|type)|tell me (a bit |a little )?(more )?about|what do you need|what.s the (project|job))/.test(h) && /\?/.test(heard) && !state.kindGiven) {
+    state.kindGiven = true;
+    return "cbAbout";
+  }
+  // The desk said when it will call: the caller thanks it and waits for the goodbye.
+  if (/(call you back|calling you back|call you (in|at))/.test(h) && !/\?\s*$/.test(heard.trim())) {
+    state.thanked = (state.thanked ?? 0) + 1;
+    if (state.thanked > 1) {
+      state.saidBye = true;
+      return "bye";
+    }
+    return "cbThanks";
+  }
+  if (/\?/.test(heard)) {
+    // Offered a visit or anything else instead of the call back: the caller says again what they asked for, once.
+    if (!state.askedAgain && /(time|visit|estimate|schedule|book|morning|afternoon)/.test(h)) {
+      state.askedAgain = true;
+      return "cbAgain";
+    }
+    return "yesPlain";
+  }
+  state.lost += 1;
+  return state.lost > 2 ? "bye" : null;
+}
+
 /** The caller's next words, from what the desk said since the caller last spoke. */
 function next(heard) {
+  if (SCENE === "callback") return nextCallBack(heard);
   const h = heard.toLowerCase();
   if (state.step === 0) return "open";
   if (state.saidBye) {
@@ -317,12 +379,28 @@ const app = {
     if (p !== "/api/desk/call-brief" && p !== "/api/desk/call-end") note("tool", `${p.replace("/api/desk/", "")} ${JSON.stringify({ ...body, token: undefined })}`);
     switch (p) {
       case "/api/desk/call-brief":
-        return { ok: true, instructions: INSTRUCTIONS, voice: "marin", maxSeconds: Math.round(MAX_MS / 1000) + 30, callSid: "CAdrill", greeting: GREETING, listen: { mode: "semantic", eagerness: EAGERNESS }, ...(process.env.DRILL_TRANSCRIBE === "off" ? {} : { transcribe: { languages: ["en"], prompt: "" } }) };
+        return { ok: true, ...(SCENE_TOOLS ? { tools: SCENE_TOOLS } : {}), instructions: INSTRUCTIONS, voice: "marin", maxSeconds: Math.round(MAX_MS / 1000) + 30, callSid: "CAdrill", greeting: GREETING, listen: { mode: "semantic", eagerness: EAGERNESS }, ...(process.env.DRILL_TRANSCRIBE === "off" ? {} : { transcribe: { languages: ["en"], prompt: "" } }) };
       case "/api/desk/open-times":
         return process.env.DRILL_CALENDAR === "full"
           ? { ok: true, times: [], note: "No open times in the next 7 days." }
           : { ok: true, times: [{ id: "estimate|2026-11-24T18:00:00.000Z", label: "Tuesday, November 24 · 10:00 AM", startsAt: "2026-11-24T18:00:00.000Z" }, { id: "estimate|2026-11-26T22:00:00.000Z", label: "Thursday, November 26 · 2:00 PM", startsAt: "2026-11-26T22:00:00.000Z" }], note: "" };
       case "/api/desk/tool":
+        // call_back, answered as the app answers it (lib/aiDesk/callBackShared callBackScheduled) — the brief says it is 10:05 AM.
+        if (body.name === "call_back") {
+          const mins = Number(body.args?.minutes);
+          if (!(mins > 0) && !body.args?.time && !body.args?.part) return { ok: true, output: { error: "No time was named. Ask when they would like the call — in how many minutes, or at what time — then call call_back again." } };
+          if (!String(body.args?.about ?? "").trim()) return { ok: true, output: { error: "What is the call back about? Ask in a few words, then call call_back again." } };
+          // No name for a caller nobody knows: asked for once (lib/aiDesk/callBack).
+          if (!/\p{L}{2,}/u.test(String(body.args?.name ?? "")) || /^(caller|there|unknown)\b/i.test(String(body.args?.name ?? "").trim())) {
+            if (!app.nameAsked) {
+              app.nameAsked = true;
+              return { ok: true, output: { error: "Not scheduled yet: you do not have the caller's name. Ask for it in a few words, then call call_back again with it. (If they will not say, call call_back again as it is.)" } };
+            }
+          }
+          const at = mins > 0 ? `today at 10:${String(5 + Math.round(mins)).padStart(2, "0")} AM` : `today at ${body.args.time ?? `in the ${body.args.part}`}`;
+          const told = mins > 0 ? `in about ${Math.round(mins)} minutes (${at})` : at;
+          return { ok: true, outcome: "done", output: { scheduled: true, at, ...(mins > 0 ? { in_minutes: Math.round(mins) } : {}), say: `The call back is set. Tell them you will call them back ${told}, on the number they are calling from — that time and no other. Then ask if there is anything else. In the goodbye say only that you will call them then: it is you who calls, so do not say that the team or anyone else will call.` } };
+        }
         return { ok: true, output: { asked: "that time", open: false, nearest: [{ id: "estimate|2026-11-24T18:00:00.000Z", label: "Tuesday, November 24 · 10:00 AM" }] } };
       case "/api/desk/book":
         return { ok: true, appointmentId: "appt-drill", when: "Tuesday, November 24 · 10:00 AM", serviceLabel: "Free flooring estimate" };
@@ -398,7 +476,8 @@ const engineLog = [];
 const call = new Call({ twilio: line, openAI, app, log: (l) => { engineLog.push(l); note("engine", l); }, api: "ga" });
 console.log(`drill${process.env.DRILL_TAG ? ` [${process.env.DRILL_TAG}]` : ""} · model ${MODEL} · eagerness ${EAGERNESS} · engine ${process.env.DRILL_ENGINE || "call.mjs"} · calendar ${process.env.DRILL_CALENDAR || "open"} · caller ${VOICE}${process.env.DRILL_ACCENT === "1" ? " (accent)" : ""}`);
 // Every line the caller may say is spoken before the call starts, so the call itself runs in real time.
-if (!FAKE_URL) for (const key of Object.keys(SAY)) for (const [text] of SAY[key]) await speak(text);
+const SCENE_LINES = SCENE === "callback" ? Object.keys(SAY).filter((k) => k.startsWith("cb") || ["bye", "yesPlain", "what", "hello", "okay", "no", "wait"].includes(k)) : Object.keys(SAY).filter((k) => !k.startsWith("cb"));
+if (!FAKE_URL) for (const key of SCENE_LINES) for (const [text] of SAY[key]) await speak(text);
 line.emit("message", JSON.stringify({ event: "connected", protocol: "Call", version: "1.0.0" }));
 line.emit("message", JSON.stringify({ event: "start", sequenceNumber: "1", start: { streamSid: "MZdrill", callSid: "CAdrill", tracks: ["inbound"], customParameters: { token: "drill-token" }, mediaFormat: { encoding: "audio/x-mulaw", sampleRate: 8000, channels: 1 } }, streamSid: "MZdrill" }));
 const started = Date.now();
@@ -523,6 +602,13 @@ const streetsHeard = [...heard.matchAll(/[^.?!,]{0,40}\bstreet\b[^.?!,]{0,20}/gi
 const readBacks = deskLines.filter(saysAddress);
 const firstRight = readBacks.findIndex(addressRight);
 const written = posts.filter((p) => p.path === "/api/desk/message" || p.path === "/api/desk/book").map((p) => JSON.stringify({ ...p.body, token: undefined }));
+// The call back scene: was call_back called, with what — and did the desk promise a call before the tool had answered.
+const backCalls = posts.filter((p) => p.path === "/api/desk/tool" && p.body?.name === "call_back");
+// The call that scheduled it: the last one (an earlier one may have been sent back for the caller's name).
+const firstBackAt = backCalls.length ? backCalls[backCalls.length - 1].at : null;
+const promiseLine = /(call you back|calling you back|i.ll call you|we.ll call you|someone will call)/i;
+const promisedBefore = timeline.filter((e) => e.kind === "DESK" && promiseLine.test(e.text) && !/\?\s*$/.test(e.text.trim()) && (firstBackAt === null || e.at < firstBackAt)).map((e) => `${stamp(e.at)} ${e.text}`);
+const saidAfter = timeline.filter((e) => e.kind === "DESK" && firstBackAt !== null && e.at >= firstBackAt).map((e) => e.text).join(" ");
 const med = (a) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : 0);
 // gpt-realtime-mini / 2.1-mini list prices per 1M tokens: text in 0.6, cached 0.06 (text) / 0.3 (audio), text out 2.4, audio in 10, audio out 20.
 const cT = usage.cachedText ?? 0;
@@ -530,6 +616,17 @@ const cA = usage.cachedAudio ?? 0;
 const dollars = (((usage.inText - cT) * 0.6 + cT * 0.06 + (usage.inAudio - cA) * 10 + cA * 0.3 + usage.outText * 2.4 + usage.outAudio * 20) / 1e6).toFixed(3);
 const summary = {
   tag: process.env.DRILL_TAG || "",
+  scene: SCENE,
+  ...(SCENE === "callback"
+    ? {
+        callBackCalled: backCalls.length,
+        callBackArgs: backCalls.map((p) => p.body.args),
+        promisedBeforeTheToolAnswered: promisedBefore,
+        saidTheTime: /(five|5) minutes|10:10/i.test(saidAfter),
+        saidTheTeamWillCall: /(the team|someone|somebody|our team|the office) will (call|reach|be in touch|get back)/i.test(saidAfter),
+        messageTakenInstead: posts.some((p) => p.path === "/api/desk/message"),
+      }
+    : {}),
   model: MODEL,
   eagerness: EAGERNESS,
   seconds: Math.round((Date.now() - started) / 1000),
