@@ -11,6 +11,7 @@ import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { isPageLocked, requirePage } from "@/lib/customPageAccess";
 import { clearOrgNameUnset } from "@/lib/orgName";
 import { timezoneFixFor } from "@/lib/usTimezone";
+import { deskFollowsAccountName } from "@/lib/aiDesk/numbers";
 
 const brandingInput = z.object({
   name: z.string().min(1).optional(),
@@ -42,6 +43,8 @@ export async function updateBranding(raw: unknown) {
   // the default zone reads its reminders and its calendar in the wrong hours (2026-11-07, lib/usTimezone).
   const timezone = current ? timezoneFixFor(current.timezone, { address: data.address !== undefined ? data.address : current.address, phone: data.phone !== undefined ? data.phone : current.phone }) : null;
 
+  // The AI desk's hello follows the name (reads the old one — before the update).
+  if (data.name !== undefined) await deskFollowsAccountName(organizationId, data.name);
   await db.organization.update({
     where: { id: organizationId },
     data: {

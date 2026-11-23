@@ -7,7 +7,7 @@
 //   NODE_PATH=.cache/shim/node_modules npx tsx --tsconfig tsconfig.json qa/tests/logic/ai-desk-setup.check.ts
 import fs from "node:fs";
 import path from "node:path";
-import { defaultGreeting, renameGreeting } from "../../../src/lib/aiDesk/profile";
+import { defaultGreeting, deskInstructions, EMPTY_PROFILE, factsFor, renameGreeting, renameProfile, standardHello } from "../../../src/lib/aiDesk/profile";
 import { cleanSayName, DEFAULT_DESK, nameLooksUnfinished, parseDeskSettings } from "../../../src/lib/aiDesk/shared";
 import { cleanWebsiteRead, websitePrompt } from "../../../src/lib/aiDesk/website";
 
@@ -41,6 +41,45 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
   check("wherever the desk speaks or writes, the company's name is the name callers hear", /name: sayName \|\| org\.name/.test(facts) && /accountName: org\.name/.test(facts) && /parseDeskSettings\(desk\.cursor\)\.sayName/.test(facts));
 }
 
+// ── a hello that still carries a name the company dropped (owner, 2026-11-22: "It's still not saying hello, it's smart
+//    space" — the name saved, the screen saying so, the hello still "Hello, it's d") ─────────────────────────────────
+{
+  const hello = (name: string, says = {}) => defaultGreeting(name, says);
+  const stale = hello("d");
+  check("the case: the account was renamed after the desk was set up, so the name of a minute ago is not the one in the hello", renameGreeting(stale, "SmartSpace Closets", "SmartSpace") === stale);
+  check("Save the name: a ready hello follows whatever name it carries", renameGreeting(stale, "SmartSpace Closets", "SmartSpace", { anyName: true }) === "Hello, it's SmartSpace on a recorded line. How can I help you?", renameGreeting(stale, "SmartSpace Closets", "SmartSpace", { anyName: true }));
+  check("…saying what it said: no recorded line, an AI assistant", renameGreeting(hello("d", { recorded: false }), "X Co", "SmartSpace", { anyName: true }) === hello("SmartSpace", { recorded: false }) && renameGreeting(hello("Old Name", { ai: true }), "X Co", "SmartSpace", { anyName: true }) === hello("SmartSpace", { ai: true }) && renameGreeting(hello("Old Name", { ai: true, recorded: false }), "X Co", "SmartSpace", { anyName: true }) === hello("SmartSpace", { ai: true, recorded: false }));
+  const ours = standardHello(stale);
+  check("a ready hello is known by its shape: the name in it, what it says", ours?.name === "d" && ours.says.recorded && !ours.says.ai && standardHello(hello("J. R. Roofing Co."))?.name === "J. R. Roofing Co." && standardHello(hello("Smith & Sons", { ai: true }))?.says.ai === true && standardHello(hello("Acme", { recorded: false }))?.name === "Acme");
+  const own = ["Thanks for calling Ridgeline Roofing — where every roof matters. How can I help?", "Hello, it's Bob. We fix roofs all over town. How can I help you?", "Hello, it's Acme, and this call is recorded. How can I help you?", "Hello, it's Acme on a recorded line. What do you need?", ""];
+  check("the owner's own words are never taken for ours", own.every((g) => standardHello(g) === null), own.map((g) => standardHello(g)));
+  check("…and stay theirs when the name is saved", renameGreeting(own[1], "X Co", "SmartSpace", { anyName: true }) === own[1] && renameGreeting(own[0], "X Co", "SmartSpace", { anyName: true }) === own[0]);
+  // The line about the company.
+  const p = { greeting: stale, about: "d is a custom closets company serving Snohomish and the area around it." };
+  const r = renameProfile(p, "SmartSpace Closets", "SmartSpace", { anyName: true });
+  check("the line about the company follows too, where it opens with the name the hello carried", r.greeting === hello("SmartSpace") && r.about === "SmartSpace is a custom closets company serving Snohomish and the area around it.", r);
+  const r2 = renameProfile({ greeting: hello("Old Co"), about: "Old Co is a roofing company." }, "Old Co", "New Co");
+  check("an account renamed: ours for the old name follows, hello and line", r2.greeting === hello("New Co") && r2.about === "New Co is a roofing company.", r2);
+  const short = { greeting: hello("Dion"), about: "Dion Builders is a deck company." };
+  const r3 = renameProfile(short, "Dion Builders LLC", "Dion Builders Inc");
+  check("…but a hello the owner shortened by hand is not overwritten by an account rename", r3.greeting === short.greeting, r3);
+  check("the same name saved again changes nothing", JSON.stringify(renameProfile({ greeting: hello("Acme"), about: "Acme is a deck company." }, "Acme", "Acme", { anyName: true })) === JSON.stringify({ greeting: hello("Acme"), about: "Acme is a deck company." }));
+  // On a call, whatever the write-up still shows.
+  const facts = factsFor({ name: "SmartSpace", phone: null, address: null, website: null, trades: [], hours: [], services: [], bookingUrl: null, timezone: "America/Los_Angeles" });
+  const said = deskInstructions({ ...EMPTY_PROFILE, greeting: hello("SmartSpace"), knowledge: "d offers free in-home design consultations." }, facts, "ANSWER");
+  check("a call is told the one name to say, also where the write-up shows an older one", /On the phone the company is called SmartSpace: say that name, also where a line below still shows an older one\./.test(said));
+  const n = read("src/lib/aiDesk/numbers.ts");
+  check("the account's business name changed in Settings: a desk with no name of its own follows, hello and line", /export async function deskFollowsAccountName\(/.test(n) && /if \(settings\.sayName \|\| !settings\.profile\) return;/.test(n) && /renameProfile\(settings\.profile, org\.name, newName\.trim\(\)\)/.test(n));
+  const before = (rel: string, call: RegExp) => {
+    const src = read(rel);
+    const at = src.search(call);
+    return at >= 0 && src.indexOf("organization.update", at) > at;
+  };
+  check("…from each screen that renames the account, before the account is updated", before("src/actions/accountSettings.ts", /if \(patch\.name !== undefined\) await deskFollowsAccountName\(organizationId, patch\.name\)/) && before("src/actions/companyName.ts", /await deskFollowsAccountName\(organizationId, parsed\.data\)/) && before("src/actions/company.ts", /if \(data\.name !== undefined\) await deskFollowsAccountName\(organizationId, data\.name\)/));
+  const ui = read("src/components/v3/ai-desk/desk-brief.tsx");
+  check("Use the standard hello also corrects the line about the company, and a name saved without the hello following is not shown as done", /renameProfile\(profile, savedName, savedName, \{ anyName: true \}\), greeting: text/.test(ui) && /setQuickNote\(\{ ok: r\.helloFollows/.test(ui));
+}
+
 // ── what a website read gives ────────────────────────────────────────────────────────────────────────────────
 {
   const long = "We design and install custom closets, pantries and garage storage across the Seattle area. Free in-home design consultations.";
@@ -57,7 +96,8 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
   const a = read("src/actions/aiDesk.ts");
   check("a preset for another kind of business starts clean — the old write-up is not carried over", /knowledge: sameBusiness \? \(current\.profile\?\.knowledge \?\? ""\) : ""/.test(a) && /Started fresh: what the desk knew about/.test(a) && /function sameKind\(/.test(a));
   check("Write it professionally takes the kind of business on the screen, and starts over from it when it changed", /composeDeskProfile\(briefRaw: string, businessRaw\?: string\)/.test(a) && /!sameKind\(business, read\.business\) \? await buildPreset/.test(a));
-  check("the name callers hear is saved with the desk, and the hello and the line about the company follow it", /export async function setDeskName\(/.test(a) && /renameGreeting\(p\.greeting, oldName, newName\)/.test(a) && /nameLooksUnfinished\(name\)/.test(a));
+  check("the name callers hear is saved with the desk, and the hello and the line about the company follow it — whatever name a ready hello still carried", /export async function setDeskName\(/.test(a) && /renameProfile\(current\.profile, facts\.name, name, \{ anyName: true \}\)/.test(a) && /nameLooksUnfinished\(name\)/.test(a));
+  check("…and \"Callers now hear\" is said only when the hello says the name — else the card's button is pointed to", /helloFollows: follows/.test(a) && /follows \? `Callers now hear/.test(a) && /Press "Use the standard hello"/.test(a));
   check("one press sets the desk up from the website: read, named, preset for its kind, written up, saved", /export async function setupDeskFromWebsite\(/.test(a) && /readSite\(organizationId, user\.id, onFile, websiteRaw\)/.test(a) && /buildPreset\(organizationId, business, facts\)/.test(a) && /composePrompt\(brief, facts, preset\.profile\)/.test(a) && /saveDeskSettings\(organizationId, \{ \.\.\.read, sayName, business, brief, profile, review, questions/.test(a));
   check("…the hello stays ours — a site never dictates how the phone is answered", /profile = \{ \.\.\.profile, greeting: helloFor\(facts\) \}/.test(a));
   check("…and the site's name is used only when the desk has none and the account's is another or no name", /read\.sayName \|\| \(site\.name && !nameLooksUnfinished\(site\.name\) && !same\(site\.name, onFile\.accountName\) \? site\.name : ""\)/.test(a));

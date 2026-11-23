@@ -227,20 +227,59 @@ const AI_HELLO_STATES = new Set(["ME"]);
 export const helloFor = (f: Pick<CompanyFacts, "name" | "state">): string => defaultGreeting(f.name, { recorded: true, ai: AI_HELLO_STATES.has((f.state ?? "").toUpperCase()) });
 
 /**
- * The hello after the name callers hear has changed. A hello that was one of ours for the old name is made again for
- * the new one, saying what it said (recorded line, AI). One the owner wrote keeps their words: the old name in it is
- * replaced where it stands as a whole word and is long enough to be a name (three letters) — otherwise it is left as
- * written, and the screen offers the ready hellos.
+ * One of our ready hellos, whatever name it was made for: the name in it and what it says — null when the words are
+ * somebody's own. (Owner, 2026-11-22, with a screenshot: "It's still not saying hello, it's smart space" — the hello
+ * said "d", a name the company no longer had when the name callers hear was saved, so nothing looked for it.)
  */
-export function renameGreeting(greeting: string, oldName: string, newName: string): string {
+export function standardHello(greeting: string): { name: string; says: GreetingSays } | null {
+  const g = (greeting || "").replace(/\s+/g, " ").trim();
+  const MARK = "§NAME§";
+  // The most said first: "Hello, it's X." also fits a hello that goes on to say more.
+  const shapes: GreetingSays[] = [{ recorded: true, ai: true }, { recorded: false, ai: true }, { recorded: true, ai: false }, { recorded: false, ai: false }];
+  for (const says of shapes) {
+    const [head, tail] = defaultGreeting(MARK, says).split(MARK);
+    if (g.length <= head.length + tail.length || !g.startsWith(head) || !g.endsWith(tail)) continue;
+    const name = g.slice(head.length, g.length - tail.length).trim();
+    // A name, not a sentence of the owner's that starts and ends like ours: short, and no sentence inside it (a
+    // period only where a name has one — an initial, "Co.", "Bros.").
+    const inside = greetingSays(name);
+    if (!name || name.length > 60 || name.split(" ").length > 7 || inside.recorded || inside.ai) continue;
+    if (/[.!?;:—–]/.test(name.replace(/\b(?:[A-Za-z]|Co|St|Mt|Mr|Mrs|Dr|Jr|Sr|Bros|No)\./g, ""))) continue;
+    return { name, says };
+  }
+  return null;
+}
+
+/**
+ * The hello after the company's name has changed. A hello that was one of ours for the old name is made again for the
+ * new one, saying what it said (recorded line, AI). `anyName` — the owner has just set the name callers hear: one of
+ * ours for ANY name follows, because a hello can carry a name the company dropped before (the account renamed after
+ * the desk was set up). One the owner wrote keeps their words: the old name in it is replaced where it stands as a
+ * whole word and is long enough to be a name (three letters) — otherwise it is left as written, and the screen offers
+ * the ready hellos.
+ */
+export function renameGreeting(greeting: string, oldName: string, newName: string, opts: { anyName?: boolean } = {}): string {
   const g = (greeting || "").trim();
   if (!g) return defaultGreeting(newName);
   const says = greetingSays(g);
   if (g === defaultGreeting(oldName, says) || g === defaultGreeting(oldName, { recorded: says.recorded })) return defaultGreeting(newName, says);
+  const ours = opts.anyName ? standardHello(g) : null;
+  if (ours) return defaultGreeting(newName, ours.says);
   const old = spokenName(oldName).replace(/\.+$/, "");
   if (old.replace(/[^\p{L}\p{N}]+/gu, "").length < 3) return g;
   const re = new RegExp(`(?<![\\p{L}\\p{N}])${old.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
   return g.replace(re, spokenName(newName).replace(/\.+$/, ""));
+}
+
+/**
+ * A profile after the company's name changed: the hello (renameGreeting), and the line about the company where it
+ * opens with the old name — or, with `anyName`, with the name a ready hello still carried.
+ */
+export function renameProfile<P extends Pick<DeskProfile, "greeting" | "about">>(p: P, oldName: string, newName: string, opts: { anyName?: boolean } = {}): P {
+  const carried = opts.anyName ? (standardHello(p.greeting)?.name ?? "") : "";
+  const lead = [oldName, carried].map((n) => n.trim()).find((n) => n && n !== newName.trim() && p.about.startsWith(`${n} `));
+  const about = lead ? `${newName.trim()}${p.about.slice(lead.length)}` : p.about;
+  return { ...p, greeting: renameGreeting(p.greeting, oldName, newName, opts), about };
 }
 
 /** The hellos one click away on the screen, for this company. */
@@ -558,7 +597,9 @@ export function deskInstructions(p: DeskProfile, f: CompanyFacts, mode: "ANSWER"
     "",
     ...deskManner(f.name, { recorded: says.recorded, canTransfer: forwarding !== "all" }),
     "",
-    "THIS COMPANY — everything below is the company's own. Answer from it; what is not here, you do not know: say you'll have the team call back with it, and take the message.",
+    // The write-up below can still show a name the company dropped (a renamed account, a desk set up as "d"): only
+    // the hello and the first line about the company are rewritten when the name changes.
+    `THIS COMPANY — everything below is the company's own. Answer from it; what is not here, you do not know: say you'll have the team call back with it, and take the message. On the phone the company is called ${spokenName(f.name).replace(/\.+$/, "")}: say that name, also where a line below still shows an older one.`,
     "",
     // Said by the voice server as the call opens (its brief carries the words); here for a caller who asks to hear it again.
     sec("GREETING — the call opens with exactly these words, nothing before or after them", p.greeting),

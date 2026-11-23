@@ -23,6 +23,7 @@ import { mergeMatrixSave, parseNotificationPrefs } from "@/lib/notificationPrefs
 import { accountDeletionPlan, removeUserRow, retireOrganization, unwindOrganization } from "@/lib/accountDeletion";
 import { refusal, refused, type ActionResult } from "@/lib/actionResult";
 import { clearOwnerNameDue } from "@/lib/ownerName";
+import { deskFollowsAccountName } from "@/lib/aiDesk/numbers";
 
 const SETTINGS_PATH = "/dashboard/settings";
 
@@ -101,6 +102,8 @@ export async function updateBusiness(raw: unknown): Promise<ActionResult> {
 
   if (Object.keys(patch).length === 0) return { ok: true };
 
+  // The AI desk answers with this name when it has none of its own: its hello follows (reads the old name — before the update).
+  if (patch.name !== undefined) await deskFollowsAccountName(organizationId, patch.name);
   await db.organization.update({ where: { id: organizationId }, data: patch });
   revalidatePath(SETTINGS_PATH);
   return { ok: true };
