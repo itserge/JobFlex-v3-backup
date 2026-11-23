@@ -8,6 +8,8 @@ import { isPageLocked } from "@/lib/customPageAccess";
 import { viewerTimeZone } from "@/lib/viewerTz";
 import { contactsLocked } from "@/lib/leadCenter/contacts";
 import { callInProgress, leadCallBlocker, readLeadCall, type LeadCall } from "@/lib/aiDesk/leadCalls";
+import { readCallBack } from "@/lib/aiDesk/callBackStore";
+import { callBackLine } from "@/lib/aiDesk/callBackShared";
 import { LeadDetailContent } from "@/components/v3/lead-detail-blueprint/lead-detail-content";
 import type { LeadCallRow, LeadVisit, LeadVisitsProps } from "@/components/v3/lead-detail-blueprint/lead-visits";
 import { contractorFolder, listFolder } from "@/lib/home/files";
@@ -90,7 +92,7 @@ async function visitsFor(input: {
   // The calendar's own rule (actions/appointments): owners, managers and sales reps book; estimators and crew read.
   const canAct = !isWorkerRole(role) && !isEstimatorRole(role);
   const now = new Date();
-  const [org, appts, calls, deskCall, calendarLocked, crewRows] = await Promise.all([
+  const [org, appts, calls, deskCall, callBack, calendarLocked, crewRows] = await Promise.all([
     db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }),
     db.appointment.findMany({
       where: { organizationId, leadId: lead.id },
@@ -105,6 +107,8 @@ async function visitsFor(input: {
       select: { id: true, direction: true, status: true, startedAt: true, summary: true, callSid: true },
     }),
     readLeadCall(lead.id),
+    // The call back the desk promised them (lib/aiDesk/callBack), when one is waiting or could not be placed.
+    readCallBack(organizationId, lead.id).catch(() => null),
     isPageLocked(organizationId, "calendar").catch(() => false),
     // A sales rep may staff only themselves (actions/appointments filterWorkerIdsForRole).
     canAct
@@ -164,6 +168,10 @@ async function visitsFor(input: {
       show: deskShow,
       blocker: deskShow ? await leadCallBlocker(organizationId, lead.id, tz, now).catch(() => "The desk can't call right now.") : null,
       live: callInProgress(deskCall, now),
+      callBack: callBack ? (() => {
+        const line = callBackLine(callBack, now, org?.timezone || "America/New_York");
+        return line ? { ...line, waiting: callBack.status === "waiting" } : null;
+      })() : null,
     },
     calls: callRows,
   };

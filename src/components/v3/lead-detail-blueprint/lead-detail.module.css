@@ -302,6 +302,12 @@
 :global(.jf-blueprint .content) .visits-why { margin: 10px 0 0; font-size: 13px; line-height: 1.45; color: var(--ink-soft); }
 :global(.jf-blueprint .content) .visits-why a { color: var(--blueprint); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 :global(.jf-blueprint .content) .visits-why a:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
+/* The desk's promised call back (2026-11-23): the same line, in ink while it waits, amber when the desk could not place it. */
+:global(.jf-blueprint .content) .visits-why[data-lead-call-back="info"] { color: var(--ink); font-weight: 600; }
+:global(.jf-blueprint .content) .visits-why[data-lead-call-back="warn"] { color: var(--warning-dark, var(--warning)); font-weight: 700; }
+:global(.jf-blueprint .content) .visits-link { padding: 0; border: 0; background: none; color: var(--blueprint); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; cursor: pointer; }
+:global(.jf-blueprint .content) .visits-link:disabled { opacity: 0.55; cursor: default; }
+:global(.jf-blueprint .content) .visits-link:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 2px; }
 :global(.jf-blueprint .content) .visits-note { margin: 10px 0 0; font-size: 13.5px; line-height: 1.45; font-weight: 700; }
 :global(.jf-blueprint .content) .visits-note:empty { margin: 0; }
 :global(.jf-blueprint .content) .visits-note[data-tone="ok"] { color: var(--success); }

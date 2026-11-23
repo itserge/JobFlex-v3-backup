@@ -15,7 +15,7 @@ import { useRouter } from "next/navigation";
 import { CalendarPlus, PhoneOutgoing } from "lucide-react";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import { createAppointment } from "@/actions/appointments";
-import { callLeadWithDesk } from "@/actions/leads";
+import { callLeadWithDesk, cancelLeadCallBack } from "@/actions/leads";
 import styles from "./lead-detail.module.css";
 
 const cx = (...names: Array<string | false | null | undefined>) =>
@@ -66,6 +66,9 @@ export type LeadVisitsProps = {
     blocker: string | null;
     /** The desk is ringing or talking with them right now. */
     live: boolean;
+    /** A call back the desk promised this caller (lib/aiDesk/callBack): when, in words — `waiting` while it can
+     *  still be called off. Null when there is none to speak of. */
+    callBack?: { text: string; tone: "info" | "warn" | "done"; waiting: boolean } | null;
   };
   calls: LeadCallRow[];
 };
@@ -206,6 +209,21 @@ export function LeadVisits({ leadId, leadName, tz, defaults, visits, canSchedule
     }
   }
 
+  async function callOff() {
+    if (calling) return;
+    setCalling(true);
+    setNote(null);
+    try {
+      const r = await cancelLeadCallBack(leadId);
+      setNote({ tone: r.ok ? "ok" : "bad", text: r.message });
+      if (r.ok) router.refresh();
+    } catch {
+      setNote({ tone: "bad", text: "That couldn't be called off right now. Try again in a minute." });
+    } finally {
+      setCalling(false);
+    }
+  }
+
   const deskBusy = calling || desk.live;
   const sheetId = `${ids}-visit`;
   // Stable, so the sheet's Escape listener is not re-bound on every keystroke; a booking in flight keeps it open.
@@ -257,6 +275,16 @@ export function LeadVisits({ leadId, leadName, tz, defaults, visits, canSchedule
           AI desk: {desk.blocker}{" "}
           {/(desk|AI desk|minutes|plan)/i.test(desk.blocker) ? (
             <Link href={"/dashboard/phone?tab=settings" as Route}>Open the AI desk</Link>
+          ) : null}
+        </p>
+      ) : null}
+      {desk.callBack ? (
+        <p className={cx("visits-why")} data-lead-call-back={desk.callBack.tone}>
+          {desk.callBack.text}{" "}
+          {desk.callBack.waiting && desk.show ? (
+            <button type="button" className={cx("visits-link")} onClick={() => void callOff()} disabled={calling} data-lead-call-back-cancel>
+              Don&rsquo;t call
+            </button>
           ) : null}
         </p>
       ) : null}

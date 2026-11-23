@@ -12,6 +12,7 @@
 import { cleanProfile, EMPTY_PROFILE, upgradeGreeting, type DeskProfile } from "./profile";
 import { cleanReview, type DeskReviewItem } from "./tradeCore";
 import { cleanAnswerHours, cleanLeadCallHours, DEFAULT_ANSWER_HOURS, DEFAULT_LEAD_CALL_HOURS, type DeskAnswerHours, type LeadCallHours } from "./answerHours";
+import { cleanCallBacks, DEFAULT_CALL_BACKS, type DeskCallBacks } from "./callBackShared";
 
 export const DESK_MODES = ["ANSWER", "FORWARD"] as const;
 export type DeskMode = (typeof DESK_MODES)[number];
@@ -167,6 +168,9 @@ export type DeskSettings = {
   /** The desk calls new leads (owner, 2026-10-31; lib/aiDesk/leadCalls): a lead with a phone that nobody reached
    *  `afterMinutes` after it came in gets one call, inside calling hours. Off until the owner turns it on. */
   leadCalls: DeskLeadCalls;
+  /** The desk calls a caller back itself when they ask for it (owner, 2026-11-23; lib/aiDesk/callBack) — on until the
+   *  owner turns it off; off, the desk promises no time and takes a message for the team. */
+  callBacks: DeskCallBacks;
   /** Paused by the owner (2026-11-11): calls go as when the minutes are out — the company phone, else a message —
    *  and the desk calls no leads, until it is turned back on. Nothing else changes. */
   paused: boolean;
@@ -192,7 +196,7 @@ export function cleanLeadCalls(raw: unknown): DeskLeadCalls {
   };
 }
 
-export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", listen: "balanced", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", sayName: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, paused: false, answerHours: DEFAULT_ANSWER_HOURS };
+export const DEFAULT_DESK: DeskSettings = { mode: "ANSWER", forwarding: "none", voice: "marin", listen: "balanced", brief: "", profile: null, profileUpdatedAt: null, questions: [], business: "", sayName: "", review: [], leadCalls: DEFAULT_LEAD_CALLS, callBacks: DEFAULT_CALL_BACKS, paused: false, answerHours: DEFAULT_ANSWER_HOURS };
 
 /** The zones a US/Canadian contractor picks from; any IANA zone is accepted on save. */
 export const US_TIMEZONES: ReadonlyArray<{ id: string; label: string }> = [
@@ -259,6 +263,7 @@ export function parseDeskSettings(json: string | null | undefined): DeskSettings
       sayName: cleanSayName(raw.sayName),
       review: cleanReview(raw.review),
       leadCalls: cleanLeadCalls(raw.leadCalls),
+      callBacks: cleanCallBacks(raw.callBacks),
       paused: raw.paused === true,
       answerHours: cleanAnswerHours(raw.answerHours),
     };

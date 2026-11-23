@@ -1,0 +1,283 @@
+/* SCHEDULED CALLS — the AI desk's Calls tab (2026-11-23). The setup cards' frame (ai-desk.module.css .panel): a 2px
+   ink frame on the sheet with the 3px offset shadow, a headed card. Tokens are the page's own, with the same
+   fall-backs the setup cards use, so it reads the same on the desk sheet and on a phone. */
+.card {
+  --c-ink: var(--ink);
+  --c-muted: var(--muted, var(--ink-muted));
+  --c-line: var(--ink-line);
+  --c-sheet: var(--sheet, var(--paper-deep));
+  --c-blue: var(--blueprint, var(--accent));
+  --c-blue-soft: var(--accent-soft);
+  --c-ok: var(--success-dark, var(--success, #3a7d44));
+  --c-warn: var(--warning-dark, var(--warning, var(--amber)));
+  --c-warn-soft: var(--warning-soft, color-mix(in srgb, var(--warning, var(--amber)) 8%, transparent));
+  --c-bad: var(--danger, var(--rose));
+  --c-r: var(--r-sm, 2px);
+  display: grid;
+  min-width: 0;
+  margin-bottom: 24px;
+  border: 2px solid var(--c-ink);
+  border-radius: var(--c-r);
+  background: var(--c-sheet);
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--c-ink) 6%, transparent);
+  color: var(--c-ink);
+  text-align: left;
+}
+.card *,
+.card *::before,
+.card *::after {
+  box-sizing: border-box;
+}
+.head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  padding: 16px 20px;
+  border-bottom: 1.5px solid var(--c-ink);
+}
+.icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--c-blue);
+}
+.titles {
+  min-width: 0;
+}
+.card .titles h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+.card .titles p {
+  margin: 4px 0 0;
+  max-width: 68ch;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--c-muted);
+}
+.count {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border: 1.5px solid var(--c-line);
+  border-radius: var(--c-r);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--c-muted);
+}
+.count[data-tone="info"] {
+  border-color: var(--c-blue);
+  background: var(--c-blue-soft);
+  color: var(--c-blue);
+}
+.card .list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto;
+  gap: 6px 20px;
+  align-items: start;
+  padding: 14px 20px;
+}
+.row + .row {
+  border-top: 1.5px solid var(--c-line);
+}
+.when {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+}
+.when b {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.state {
+  padding: 2px 7px;
+  border: 1.5px solid var(--c-line);
+  border-radius: var(--c-r);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
+.state[data-tone="info"] {
+  border-color: var(--c-blue);
+  color: var(--c-blue);
+}
+.state[data-tone="done"] {
+  border-color: var(--c-ok);
+  color: var(--c-ok);
+}
+.state[data-tone="warn"] {
+  border-color: var(--c-warn);
+  background: var(--c-warn-soft);
+  color: var(--c-warn);
+}
+.who {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.who b {
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+.phone {
+  margin-left: 6px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--c-muted);
+  white-space: nowrap;
+}
+.about {
+  font-size: 13px;
+  color: var(--c-muted);
+  overflow-wrap: anywhere;
+}
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+/* Doubled class: the desk sheet resets every button inside the page (.bp .content button — no border, inherited colour). */
+.card.card .link,
+.card.card .off {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1.5px solid var(--c-ink);
+  border-radius: var(--c-r);
+  background: transparent;
+  color: var(--c-ink);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-decoration: none;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.card.card .off {
+  border-color: var(--c-bad);
+  color: var(--c-bad);
+}
+.card.card .off:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.card.card .link:focus-visible,
+.card.card .off:focus-visible {
+  outline: 2px solid var(--c-blue);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .card.card .link:hover {
+    background: var(--paper, transparent);
+  }
+  .card.card .off:not(:disabled):hover {
+    background: color-mix(in srgb, var(--c-bad) 8%, transparent);
+  }
+}
+.card .empty {
+  margin: 0;
+  padding: 16px 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--c-muted);
+}
+.card .sub {
+  margin: 0;
+  padding: 10px 20px 0;
+  border-top: 1.5px solid var(--c-ink);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  color: var(--c-muted);
+}
+.list[data-ended] .when b {
+  font-weight: 500;
+  color: var(--c-muted);
+}
+.card .note {
+  margin: 0;
+  padding: 0 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--c-muted);
+}
+.card .note:not(:empty) {
+  padding: 0 20px 14px;
+}
+.card .noteOk {
+  color: var(--c-ok);
+  font-weight: 600;
+}
+.card .noteErr {
+  color: var(--c-bad);
+  font-weight: 600;
+}
+
+@media (max-width: 768px) {
+  .card {
+    margin-bottom: 20px;
+  }
+  .head {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 14px 16px;
+  }
+  .count {
+    grid-column: 2;
+    justify-self: start;
+    margin-top: 6px;
+  }
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 16px;
+  }
+  .acts {
+    justify-content: flex-start;
+  }
+  .card.card .link,
+  .card.card .off {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+  .card .empty {
+    padding: 14px 16px;
+  }
+  .card .sub {
+    padding: 10px 16px 0;
+  }
+  .card .note:not(:empty) {
+    padding: 0 16px 14px;
+  }
+}

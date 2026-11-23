@@ -20,6 +20,11 @@
 //   sweepLeadCalls     the automatic calls (the cron, every 5 minutes): new leads nobody reached within the
 //                      company's minutes, once each, inside the hours and days the company set for them
 //                      (lib/aiDesk/answerHours LeadCallHours — 9 AM–7 PM, Monday to Saturday, until it changes them)
+//   A CALL BACK        (owner, 2026-11-23; lib/aiDesk/callBack): a caller asked the desk to call them back at a time,
+//                      and the desk keeps that promise with this same call — `why: "callback"`: 8 AM–8 PM any day
+//                      (they asked for it), its own hello ("calling you back, as you asked"), the earlier call in the
+//                      brief so it picks up where that stopped, its own voicemail; how it ended is written on the
+//                      promise too (lib/aiDesk/callBackStore)
 //
 // A lead SmartBook is scheduling (lib/smartbook/phone leadCallExtras): the brief adds what SmartBook sent them and its
 // request_time / not_interested tools, the voicemail points at those times, no text follows a missed call (they have
@@ -58,6 +63,8 @@ import { listenBrief, parseDeskSettings, prettyPhone, transcribeBrief, type Tran
 import { DEFAULT_LEAD_CALL_HOURS, inLeadCallHours, LEAD_CALL_WINDOW, zoneClock, type LeadCallHours } from "./answerHours";
 import { DESK_TOOLS } from "./testCall";
 import { signCallToken, voiceServerConfigured, voiceStreamUrl, type CallToken } from "./voiceToken";
+import { callBackBriefLines, callBackGreeting, callBackVoicemail, CALL_BACK_TOOL, CAN_CALL_BACK, type CallBack } from "./callBackShared";
+import { patchCallBack, readCallBack } from "./callBackStore";
 import { SAY } from "@/lib/sdk/twilioVoice";
 
 export type LeadCallStatus = "calling" | "talking" | "done" | "voicemail" | "no-answer" | "busy" | "failed";
@@ -80,6 +87,8 @@ export type LeadCall = {
   dnc: boolean;
   /** When each desk call to this lead was placed, newest last — the caps read it. */
   times: string[];
+  /** This call keeps a promise: the caller asked the desk to call them back (lib/aiDesk/callBack). */
+  callback?: boolean;
 };
 
 const KEY = (leadId: string) => `leadcall:${leadId}`;
@@ -122,6 +131,7 @@ function parseCall(raw: string): LeadCall | null {
       error: typeof o.error === "string" ? o.error.slice(0, 300) : null,
       dnc: o.dnc === true,
       times: Array.isArray(o.times) ? o.times.filter((t): t is string => typeof t === "string").slice(-10) : [],
+      ...(o.callback === true ? { callback: true } : {}),
     };
   } catch {
     return null;
@@ -192,6 +202,30 @@ export async function leadCallReadiness(organizationId: string): Promise<LeadCal
   if (!desk.profile) return { ok: false, why: "Set up what the desk knows about your business first (AI desk → Your business)." };
   if (balance?.out) return { ok: false, why: "The desk is out of minutes — add minutes on the AI desk page." };
   return { ok: true, from };
+}
+
+/** May the desk promise a caller a call back of its own: the company left that on, and the desk could dial now. */
+export async function deskCanCallBack(organizationId: string): Promise<LeadCallReady> {
+  const desk = await readDeskSettings(organizationId);
+  if (!desk.callBacks.on) return { ok: false, why: "Call backs by the desk are turned off (AI desk → Call new leads)." };
+  return leadCallReadiness(organizationId);
+}
+
+/** Why the desk must not dial this number for this company — they texted STOP, or asked not to be called — or null. */
+export async function deskMayNotDial(organizationId: string, e164: string): Promise<string | null> {
+  const [optedOut, dnc] = await Promise.all([
+    db.smsOptOut.findUnique({ where: { phone: e164 }, select: { phone: true } }).catch(() => null),
+    db.syncState.findUnique({ where: { key: DNC_KEY(organizationId, e164) }, select: { key: true } }).catch(() => null),
+  ]);
+  if (optedOut) return "They texted STOP to the company's number, so the desk won't call them.";
+  if (dnc) return "They asked the desk not to call them again.";
+  return null;
+}
+
+/** Desk calls to this lead in the last 24 hours have reached the cap (the button's, the automatic one, call backs). */
+export async function leadCallsCapped(leadId: string, now = new Date()): Promise<boolean> {
+  const call = await readLeadCall(leadId);
+  return (call?.times ?? []).filter((t) => now.getTime() - Date.parse(t) < DAY_MS).length >= PER_DAY;
 }
 
 /**
@@ -275,11 +309,13 @@ async function placeCall(input: { to: string; from: string; url: string; statusC
 }
 
 /** One desk call to one lead. `by`: the member who pressed the button; null for the automatic call. `why: "smartbook"`:
- *  SmartBook's one call (lib/smartbook/engine) — the automatic kind, in SmartBook's words on the trail. */
+ *  SmartBook's one call (lib/smartbook/engine) — the automatic kind, in SmartBook's words on the trail.
+ *  `why: "callback"`: the call back a caller asked the desk for (lib/aiDesk/callBack) — not the automatic kind (they
+ *  asked: 8 AM–8 PM, any day, whatever the desk called them before), to `to` when they gave another number. */
 export async function callLead(
   organizationId: string,
   leadId: string,
-  opts: { by: string | null; auto: boolean; now?: Date; why?: "smartbook" },
+  opts: { by: string | null; auto: boolean; now?: Date; why?: "smartbook" | "callback"; to?: string | null },
 ): Promise<{ ok: true; call: LeadCall } | { ok: false; error: string }> {
   const now = opts.now ?? new Date();
   const lead = (await db.lead.findFirst({ where: { id: leadId, organizationId }, select: LEAD_SELECT })) as LeadForCall | null;
@@ -297,9 +333,11 @@ export async function callLead(
   const tz = facts?.timezone || "America/New_York";
   if (!inCallingHours(now, tz, opts.auto, hours)) return { ok: false, error: opts.auto ? OUT_OF_AUTO_HOURS : OUT_OF_HOURS };
 
-  const phone = toE164(lead.phone ?? "")!;
+  const back = opts.why === "callback";
+  const other = back ? toE164(opts.to ?? "") : null;
+  const phone = other && isUsCanadaNumber(other) ? other : toE164(lead.phone ?? "")!;
   const times = [...(prior?.times ?? []).filter((t) => now.getTime() - Date.parse(t) < DAY_MS), now.toISOString()];
-  const call: LeadCall = { sid: null, at: now.toISOString(), by: opts.by, auto: opts.auto, status: "calling", result: null, seconds: 0, texted: null, error: null, dnc: false, times };
+  const call: LeadCall = { sid: null, at: now.toISOString(), by: opts.by, auto: opts.auto, status: "calling", result: null, seconds: 0, texted: null, error: null, dnc: false, times, ...(back ? { callback: true } : {}) };
   // Written before the call is placed: the answer can reach the app before Twilio's reply to the REST call does.
   await writeLeadCall(leadId, call);
   const base = await callbackBase();
@@ -316,15 +354,32 @@ export async function callLead(
   const placed = (await patchLeadCall(leadId, null, { sid })) ?? { ...call, sid };
   // The Phone page's row (OUTBOUND, the lead's id) — finishLeadCall and the status callback fill it in.
   await db.aiPhoneCall
-    .create({ data: { organizationId, direction: "OUTBOUND", fromNumber: ready.from, toNumber: phone, status: "IN_PROGRESS", callSid: sid, leadId, summary: opts.why === "smartbook" ? "SmartBook's call about a time" : opts.auto ? "The AI desk called a new lead" : "The AI desk called the lead" } })
+    .create({ data: { organizationId, direction: "OUTBOUND", fromNumber: ready.from, toNumber: phone, status: "IN_PROGRESS", callSid: sid, leadId, summary: back ? "The AI desk called back, as they asked" : opts.why === "smartbook" ? "SmartBook's call about a time" : opts.auto ? "The AI desk called a new lead" : "The AI desk called the lead" } })
     .catch((err) => console.warn("[leadCalls] call row not written:", err instanceof Error ? err.message : err));
-  await logActivity({ organizationId, actorId: opts.by, kind: TRAIL_KINDS.CLIENT, summary: opts.why === "smartbook" ? `The AI desk called ${lead.name} about the times SmartBook sent` : opts.auto ? `The AI desk called ${lead.name}, a new lead nobody had reached yet` : `The AI desk is calling ${lead.name}`, leadId, meta: { callSid: sid, auto: opts.auto, ...(opts.why ? { why: opts.why } : {}) } });
+  await logActivity({ organizationId, actorId: opts.by, kind: TRAIL_KINDS.CLIENT, summary: back ? `The AI desk called ${lead.name} back, as they asked on the phone` : opts.why === "smartbook" ? `The AI desk called ${lead.name} about the times SmartBook sent` : opts.auto ? `The AI desk called ${lead.name}, a new lead nobody had reached yet` : `The AI desk is calling ${lead.name}`, leadId, meta: { callSid: sid, auto: opts.auto, ...(opts.why ? { why: opts.why } : {}) } });
   return { ok: true, call: placed };
 }
 
 /** What SmartBook has told this lead, when it is scheduling them (lib/smartbook/phone) — null otherwise. */
 const smartBookExtras = (organizationId: string, leadId: string) =>
   import("@/lib/smartbook/phone").then((m) => m.leadCallExtras(organizationId, leadId)).catch(() => null);
+
+/** The promise this call keeps, when it is a call back (lib/aiDesk/callBack marks it "calling" before it dials). */
+async function callBackOf(organizationId: string, leadId: string, call: LeadCall | null): Promise<CallBack | null> {
+  if (!call?.callback) return null;
+  const cb = await readCallBack(organizationId, leadId).catch(() => null);
+  return cb && (cb.status === "calling" || cb.status === "done") ? cb : null;
+}
+
+/** How the call back ended, written on the promise (the lead page and the AI desk's list read it). `better`: the
+ *  call's own account of itself (what the desk got done) may replace Twilio's bare "it ended" for the same call. */
+async function closeCallBack(organizationId: string, leadId: string, callSid: string | null, note: string, better = false): Promise<void> {
+  const cur = await readCallBack(organizationId, leadId).catch(() => null);
+  if (!cur) return;
+  const same = cur.status === "done" && better && !!callSid && cur.callSid === callSid;
+  if (cur.status !== "calling" && !same) return;
+  await patchCallBack(organizationId, leadId, { madeAt: cur.madeAt, from: ["calling", "done"] }, { status: "done", note, callSid: callSid ?? cur.callSid, endedAt: new Date().toISOString() }).catch(() => null);
+}
 
 /* ── Twilio's webhooks ────────────────────────────────────────────────── */
 
@@ -357,10 +412,12 @@ export async function leadCallAnswered(organizationId: string, leadId: string, p
   const lead = (await db.lead.findFirst({ where: { id: leadId, organizationId }, select: LEAD_SELECT })) as LeadForCall | null;
   if (!lead) return HANGUP;
   const answeredBy = (params.AnsweredBy ?? "").slice(0, 40);
+  const back = await callBackOf(organizationId, leadId, call);
   if (/^machine_end/.test(answeredBy)) {
     const [facts, from, smart] = await Promise.all([companyFacts(organizationId).catch(() => null), deskNumberFor(organizationId).catch(() => null), smartBookExtras(organizationId, leadId)]);
     await patchLeadCall(leadId, params.CallSid, { status: "voicemail" });
-    return voicemailTwiml(lead, facts?.name || "our company", from ?? toE164(facts?.phone ?? ""), smart?.voicemail ?? null);
+    const number = from ?? toE164(facts?.phone ?? "");
+    return voicemailTwiml(lead, facts?.name || "our company", number, back ? callBackVoicemail(facts?.name || "our company", back.name || lead.name, number ? spokenPhone(number) : null) : (smart?.voicemail ?? null));
   }
   if (/^machine/.test(answeredBy) || answeredBy === "fax") {
     await patchLeadCall(leadId, params.CallSid, { status: "no-answer" });
@@ -372,7 +429,8 @@ export async function leadCallAnswered(organizationId: string, leadId: string, p
     return HANGUP;
   }
   await patchLeadCall(leadId, params.CallSid, { status: "talking" });
-  const token = signCallToken({ callSid: params.CallSid ?? call.sid ?? "", organizationId, from: toE164(lead.phone ?? "") ?? "", kind: "lead", ref: leadId }, 30 * 60_000);
+  // The number on the line: the lead's — or the one the caller gave for their call back.
+  const token = signCallToken({ callSid: params.CallSid ?? call.sid ?? "", organizationId, from: (back ? toE164(back.phone) : null) ?? toE164(lead.phone ?? "") ?? "", kind: "lead", ref: leadId }, 30 * 60_000);
   const q = `?l=${encodeURIComponent(leadId)}&o=${encodeURIComponent(organizationId)}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
@@ -405,7 +463,8 @@ async function textAfterMissedCall(organizationId: string, leadId: string, callS
   const [facts, from] = await Promise.all([companyFacts(organizationId).catch(() => null), deskNumberFor(organizationId).catch(() => null)]);
   const back = from ?? toE164(facts?.phone ?? "");
   const company = facts?.name || "our company";
-  const body = `Hi ${firstName(lead.name)}, this is ${company}. We just tried calling about the ${aboutWords(lead)} you sent us.${facts?.bookingUrl ? ` Pick a time for a visit here: ${facts.bookingUrl}` : ""}${back ? `${facts?.bookingUrl ? " — or call" : " Call"} us back at ${prettyPhone(back)}.` : ""}`;
+  const promised = (await readLeadCall(leadId))?.callback === true;
+  const body = `Hi ${firstName(lead.name)}, this is ${company}. We just tried ${promised ? "calling you back, as you asked" : `calling about the ${aboutWords(lead)} you sent us`}.${facts?.bookingUrl ? ` Pick a time for a visit here: ${facts.bookingUrl}` : ""}${back ? `${facts?.bookingUrl ? " — or call" : " Call"} us back at ${prettyPhone(back)}.` : ""}`;
   const r = await sendText({ organizationId, to: phone, body, kind: "lead-desk-call" });
   const texted: LeadCall["texted"] = r.ok ? (r.status === "SENT" ? "sent" : r.status === "HELD" ? "held" : "not-allowed") : r.reason === "opted-out" ? "not-allowed" : "failed";
   await patchLeadCall(leadId, callSid, { texted });
@@ -430,6 +489,13 @@ export async function leadCallStatus(organizationId: string, leadId: string, par
   if (next.status === "no-answer" || next.status === "busy" || next.status === "voicemail" || next.status === "failed") {
     const summary = next.status === "voicemail" ? "Voicemail left for the lead" : next.status === "busy" ? "The lead's line was busy" : next.status === "failed" ? "The call to the lead didn't connect" : "The lead didn't answer";
     if (sid) await db.aiPhoneCall.updateMany({ where: { callSid: sid, organizationId }, data: { status: next.status === "failed" ? "FAILED" : "COMPLETED", endedAt: new Date(), durationSeconds: seconds, summary } }).catch(() => null);
+  }
+  if (next.callback && next.status === "done") await closeCallBack(organizationId, leadId, sid, "the desk talked with them");
+  if (next.callback && (next.status === "no-answer" || next.status === "busy" || next.status === "voicemail" || next.status === "failed")) {
+    const note = next.status === "voicemail" ? "no answer — a voicemail was left" : next.status === "busy" ? "their line was busy" : next.status === "failed" ? "the call didn't connect" : "no answer";
+    await closeCallBack(organizationId, leadId, sid, note);
+    const who = await db.lead.findFirst({ where: { id: leadId, organizationId }, select: { name: true } }).catch(() => null);
+    await logActivity({ organizationId, actorId: null, kind: "CALL", summary: `The AI desk called ${who?.name ?? "the caller"} back as promised: ${note}`, leadId, meta: { callSid: sid, callback: true } });
   }
   if ((next.status === "no-answer" || next.status === "busy" || next.status === "voicemail") && !next.texted) {
     await textAfterMissedCall(organizationId, leadId, sid).catch((err) => console.warn("[leadCalls] text after a missed call failed:", err instanceof Error ? err.message : err));
@@ -464,22 +530,31 @@ export async function leadCallBrief(t: CallToken): Promise<{ ok: true; instructi
   const via = viaWords(lead.source);
   // A call the desk PLACES says what it is and that the line is recorded, at once (the phone law for a call made by an
   // artificial voice; "virtual assistant" was the owner's "no good", 2026-11-21 — it says "AI assistant").
-  const greeting = `Hi, this is the AI assistant for ${facts.name}, calling on a recorded line about the ${aboutWords(lead)} you sent us${via}. Am I speaking with ${first}?`;
+  // A call back (lib/aiDesk/callBack): the caller asked for this call — it says so, and goes on from the earlier one.
+  const back = await callBackOf(t.organizationId, lead.id, call);
+  const [canBack, earlier] = await Promise.all([
+    deskCanCallBack(t.organizationId).then((r) => r.ok).catch(() => false),
+    back?.fromCallSid ? db.aiPhoneCall.findFirst({ where: { callSid: back.fromCallSid, organizationId: t.organizationId }, select: { transcript: true } }).catch(() => null) : null,
+  ]);
+  const greeting = back ? callBackGreeting(facts.name, back.name || lead.name) : `Hi, this is the AI assistant for ${facts.name}, calling on a recorded line about the ${aboutWords(lead)} you sent us${via}. Am I speaking with ${first}?`;
   const profile = withFinancingAnswer({ ...(settings.profile ?? profileFromFacts(facts)), greeting }, await deskFinancingAnswer(t.organizationId).catch(() => null));
   const nowWords = new Date().toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: facts.timezone });
   const request = requestWords(lead).slice(0, 1500);
   const where = [lead.address, lead.city, [lead.state, lead.zip].filter(Boolean).join(" ")].filter((x) => x && x.trim()).join(", ");
-  const extras = [
+  const extras = back
+    ? [callBackBriefLines({ cb: back, company: facts.name, nowWords, timeZone: facts.timezone, now: new Date(), transcript: earlier?.transcript ?? null, canCallBack: canBack }), canBack ? CAN_CALL_BACK : ""].filter(Boolean).join("\n\n")
+    : [
     `THIS CALL IS DIFFERENT: you are not answering the company's line. You placed this call to ${lead.name}, who sent the company a ${aboutWords(lead)}${via}. It is ${nowWords} (${facts.timezone}). Their number is ${t.from}${lead.email ? `, their email ${lead.email}` : ""}${where ? `, the job address ${where}` : ""}.`,
     request ? `WHAT THEY TOLD THE COMPANY:\n${request}` : "",
     `HOW THIS CALL GOES: first make sure you are speaking with ${first}. If someone else answers, ask whether ${first} is there; if not, say the company will try again, say goodbye and call end_call. With ${first}: thank them for reaching out, say in one sentence what you understood they need, ask only the intake questions they have not already answered, then offer a visit — call open_times, offer what it returns, and book with book_visit once they pick a time, using the name, number and address above unless they give others. If now is a bad time, offer to have the office call back and take a message with take_message. If they ask not to be called, or say they never sent a request, call do_not_call. Never argue or push; one offer of a visit is enough.`,
+    canBack ? CAN_CALL_BACK : "",
     smart?.lines ?? "",
   ]
     .filter(Boolean)
     .join("\n\n");
   const maxSeconds = balance ? Math.max(60, Math.min(600, balance.remainingSeconds)) : 600;
   // "ANSWER", whatever the desk's mode: FORWARD's words ("the company phone rang first…") describe a call coming in.
-  return { ok: true, instructions: `${deskInstructions(profile, facts, "ANSWER", settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting, listen: listenBrief(settings.listen), transcribe: transcribeBrief(profile.languages), tools: [...DESK_TOOLS, DO_NOT_CALL_TOOL, ...(smart?.tools ?? [])] };
+  return { ok: true, instructions: `${deskInstructions(profile, facts, "ANSWER", settings.forwarding)}\n\n${extras}`, voice: settings.voice, maxSeconds, callSid: t.callSid, greeting, listen: listenBrief(settings.listen), transcribe: transcribeBrief(profile.languages), tools: [...DESK_TOOLS, DO_NOT_CALL_TOOL, ...(canBack ? [CALL_BACK_TOOL] : []), ...(smart?.tools ?? [])] };
 }
 
 /** A tool the lead call's brief brought (voice/call.mjs posts it to /api/desk/tool). */
@@ -520,7 +595,9 @@ export async function finishLeadCall(
   await db.aiPhoneCall.updateMany({ where: { callSid: t.callSid, organizationId: t.organizationId }, data: { leadId } });
   const spoke = input.transcript.some((l) => l.role === "caller");
   const result: LeadCall["result"] = input.booked ? "booked" : input.messageTaken ? "message" : input.outcome === "transfer" ? "transfer" : spoke ? "talked" : null;
-  await patchLeadCall(leadId, t.callSid, { status: input.outcome === "failed" && !spoke ? "failed" : "done", result, seconds: Math.max(0, Math.round(input.seconds)), error: input.error ? input.error.slice(0, 300) : null });
+  const ended = await patchLeadCall(leadId, t.callSid, { status: input.outcome === "failed" && !spoke ? "failed" : "done", result, seconds: Math.max(0, Math.round(input.seconds)), error: input.error ? input.error.slice(0, 300) : null });
+  // A call back: how it went is written on the promise too (a new promise made on this very call is left alone).
+  if (ended?.callback) await closeCallBack(t.organizationId, leadId, t.callSid, result === "booked" ? "the desk booked a visit" : result === "message" ? "the desk took a message" : result === "transfer" ? "the desk put them through to the office" : spoke ? "the desk talked with them" : "they picked up and said nothing", true);
   if (!spoke) return;
   // They talked with the desk: the lead was reached (the time only — no person took it, so status and owner stay).
   await markLeadContacted(t.organizationId, leadId);
