@@ -7,7 +7,7 @@ import * as React from "react";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { InvestorReport } from "@/lib/investors";
 import { aheadAt, bigDollars, dayOfYear, milestoneWhen, recurringAhead, recurringStory } from "@/lib/investorRecurring";
-import { customerCostStory, daysBetween, dollars, longDate, monthlyPace, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, standingSentence, type CurvePoint } from "@/lib/investorModel";
+import { countedAds, customerCostStory, daysBetween, dollars, ONE_TIME_RULE, longDate, monthlyPace, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, standingSentence, type CurvePoint } from "@/lib/investorModel";
 
 const s = StyleSheet.create({
   page: { padding: 40, fontFamily: "Helvetica", fontSize: 10, color: "#0a0a0a" },
@@ -72,7 +72,7 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
     ["Per lead (signup)", money(f.unit.costPerSignupCents), `${f.signups} signed up`, true],
     ["Per customer, expected", f.unit.costPerCustomerExpectedCents !== null ? `≈ ${dollars(f.unit.costPerCustomerExpectedCents)}` : "—", f.unit.costPerCustomerExpectedCents !== null ? `once the running trials convert at ${r.pct}%` : "once a trial has ended"],
     // Counted on the signups whose trial is over (2026-11-02, lib/investorModel unit.matured).
-    ["Per paying customer", money(f.unit.costPerPayingCents), m.through === null ? "once the first trials are over" : m.won > 0 ? `${dollars(m.spendCents)} ÷ ${m.won} paying · ads up to ${longDate(m.through)}, trials over` : `none yet from signups up to ${longDate(m.through)}`],
+    ["Per paying customer", money(f.unit.costPerPayingCents), m.through === null ? "once the first trials are over" : m.won > 0 ? `${countedAds(m.spendCents, m.offsetCents)} ÷ ${m.won} paying · ads up to ${longDate(m.through)}, trials over` : `none yet from signups up to ${longDate(m.through)}`],
     ["Earns the spend back in", pct(f.unit.paybackMonths, " mo"), m.wonMrrCents > 0 ? `at ${dollars(m.wonMrrCents)} a month` : "once a customer pays"],
   ];
   return (
@@ -205,7 +205,7 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
             <View key={w.from} style={s.row}>
               <Text style={s.c1}>{longDate(w.from)}{w.state === "trial" ? " · trials running" : ""}</Text>
               <Text style={s.c2}>{w.costCents === null ? "—" : `${w.state === "trial" ? "about " : ""}${dollars(w.costCents)}`}</Text>
-              <Text style={s.c3}>{dollars(w.spendCents)} ÷ {w.paying} paying{w.expected ? ` + about ${Math.round(w.expected * 10) / 10} expected` : ""}</Text>
+              <Text style={s.c3}>{countedAds(w.spendCents, w.offsetCents)} ÷ {w.paying} paying{w.expected ? ` + about ${Math.round(w.expected * 10) / 10} expected` : ""}</Text>
             </View>
           ))}
         </View>
@@ -223,6 +223,8 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
         <Text style={s.li}>· Nothing here is a share we chose. &quot;Trial to paid&quot; is measured on the trials that have ended ({r.pct === null ? "none has ended yet" : `${r.paid} of ${r.ended} converted`}): converted means the trial moved to a paid plan (one paid after its trial had ended counted as &quot;came back later&quot;); not converted means canceled during the trial (from the day the cancel is booked), not paid two weeks after it ended — and converted again if it pays later — or paid and then refunded in full or lost to a chargeback. MRR is what Stripe bills a month by the rule Admin → Revenue reads (active paid plans, a standing coupon taken off, no trials, grants or test accounts); ARR is MRR × 12; ahead, at today&apos;s pace — signups at the last full week&apos;s, converting at the measured rate, billed what a new customer is billed — with the measured churn taken off once a renewal is due, and the rate&apos;s and churn&apos;s 90% ranges as the likely range. &quot;Likely&quot; is the 90% range for that many trials. The running trials are expected to pay at the measured rate.</Text>
         <Text style={s.li}>· Ad spend is {a.dailyBudgetCents !== null && a.dailyBudgetCents !== undefined && a.budgetFrom ? `the daily budget, ${dollars(a.dailyBudgetCents)} for all ads together, counted as spent every day since ${longDate(a.budgetFrom)}` : "what was booked per day"}; tomorrow on it runs at the last full week&apos;s pace, {dollars(f.spend.perDayProjectedCents)} a day. &quot;Collected so far&quot; is what Stripe took for subscriptions since the start day from the accounts counted here, less refunds and chargebacks lost.</Text>
         <Text style={s.li}>· {f.since !== report.startDay ? `Ad spend, visitors, signups and the trial-to-paid rate are counted from ${longDate(f.since)}, from when every trial needed a card. ` : "Every trial counted here took a card. "}{f.paying.fromNoCard > 0 ? `${f.paying.fromNoCard} paying ${f.paying.fromNoCard === 1 ? "customer" : "customers"} who started on an earlier free trial without a card ${f.paying.fromNoCard === 1 ? "is" : "are"} counted as paying — not as signups, in the rate, or in the cost of a customer.` : ""}</Text>
+        {/* One-time sales lessen the cost of a customer (owner, 2026-11-23; lib/investorOneTime) — the rule, no amount. */}
+        <Text style={s.li}>· {ONE_TIME_RULE}</Text>
         {/* The complimentary plan is kept apart (owner, 2026-11-19; lib/compPlan/stats) — the rule, as the page states it. */}
         <Text style={s.li}>· The free Complimentary plan is kept apart. A company on it that has bought nothing is not a signup, a trial, a customer or a user here, and that offer&apos;s own ad campaigns and landing page are left out of the ad spend read from Meta and of the visitors. A company is counted as a signup from the day it starts a paid plan.</Text>
         <Text style={s.li}>· A trial is worth its plan&apos;s monthly list price (a yearly plan as a twelfth, a custom plan by its pages). Discounts, taxes and churn are not modelled.</Text>

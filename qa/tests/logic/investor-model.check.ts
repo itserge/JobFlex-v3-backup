@@ -3,7 +3,7 @@
 // what it expects of the running trials, the payback curve and its break-even
 // — on fixtures with hand-checked answers.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/investor-model.check.ts
-import { addDays, apartDays, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput } from "../../../src/lib/investorModel";
+import { addDays, apartDays, countedAds, lessOneTime, ONE_TIME_RULE, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput } from "../../../src/lib/investorModel";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -366,6 +366,48 @@ check("…nor the cost per paying customer or the payback (the ads did not win i
 check("…but it pays into the curve from the first day", fb.curve[0].mrrCents === f0.curve[0].mrrCents + 9900 && fb.curve[0].paying === f0.curve[0].paying + 1);
 const cutB = splitApart({ ...withCohorts, paying: [...withCohorts.paying, { startedAt: "2026-09-01", monthlyCents: 9900, cohort: "card", preexisting: true }] });
 check("it sits on the card side's paying, not the apart side's, and in neither's signups", cutB.card.paying.count === cut.card.paying.count + 1 && cutB.card.paying.preexisting === 1 && cutB.card.signups === cut.card.signups && cutB.apart.paying.count === cut.apart.paying.count);
+
+// ── ONE-TIME SALES LESSEN THE COST OF A CUSTOMER (owner, 2026-11-23: "the sales and earnings from roof reports …
+// counts just cost per customer and don't show it anywhere, just show the cost"). What they left comes off the ads in
+// every cost of a customer, on the days the cost counts — and moves no other figure.
+console.log("── one-time sales in the cost of a customer");
+const sold: ModelInput = {
+  ...costIn,
+  oneTime: [
+    { date: "2026-10-12", cents: 9000 }, { date: "2026-10-20", cents: 4000 }, { date: "2026-10-20", cents: 2000 }, // up to Oct 25: $150
+    { date: "2026-10-30", cents: 3000 }, // made, but after the days whose trials are over
+    { date: "2026-10-01", cents: 77777 }, // before the start day: not this page's
+    { date: "2026-11-09", cents: 55555 }, // a day that has not come: nothing is assumed ahead
+    { date: "2026-10-22", cents: 0 }, { date: "2026-10-23", cents: -500 }, // nothing kept: nothing off
+  ],
+};
+const fs = investorFigures(sold);
+const sp = (d: string) => fs.cost.points.find((p) => p.date === d)!;
+check("the sales of the days whose trials are over ($150 up to Oct 25) come off their ads: ($1,800 − $150) ÷ 3 = $550, not $600", fs.unit.matured.offsetCents === 15000 && fs.unit.matured.spendCents === 180000 && fs.unit.costPerPayingCents === 55000, `${fs.unit.costPerPayingCents}`);
+check("…and the payback is counted on the same money: $1,650 ÷ $237 a month = 7.0 months, not 7.6", fs.unit.paybackMonths === 7 && fc.unit.paybackMonths === 7.6, `${fs.unit.paybackMonths} / ${fc.unit.paybackMonths}`);
+check("per customer, expected takes every sale made off all the spend: ($2,600 − $180) ÷ 6.67 = $363, not $390", fs.unit.offsetCents === 18000 && fs.unit.costPerCustomerExpectedCents === 36300 && fc.unit.costPerCustomerExpectedCents === 39000, `${fs.unit.costPerCustomerExpectedCents}`);
+check("a sale before the start day, on a day still to come, or that left nothing is not counted", fs.unit.offsetCents === 18000 && fs.cost.points.every((p) => p.offsetCents <= 18000));
+check("the chart counts each day the same way: Oct 20 (signups to Oct 12) ($500 − $90) ÷ 1 = $410 to win, $399.47 after paying", sp("2026-10-20").offsetCents === 9000 && sp("2026-10-20").grossCents === 41000 && sp("2026-10-20").netCents === 39947);
+check("…today's point is the headline: $550 to win, and ($1,650 − $97.43) ÷ 3 = $517.52 after paying", sp("2026-11-02").grossCents === fs.unit.costPerPayingCents && sp("2026-11-02").offsetCents === 15000 && sp("2026-11-02").netCents === 51752, `${sp("2026-11-02").netCents}`);
+check("…a week on, every sale made is in: ($2,600 − $180) ÷ 6.7 customers = $363", sp("2026-11-10").offsetCents === 18000 && sp("2026-11-10").grossCents === 36300);
+check("no sale is assumed ahead: 90 days on the same $180 is off, and a new customer at today's pace costs what the ads alone say", sp("2027-01-31").offsetCents === 18000 && sp("2027-01-31").grossCents! < cp("2027-01-31").grossCents! && sp("2027-01-31").spendCents === cp("2027-01-31").spendCents && fs.cost.pace.costCents === 21000 && fs.cost.pace.paybackMonths === 2.7);
+check("…so it is paid back no later than without the sales", fs.cost.paidBack.date !== null && fs.cost.paidBack.date <= fc.cost.paidBack.date!, `${fs.cost.paidBack.date}`);
+const sw = fs.cost.weeks;
+check("a week's cost takes the week's own sales off its ads: ($700 − $90) ÷ 2 = $305; ($700 − $60) ÷ 1 = $640; a week with none is as it was", sw[0].offsetCents === 9000 && sw[0].costCents === 30500 && sw[1].offsetCents === 6000 && sw[1].costCents === 64000 && sw[2].offsetCents === 0 && sw[2].costCents === 42000 && sw[3].offsetCents === 3000 && sw[3].costCents === 23500);
+check("NOTHING ELSE MOVES: the ad spend, its pace, the cost per signup and per visitor, what was earned, the curve and the break-even", fs.spend.totalCents === fc.spend.totalCents && fs.spend.perDayProjectedCents === fc.spend.perDayProjectedCents && fs.unit.costPerSignupCents === fc.unit.costPerSignupCents && fs.unit.costPerVisitorCents === fc.unit.costPerVisitorCents && fs.paying.revenueToDateCents === fc.paying.revenueToDateCents && fs.unit.returnToDatePct === fc.unit.returnToDatePct && fs.paying.mrrCents === fc.paying.mrrCents && JSON.stringify(fs.curve) === JSON.stringify(fc.curve) && JSON.stringify(fs.breakEven) === JSON.stringify(fc.breakEven) && JSON.stringify(fs.rate) === JSON.stringify(fc.rate) && fs.signups === fc.signups);
+check("…and the sentences investors read first say what they said", standingSentence(fs) === standingSentence(fc) && outlookSentence(fs) === outlookSentence(fc));
+const ss = customerCostStory(fs);
+check("the words spell the division that was made: the ads after one-time sales", ss.now === "Today a customer has cost $550 to win ($1,650 of ads after one-time sales up to Oct 25 ÷ 3 paying customers), and $518 after what those customers have paid since.", ss.now);
+check("…week by week on the lessened figures", ss.weeks === "Week by week: $305 a customer for the first week's signups (Oct 8–14), $640 for the latest week whose trials are over (Oct 15–21) — 110% more.", ss.weeks ?? "");
+check("with no one-time sale every figure and every word is what it was", JSON.stringify(investorFigures({ ...costIn, oneTime: [] })) === JSON.stringify(fc) && fc.unit.offsetCents === 0 && fc.unit.matured.offsetCents === 0 && fc.cost.points.every((p) => p.offsetCents === 0) && fc.cost.weeks.every((w) => w.offsetCents === 0) && !/one-time/.test(JSON.stringify(customerCostStory(fc))));
+const rich = investorFigures({ ...costIn, oneTime: [{ date: "2026-10-09", cents: 99_999_999 }] });
+check("sales larger than the ads: a customer costs $0 — a figure, never a negative one and never a blank", rich.unit.costPerPayingCents === 0 && rich.unit.paybackMonths === 0 && rich.unit.costPerCustomerExpectedCents === 0 && rich.cost.points.filter((p) => p.grossCents !== null).every((p) => p.grossCents! >= 0) && rich.cost.weeks[0].costCents === 0);
+const noCustomer = investorFigures({ ...sold, paying: [], lapsed: 0, lapsedSignups: [] });
+check("trials over and no customer yet: still no cost; the words count the ads after one-time sales against them", noCustomer.unit.costPerPayingCents === null && /\$1,650 of ads after one-time sales are counted against them\.$/.test(customerCostStory(noCustomer).now), customerCostStory(noCustomer).now);
+check("the words a figure spells its division with", countedAds(120000, 0) === "$1,200" && countedAds(120000, 5000) === "$1,150 after one-time sales" && countedAds(5000, 120000) === "$0 after one-time sales" && lessOneTime(100, -50) === 100 && lessOneTime(100, 30) === 70);
+check("the rule every reader is told: kept money, off the ad spend, in the cost of a customer only, nothing assumed ahead — and no amount", /instant roof reports/.test(ONE_TIME_RULE) && /comes off the ad spend before the cost of a customer is figured/.test(ONE_TIME_RULE) && /counted in no other figure/.test(ONE_TIME_RULE) && /no sale is assumed ahead/.test(ONE_TIME_RULE) && !/\$/.test(ONE_TIME_RULE));
+const cutSold = splitApart({ ...withCohorts, oneTime: [{ date: "2026-10-02", cents: 1000 }, { date: "2026-10-05", cents: 2000 }] });
+check("kept apart: a sale goes with its day — a card day's to the page, a no-card day's apart with that day's ads", cutSold.card.unit.offsetCents === 1000 && cutSold.apart.unit.offsetCents === 2000 && cutSold.card.spend.totalCents === cut.card.spend.totalCents && cutSold.apart.spend.totalCents === cut.apart.spend.totalCents);
 
 console.log(bad === 0 ? "\nAll investor model checks passed." : `\n${bad} investor model check(s) FAILED.`);
 process.exit(bad === 0 ? 0 : 1);

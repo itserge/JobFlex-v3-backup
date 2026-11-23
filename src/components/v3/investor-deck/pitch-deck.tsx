@@ -16,7 +16,7 @@ import { TOUR_SHOTS, tourSrc } from "./tour-shots";
 import { ALL_TRADE_SHOPS, FINANCING, HOURS_FACT, LEAD_PRICES, LEADER, MARKET_FACTS, type PitchSource } from "./pitch-facts";
 import { useSlides } from "./use-slides";
 import { useFullscreen } from "./use-fullscreen";
-import type { CustomerCost } from "@/lib/investorModel";
+import { countedAds, type CustomerCost } from "@/lib/investorModel";
 import { CustomerCostChart, type CustomerCostWords } from "@/components/v3/admin-investors/customer-cost-chart";
 import { RecurringChart } from "@/components/v3/admin-investors/recurring-chart";
 import { recurringAhead, recurringStory, type RecurringInput } from "@/lib/investorRecurring";
@@ -36,7 +36,7 @@ export interface PitchData {
     spendCents: number; won: number; wonMrrCents: number; arrCents: number;
     costPerPayingCents: number | null; costPerSignupCents: number | null; paybackMonths: number | null;
     /** What the cost of a customer and the payback are counted on: the signups whose trial is over (2026-11-02). */
-    matured: { through: string | null; spendCents: number; won: number; wonMrrCents: number };
+    matured: { through: string | null; spendCents: number; won: number; wonMrrCents: number; offsetCents: number };
     expectedPayers: number | null; expectedMrrCents: number | null;
     /** What a customer costs, from the first day (2026-11-02): the Figures page's chart and its words, and its today. */
     cost: CustomerCost; costWords: CustomerCostWords; today: string;
@@ -449,7 +449,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
         <div>
           <h2 className={s.title}>What a customer costs, and how fast it comes back</h2>
           <div className={s.kpis}>
-            <div data-kpi="cost-per-paying"><b>{money(u.costPerPayingCents)}</b><span>{u.matured.through === null ? "ad spend per paying customer · once the first trials are over" : u.matured.won > 0 ? `ad spend per paying customer · ${dollars(u.matured.spendCents)} ÷ ${n(u.matured.won)} · the ads up to ${longDate(u.matured.through)}, whose trials are over` : "ad spend per paying customer · none yet from the trials that are over"}</span></div>
+            <div data-kpi="cost-per-paying"><b>{money(u.costPerPayingCents)}</b><span>{u.matured.through === null ? "ad spend per paying customer · once the first trials are over" : u.matured.won > 0 ? `ad spend per paying customer · ${countedAds(u.matured.spendCents, u.matured.offsetCents)} ÷ ${n(u.matured.won)} · the ads up to ${longDate(u.matured.through)}, whose trials are over` : "ad spend per paying customer · none yet from the trials that are over"}</span></div>
             <div data-kpi="payback"><b>{u.paybackMonths === null ? "—" : `${Math.round(u.paybackMonths * 10) / 10} mo`}</b><span>{u.matured.wonMrrCents > 0 ? `to earn the spend back · at those customers' ${dollars(u.matured.wonMrrCents)} a month` : "to earn the spend back · once a customer pays"}</span></div>
             <div data-kpi="arr"><b>{dollars(u.arrCents)}</b><span>{data.recurring ? "ARR · what Stripe bills, × 12" : "a year, at today's paying customers"}</span></div>
             <div data-kpi="per-signup"><b>{money(u.costPerSignupCents)}</b><span>ad spend per sign-up with a card</span></div>
@@ -483,7 +483,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
           <div className={s.judge}>
             {[
               ["Do trials turn into customers?", t.ratePct === null ? "No trial has ended yet" : `${t.ratePct}% — ${t.ratePaid} of ${t.rateEnded} ended trials`, t.rateLowPct !== null && t.rateHighPct !== null ? `The 90% range is ${t.rateLowPct}–${t.rateHighPct}%; it narrows with every trial that ends.` : "Measured as each trial ends."],
-              ["Does the ad money come back?", u.paybackMonths === null ? "Not yet measured" : `${money(u.costPerPayingCents)} a customer, back in ${Math.round(u.paybackMonths * 10) / 10} months`, "Spend ÷ the paying customers the ads brought — counted on the signups whose trial is over — then months of their plan to repay it."],
+              ["Does the ad money come back?", u.paybackMonths === null ? "Not yet measured" : `${money(u.costPerPayingCents)} a customer, back in ${Math.round(u.paybackMonths * 10) / 10} months`, `Spend${u.matured.offsetCents > 0 ? ", less what one-time sales left," : ""} ÷ the paying customers the ads brought — counted on the signups whose trial is over — then months of their plan to repay it.`],
               ["Is the second engine ready?", "Built — not open yet", "The homeowner portal, the routing to one shop and the charge on Accept all work today; it is not open to homeowners yet."],
               ["Does a shop earn JobFlex more than its plan?", "Two more lines, built", `AI desk minute packs (${price(data.deskPack.cents)} for ${n(data.deskPack.minutes)}), and homeowner leads charged on Accept once the portal opens.`],
             ].map(([q, a, why]) => (
