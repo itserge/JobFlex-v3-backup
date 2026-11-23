@@ -100,6 +100,9 @@ export const MIN_CENTS_A_REPORT = 300;
 export const MAX_PACK_CENTS = 200_000;
 /** What is left of one report's price after the roof and the card's fee (2.9% + 30¢ a payment), cents. */
 export const keptPerReport = (p: ReportPack): number => Math.round((p.cents - (p.cents * 0.029 + 30)) / p.reports - ROOF_COST_CENTS);
+/** What one payment leaves once the card's fee is paid and every report in it is measured, cents — never under $0.
+ *  The investor figures take this off the ad spend in the cost of a customer (lib/investorOneTime). */
+export const keptFromSale = (cents: number, reports: number): number => (Number.isFinite(cents) && Number.isFinite(reports) && cents > 0 && reports > 0 ? Math.max(0, Math.round(cents - (cents * 0.029 + 30) - reports * ROOF_COST_CENTS)) : 0);
 
 export interface ReportPriceSetting {
   /** the price of each pack, cents */

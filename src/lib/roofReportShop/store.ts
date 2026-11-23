@@ -152,6 +152,12 @@ export async function readOrder(id: string): Promise<ReportOrder | null> {
   return parse<ReportOrder>(row?.cursor);
 }
 
+/** Every pack paid, newest first — the money alone, as the investor figures read it (lib/investors: one-time sales). */
+export async function listPurchases(): Promise<ReportPurchase[]> {
+  const buys = await db.syncState.findMany({ where: { key: { startsWith: BUY } }, select: { cursor: true }, take: 5000 });
+  return buys.map((r) => parse<ReportPurchase>(r.cursor)).filter((r): r is ReportPurchase => !!r && typeof r.at === "string").sort((a, b) => (a.at < b.at ? 1 : -1));
+}
+
 /** Every pack paid and every report made or tried, newest first — the admin's page reads these. */
 export async function listShopRows(): Promise<{ purchases: ReportPurchase[]; orders: ReportOrder[] }> {
   const [buys, orders] = await Promise.all([

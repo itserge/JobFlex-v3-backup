@@ -8,7 +8,7 @@
 // signups: their ads ÷ the customers they became, hatched where trials still run. A hover or tap reads one day.
 // Plain SVG scaled to its box with the run-rate chart's furniture; the same component on the Figures page and the deck.
 import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { dollars, longDate, type CostWeek, type CustomerCost } from "@/lib/investorModel";
+import { countedAds, dollars, lessOneTime, longDate, type CostWeek, type CustomerCost } from "@/lib/investorModel";
 import { compact, niceMax, short } from "./payback-chart";
 import s from "./investor-report.module.css";
 
@@ -35,6 +35,8 @@ export function CustomerCostChart({ cost, story, today, ratePct, compact: slim =
   const now = pts[todayK];
   const end = pts[n - 1];
   const pace = cost.pace;
+  // One-time sales came off the ads somewhere on the chart (lib/investorModel ModelInput.oneTime): the legend says so.
+  const oneTime = pts.some((p) => p.offsetCents > 0);
 
   // One axis, in dollars: to win, after paying (below zero once paid back) and the pace.
   const vals = pts.flatMap((p) => [p.grossCents, p.netCents]).filter((v): v is number => v !== null);
@@ -179,7 +181,7 @@ export function CustomerCostChart({ cost, story, today, ratePct, compact: slim =
           )}
         </div>
         <figcaption className={s.legend}>
-          <span><i className={`${s.sw} ${s.lineSpend}`} />To win — the ads ÷ the customers they brought, on the signups whose trial is over</span>
+          <span><i className={`${s.sw} ${s.lineSpend}`} />To win — the ads{oneTime ? " after one-time sales" : ""} ÷ the customers they brought, on the signups whose trial is over</span>
           <span><i className={`${s.sw} ${s.lineReal}`} />After paying — less what those customers have paid</span>
           {pace.costCents !== null && <span><i className={`${s.sw} ${s.paceSw}`} />A new customer at today&apos;s pace · {dollars(pace.costCents)}</span>}
           <span className={s.legendNote}>Dashed and shaded: ahead, at today&apos;s pace{ratePct !== null ? ` and ${ratePct}% converting` : ""}. List prices; no churn modelled.</span>
@@ -192,7 +194,7 @@ export function CustomerCostChart({ cost, story, today, ratePct, compact: slim =
           <div className={s.readingBig}>{now.grossCents === null ? "—" : dollars(now.grossCents)} <span>to win</span></div>
           <div className={s.readingRows}>
             <span>{now.netCents === null ? "no customer counted yet" : now.netCents <= 0 ? "already paid back" : `${dollars(now.netCents)} after paying`}</span>
-            <span>{dollars(now.spendCents)} ÷ {approx(now.customers)} · signups to {short(now.through)}</span>
+            <span>{countedAds(now.spendCents, now.offsetCents)} ÷ {approx(now.customers)} · signups to {short(now.through)}</span>
           </div>
         </div>
         <div className={s.reading} data-reading="cost-pace">
@@ -241,7 +243,7 @@ export function CustomerCostChart({ cost, story, today, ratePct, compact: slim =
               {weeks.map((w, i) => {
                 const cx = bPadL + slot * (i + 0.5);
                 const v = w.costCents;
-                const words = `${weekRange(w)}: ${dollars(w.spendCents)} of ads ÷ ${w.paying} paying${w.expected ? ` + ≈${w.expected} of the trials running` : ""}${v === null ? "" : ` = ${dollars(v)} a customer`}${w.state === "trial" ? " (trials still running)" : ""}`;
+                const words = `${weekRange(w)}: ${dollars(lessOneTime(w.spendCents, w.offsetCents))} of ads${w.offsetCents > 0 ? " after one-time sales" : ""} ÷ ${w.paying} paying${w.expected ? ` + ≈${w.expected} of the trials running` : ""}${v === null ? "" : ` = ${dollars(v)} a customer`}${w.state === "trial" ? " (trials still running)" : ""}`;
                 return (
                   <g key={w.from} data-week={w.from} data-state={w.state}>
                     <title>{words}</title>
