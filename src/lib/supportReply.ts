@@ -158,7 +158,9 @@ export function conversationLetter(input: {
     : `${ticket.orgName ?? "The customer"}${ticket.customerEmail ? ` (${ticket.customerEmail})` : ""} wrote in ${ticket.ref}:`;
   const replyLine = input.replyByEmail
     ? toCustomer
-      ? "Reply to this email or in JobFlex — it all stays in one conversation."
+      ? input.link
+        ? "Reply to this email or in JobFlex — it all stays in one conversation."
+        : "Reply to this email — it all stays in one conversation."
       : "Reply to this email and it goes to the customer, in the conversation."
     : toCustomer
       ? "Reply to this email and it reaches us."

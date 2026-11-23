@@ -15,8 +15,11 @@ export const PROCESSED_LABEL = "JobFlex/Processed";
 export const UNMATCHED_LABEL = "JobFlex/Unmatched";
 /** A letter that asked us to stop (lib/supportMail/core stopLetter): read, its sender on the do-not-email list. */
 export const UNSUBSCRIBED_LABEL = "JobFlex/Unsubscribed";
+/** A machine's answer to no-reply@, and a delivery report (lib/supportMail/core). */
+export const AUTO_LABEL = "JobFlex/Auto";
+export const BOUNCED_LABEL = "JobFlex/Bounced";
 const LOOKBACK_DAYS = 14;
-const HEADER_KEYS = ["delivered-to", "x-original-to", "references", "auto-submitted", "x-autoreply", "x-autorespond", "x-auto-response-suppress", "precedence"];
+const HEADER_KEYS = ["delivered-to", "x-original-to", "references", "auto-submitted", "x-autoreply", "x-autorespond", "x-auto-response-suppress", "precedence", "list-id", "list-unsubscribe", "return-path", "x-failed-recipients", "authentication-results"];
 
 /** "Name: value" lines (folded lines joined) → lower-case name → values. */
 function headerMap(raw: Buffer | undefined): Record<string, string[]> {
@@ -50,6 +53,7 @@ function letterOf(m: FetchMessageObject): InboxLetter {
     inReplyTo: env?.inReplyTo ?? null,
     references: (h["references"] ?? []).join(" ").split(/\s+/).filter(Boolean),
     headers: Object.fromEntries(Object.entries(h).map(([k, v]) => [k, v.join(", ")])),
+    receivedAt: m.internalDate ? new Date(m.internalDate) : null,
     unmatchedBefore: m.labels ? [...m.labels].some((l) => l === UNMATCHED_LABEL) : false,
   };
 }
@@ -66,7 +70,7 @@ export async function withGmailInbox<T>(cfg: SupportMailConfig, run: (port: Inbo
   });
   await client.connect();
   try {
-    for (const label of [PROCESSED_LABEL, UNMATCHED_LABEL, UNSUBSCRIBED_LABEL]) {
+    for (const label of [PROCESSED_LABEL, UNMATCHED_LABEL, UNSUBSCRIBED_LABEL, AUTO_LABEL, BOUNCED_LABEL]) {
       await client.mailboxCreate(label.split("/")).catch(() => undefined); // exists already: fine
     }
     const lock = await client.getMailboxLock("INBOX");
@@ -78,7 +82,7 @@ export async function withGmailInbox<T>(cfg: SupportMailConfig, run: (port: Inbo
           const uids = (found || []).sort((a, b) => a - b).slice(-limit);
           if (!uids.length) return [];
           const letters: InboxLetter[] = [];
-          for await (const m of client.fetch(uids, { uid: true, envelope: true, labels: true, headers: HEADER_KEYS }, { uid: true })) {
+          for await (const m of client.fetch(uids, { uid: true, envelope: true, internalDate: true, labels: true, headers: HEADER_KEYS }, { uid: true })) {
             letters.push(letterOf(m));
           }
           return letters.sort((a, b) => a.uid - b.uid);
@@ -98,6 +102,14 @@ export async function withGmailInbox<T>(cfg: SupportMailConfig, run: (port: Inbo
         async stopped(uid) {
           await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true });
           await client.messageFlagsAdd(String(uid), [UNSUBSCRIBED_LABEL], { uid: true, useLabels: true });
+        },
+        async machine(uid) {
+          await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true });
+          await client.messageFlagsAdd(String(uid), [AUTO_LABEL], { uid: true, useLabels: true });
+        },
+        async bounced(uid) {
+          await client.messageFlagsAdd(String(uid), ["\\Seen"], { uid: true });
+          await client.messageFlagsAdd(String(uid), [BOUNCED_LABEL], { uid: true, useLabels: true });
         },
       };
       return await run(port);

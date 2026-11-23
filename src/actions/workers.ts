@@ -243,7 +243,8 @@ async function inviteWorker(raw: unknown) {
         href: `${appUrl}/w/${profile.token}`,
       }),
     );
-    const res = await sendEmail({ mailClass: "transactional", to: data.email, subject, html });
+    const { companySender } = await import("@/lib/email/orgSend");
+    const res = await sendEmail({ mailClass: "transactional", to: data.email, subject, html, ...(await companySender(organizationId)) });
     if (res?.skipped) {
       // No transport at all — sendEmail logs and returns a stub. Name the exact
       // variables, because the person reading this message is the one who can

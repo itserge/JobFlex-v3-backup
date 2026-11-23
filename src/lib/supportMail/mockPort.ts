@@ -10,7 +10,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import PostalMime from "postal-mime";
 import type { InboxLetter, InboxPort } from "./core";
-import { PROCESSED_LABEL, UNMATCHED_LABEL, UNSUBSCRIBED_LABEL } from "./imap";
+import { AUTO_LABEL, BOUNCED_LABEL, PROCESSED_LABEL, UNMATCHED_LABEL, UNSUBSCRIBED_LABEL } from "./imap";
 
 type State = { seen: Record<string, boolean>; labels: Record<string, string[]> };
 
@@ -57,6 +57,7 @@ export async function withMockInbox<T>(dir: string, run: (port: InboxPort) => Pr
           inReplyTo: p.inReplyTo ?? null,
           references: (p.references ?? "").split(/\s+/).filter(Boolean),
           headers: h,
+          receivedAt: new Date(),
           unmatchedBefore: (state.labels[String(uid)] ?? []).includes(UNMATCHED_LABEL),
         });
       }
@@ -77,6 +78,16 @@ export async function withMockInbox<T>(dir: string, run: (port: InboxPort) => Pr
     async stopped(uid) {
       state.seen[String(uid)] = true;
       label(uid, UNSUBSCRIBED_LABEL);
+      await save();
+    },
+    async machine(uid) {
+      state.seen[String(uid)] = true;
+      label(uid, AUTO_LABEL);
+      await save();
+    },
+    async bounced(uid) {
+      state.seen[String(uid)] = true;
+      label(uid, BOUNCED_LABEL);
       await save();
     },
   };

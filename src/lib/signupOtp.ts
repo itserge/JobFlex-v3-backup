@@ -76,7 +76,6 @@ const MAILS_PER_ADDRESS_HOUR = 5;
 const MAILS_PER_NETWORK_HOUR = 60;
 const DRAFT_TTL_MS = 24 * HOUR;
 export { OTP_DRAFT_COOKIE } from "@/lib/signupMode";
-export const SUPPORT_REPLY_TO = "support@jobflex.app";
 
 /** "confirm" (2026-11-12): a signed-in account proving the address it holds unproven (lib/emailProof — the sign-up by
  *  text's company email). Its draft names the account (`forUser`); only the setup screen's actions read it. */
@@ -302,11 +301,11 @@ export async function sendCode(
   // Local only: the code in the server's log, beside EMAIL_DEV_OUTBOX's copy.
   if (process.env.NODE_ENV !== "production") console.info(`[otp] ${d.kind} code for ${d.email}: ${next.noAccount ? "(no account — no code sent)" : code}`);
   // The shared sender (lib/sdk/resend sendEmail): Resend when RESEND_API_KEY is
-  // set, else SMTP (production: Gmail SMTP, from app@jobflex.app). The send is
+  // set, else SMTP (production: Gmail SMTP, from no-reply@jobflex.app — lib/email/senders). The send is
   // awaited — Continue waits for it — so its time is logged, without the address.
   const sentFrom = Date.now();
   try {
-    await sendEmail({ mailClass: "transactional", to: d.email, subject, html, text, replyTo: SUPPORT_REPLY_TO, kind: "otp" });
+    await sendEmail({ mailClass: "transactional", to: d.email, subject, html, text, kind: "otp" });
     console.info(`[otp] ${d.kind} ${next.noAccount ? "no-account" : "code"} email handed to the transport in ${Date.now() - sentFrom} ms`);
   } catch (err) {
     console.error("[otp] code email failed:", err);

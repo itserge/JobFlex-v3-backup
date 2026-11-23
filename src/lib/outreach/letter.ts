@@ -18,7 +18,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || "";
 
 /** Who the letter is from (owner, 2026-10-26: "don't say Dmitriy in the email, say JobFlex Team") — the From name, the
- *  opening and the signature; the address stays the platform's (EMAIL_FROM, app@jobflex.app). */
+ *  opening and the signature; the address is the platform's (lib/email/senders). */
 export const OUTREACH_SENDER = "JobFlex Team";
 
 export function outreachLetter(input: { p: Pick<Prospect, "name" | "business" | "trade">; callMeUrl: string; siteUrl: string; unsubscribeUrl: string; postal: string }): OutreachLetter {

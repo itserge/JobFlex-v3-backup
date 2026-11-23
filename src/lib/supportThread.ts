@@ -20,6 +20,7 @@ import { db } from "@/lib/db";
 import { appBaseUrl } from "@/lib/appUrl";
 import { isEmailEnabled, sendEmail } from "@/lib/sdk/resend";
 import { supportRecipients, supportTicketRef } from "@/lib/notify";
+import { SUPPORT_EMAIL, supportFrom } from "@/lib/email/senders";
 import { plusReplyAddress, replyAddress } from "@/lib/supportInbound";
 import { supportMailConfig } from "@/lib/supportMail/config";
 import {
@@ -35,8 +36,8 @@ import {
   type ThreadMessage,
 } from "@/lib/supportReply";
 
-/** Where a reply to a letter goes until stage 2 is switched on — the team's mailbox, as before. */
-export const SUPPORT_INBOX = "support@jobflex.app";
+/** Where a reply to a letter goes when replies by email are off. */
+export const SUPPORT_INBOX = SUPPORT_EMAIL;
 
 // ── Stage 2: the ticket's own Reply-To ───────────────────────────────────────
 
@@ -114,15 +115,61 @@ export async function threadsFor(ticketIds: string[]): Promise<Record<string, Th
 }
 
 /** How the customer is named in the conversation: their name, else their address, else the company. */
-export function customerLabel(t: { user?: { name?: string | null; email?: string | null } | null; organization?: { name?: string | null } | null }): string {
-  return t.user?.name?.trim() || t.user?.email || t.organization?.name || "Customer";
+export function customerLabel(t: { user?: { name?: string | null; email?: string | null } | null; sender?: EmailSender | null; organization?: { name?: string | null } | null }): string {
+  return t.user?.name?.trim() || t.user?.email || t.sender?.name?.trim() || t.sender?.email || t.organization?.name || "Customer";
+}
+
+// ── A ticket that came by email (lib/support/emailTicket, 2026-11-22) ────────
+
+/** Who wrote the letter a ticket was made from — SyncState `supportSender:<ticketId>` (no schema change). */
+export interface EmailSender {
+  email: string;
+  name: string | null;
+  /** The address they wrote to. */
+  door: "support" | "no-reply";
+  /** The subject as their letter had it. */
+  subject: string;
+  /** The address belongs to a JobFlex account. */
+  account: boolean;
+}
+export const emailSenderKey = (ticketId: string) => `supportSender:${ticketId}`;
+
+function parseSender(cursor: string | null | undefined): EmailSender | null {
+  try {
+    const v = JSON.parse(cursor ?? "") as Partial<EmailSender>;
+    if (typeof v.email !== "string" || !v.email.includes("@")) return null;
+    return { email: v.email, name: typeof v.name === "string" ? v.name : null, door: v.door === "no-reply" ? "no-reply" : "support", subject: typeof v.subject === "string" ? v.subject : "", account: v.account === true };
+  } catch {
+    return null;
+  }
+}
+
+/** The writer of a ticket that came by email; null for one filed in the app. */
+export async function emailSenderOf(ticketId: string): Promise<EmailSender | null> {
+  const row = await db.syncState.findUnique({ where: { key: emailSenderKey(ticketId) }, select: { cursor: true } }).catch(() => null);
+  return parseSender(row?.cursor);
+}
+
+/** The same for many tickets in one read (a ticket filed in the app is absent). */
+export async function emailSendersOf(ticketIds: string[]): Promise<Record<string, EmailSender>> {
+  if (!ticketIds.length) return {};
+  const rows = await db.syncState.findMany({ where: { key: { in: ticketIds.map(emailSenderKey) } }, select: { key: true, cursor: true } }).catch(() => []);
+  const out: Record<string, EmailSender> = {};
+  for (const r of rows) {
+    const v = parseSender(r.cursor);
+    if (v) out[r.key.slice("supportSender:".length)] = v;
+  }
+  return out;
 }
 
 // ── Who it goes to ───────────────────────────────────────────────────────────
 
-/** Where a ticket's answers go: whoever filed it; else the account's owner; else its billing address. */
-export async function recipientForTicket(ticket: { organizationId: string; user?: { email: string | null } | null; organization?: { billingEmail: string | null } | null }): Promise<string | null> {
+/** Where a ticket's answers go: whoever filed it; else whoever wrote the letter it was made from; else the account's
+ *  owner; else its billing address. */
+export async function recipientForTicket(ticket: { id: string; organizationId: string; user?: { email: string | null } | null; organization?: { billingEmail: string | null } | null }): Promise<string | null> {
   if (ticket.user?.email) return ticket.user.email;
+  const sender = await emailSenderOf(ticket.id);
+  if (sender) return sender.email;
   const owner = await db.membership.findFirst({ where: { organizationId: ticket.organizationId, role: "OWNER" }, orderBy: { createdAt: "asc" }, select: { user: { select: { email: true } } } }).catch(() => null);
   return owner?.user.email ?? ticket.organization?.billingEmail ?? null;
 }
@@ -135,19 +182,21 @@ export async function recipientsForTickets(tickets: Array<{ id: string; organiza
     const rows = await db.membership.findMany({ where: { organizationId: { in: orgIds }, role: "OWNER" }, orderBy: { createdAt: "asc" }, select: { organizationId: true, user: { select: { email: true } } } }).catch(() => []);
     for (const r of rows) if (r.user.email && !owners.has(r.organizationId)) owners.set(r.organizationId, r.user.email);
   }
+  const senders = await emailSendersOf(tickets.filter((t) => !t.user?.email).map((t) => t.id));
   const out: Record<string, string | null> = {};
-  for (const t of tickets) out[t.id] = t.user?.email ?? owners.get(t.organizationId) ?? t.organization?.billingEmail ?? null;
+  for (const t of tickets) out[t.id] = t.user?.email ?? senders[t.id]?.email ?? owners.get(t.organizationId) ?? t.organization?.billingEmail ?? null;
   return out;
 }
 
-function loadTicket(ticketId: string) {
-  return db.supportTicket.findUnique({
+async function loadTicket(ticketId: string) {
+  const t = await db.supportTicket.findUnique({
     where: { id: ticketId },
     include: {
       user: { select: { id: true, email: true, name: true } },
       organization: { select: { name: true, billingEmail: true } },
     },
   });
+  return t ? { ...t, sender: t.user?.email ? null : await emailSenderOf(t.id) } : null;
 }
 type TicketRow = NonNullable<Awaited<ReturnType<typeof loadTicket>>>;
 
@@ -259,7 +308,7 @@ async function tellOtherSide(
     const letter = conversationLetter({
       to: "team",
       message,
-      ticket: { subject: t.subject, ref, orgName: t.organization.name, customerEmail: t.user?.email ?? null },
+      ticket: { subject: t.subject, ref, orgName: t.organization.name, customerEmail: t.user?.email ?? t.sender?.email ?? null },
       history,
       link: `${base}/admin/support?ticket=${t.id}`,
       replyByEmail: Boolean(own),
@@ -268,7 +317,7 @@ async function tellOtherSide(
     let sent = 0;
     for (const address of to) {
       try {
-        await sendEmail({ mailClass: "transactional", to: address, subject: letter.subject, html: letter.html, text: letter.text, replyTo: own ?? t.user?.email ?? undefined, kind: "support" });
+        await sendEmail({ mailClass: "transactional", to: address, subject: letter.subject, html: letter.html, text: letter.text, replyTo: own ?? SUPPORT_INBOX, kind: "support" });
         sent += 1;
       } catch (err) {
         console.error(`[support] ${ref}: the customer's message to ${address} failed:`, err instanceof Error ? err.message : err);
@@ -279,17 +328,17 @@ async function tellOtherSide(
 
   const to = await recipientForTicket(t);
   if (!to) return { emailed: false, note: "This ticket has no address to email: nobody is on it, and the account has no owner or billing email.", sentTo: null, providerId: null };
-  // Every role can open its own tickets at /dashboard/support (2026-10-17), so the button always goes.
+  // Every role can open its own tickets at /dashboard/support (2026-10-17); a writer with no account has no page to open.
   const letter = conversationLetter({
     to: "customer",
     message,
     ticket: { subject: t.subject, ref },
     history,
-    link: `${base}/dashboard/support?ticket=${t.id}`,
+    link: t.sender ? null : `${base}/dashboard/support?ticket=${t.id}`,
     replyByEmail: Boolean(own),
   });
   try {
-    const r = await sendEmail({ mailClass: "transactional", to, subject: letter.subject, html: letter.html, text: letter.text, replyTo: own ?? SUPPORT_INBOX, kind: "support" });
+    const r = await sendEmail({ mailClass: "transactional", to, subject: letter.subject, html: letter.html, text: letter.text, from: supportFrom(), replyTo: own ?? SUPPORT_INBOX, kind: "support" });
     const id = r && typeof r === "object" && "id" in r && typeof r.id === "string" && !("skipped" in r && r.skipped) ? r.id : null;
     return { emailed: true, sentTo: to, providerId: id };
   } catch (err) {

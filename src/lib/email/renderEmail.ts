@@ -6,6 +6,7 @@ import { type BoxRow, type EmailDoc, type Lockup, TONE_COLOR } from "./doc";
 import { fitAnchor, fitHeadline, fitOrgName } from "./fit";
 import { emailLogoSrc } from "@/lib/orgLogo";
 import { SITE_URL } from "@/lib/siteUrl";
+import { HELP_SLOT } from "./senders";
 
 const C = {
   canvas: "#ebe8e1",
@@ -389,6 +390,7 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
         : ""
     }
     <div style="margin-top:9px;font-family:${MONO};font-size:11px;letter-spacing:.10em;text-transform:uppercase;color:${C.inkFaint};">Sent with JobFlex</div>
+    ${HELP_SLOT}
   </td></tr>
 
 </table>

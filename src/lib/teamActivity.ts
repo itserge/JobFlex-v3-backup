@@ -4,6 +4,25 @@
 import { db } from "@/lib/db";
 import type { TeamActivityRow, TeamMember } from "@/lib/teamActivityView";
 
+/** Who the company sees behind a line: one of its own people by name — a JobFlex admin who is not on its team only as
+ *  "JobFlex support", never by name or address (owner, 2026-11-22). */
+export function actorShown(actor: { name: string | null; email: string | null; isPlatformAdmin: boolean } | null, onTeam: boolean): string | null {
+  if (!actor) return null;
+  if (actor.isPlatformAdmin && !onTeam) return "JobFlex support";
+  return actor.name ?? actor.email ?? null;
+}
+
+const STAFF_KEYS = new Set(["actorEmail", "adminEmail", "adminId"]);
+/** The line's details without the admin who made the change. */
+export function metaShown(meta: string | null): string | null {
+  if (!meta || !/"(actorEmail|adminEmail|adminId)"/.test(meta)) return meta;
+  try {
+    return JSON.stringify(JSON.parse(meta), (k, v) => (STAFF_KEYS.has(k) ? undefined : v));
+  } catch {
+    return null;
+  }
+}
+
 export async function loadTeamActivity(
   organizationId: string,
   { take = 200, since }: { take?: number; since?: Date | null } = {},
@@ -17,7 +36,7 @@ export async function loadTeamActivity(
     db.activityEvent.findMany({
       where: { organizationId, ...(since ? { createdAt: { gte: since } } : {}) },
       include: {
-        actor: { select: { id: true, name: true, email: true } },
+        actor: { select: { id: true, name: true, email: true, isPlatformAdmin: true } },
         proposal: { select: { title: true } },
         client: { select: { name: true } },
         lead: { select: { name: true } },
@@ -35,9 +54,9 @@ export async function loadTeamActivity(
       summary: e.summary,
       createdAt: e.createdAt.toISOString(),
       actorId: e.actorId,
-      actorName: e.actor?.name ?? e.actor?.email ?? null,
+      actorName: actorShown(e.actor, !!e.actorId && roleByUser.has(e.actorId)),
       actorRole: e.actorId ? (roleByUser.get(e.actorId) ?? null) : null,
-      meta: e.meta,
+      meta: metaShown(e.meta),
       proposalId: e.proposalId,
       proposalTitle: e.proposal?.title ?? null,
       clientId: e.clientId,

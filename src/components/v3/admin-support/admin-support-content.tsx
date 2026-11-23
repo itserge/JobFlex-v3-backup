@@ -108,6 +108,8 @@ export interface SupportTicketDTO {
   submitterEmail: string | null;
   /** The filer's name, as their messages are signed in the conversation. */
   submitterName?: string | null;
+  /** The ticket was made from a letter (lib/support/emailTicket): the address they wrote to and its subject. */
+  byEmail?: { door: "support" | "no-reply"; subject: string } | null;
   createdAt: string;
   /** The conversation's latest message — the queue's order. */
   lastMessageAt: string;
@@ -585,6 +587,11 @@ export function AdminSupportContent({
                         {t.priority === "high" ? (
                           <span className={cx("st", "st--danger")}>Urgent</span>
                         ) : null}
+                        {t.byEmail ? (
+                          <span className={cx("st", "st--bp")} data-support-by-email={t.byEmail.door}>
+                            {t.byEmail.door === "no-reply" ? "Replied to no-reply" : "By email"}
+                          </span>
+                        ) : null}
                         {(() => {
                           const ai = liveAi[t.id] ?? t.ai;
                           const b = badgeFor(ai, answeredByPerson(t, ai));
@@ -880,7 +887,7 @@ function TicketDetail({
     by: ticket.submitterName || ticket.submitterEmail || ticket.orgName,
     to: null,
     body: ticket.body,
-    channel: "app",
+    channel: ticket.byEmail ? "email" : "app",
   };
 
   return (
@@ -899,6 +906,17 @@ function TicketDetail({
           {ticket.submitterEmail ? (
             <span>
               From <b>{ticket.submitterEmail}</b>
+            </span>
+          ) : null}
+          {ticket.byEmail ? (
+            <span data-support-email-subject>
+              {ticket.byEmail.door === "no-reply" ? "Replied to no-reply" : "By email to support@"}
+              {ticket.byEmail.subject ? (
+                <>
+                  {" · "}
+                  <b>{ticket.byEmail.subject}</b>
+                </>
+              ) : null}
             </span>
           ) : null}
         </div>

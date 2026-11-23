@@ -3,7 +3,8 @@
 //
 // One row per address, SyncState `mailBlock:<address in lower case>`, whatever asked for it: the Unsubscribe link or
 // the mail app's one-click button in any of our letters ("link"), a reply that says stop ("reply"), an admin
-// ("admin"), a company's "Don't email" on a client ("office"). lib/sdk/resend sendEmail and lib/email/orgSend
+// ("admin"), a company's "Don't email" on a client ("office"), a letter of ours that came back because the address does
+// not exist ("bounce", lib/supportMail/bounce, 2026-11-22). lib/sdk/resend sendEmail and lib/email/orgSend
 // sendOrgEmail (the company's own Gmail too) leave a listed address out of every MARKETING letter.
 //
 // WHAT IT STOPS (owner, 2026-11-11): every sender says what its letter is — `mailClass` on sendEmail / sendOrgEmail:
@@ -16,12 +17,13 @@
 //                       (their own switches in Settings): always go — the list is not even read for them.
 // A letter with no mailClass counts as marketing, so a new sender can never slip past the list by accident.
 //
-// WHO WRITES IT: JobFlex's own Unsubscribe link, a "stop" reply to app@jobflex.app, an admin. A company's link and its
+// WHO WRITES IT: JobFlex's own Unsubscribe link, a "stop" reply (to support@, no-reply@ or app@jobflex.app), an
+// admin, a permanent bounce. A company's link and its
 // "Don't email" switch are that company's alone (ClientEmailOptOut, lib/winback/optout) and never land here.
 
 export const MAIL_BLOCK_PREFIX = "mailBlock:";
 
-export const MAIL_BLOCK_SOURCES = ["link", "reply", "admin", "office"] as const;
+export const MAIL_BLOCK_SOURCES = ["link", "reply", "admin", "office", "bounce"] as const;
 export type MailBlockSource = (typeof MAIL_BLOCK_SOURCES)[number];
 
 export interface MailBlock {
@@ -42,6 +44,7 @@ export const SOURCE_LABEL: Record<MailBlockSource, string> = {
   reply: "Replied stop",
   admin: "Admin",
   office: "A company",
+  bounce: "Bounced",
 };
 
 /** "Jane <JANE@x.com>" → "jane@x.com"; null when it is not an address. */

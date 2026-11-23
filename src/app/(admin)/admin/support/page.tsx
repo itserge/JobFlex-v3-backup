@@ -17,7 +17,7 @@ import {
   type SupportTicketDTO,
 } from "@/components/v3/admin-support/admin-support-content";
 import { tasksForTicketsSafe } from "@/lib/adminTasks/service";
-import { recipientsForTickets, threadsFor } from "@/lib/supportThread";
+import { emailSendersOf, recipientsForTickets, threadsFor } from "@/lib/supportThread";
 import { readSupportAiMode, supportAiForTickets } from "@/lib/support/aiSupport";
 import { extensionOfferFact } from "@/lib/support/aiReply";
 import { supportRecipients } from "@/lib/notify";
@@ -75,7 +75,7 @@ export default async function AdminSupportPage({
   // Without the task tables the tickets show as before and "Create task" hides.
   const { available: tasksAvailable, tasks } = await tasksForTicketsSafe(rows.map((t) => t.id));
   // Each ticket's conversation, and where the team's messages are emailed (lib/supportThread).
-  const [threads, recipients] = await Promise.all([threadsFor(rows.map((t) => t.id)), recipientsForTickets(rows)]);
+  const [threads, recipients, senders] = await Promise.all([threadsFor(rows.map((t) => t.id)), recipientsForTickets(rows), emailSendersOf(rows.map((t) => t.id))]);
   // The support AI (2026-10-15): what it did on each ticket, its switch, and the inbox it copies.
   const [aiRecords, aiMode, aiCopyTo] = await Promise.all([
     supportAiForTickets(rows.map((t) => t.id)),
@@ -108,8 +108,9 @@ export default async function AdminSupportPage({
     priority: t.priority,
     status: t.status,
     orgName: t.organization.name,
-    submitterEmail: t.user?.email ?? null,
-    submitterName: t.user?.name?.trim() || null,
+    submitterEmail: t.user?.email ?? senders[t.id]?.email ?? null,
+    submitterName: t.user?.name?.trim() || senders[t.id]?.name || null,
+    byEmail: senders[t.id] ? { door: senders[t.id].door, subject: senders[t.id].subject } : null,
     createdAt: t.createdAt.toISOString(),
     lastMessageAt: t.lastMessageAt.toISOString(),
     unread: t.adminReadAt === null,

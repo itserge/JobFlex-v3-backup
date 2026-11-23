@@ -7,6 +7,7 @@ import { previewRecipients } from "@/lib/emailPreviewGuard";
 import type { EmailLogEntry, EmailKind } from "@/lib/emailLog";
 import type { MailClass } from "@/lib/mailBlockShared";
 import { activeCapture } from "@/lib/leadCenter/outboxContext";
+import { resolveSender, withHelpLine } from "@/lib/email/senders";
 
 let client: Resend | null = null;
 
@@ -41,10 +42,8 @@ export function getResendInbound() {
   return inboundClient;
 }
 
-// Unified default sender. EMAIL_FROM wins; FROM_EMAIL is the SMTP-style alias
-// some environments set; otherwise the platform address.
-export const EMAIL_FROM =
-  process.env.EMAIL_FROM ?? process.env.FROM_EMAIL ?? "JobFlex <app@jobflex.app>";
+// Who a letter is from and where its answer goes: lib/email/senders (2026-11-22), the one place. A caller passes
+// `from` / `replyTo` only when the letter is not JobFlex's own (a company's, or a person of the team's).
 
 // True when ANY transport is configured (Resend in prod, SMTP locally).
 export function isEmailEnabled() {
@@ -58,7 +57,8 @@ export function isEmailEnabled() {
  * a Gmail app password in .env.local) → no-op stub when neither is set.
  *
  * `replyTo` lets customer-facing mail send from the platform address while
- * routing replies back to the contractor.
+ * routing replies back to the contractor. Without it the answer goes to
+ * support@jobflex.app (lib/email/senders).
  */
 /** The last message this deployment got out, for the integrations-health
  *  panel (lib/integrationsHealth). Best-effort: bookkeeping never fails a send. */
@@ -85,12 +85,6 @@ async function logEmail(entry: Omit<EmailLogEntry, "durationMs">, started: numbe
   } catch (err) {
     console.warn("[email-log] not recorded:", err instanceof Error ? err.message : err);
   }
-}
-
-/** The platform's own mailbox (the one SMTP signs in as and support-mail reads); null when none is configured. */
-export function platformMailbox(): string | null {
-  const raw = (process.env.IMAP_USER || process.env.SMTP_USER || "").trim() || (EMAIL_FROM.match(/<([^>]+)>/)?.[1] ?? EMAIL_FROM).trim();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) && !/@resend\.dev$/i.test(raw) ? raw.toLowerCase() : null;
 }
 
 /** The recipients not on the do-not-email list. A transactional letter never reads the list (a failed read must not
@@ -171,11 +165,10 @@ export async function sendEmail(opts: {
     await log(recipients.filter((r) => !kept.includes(r)), { transport: "skipped", status: "skipped", providerId: "mail-block:skipped" });
     opts = { ...opts, to: kept };
   }
-  // Replies to JobFlex's own letters come back to the platform mailbox, where /api/cron/support-mail reads a "stop".
-  if (!opts.replyTo && !opts.from) {
-    const box = platformMailbox();
-    if (box) opts = { ...opts, replyTo: box };
-  }
+  // From, Reply-To and the help line (lib/email/senders): JobFlex's own letters leave from no-reply@, their answers go
+  // to support@ — read by /api/cron/support-mail, a "stop" included.
+  const sender = resolveSender(opts);
+  opts = { ...opts, from: sender.from, replyTo: sender.replyTo, ...(sender.help ? withHelpLine({ html: opts.html, text: opts.text }) : {}) };
 
   // A PREVIEW DEPLOYMENT (2026-10-18, lib/emailPreviewGuard): the same Gmail
   // box as production, so only our own addresses (PREVIEW_EMAIL_ALLOW) get a
@@ -225,7 +218,7 @@ export async function sendEmail(opts: {
     try {
       const sent = await withEmailRetry(`resend → ${recipientLabel(to)}`, async () => {
         const r = await getResend().emails.send({
-          from: opts.from ?? EMAIL_FROM,
+          from: sender.from,
           to,
           subject,
           html: opts.html,
@@ -254,7 +247,7 @@ export async function sendEmail(opts: {
   }
   if (isSmtpEnabled()) {
     try {
-      const sent = await sendViaSmtp({ ...opts, to, subject, from: opts.from ?? EMAIL_FROM });
+      const sent = await sendViaSmtp({ ...opts, to, subject, from: sender.from });
       await log(opts.to, { transport: "smtp", status: "sent", providerId: sent.id });
       return sent;
     } catch (err) {

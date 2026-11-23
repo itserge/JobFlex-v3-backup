@@ -4,8 +4,9 @@
 // carriers compare the website with them (this was "Dmitiriy Apetenok").
 export const LEGAL_OPERATOR_NAME = "Jobflex LLC";
 export const LEGAL_CONTACT_EMAIL = "support@jobflex.app";
-/** Where security reports go (/security) — the security contact given to partners such as Ramp. */
-export const LEGAL_SECURITY_EMAIL = "dmitriy@jobflex.app";
+/** Where security reports go (/security): support@, as everything else (owner, 2026-11-22 — a team member's own address
+ *  is never shown). */
+export const LEGAL_SECURITY_EMAIL = LEGAL_CONTACT_EMAIL;
 
 /** "Last updated" per legal page. Bump a page's entry when its text materially changes. */
 export const LEGAL_UPDATED = {

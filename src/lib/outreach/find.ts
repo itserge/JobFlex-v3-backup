@@ -266,13 +266,10 @@ export async function workOutreach(base: string, now = new Date()): Promise<{ ch
   let emailed = 0;
   if (!ch.email) notes.push("Emails off on the schedule.");
   else if (readiness.emails) {
-    const admin = await db.user.findFirst({ where: { isPlatformAdmin: true, email: { not: "" } }, orderBy: { createdAt: "asc" }, select: { name: true, email: true } });
-    if (admin) {
-      const settings = await readSettings();
-      const m = await emailProspects(settings.emailsPerRun, base, { name: admin.name, email: admin.email }).catch((err) => ({ sent: 0, skipped: 0, error: err instanceof Error ? err.message : "failed" }));
-      emailed = m.sent;
-      if (m.error) notes.push(`Emails: ${m.error}`);
-    } else notes.push("Emails: no admin with an address to send from.");
+    const settings = await readSettings();
+    const m = await emailProspects(settings.emailsPerRun, base).catch((err) => ({ sent: 0, skipped: 0, error: err instanceof Error ? err.message : "failed" }));
+    emailed = m.sent;
+    if (m.error) notes.push(`Emails: ${m.error}`);
   } else notes.push("Emails aren't set up — the AI calls landlines without the email first.");
   let called = 0;
   let waiting = 0;

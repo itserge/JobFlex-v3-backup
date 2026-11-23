@@ -86,7 +86,7 @@ export async function setAdminCustomPages(input: {
     organizationId: input.organizationId,
     actorId: admin.id,
     kind: TRAIL_KINDS.SETTINGS,
-    summary: `JobFlex admin ${admin.email ?? ""} changed the custom plan's pages${billing === "none" ? " (access only, billing unchanged)" : ""}: ${reason}`,
+    summary: `JobFlex support changed the custom plan's pages${billing === "none" ? " (access only, billing unchanged)" : ""}: ${reason}`,
     meta: { area: "billing", pages: res.pages, added: res.added, removed: res.removed, billing, chargedCents: res.chargedCents },
   }).catch(() => {});
   revalidatePlanSurfaces();

@@ -6,7 +6,8 @@
 // the reading and the send lib/adminMail/server.
 import { z } from "zod";
 import { requirePlatformAdmin } from "@/lib/orgContext";
-import { fromLine, readContractor, senderName, sendToContractor, type SendResult } from "@/lib/adminMail/server";
+import { SUPPORT_EMAIL, supportFrom } from "@/lib/email/senders";
+import { readContractor, senderName, sendToContractor, type SendResult } from "@/lib/adminMail/server";
 import { TOPICS, parseWritten, suggestedTopics, topicAvailability, topicDraft, writePrompt, WRITE_LIMITS, type ContractorProfile, type Draft, type TopicKey } from "@/lib/adminMail/compose";
 
 const TOPIC_KEYS = TOPICS.map((t) => t.key) as [TopicKey, ...TopicKey[]];
@@ -45,8 +46,8 @@ export async function getContractorMail(orgId: string): Promise<{ ok: true; view
       view: {
         profile: acc.profile,
         sender: senderName(admin),
-        from: fromLine(senderName(admin)),
-        replyTo: admin.email,
+        from: supportFrom(),
+        replyTo: SUPPORT_EMAIL,
         ai: isOpenAIEnabled(),
         live: isEmailEnabled() && !(process.env.NODE_ENV !== "production" && process.env.EMAIL_DEV_OUTBOX?.trim()),
         topics: TOPICS.map((t) => { const a = topicAvailability(t.key, acc.profile, now); return { ...t, ok: a.ok, reason: a.ok ? null : a.reason }; }),

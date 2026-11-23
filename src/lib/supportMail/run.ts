@@ -16,8 +16,10 @@ import { processInbox, type InboxDeps, type InboxReport } from "./core";
 import { withGmailInbox } from "./imap";
 import { mockInboxDir, withMockInbox } from "./mockPort";
 import { senderOnTicket } from "@/lib/supportThread";
+import { isOurAddress } from "@/lib/email/senders";
+import { acknowledgeNoReply, isTeamAddress, openTicketFromLetter, ticketOfLetter } from "@/lib/support/emailTicket";
 import { acceptSupportMessage } from "@/lib/support/acceptMessage";
-import { writeMailBlock } from "@/lib/mailBlock";
+import { readMailBlock, writeMailBlock } from "@/lib/mailBlock";
 import { writeOptOut } from "@/lib/adminMail/optout";
 
 export const SUPPORT_MAIL_STATUS_KEY = "supportMail:status";
@@ -25,6 +27,8 @@ const LEASE_KEY = "supportMail:lease";
 /** The letters that are nobody's ticket and were already read for a "stop" (lib/supportMail/core stopLetter). */
 const STOP_CHECKED_KEY = "supportMail:stopChecked";
 const STOP_CHECKED_KEEP = 1000;
+/** When letters to support@ began to become tickets (the first run with this code): older ones stay a person's. */
+const DOOR_SINCE_KEY = "supportMail:doorSince";
 const LEASE_MS = 2 * 60_000;
 
 export interface SupportMailStatus {
@@ -33,7 +37,7 @@ export interface SupportMailStatus {
   lastError: string | null;
   lastErrorAt: string | null;
   /** The last run's counts. */
-  last?: { checked: number; added: number; dropped: number; unmatched: number; unsubscribed?: number };
+  last?: { checked: number; added: number; dropped: number; unmatched: number; unsubscribed?: number; opened?: number; bounces?: number };
 }
 
 export async function readSupportMailStatus(): Promise<SupportMailStatus | null> {
@@ -92,7 +96,17 @@ async function readStopChecked(): Promise<string[]> {
   }
 }
 
-function depsFor(mailbox: string, secret: string): InboxDeps {
+async function doorSince(): Promise<Date> {
+  const row = await db.syncState.findUnique({ where: { key: DOOR_SINCE_KEY }, select: { cursor: true } });
+  const at = row ? new Date(row.cursor) : null;
+  if (at && !Number.isNaN(at.getTime())) return at;
+  // A few minutes back, so a letter that came while this deployment was going out is not missed.
+  const now = new Date(Date.now() - 10 * 60_000);
+  await db.syncState.upsert({ where: { key: DOOR_SINCE_KEY }, create: { key: DOOR_SINCE_KEY, cursor: now.toISOString() }, update: { cursor: now.toISOString() } });
+  return now;
+}
+
+function depsFor(mailbox: string, secret: string, since: Date): InboxDeps {
   const variants = (id: string) => [id, `<${id}>`];
   return {
     mailbox,
@@ -103,14 +117,16 @@ function depsFor(mailbox: string, secret: string): InboxDeps {
     },
     async ticketByMessageIds(ids) {
       const m = await db.supportMessage.findFirst({ where: { emailMessageId: { in: ids.flatMap(variants) } }, select: { ticketId: true } });
-      return m?.ticketId ?? null;
+      if (m) return m.ticketId;
+      // The letter a ticket was made from: their next one in the same thread.
+      return ticketOfLetter(ids);
     },
     async sender(ticketId, address) {
-      if (address === mailbox) return { from: "team", authorUserId: null, authorName: "JobFlex support" };
+      if (address === mailbox || isOurAddress(address)) return { from: "team", authorUserId: null, authorName: "JobFlex support" };
       return senderOnTicket(ticketId, address);
     },
     async alreadyHave(messageId) {
-      return Boolean(await db.supportMessage.findFirst({ where: { emailMessageId: { in: variants(messageId) } }, select: { id: true } }));
+      return Boolean(await db.supportMessage.findFirst({ where: { emailMessageId: { in: variants(messageId) } }, select: { id: true } })) || Boolean(await ticketOfLetter([messageId]));
     },
     async post(input) {
       const r = await acceptSupportMessage({ ...input, channel: "email" });
@@ -123,6 +139,18 @@ function depsFor(mailbox: string, secret: string): InboxDeps {
       const list = [key, ...(await readStopChecked()).filter((k) => k !== key)].slice(0, STOP_CHECKED_KEEP);
       const cursor = JSON.stringify(list);
       await db.syncState.upsert({ where: { key: STOP_CHECKED_KEY }, create: { key: STOP_CHECKED_KEY, cursor }, update: { cursor } });
+    },
+    since,
+    isTeam: isTeamAddress,
+    openTicket: openTicketFromLetter,
+    acknowledge: acknowledgeNoReply,
+    async bounced({ email, status, why }) {
+      // Only an address a letter of ours went to: a made-up report lists nobody.
+      const sent = await db.emailLog.findFirst({ where: { to: { contains: email }, createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) } }, select: { id: true } });
+      if (!sent || isOurAddress(email) || (await readMailBlock(email))) return false;
+      const listed = await writeMailBlock(email, { source: "bounce", reason: `Our letter came back: ${status}${why ? ` — ${why}` : ""}` });
+      if (listed) console.info(`[support-mail] a letter came back for good: …@${email.split("@")[1]} (${status}) is on the do-not-email list`);
+      return listed;
     },
     async unsubscribe(address) {
       // The do-not-email list (lib/mailBlock), and JobFlex's own letters to every account this address owns.
@@ -150,15 +178,15 @@ export async function runSupportMail(): Promise<SupportMailRun> {
   const { config } = cfg;
   const mock = mockInboxDir();
   try {
-    const deps = depsFor(config.user, config.secret);
+    const deps = depsFor(config.user, config.secret, await doorSince());
     const log = (line: string) => console.warn(`[support-mail] ${line}`);
     const report = mock
       ? await withMockInbox(mock, (port) => processInbox(port, deps, { log }))
       : await withGmailInbox(config, (port) => processInbox(port, deps, { log }));
     const { letters, ...counts } = report;
     await writeStatus({ checkedAt: new Date().toISOString(), last: counts });
-    if (counts.added || counts.unmatched || counts.dropped || counts.unsubscribed) {
-      console.info(`[support-mail] ${counts.checked} unread · ${counts.added} added · ${counts.dropped} dropped · ${counts.unmatched} unmatched · ${counts.unsubscribed} unsubscribed`);
+    if (counts.added || counts.unmatched || counts.dropped || counts.unsubscribed || counts.opened || counts.bounces) {
+      console.info(`[support-mail] ${counts.checked} unread · ${counts.added} added · ${counts.dropped} dropped · ${counts.unmatched} unmatched · ${counts.unsubscribed} unsubscribed · ${counts.opened} new tickets · ${counts.bounces} bounced`);
     }
     return { ok: true, report: counts, letters };
   } catch (err) {

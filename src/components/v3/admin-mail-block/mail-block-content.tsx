@@ -33,7 +33,7 @@ export interface MailBlockRow {
   owns: string[];
 }
 
-const SOURCE_TONE: Record<MailBlockSource, Tone> = { link: "bp", reply: "wait", admin: "mute", office: "ok" };
+const SOURCE_TONE: Record<MailBlockSource, Tone> = { link: "bp", reply: "wait", admin: "mute", office: "ok", bounce: "wait" };
 const PAGE_SIZE = 25;
 const DAY = new Intl.DateTimeFormat("en-US", { timeZone: TEAM_TZ, month: "short", day: "numeric", year: "numeric" });
 
@@ -51,7 +51,7 @@ export function AdminMailBlockContent({ rows, total, q }: { rows: MailBlockRow[]
   const list = useMemo(() => rows, [rows]);
   const { page, pageCount, setPage, pageItems } = usePagedList(list, PAGE_SIZE);
   const counts = useMemo(() => {
-    const c: Record<MailBlockSource, number> = { link: 0, reply: 0, admin: 0, office: 0 };
+    const c: Record<MailBlockSource, number> = { link: 0, reply: 0, admin: 0, office: 0, bounce: 0 };
     for (const r of rows) c[r.source] += 1;
     return c;
   }, [rows]);
@@ -103,7 +103,7 @@ export function AdminMailBlockContent({ rows, total, q }: { rows: MailBlockRow[]
           { label: "On the list", value: String(total), accent: true },
           { label: "Unsubscribe link", value: String(counts.link) },
           { label: "Replied stop", value: String(counts.reply) },
-          { label: "Admin or company", value: String(counts.admin + counts.office) },
+          { label: "Admin, company or bounced", value: String(counts.admin + counts.office + counts.bounce) },
         ]}
       />
 

@@ -1,9 +1,10 @@
 // Server-only. Sends an org's outbound email the "right" way: through the org's
 // connected Gmail when they've opted in, otherwise through the platform transport
-// (Resend/SMTP) with the contractor set as reply-to. Centralizes the decision so
-// follow-ups (and future senders) share one code path.
+// (Resend/SMTP) under the company's name, with the contractor set as reply-to.
+// Centralizes the decision so follow-ups (and future senders) share one code path.
 import { db } from "@/lib/db";
 import { sendEmail, withoutBlocked } from "@/lib/sdk/resend";
+import { companyFrom } from "@/lib/email/senders";
 import { parseGmailSettings } from "@/lib/settings";
 import { gmailErrorText, isGmailGrantDead, isGmailOAuthConfigured, openGmailTokens, sendViaGmail } from "@/lib/sdk/gmail";
 import { ActivityKind } from "@/lib/prismaEnums";
@@ -27,6 +28,24 @@ export function orgReplyTo(org: {
 }): string | undefined {
   const rt = parseGmailSettings(org.gmailSettingsJson).replyTo?.trim();
   return rt || org.billingEmail || undefined;
+}
+
+/** A company's reply address with nothing set for it: its owner's (one that is a real mailbox). */
+export async function ownerReplyTo(organizationId: string | null | undefined): Promise<string | undefined> {
+  if (!organizationId) return undefined;
+  const m = await db.membership
+    .findFirst({ where: { organizationId, role: "OWNER" }, orderBy: { createdAt: "asc" }, select: { user: { select: { email: true } } } })
+    .catch(() => null);
+  const email = m?.user.email ?? "";
+  return email && !/\.(invalid|local)\s*$/i.test(email) ? email : undefined;
+}
+
+/** From and Reply-To for a company's letter sent with sendEmail itself (to its crew, or a price from its website): the
+ *  company's name on our address, the answer to the company. */
+export async function companySender(organizationId: string): Promise<{ from: string; replyTo?: string }> {
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { name: true, gmailSettingsJson: true, billingEmail: true } }).catch(() => null);
+  const replyTo = (org ? orgReplyTo(org) : undefined) ?? (await ownerReplyTo(organizationId));
+  return { from: companyFrom(org?.name), ...(replyTo ? { replyTo } : {}) };
 }
 
 export interface OrgEmailResult {
@@ -99,7 +118,8 @@ export async function sendOrgEmail(
     const { clientReplyTo } = await import("@/lib/inbox/server");
     threadReplyTo = await clientReplyTo(orgId, opts.clientId).catch(() => null);
   }
-  const replyTo = opts.replyTo?.trim() || threadReplyTo || orgReplyTo(org);
+  // Always the company's: a client's answer never lands with JobFlex support.
+  const replyTo = opts.replyTo?.trim() || threadReplyTo || orgReplyTo(org) || (await ownerReplyTo(orgId));
   let gmailFallback: OrgEmailResult["gmailFallback"];
 
   // Prefer the org's own Gmail when connected + opted in + OAuth configured.
@@ -131,7 +151,7 @@ export async function sendOrgEmail(
     }
   }
 
-  await transports.platform({ to: opts.to, subject: opts.subject, html: opts.html, replyTo, headers: opts.headers, kind: opts.kind, mailClass: opts.mailClass, organizationId: orgId });
+  await transports.platform({ to: opts.to, subject: opts.subject, html: opts.html, from: companyFrom(org.name), replyTo, headers: opts.headers, kind: opts.kind, mailClass: opts.mailClass, organizationId: orgId });
   return gmailFallback ? { via: "resend", gmailFallback } : { via: "resend" };
 }
 

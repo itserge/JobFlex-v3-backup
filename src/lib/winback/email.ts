@@ -3,6 +3,7 @@
 import "server-only";
 import type { EmailDoc } from "@/lib/email/doc";
 import { renderEmail } from "@/lib/email/renderEmail";
+import { campaignSender } from "@/lib/email/senders";
 import { campaignFine } from "./shared";
 
 export interface CampaignCompany {
@@ -32,11 +33,6 @@ export function campaignDoc(input: { subject: string; body: string; company: Cam
 
 export const campaignEmail = (input: { subject: string; body: string; company: CampaignCompany; stopUrl: string }) => renderEmail(campaignDoc(input));
 
-/** "Acme Roofing via JobFlex <app@jobflex.app>": the client sees who is writing; the address stays the platform's
- *  verified one (a company's own domain isn't verified for sending). */
-export function campaignFrom(company: string): string {
-  const raw = process.env.EMAIL_FROM ?? process.env.FROM_EMAIL ?? "JobFlex <app@jobflex.app>";
-  const address = (raw.match(/<([^>]+)>/)?.[1] ?? raw).trim();
-  const name = company.replace(/["<>\r\n]/g, "").trim().slice(0, 60) || "Your contractor";
-  return `${name} via JobFlex <${address}>`;
-}
+/** "Acme Roofing via JobFlex <no-reply@jobflex.app>": the client sees who is writing; the address stays the platform's
+ *  own (lib/email/senders — a company's own domain isn't verified for sending). */
+export const campaignFrom = (company: string): string => campaignSender(company);

@@ -14,7 +14,7 @@ import { DECK_PLAN_EVENT } from "@/lib/deck/convertSchema";
 import { contractSchedule } from "@/lib/contractTotal";
 import { appBaseUrl } from "@/lib/appUrl";
 import { sendEmail, isEmailEnabled } from "@/lib/sdk/resend";
-import { noteGmailFallback, sendOrgEmail } from "@/lib/email/orgSend";
+import { companySender, noteGmailFallback, sendOrgEmail } from "@/lib/email/orgSend";
 import { isTwilioEnabled } from "@/lib/sdk/twilio";
 import { toE164 } from "@/lib/phone";
 import { prettyPhone } from "@/lib/aiDesk/shared";
@@ -447,6 +447,8 @@ export async function notifyAppointmentAssigned(appointmentId: string, workerIds
   });
 
   const appUrl = await appBaseUrl();
+  // The crew's letters are the company's: its name, and the answer to it (lib/email/senders).
+  const sender = await companySender(apt.organizationId);
   let sent = 0;
   for (const w of workers) {
     const email = w.user?.email;
@@ -468,7 +470,7 @@ export async function notifyAppointmentAssigned(appointmentId: string, workerIds
         href: `${appUrl}/w/${w.token}`,
       }),
     );
-    await sendEmail({ mailClass: "transactional", to: email, subject, html });
+    await sendEmail({ mailClass: "transactional", to: email, subject, html, ...sender });
     sent += 1;
   }
   // The crew's phones (2026-09-24): those with the schedule switch on.
@@ -522,7 +524,7 @@ export async function notifyAssignmentCreated(assignmentId: string) {
         href: `${appUrl}/w/${a.worker.token}`,
       }),
     );
-    await sendEmail({ mailClass: "transactional", to: email, subject, html });
+    await sendEmail({ mailClass: "transactional", to: email, subject, html, ...(await companySender(a.job.organizationId)) });
   }
 
   // The crew text (2026-09-24): only with the worker's schedule switch on,
@@ -1134,12 +1136,11 @@ export async function notifySupportTicket(t: SupportTicketNotice): Promise<Suppo
           to: address,
           subject,
           html,
-          // The alert is FROM the platform but ABOUT a contractor's problem, so
-          // a plain Reply goes to the person who raised it instead of to the
-          // platform's own send-only address.
-          // With replies by email on, the ticket's own address instead: the
-          // answer then lands in the conversation and reaches the customer from there.
-          replyTo: t.replyTo ?? t.submitterEmail ?? undefined,
+          // The ticket's own address: the answer lands in the conversation and
+          // reaches the customer from support@. Never the customer's own address
+          // (2026-11-22): a plain Reply would go to them from the team member's
+          // mailbox and show its address. Without replies by email: support@.
+          replyTo: t.replyTo ?? undefined,
           kind: "support",
         });
         delivered += 1;
