@@ -10,6 +10,7 @@ import { db } from "@/lib/db";
 import { requireManager, requireOrg } from "@/lib/orgContext";
 import { clearOrgNameUnset, isOrgNameUnset } from "@/lib/orgName";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
+import { deskFollowsAccountName } from "@/lib/aiDesk/numbers";
 
 /** Is the name still the stand-in, and may this person set it? Never throws:
  *  a failed read answers "set" — a send is never blocked by this check. */
@@ -30,6 +31,8 @@ export async function setCompanyName(raw: unknown): Promise<{ ok: true; name: st
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Type your company name." };
   try {
     const { organizationId, user } = await requireManager();
+    // The AI desk's hello follows the name (reads the old one — before the update).
+    await deskFollowsAccountName(organizationId, parsed.data);
     await db.organization.update({ where: { id: organizationId }, data: { name: parsed.data } });
     await clearOrgNameUnset(organizationId);
     revalidatePath("/dashboard/company");

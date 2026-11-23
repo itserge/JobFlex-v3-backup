@@ -6,6 +6,7 @@
 // (`aidesk:<orgId>`, lib/aiDesk/shared). No schema change.
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
+import { renameProfile } from "./profile";
 import { DEFAULT_DESK, parseDeskSettings, type DeskSettings } from "./shared";
 
 const VOICE_KEY = "voicenum:";
@@ -38,6 +39,31 @@ export async function saveDeskSettings(organizationId: string, settings: DeskSet
   const key = `${DESK_KEY}${organizationId}`;
   const cursor = JSON.stringify(settings);
   await db.syncState.upsert({ where: { key }, create: { key, cursor }, update: { cursor } });
+}
+
+/**
+ * The account's business name is about to change. A desk with no name of its own answers with the account's, so its
+ * hello and its line about the company follow — where they were ours for the old name, or say it (profile
+ * renameProfile; a hello in the owner's own words that never said the name is left as written). Call BEFORE the
+ * account is updated: the old name is read here. Never throws — a desk that cannot follow does not stop the save.
+ * (2026-11-22: an account renamed after its desk was set up kept answering "Hello, it's d".)
+ */
+export async function deskFollowsAccountName(organizationId: string, newName: string): Promise<void> {
+  try {
+    const key = `${DESK_KEY}${organizationId}`;
+    const [org, row] = await Promise.all([
+      db.organization.findUnique({ where: { id: organizationId }, select: { name: true } }),
+      db.syncState.findUnique({ where: { key }, select: { cursor: true } }),
+    ]);
+    if (!org || !row || !newName.trim() || org.name.trim() === newName.trim()) return;
+    const settings = parseDeskSettings(row.cursor);
+    if (settings.sayName || !settings.profile) return;
+    const profile = renameProfile(settings.profile, org.name, newName.trim());
+    if (profile.greeting === settings.profile.greeting && profile.about === settings.profile.about) return;
+    await saveDeskSettings(organizationId, { ...settings, profile, profileUpdatedAt: new Date().toISOString() });
+  } catch {
+    /* the account's own save goes on */
+  }
 }
 
 /**

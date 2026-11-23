@@ -17,7 +17,7 @@ import { useRouter } from "next/navigation";
 
 import { composeDeskProfile, presetDeskProfile, readDeskWebsite, saveDeskProfile, setDeskName, setupDeskFromWebsite } from "@/actions/aiDesk";
 import { DictateButton } from "@/components/estimator/DictateButton";
-import { briefCoverage, greetingAdvice, greetingChoices, MAX_FAQS, PROFILE_SECTIONS, profileFromFacts, spokenName, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
+import { briefCoverage, greetingAdvice, greetingChoices, MAX_FAQS, PROFILE_SECTIONS, profileFromFacts, renameProfile, spokenName, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
 import { nameLooksUnfinished } from "@/lib/aiDesk/shared";
 // The light half of the presets — the trades' texts stay on the server (lib/aiDesk/tradeCore).
 import { BUSINESS_SUGGESTIONS, faqKey, matchBusinessLabels as matchBusiness, type DeskFix, type DeskReviewItem } from "@/lib/aiDesk/tradeCore";
@@ -115,7 +115,7 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
       setName(r.name);
       setSavedName(r.name);
       if (r.profile) setProfile((p) => ({ ...p, greeting: r.profile!.greeting, about: r.profile!.about }));
-      setQuickNote({ ok: true, words: r.note ?? "Saved." });
+      setQuickNote({ ok: r.helloFollows, words: r.note ?? "Saved." });
       router.refresh();
     } catch {
       setQuickNote({ ok: false, words: "Couldn't reach JobFlex. Try again." });
@@ -129,7 +129,8 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
     setBusy("hello");
     setQuickNote(null);
     try {
-      const next = { ...profile, greeting: text };
+      // …and the line about the company, where it opens with the name the old hello carried.
+      const next = { ...renameProfile(profile, savedName, savedName, { anyName: true }), greeting: text };
       const r = await saveDeskProfile(next, review.filter((x) => x.key !== "greeting").map((x) => x.key), brief);
       if (!r.ok) {
         setQuickNote({ ok: false, words: r.error });

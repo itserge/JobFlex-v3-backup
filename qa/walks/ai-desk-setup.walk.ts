@@ -8,7 +8,9 @@
 //   · "Set up my desk from my website" — asked first, because a desk is already set up — reads the site, names the
 //     desk from it, presets it for the site's kind of business and writes the site's words up: saved, and nothing of
 //     the flooring desk left
-//   · "The name callers hear" changes the hello at once; the account's own name is not touched
+//   · "The name callers hear" changes the hello at once; the account's own name is not touched — also a ready hello
+//     that still carries a name the company dropped before (the owner's screenshot, 2026-11-22: "It's still not
+//     saying hello, it's smart space"); a hello in the owner's own words is kept, and the card says so
 //   · another kind of business typed, or a description not written up, is said to be "not on your calls yet"; Write
 //     it professionally with another kind of business starts over from that business
 //
@@ -188,6 +190,52 @@ async function main() {
       await page.locator("[data-desk-hello-fix]").click();
       await page.waitForFunction(() => !document.querySelector("[data-desk-hello-off]"), null, { timeout: 60_000 });
       check("one press: the standard hello for that name is saved, and the pointer is gone", (await saved())?.profile?.greeting === "Hello, it's Smart Space Closet on a recorded line. How can I help you?", (await saved())?.profile?.greeting);
+    }
+
+    // ── the owner's screenshot of 2026-11-22: the name saved, "Callers now hear SmartSpace" on the card — and the hello
+    //    still "Hello, it's d", a name the company had dropped before the name was saved ──
+    {
+      const setDesk = async (change: (cur: { sayName: string; profile: { greeting: string; about: string } }) => void) => {
+        const row = await db.syncState.findUnique({ where: { key }, select: { cursor: true } });
+        const cur = JSON.parse(row!.cursor) as { sayName: string; profile: { greeting: string; about: string } };
+        change(cur);
+        await db.syncState.update({ where: { key }, data: { cursor: JSON.stringify(cur) } });
+        await open();
+      };
+      await setDesk((cur) => {
+        cur.profile.greeting = defaultGreeting("d");
+        cur.profile.about = "d is a custom closets company serving Bellevue and the area around it.";
+      });
+      check("a ready hello for a dropped name is pointed out", /Your hello doesn’t say “Smart Space Closet”/.test(await text("[data-desk-hello-off]")), await text("[data-desk-hello-off]"));
+      await page.locator("#desk-name").fill("SmartSpace");
+      await page.locator("[data-desk-name-save]").click();
+      await page.waitForFunction(() => /Callers now hear|saved, but/.test(document.querySelector("[data-desk-quick-note]")?.textContent ?? ""), null, { timeout: 60_000 });
+      const s4 = await saved();
+      check("Save the name: the hello follows, whatever name it carried", s4?.sayName === "SmartSpace" && s4?.profile?.greeting === "Hello, it's SmartSpace on a recorded line. How can I help you?", { sayName: s4?.sayName, greeting: s4?.profile?.greeting });
+      check("…the line about the company too", s4?.profile?.about === "SmartSpace is a custom closets company serving Bellevue and the area around it.", s4?.profile?.about);
+      check("…and the screen says so: what callers hear, no pointer left", (await text("[data-desk-name-note]")).includes("Hello, it's SmartSpace on a recorded line.") && !(await page.locator("[data-desk-hello-off]").count()) && /Callers now hear "SmartSpace"/.test(await text("[data-desk-quick-note]")), await text("[data-desk-quick-note]"));
+      await shot(page, "2c-stale-name-follows", "[data-desk-quick]");
+      // A hello in the owner's own words that never said a name: theirs to keep — and the card does not claim otherwise.
+      const own = "Thanks for calling. How can we help today?";
+      await setDesk((cur) => {
+        cur.profile.greeting = own;
+      });
+      await page.locator("#desk-name").fill("Smart Space Closet");
+      await page.locator("[data-desk-name-save]").click();
+      await page.waitForFunction(() => /Callers now hear|saved, but/.test(document.querySelector("[data-desk-quick-note]")?.textContent ?? ""), null, { timeout: 60_000 });
+      const s5 = await saved();
+      check("a hello in the owner's own words is kept when the name is saved", s5?.sayName === "Smart Space Closet" && s5?.profile?.greeting === own, { sayName: s5?.sayName, greeting: s5?.profile?.greeting });
+      check("…and the card says the hello does not say the name yet, pointing at the one button — not \"Callers now hear\"", /The name is saved, but your hello is in your own words/.test(await text("[data-desk-quick-note]")) && !/Callers now hear/.test(await text("[data-desk-quick-note]")) && (await page.locator("[data-desk-hello-fix]").isVisible()), await text("[data-desk-quick-note]"));
+      await shot(page, "2d-own-words-kept", "[data-desk-quick]");
+      // The standard hello also corrects a line about the company that opens with the name the old hello carried.
+      await setDesk((cur) => {
+        cur.profile.greeting = defaultGreeting("d");
+        cur.profile.about = "d is a custom closets company.";
+      });
+      await page.locator("[data-desk-hello-fix]").click();
+      await page.waitForFunction(() => !document.querySelector("[data-desk-hello-off]"), null, { timeout: 60_000 });
+      const s6 = await saved();
+      check("Use the standard hello: the hello for the name callers hear, and the line about the company with it", s6?.profile?.greeting === "Hello, it's Smart Space Closet on a recorded line. How can I help you?" && s6?.profile?.about === "Smart Space Closet is a custom closets company.", { greeting: s6?.profile?.greeting, about: s6?.profile?.about });
     }
 
     // ── what is typed and not on the calls yet ──

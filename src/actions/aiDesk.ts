@@ -33,7 +33,7 @@ import { leadCallReadiness } from "@/lib/aiDesk/leadCalls";
 import { answerHoursWords, checkAnswerHours, checkLeadCallHours, leadCallHoursWords, type DeskAnswerHours } from "@/lib/aiDesk/answerHours";
 import { deskBalanceFor, readDeskPacks, setAutoTopUp, settleDeskUse } from "@/lib/aiDesk/minutes";
 import { chargePackOnFile, finishPackCheckout, startPackPurchase, type PackStep } from "@/lib/aiDesk/packs";
-import { ASK_FORMAT, cleanCompose, cleanProfile, COMPOSE_SYSTEM, composePrompt, deskInstructions, EMPTY_PROFILE, gapQuestions, helloFor, profileFromFacts, renameGreeting, spokenName, withFinancingAnswer, type CompanyFacts, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
+import { ASK_FORMAT, cleanCompose, cleanProfile, COMPOSE_SYSTEM, composePrompt, deskInstructions, EMPTY_PROFILE, gapQuestions, helloFor, profileFromFacts, renameProfile, spokenName, withFinancingAnswer, type CompanyFacts, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
 import { deskFinancingAnswer } from "@/lib/financing/desk";
 import { companyFacts } from "@/lib/aiDesk/facts";
 import { currentForwardCheck, deskNumberFor, noteForwardCheck, startForwardTest } from "@/lib/aiDesk/forwardTest";
@@ -234,7 +234,7 @@ async function buildPreset(organizationId: string, business: string, facts: Comp
  * rest of JobFlex keep the account's name. The hello and the first line about the company follow it at once; a hello
  * the owner wrote keeps their words (lib/aiDesk/profile renameGreeting).
  */
-export async function setDeskName(nameRaw: string): Promise<DeskActionResult<{ name: string; sayName: string; profile: DeskProfile | null }>> {
+export async function setDeskName(nameRaw: string): Promise<DeskActionResult<{ name: string; sayName: string; profile: DeskProfile | null; helloFollows: boolean }>> {
   const { organizationId, user } = await requireManager();
   const facts = await companyFacts(organizationId);
   if (!facts) return { ok: false, error: "Not found." };
@@ -244,17 +244,18 @@ export async function setDeskName(nameRaw: string): Promise<DeskActionResult<{ n
   const name = sayName || facts.accountName;
   if (nameLooksUnfinished(name)) return { ok: false, error: "Type the name callers should hear — \"Smart Space Closet\"." };
   const current = await readDeskSettings(organizationId);
-  const profile = current.profile ? renamed(current.profile, facts.name, name) : null;
+  // anyName: a ready hello follows whatever name it still carries — the account may have been renamed since the desk
+  // was set up, and then the name of a minute ago (facts.name) is not the one in the hello (owner, 2026-11-22: the
+  // name saved, "Callers now hear SmartSpace" on the screen, and the hello still "Hello, it's d").
+  const profile = current.profile ? renameProfile(current.profile, facts.name, name, { anyName: true }) : null;
   await saveDeskSettings(organizationId, { ...current, sayName, profile, profileUpdatedAt: profile ? new Date().toISOString() : current.profileUpdatedAt });
   await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Set the name the AI desk answers with to ${name}` });
   revalidatePath(SETTINGS_PATH);
-  return { ok: true, name, sayName, profile, note: `Callers now hear "${spokenName(name)}".` };
-}
-
-/** A profile after the company's name changed: the hello, and the line about the company where it opens with the old name. */
-function renamed(p: DeskProfile, oldName: string, newName: string): DeskProfile {
-  const about = p.about.startsWith(`${oldName} `) ? `${newName}${p.about.slice(oldName.length)}` : p.about;
-  return { ...p, greeting: renameGreeting(p.greeting, oldName, newName), about };
+  // Said only when it is so: a hello in the owner's own words that does not say the name stays theirs, and the card
+  // offers the standard one beside it.
+  const said = spokenName(name).replace(/\.+$/, "").toLowerCase();
+  const follows = !profile || profile.greeting.toLowerCase().includes(said);
+  return { ok: true, name, sayName, profile, helloFollows: follows, note: follows ? `Callers now hear "${spokenName(name)}".` : `The name is saved, but your hello is in your own words and doesn't say it. Press "Use the standard hello" above.` };
 }
 
 /**
