@@ -15,6 +15,7 @@ import { decisionView, type DecisionView, type KeptDecision } from "./decision";
 import { latestDecision, latestSnapshot, readDraft, savedFacts, toldFacts, type SavedFact } from "./profile";
 import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
+import { paceOf, type Pace } from "./readiness";
 
 const focusKey = (org: string) => `advisor:focus:${org}`;
 const FIELD_ROLES = ["INSTALLER", "WORKER"];
@@ -87,6 +88,8 @@ export type AdvisorView = {
   snapshotReady: boolean;
   /** The newest answer to the owner's own question (stage 9), or null when none was asked. */
   decision: (DecisionView & { madeLabel: string }) | null;
+  /** Jobs a month and crews, as the owner said them (stage 10): the "at today's pace" line of Ready to grow? */
+  pace: Pace;
 };
 
 /** A kept answer as the page shows it: what was answered since is not asked again; dates are written out here. */
@@ -136,7 +139,7 @@ export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told
     const topic = t.key.startsWith("q.") ? t.key.slice(2) : "";
     return isTopic(topic) ? [{ topic, ask: TOPICS[topic].ask, text: t.text }] : [];
   });
-  return { answers, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
+  return { answers, pace: paceOf(all), decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */

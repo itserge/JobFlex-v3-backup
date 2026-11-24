@@ -20,16 +20,22 @@
 // growth) and a profit figure the owner states or asks about ("our jobs are 40% profitable") — where the Advisor
 // explains what such a figure can and cannot mean, asks what it leaves out, and never repeats or confirms it. A
 // figure the owner wrote in the question is theirs and may be said back; the profit rule still holds for every line.
+//
+// Stage 10 part 2 adds "am I ready to grow?". Its verdict is not the model's: code works it out from the owner's own
+// answers (./readiness) and hands it over as the fact [c.readiness] — for that question and for the two growth moves
+// (another crew, more advertising) alike — and an answer that says "yes" where that verdict says "not yet" or "I
+// can't tell yet" is thrown out.
 
 import { z } from "zod";
+import { readiness, readinessFact, answersOf, paceOf, verdictIn } from "./readiness";
 import type { GoalId } from "./focus";
-import { FACT_WORD, PLACES, TOPICS, TOPIC_ORDER, isGeneric, isTopic, lines, makeJudge, opt, placeOf, tidy, topicOptions, type Dropped, type FactLabel, type PlaceId, type Problem, type SnapFact, type SnapSource, type SourceView, type TopicId } from "./snapshot";
+import { FACT_WORD, PLACES, TOPICS, TOPIC_ORDER, isGeneric, isTopic, lines, makeJudge, opt, placeOf, tidy, topicOptions, type Dropped, type FactLabel, type PlaceId, type Problem, type SnapFact, type SnapSource, type SourceView, type ToldFact, type TopicId } from "./snapshot";
 
 /** The longest question a person can send in one go. */
 export const QUESTION_MAX = 600;
 export const QUESTION_MIN = 8;
 
-export const CASE_IDS = ["noCash", "thirdCrew", "doubleAds", "overBudget", "realProfit"] as const;
+export const CASE_IDS = ["noCash", "thirdCrew", "doubleAds", "overBudget", "realProfit", "grow"] as const;
 export type CaseId = (typeof CASE_IDS)[number];
 
 export type CaseDef = {
@@ -74,7 +80,7 @@ export const CASES: Record<CaseId, CaseDef> = {
     brief:
       "They are thinking of adding a crew or people. Weigh: whether the work coming in is steady enough to keep a new crew busy, how full the present crews really are, what a job brings in after its own costs, who would supervise, how long the cash would last while a new crew is paid every week from day one, callbacks and quality, and subcontracting or temporary help instead. Do not assume hiring is good or bad. Offer a way to try the extra capacity that can be undone (a subcontracted or temporary crew on the overflow) before a permanent hire. Where figures are missing, name the three to five things worth finding out and a rule for deciding from them.",
     needs: ["backlog", "leads", "cash", "jobCost", "ownerTime"],
-    never: { pattern: "^(hire|add|bring on|take on|start)\\b.{0,40}\\b(crew|team|installers?|techs?|employees?)\\b(?!.{0,60}\\b(sub|subcontract|temporary|temp|trial|test|try|overflow)\\b)", what: "hiring the crew outright as the first step", sticks: true },
+    never: { pattern: "^(?!.*\\b(sub\\w*|temp\\w*|trial|test|try|overflow|seasonal)\\b)(hire|add|bring on|take on|start)\\b.{0,40}\\b(crew|team|installers?|techs?|employees?)\\b", what: "hiring the crew outright as the first step", sticks: true },
   },
   doubleAds: {
     id: "doubleAds",
@@ -119,7 +125,37 @@ export const CASES: Record<CaseId, CaseDef> = {
     needs: ["profitMeans", "overhead", "jobCost", "terms"],
     never: { pattern: "^(hire|buy|lease|expand)\\b|^(spend|put)\\b.{0,50}\\b(ads?|advertising|marketing|trucks?|equipment)\\b|^(raise|cut|lower|drop|discount|increase)\\b.{0,30}\\b(prices?|rates?|bids?)\\b", what: "spending, hiring or changing prices on a profit figure that has not been checked", sticks: false },
   },
+  grow: {
+    id: "grow",
+    title: "Ready to grow?",
+    example: "Am I ready to grow the business?",
+    hears: /\b(?:ready|time|able) to (?:grow|expand|scale)\b|\b(?:grow|growing|expand|expanding|scale|scaling|double|doubling|triple|tripling)\b[^.?!]{0,25}\b(?:business|company|sales|revenue|work|jobs|size)\b|\b(?:handle|take on) (?:more|twice|double)\b|\b(?:can|should) (?:i|we) (?:grow|expand|scale)\b|\bgo from \$?\d[^.?!]{0,30}\bto \$?\d/i,
+    brief:
+      "They ask whether the business is ready to grow. The verdict is NOT yours to make: it is in the facts as [c.readiness], worked out by code from the owner's own answers. Explain it in plain words and do not change it: if it says not yet, your answer is not yet; if it cannot tell yet, say so and what is missing; if it says ready once one thing is fixed, name that thing. Weigh, as far as the facts allow: whether the work coming in would keep more people busy, whether the crews have room, how long the cash would last while new work is paid for before customers pay, whether the jobs make money as priced, and how much still runs through the owner. Do not assume that growing is good — sometimes the right answer is to steady the business first. Never put a number on how many crews, how much cash or how many leads they need unless that figure is in the facts. The first step is the check or the fix the verdict names — never the hire, the bigger advertising budget or the loan.",
+    needs: ["cash", "backlog", "leads", "jobCost", "ownerTime"],
+    never: { pattern: "^(hire|bring on|take on|buy|lease|borrow|expand|open)\\b|^add\\b.{0,30}\\b(crews?|teams?|people|staff|trucks?|employees?|installers?)\\b|^(double|increase|raise|boost|grow|spend more|put more)\\b.{0,50}\\b(ads?|advertising|marketing|budget|spend|leads)\\b", what: "hiring, borrowing or buying more leads before the readiness gaps are fixed", sticks: false },
+  },
 };
+
+/** The questions about growing: each is handed code's verdict on whether the business is ready to grow. */
+export const GROWTH_CASES: readonly CaseId[] = ["grow", "thirdCrew", "doubleAds"];
+const isGrowth = (def: CaseDef): boolean => (GROWTH_CASES as readonly string[]).includes(def.id);
+
+/** The facts an answer is written from: for a question about growing, with code's readiness verdict added. */
+export function factsForCase(def: CaseDef, facts: SnapFact[], told: readonly ToldFact[]): SnapFact[] {
+  return isGrowth(def) ? [...facts, readinessFact(readiness(answersOf(told), paceOf(told)))] : facts;
+}
+
+/**
+ * A choice that can never be called "can be undone", in any case: taking people on as employees outright (a trial or a
+ * subcontracted crew is not that) and taking on debt.
+ */
+const HIRE_OUTRIGHT = /^(?:hire|add|bring on|take on|start)\b.{0,40}\b(?:crews?|teams?|installers?|techs?|technicians?|employees?|people|staff)\b/i;
+const ON_TRIAL = /\b(?:sub\w*|temp\w*|trial|test|try|overflow|seasonal)\b/i;
+const DEBT = /\b(?:borrow|loan|line of credit|financing)\b/i;
+const sticky = (name: string): boolean => (HIRE_OUTRIGHT.test(name) && !ON_TRIAL.test(name)) || DEBT.test(name);
+/** An answer that says yes outright. */
+const SAYS_YES = /^\s*(?:yes|yeah|yep|sure|absolutely|definitely|of course|go (?:for it|ahead)|you(?:'re| are) ready|ready now|now is the time)\b/i;
 
 const OTHER = (goal: GoalId | null): CaseDef => ({
   id: "other",
@@ -138,7 +174,7 @@ const OTHER = (goal: GoalId | null): CaseDef => ({
  */
 export function routeCase(question: string, goal: GoalId | null = null): CaseDef {
   const q = question.toLowerCase();
-  for (const id of ["realProfit", "noCash", "overBudget", "doubleAds", "thirdCrew"] as const) if (CASES[id].hears!.test(q)) return CASES[id];
+  for (const id of ["realProfit", "noCash", "overBudget", "doubleAds", "thirdCrew", "grow"] as const) if (CASES[id].hears!.test(q)) return CASES[id];
   return OTHER(goal);
 }
 export const caseOf = (id: unknown, goal: GoalId | null = null): CaseDef => (typeof id === "string" && id in CASES ? CASES[id as CaseId] : OTHER(goal));
@@ -212,6 +248,9 @@ export function checkDecision(raw: RawDecision, facts: SnapFact[], goal: GoalId 
   if (answer.length < 12) return fail(answer || "the answer", "incomplete");
   const badAnswer = wrong(answer);
   if (badAnswer) return fail(answer, badAnswer);
+  // Code's verdict on growing stands: an outright yes where it says "not yet" or "I can't tell yet" is not shown.
+  const verdict = verdictIn(facts);
+  if ((verdict === "notYet" || verdict === "cannotTell") && SAYS_YES.test(answer)) return fail(answer, "against_verdict");
 
   // "Can be undone" is the model's word for it. Where the case's risky move is one that cannot be taken back, a choice
   // named like it never carries that label.
@@ -231,7 +270,7 @@ export function checkDecision(raw: RawDecision, facts: SnapFact[], goal: GoalId 
       drop(o.name, "incomplete");
       continue;
     }
-    if (!options.some((x) => x.name.toLowerCase() === o.name.toLowerCase())) options.push({ name: o.name, what: o.what, cost: o.cost || null, risk: o.risk, undo: p.data.undo === true && !sticks?.test(o.name), bestWhen: o.bestWhen });
+    if (!options.some((x) => x.name.toLowerCase() === o.name.toLowerCase())) options.push({ name: o.name, what: o.what, cost: o.cost || null, risk: o.risk, undo: p.data.undo === true && !sticks?.test(o.name) && !sticky(o.name), bestWhen: o.bestWhen });
     if (options.length >= 3) break;
   }
   if (options.length < 2) return fail(answer, "one_option");
@@ -390,6 +429,7 @@ export function decisionSystem(def: CaseDef, withSources = false): string {
       ? "- SOURCES: below the facts you are given SOURCES, each with an id, one exact quotation, what it supports and its limits. You may attach one or two — by id, in \"sources\" — ONLY when a quotation directly supports a point of your answer and its limits allow it for this company. Most answers need none; never stretch one to fit. A figure from a quotation may be used only if you attach that source, exactly as it states it — it is not a fact about this company and never a target. Apart from a source you attached, do not name an organisation, a study, a benchmark, an “industry average”, a “best practice”, a “rule of thumb” or what “most contractors” do."
       : "- NO SOURCES: you have no checked source. Do not name an organisation, a study, a benchmark, an “industry average”, a “best practice”, a “rule of thumb” or what “most contractors” do.",
     "- PROFIT IS UNKNOWN. Never state or imply a profit or margin figure. Never give a score or a grade.",
+    ...(isGrowth(def) ? ["- READY TO GROW? is decided by code: the fact [c.readiness]. Never answer yes where it says “Not yet.” or “I can't tell yet.”, and never put a score on it."] : []),
     "- Never mix up money sold, work completed, money invoiced and money collected.",
     "- The first step must not be the big move itself. It is the check, the trial or the small change that makes the big move safe — or shows it is the wrong move.",
     "- Do not flatter. If the facts do not support what the owner wants to do, say “not yet” and say what would have to be true first.",

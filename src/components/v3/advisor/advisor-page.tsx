@@ -8,6 +8,7 @@
 
 import Link from "next/link";
 import type { Route } from "next";
+import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { answerAdvisor, answerAdvisorQuestion, discardAdvisorDraft, makeAdvisorSnapshot, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
 import { ADVISOR_HREF, INTERNAL_TEST } from "@/lib/advisor/gate";
@@ -19,6 +20,7 @@ import { BACKED, FACT_WORD, NOT_READY, REASONED, REASONED_VIEW, SOURCE_STALE, ty
 import { FIELD_GROUPS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import { AdvisorAsk } from "./advisor-ask";
+import { AdvisorReady } from "./advisor-ready";
 import s from "./advisor.module.css";
 import { useAdvisorMic } from "./use-advisor-mic";
 
@@ -97,6 +99,7 @@ type Step = "welcome" | "focus" | "home";
 export function AdvisorPage({ initial, stage, today, notYet }: { initial: AdvisorView; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[] }) {
   // Everything but the focus is the server's: a new period in the address re-reads it and hands it down again.
   const view = initial;
+  const router = useRouter();
   const [focus, setFocus] = useState(initial.focus);
   const [step, setStep] = useState<Step>(initial.focus.primary ? "home" : "welcome");
   const [first, setFirst] = useState<GoalId | null>(initial.focus.primary);
@@ -199,6 +202,8 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
         if (!res.ok) return setTellError(res.error);
         setDraft(res.draft);
         setTold(res.told);
+        // Re-read what the server works out from the saved facts (Ready to grow?'s "at today's pace").
+        router.refresh();
         setNote(`Saved ${res.saved} ${res.saved === 1 ? "fact" : "facts"}. They are in the Advisor's own notes, not in your JobFlex records.`);
       } catch {
         setTellError("That did not save. Check the connection and try again.");
@@ -703,6 +708,10 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
               ) : null}
             </div>
           </section>
+
+          {focus.primary === "scale" || focus.also.includes("scale") ? (
+            <AdvisorReady answers={answers} pace={view.pace} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
+          ) : null}
 
           <AdvisorAsk initial={view.decision} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
 

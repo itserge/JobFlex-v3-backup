@@ -61,7 +61,7 @@ const run = (raw: RawDecision, def = CREW, sources: SnapSource[] = []) => checkD
 function main() {
   // ── which case is it? Code decides ───────────────────────────────────────────
   {
-    eq([...CASE_IDS], ["noCash", "thirdCrew", "doubleAds", "overBudget", "realProfit"], "five cases it goes deep on: the prompt's cases 1, 2, 3, 4 and 8");
+    eq([...CASE_IDS], ["noCash", "thirdCrew", "doubleAds", "overBudget", "realProfit", "grow"], "six cases it goes deep on: the prompt's cases 1, 2, 3, 4 and 8, and growth readiness");
     const route = (q: string) => routeCase(q, "scale").id;
     for (const q of ["We have plenty of work but no cash. Why?", "Why are we always out of money?", "I can't make payroll again this month", "We're busy but broke", "Where did all the money go?", "cash flow is killing us"]) eq(route(q), "noCash", `no cash: ${JSON.stringify(q)}`);
     for (const q of ["Should I hire a third crew?", "Is it time to add another crew", "thinking about hiring two more installers", "Do I bring on a second technician?", "should I hire?"]) eq(route(q), "thirdCrew", `another crew: ${JSON.stringify(q)}`);
@@ -289,7 +289,7 @@ function main() {
     const real = decisionSystem(CASES.realProfit);
     ok(/Profit is NOT known to you/.test(real) && /do not write the number anywhere/.test(real) && /the figure you gave/.test(real) && /Without accusing/.test(real) && /what it leaves out/.test(real), "a profit figure: not confirmed, not corrected, not repeated; no accusing; ask what it leaves out");
     ok(/or in the owner's own question/.test(real) && /never as something you confirm/.test(real) && /overWhere, changes, overBudget, jobCost/.test(over) && /profitMeans, overhead, jobCost, terms/.test(real), "the question's figures are the owner's; each case's own questions are offered");
-    ok(ADVISOR_TODAY.some((l) => /goes deep on five/.test(l)) && ADVISOR_TODAY.some((l) => /never confirms one, and never states one of its own/.test(l)) && ADVISOR_NOT_YET.some((l) => /ready to grow/.test(l)), "what works today says the five, and how a profit figure is treated; not yet: growth readiness");
+    ok(ADVISOR_TODAY.some((l) => /goes deep on six/.test(l)) && ADVISOR_TODAY.some((l) => /never confirms one, and never states one of its own/.test(l)), "what works today says the six, and how a profit figure is treated");
   }
   console.log(fails ? `advisor-decision: ${fails} of ${n} FAILED` : `advisor-decision: ${n} checks ok`);
   process.exit(fails ? 1 : 0);
