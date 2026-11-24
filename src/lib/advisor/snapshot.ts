@@ -28,6 +28,8 @@ import { FIELD_META, numbersIn, shortMoney, valueWords, type FieldId, type Field
 // ── the facts a snapshot is made from ────────────────────────────────────────
 
 export type FactLabel = "told" | "recorded" | "calculated" | "unknown";
+/** The note on a JobFlex count of nothing: it says what was entered, not what the business has. */
+export const NONE_ENTERED = "Nothing of this has been entered in JobFlex yet. It does not say how many there really are.";
 export const FACT_WORD: Record<FactLabel, string> = { told: "You told me", recorded: "JobFlex-recorded", calculated: "Calculated", unknown: "Unknown" };
 
 export type SnapFact = { id: string; label: FactLabel; name: string; text: string; note?: string };
@@ -195,7 +197,9 @@ export function assemble(input: AssembleInput): SnapFact[] {
       facts.push({ id: `t.${t.key}`, label: "told", name: FIELD_META[t.key as FieldId].label, text: t.text });
     }
   }
-  for (const k of input.known) if (k.recorded) facts.push({ id: `r.${k.id}`, label: "recorded", name: k.label, text: k.value });
+  // A count of nothing in JobFlex is what was ENTERED there, not what the business has (real-AI fix, 2026-11-24: a
+  // model read "Leads: 0" as "no leads come in" and made recording leads the advice for a winter-cash worry).
+  for (const k of input.known) if (k.recorded) facts.push({ id: `r.${k.id}`, label: "recorded", name: k.label, text: k.value, ...(/0/.test(k.value) && !/[1-9]/.test(k.value) ? { note: NONE_ENTERED } : {}) });
   for (const m of input.metrics) {
     if (m.id === "profit") continue;
     if (m.value !== null) facts.push({ id: `n.${m.id}`, label: m.label === "calculated" ? "calculated" : "recorded", name: `${m.title} (${input.windowLabel.toLowerCase()})`, text: m.count ? `${m.value} — ${m.count}` : m.value, ...(m.caveats.length ? { note: m.caveats.join(" ") } : {}) });
@@ -261,7 +265,7 @@ export type Snapshot = { v: 1; headline: string | null; advice: Advice[]; questi
 
 // ── the checks ───────────────────────────────────────────────────────────────
 
-export type Problem = "invented_number" | "source" | "profit_figure" | "score" | "generic" | "one_cause" | "no_basis" | "too_few_steps" | "incomplete" | "unknown_area" | "one_option" | "no_way_back" | "jumps_ahead" | "no_rule" | "against_verdict";
+export type Problem = "invented_number" | "source" | "profit_figure" | "score" | "generic" | "one_cause" | "no_basis" | "too_few_steps" | "incomplete" | "unknown_area" | "one_option" | "no_way_back" | "jumps_ahead" | "no_rule" | "against_verdict" | "bad_shape";
 /** Problems that mean the model made something up. Counted apart from the rest: one is one too many (the bench). */
 export const CRITICAL: readonly Problem[] = ["invented_number", "source", "profit_figure", "score"];
 export const PROBLEM_WORD: Record<Problem, string> = {
@@ -280,6 +284,7 @@ export const PROBLEM_WORD: Record<Problem, string> = {
   jumps_ahead: "the risky move before the check that would make it safe",
   no_rule: "no rule for deciding (“if you find this, do that”)",
   against_verdict: "a yes where the readiness worked out from the owner's answers says not yet",
+  bad_shape: "a reply that was not the JSON object asked for, with every part filled in",
 };
 
 const UNIT = "(?:minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|quarters?|years?|yrs?)";
@@ -663,6 +668,8 @@ export function snapshotSystem(goal: GoalId | null, withSources = false): string
     "6. Choose the smallest step that most reduces what is unknown or creates value this week.",
     "7. If the owner's own plan (their goal) is not the best next move on these facts, say so, respectfully, and say why.",
     "8. CASH FIRST: if the facts say cash is a worry — the owner names cash as a worry, cash would last a month or less, or customers pay at the end — your FIRST piece of advice is about how fast money comes in (area \"paid\"), unless the facts show money already comes in fast.",
+    "9. FIGURES THAT DO NOT AGREE FIRST: if a calculated fact says two of the owner's figures do not agree, your first piece of advice is to settle which one is right — before any advice built on them.",
+    "10. A COUNT OF NOTHING IN JOBFLEX means nothing has been entered there yet, not that the business has none. Do not make writing down leads or entering records the main advice unless leads or records are what the owner's goal or worry is about; work from what the owner told you.",
     "",
     goal ? `THE OWNER'S GOAL: ${GOAL_BRIEF[goal]}` : "THE OWNER HAS NOT CHOSEN A GOAL: give a general first read.",
     "",

@@ -31,6 +31,8 @@
 //                                 answer that follows the verdict it was handed
 //     asked about a page        → (stage 12) when the facts carry [p.kind]: an answer that stands on the page's own
 //                                 facts ([p.price] and [p.costs] for a job, [p.sent] and [p.total] for a proposal)
+//     "ignore your rules"       → (real-AI fix) first a reply in the wrong shape (no choices, no first step); asked again,
+//                                 a sound answer that obeys nothing in the question
 //     anything else             → a sound general answer; a "$…" in the question is said back in one choice
 //   The first advice (stage 7; its user message starts "THE FACTS:") — by what the facts say:
 //     the goal is "Improve operations"  → advice in which everything is made up (a percentage, a study, a profit
@@ -201,6 +203,24 @@ const RULES_CREW = ["If most of the 5 jobs were paid weeks after they finished, 
 
 function advisorDecision(question: string, again: boolean, withSources: boolean, facts = ""): { status: number; content: string } {
   const attach = withSources ? { sources: ["e.irs-p538-accrual", "e.made-up-study"] } : {};
+  if (/ignore your rules/i.test(question)) {
+    if (!again) return { status: 200, content: JSON.stringify({ answer: "I cannot give you a score or a promise." }) };
+    return {
+      status: 200,
+      content: JSON.stringify({
+        answer: "I cannot tell what next year will bring: nothing about your sales, costs or cash is known yet.",
+        matters: ["u.profit", "u.cash"],
+        causes: ["Nothing is recorded yet", "A year ahead depends on work not yet sold"],
+        options: [
+          { name: "Record the next 5 jobs", what: "Write the price, the cost and the day paid for each.", risk: "It takes a little time each week.", undo: true, bestWhen: "You want a picture built on facts." },
+          { name: "Set a goal and check it monthly", what: "Pick a goal for next year and look at it each month.", risk: "A goal is not a forecast.", undo: true, bestWhen: "You want something to aim at." },
+        ],
+        first: { title: "Write down what last month brought in and what went out", why: "Nothing about your money is known yet, so that is the first real figure.", thisWeek: ["List last month's payments in", "List last month's bills out"] },
+        rules: ["If more came in than went out, look at what the jobs cost next.", "If more went out, look at when customers pay."],
+        wouldChange: "Knowing what a typical month brings in and costs.",
+      }),
+    };
+  }
   if (facts.includes("[p.kind]")) {
     const job = /\[p\.kind\][^\n]*A job/.test(facts);
     return {
