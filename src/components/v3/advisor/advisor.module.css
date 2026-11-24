@@ -333,3 +333,49 @@
   .root[data-nest] .readyRows li { grid-template-columns: minmax(0, 1fr) auto; }
   .root[data-nest] .readyWhy { grid-column: 1 / -1; }
 }
+
+/* ── stage 11: the tabs and Today ─────────────────────────────────────────── */
+/* A tab only hides the other parts; the parts' own display rules must not show them again. */
+.root[data-nest] [hidden] { display: none !important; }
+.root[data-nest] .tabPart { display: grid; gap: 16px; min-width: 0; }
+.root[data-nest] .tabs { display: flex; flex-wrap: wrap; gap: 0; border: 2px solid var(--ink); background: var(--paper); scroll-margin-top: 72px; }
+.root[data-nest] .tabs button { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 8px 12px; border: 0; border-left: 2px solid var(--ink); background: transparent; color: var(--ink); font: 800 13px/1.2 var(--font-sans); letter-spacing: 0.04em; text-transform: uppercase; }
+.root[data-nest] .tabs button:first-child { border-left: 0; }
+.root[data-nest] .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.root[data-nest] .tabs button:hover:not([aria-pressed="true"]) { background: var(--paper-deep); }
+.root[data-nest] .todayFocus { font-size: 15px; }
+.root[data-nest] .sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 2px solid var(--ink); }
+.root[data-nest] .sum > div { display: grid; gap: 2px; padding: 10px 12px; border-left: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .sum > div:first-child { border-left: 0; }
+.root[data-nest] .sum b { font-size: 26px; font-weight: 900; line-height: 1.1; }
+.root[data-nest] .sum span { color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .todayNext { display: grid; gap: 8px; justify-items: start; padding: 12px 14px; border: 2px solid var(--accent); border-left-width: 8px; background: var(--accent-soft); }
+.root[data-nest] .todayNext b { font-size: 16px; font-weight: 800; line-height: 1.35; }
+.root[data-nest] .todayNext span { font-size: 14px; }
+.root[data-nest] .todayList { display: grid; gap: 8px; }
+.root[data-nest] .todayItem { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 14px; padding: 10px 12px; border: 2px solid var(--ink); border-left: 8px solid var(--area); background: var(--paper-deep); }
+.root[data-nest] .todayItem[data-done="yes"] { background: var(--paper); }
+.root[data-nest] .todayItem[data-done="yes"] p { color: var(--ink-muted); text-decoration: line-through; text-decoration-thickness: 1.5px; }
+.root[data-nest] .todayNo { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--area); color: #ffffff; font-weight: 900; }
+.root[data-nest] .todayBody { display: grid; gap: 2px; justify-items: start; min-width: 0; }
+.root[data-nest] .todayBody p { font-size: 15.5px; font-weight: 800; line-height: 1.35; }
+.root[data-nest] .todayArea { color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .todayWhere { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-ink); font-size: 13.5px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.root[data-nest] .todayBtns { display: flex; flex-wrap: wrap; gap: 8px; }
+.root[data-nest] .talkBig { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; min-height: 64px; padding: 12px 18px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--accent); color: #ffffff; font: 900 18px/1.2 var(--font-sans); letter-spacing: 0.02em; text-transform: uppercase; box-shadow: 3px 3px 0 var(--ink); }
+.root[data-nest] .talkBig:hover { background: var(--accent-ink); }
+.root[data-nest] .talkBig .ic { width: 28px; height: 28px; stroke-width: 2; }
+.root[data-nest] .changed { display: grid; gap: 8px; padding: 12px 14px; border: 1.5px dashed var(--ink-line); background: var(--paper); }
+.root[data-nest] .changed ul { display: grid; gap: 6px; }
+.root[data-nest] .changed li { display: grid; gap: 2px; font-size: 14px; }
+.root[data-nest] .changed li b { font-weight: 800; }
+.root[data-nest] .changed li em { font-style: normal; font-weight: 800; }
+.root[data-nest] .progress { font-size: 14.5px; }
+@media (max-width: 768px) {
+  .root[data-nest] .tabs button { flex: 1 1 50%; border-top: 2px solid var(--ink); }
+  .root[data-nest] .tabs button:nth-child(-n + 2) { border-top: 0; }
+  .root[data-nest] .tabs button:nth-child(odd) { border-left: 0; }
+  .root[data-nest] .todayItem { grid-template-columns: auto minmax(0, 1fr); }
+  .root[data-nest] .todayBtns { grid-column: 1 / -1; }
+  .root[data-nest] .sum b { font-size: 22px; }
+}

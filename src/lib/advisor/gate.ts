@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 10, of: 25, name: "Ready to grow?" } as const;
+export const ADVISOR_STAGE = { now: 11, of: 25, name: "Today and check-in" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -103,6 +103,8 @@ export const ADVISOR_TODAY: readonly string[] = [
   "A profit figure you give it stays yours: it explains what such a figure can and cannot mean and asks what it leaves out. It never confirms one, and never states one of its own.",
   "It answers with your choices — one of them always a choice you can undo — what it would do first, and a rule for deciding. Its first step is never the big move itself.",
   "It asks one question at a time, with answers to tap. “I’m not sure” is always an answer.",
+  "When you come back you land on Today: your focus, your priorities, the one next thing to do and a big Talk button — no setup again. Today, Talk, My business and My plan are tabs.",
+  "You mark a priority done (or undo it) on Today, and see what changed since your advice: what you told it since, and JobFlex’s own counts — compared by plain code. A new advice starts a new plan; the old one is kept.",
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
   "An AI reads only what you tell it and the facts listed on the page, inside a daily spending limit set in Admin.",
   "Where a point of the advice is supported by a source approved in Admin’s evidence library, the advice shows that source: its exact quotation, its link and its limits.",
@@ -112,7 +114,7 @@ export const ADVISOR_TODAY: readonly string[] = [
 export const ADVISOR_NOT_YET: readonly string[] = [
   "Most advice still shows no outside source: the library is small, and where nothing in it fits a point, the advice says it is a reasoned view.",
   "“Ready to grow?” reads only your answers, not your JobFlex records yet, and it is not the full Scaling Readiness Report (that comes in Phase 2). A question outside the six gets a general answer, by the same rules.",
-  "It does not follow up on the plan yet (the Today page and check-ins come with stage 11).",
+  "It sends no reminders: it waits for you to come back. A weekly review comes in Phase 2.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
   "It does not talk back, and it hears English only for now. No floating button (stage 12).",
   "No price, no billing, no emails to anyone. Those stay off until you release it.",

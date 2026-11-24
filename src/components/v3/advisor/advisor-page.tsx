@@ -10,14 +10,15 @@ import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { answerAdvisor, answerAdvisorQuestion, discardAdvisorDraft, makeAdvisorSnapshot, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
+import { answerAdvisor, answerAdvisorQuestion, discardAdvisorDraft, makeAdvisorSnapshot, markAdvisorDone, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
 import { ADVISOR_HREF, INTERNAL_TEST } from "@/lib/advisor/gate";
 import { ADVISOR_GOALS, ALSO_MAX, CHECKUP_GOAL, LATER_GOAL, goalName, type GoalId } from "@/lib/advisor/focus";
 import type { KnownFact, KnownGroup } from "@/lib/advisor/known";
 import { LABEL_WORD, WINDOWS, money, type AgeBucket, type Metric } from "@/lib/advisor/numbers";
 import type { AdvisorView } from "@/lib/advisor/server";
 import { BACKED, FACT_WORD, NOT_READY, REASONED, REASONED_VIEW, SOURCE_STALE, type AdviceView } from "@/lib/advisor/snapshot";
-import { FIELD_GROUPS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
+import { FIELD_GROUPS, FIELD_IDS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
+import { nextUp } from "@/lib/advisor/today";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import { AdvisorAsk } from "./advisor-ask";
 import { AdvisorReady } from "./advisor-ready";
@@ -95,6 +96,14 @@ const GROUP_ICON: Record<KnownGroup, string> = { Company: "company", Team: "team
 const GROUPS: KnownGroup[] = ["Company", "Team", "Records in JobFlex"];
 
 type Step = "welcome" | "focus" | "home";
+/** The four parts of the home screen, as in the approved preview. A returning owner lands on Today. */
+type Tab = "today" | "talk" | "business" | "plan";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "today", label: "Today" },
+  { id: "talk", label: "Talk" },
+  { id: "business", label: "My business" },
+  { id: "plan", label: "My plan" },
+];
 
 export function AdvisorPage({ initial, stage, today, notYet }: { initial: AdvisorView; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[] }) {
   // Everything but the focus is the server's: a new period in the address re-reads it and hands it down again.
@@ -116,6 +125,28 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
   const [snapshot, setSnapshot] = useState(initial.snapshot);
   const [answers, setAnswers] = useState(initial.answers);
   const [openAdvice, setOpenAdvice] = useState<number[]>([1]);
+  // Today (stage 11): which part of the home screen is open, and the priorities ticked on the newest advice.
+  // Everything stays mounted — a tab only hides the others — so nothing typed or shown is lost on switching.
+  const returning = Boolean(initial.snapshot || initial.told.length || initial.answers.length || initial.decision);
+  const [tab, setTab] = useState<Tab>(returning ? "today" : "talk");
+  const [done, setDone] = useState<number[]>(initial.today.done);
+  const [ticking, startTicking] = useTransition();
+  const [todayError, setTodayError] = useState<string | null>(null);
+  const go = (to: Tab, anchor?: string) => {
+    setTab(to);
+    if (typeof window !== "undefined") window.requestAnimationFrame(() => document.getElementById(anchor ?? "advisor-tabs")?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  };
+  const mark = (n: number, on: boolean) =>
+    startTicking(async () => {
+      setTodayError(null);
+      try {
+        const res = await markAdvisorDone(n, on);
+        if (!res.ok) return setTodayError(res.error);
+        setDone(res.done);
+      } catch {
+        setTodayError("That did not save. Check the connection and try again.");
+      }
+    });
   const [making, startMaking] = useTransition();
   const [adviceError, setAdviceError] = useState<string | null>(null);
   const [adviceNote, setAdviceNote] = useState<string | null>(null);
@@ -128,6 +159,8 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
         if (!res.ok) return setAdviceError(res.error);
         setSnapshot(res.snapshot);
         setOpenAdvice([1]);
+        // A new advice is a new plan: the ticks on the old one are kept in its history by the server.
+        setDone([]);
       } catch {
         setAdviceError("That did not go through. Check the connection and try again.");
       }
@@ -349,7 +382,172 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
 
       {step === "home" ? (
         <>
-          <section className={s.biz} data-advisor-business>
+          <nav className={s.tabs} id="advisor-tabs" aria-label="Advisor sections" data-advisor-tabs>
+            {TABS.map((t) => (
+              <button key={t.id} type="button" aria-pressed={tab === t.id} onClick={() => setTab(t.id)} data-advisor-tab={t.id}>
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          {(() => {
+            const advice = snapshot?.advice ?? [];
+            const next = nextUp({ ready: adviceReady, advice: advice.map((a) => a.n), done, question: Boolean(snapshot?.question) });
+            const nextAdvice = next.n ? advice.find((a) => a.n === next.n) ?? null : null;
+            return (
+              <section className={s.card} data-today-screen data-next={next.kind} hidden={tab !== "today"} aria-busy={ticking}>
+                <div className={s.cardHead}>
+                  <h2>Here&apos;s what matters for your business</h2>
+                  <span className={s.sub}>Coming back · no setup again</span>
+                </div>
+                <p className={s.todayFocus} data-today-focus>
+                  Your focus: <b>{goalName(focus.primary)}</b>
+                  {focus.also.length ? <span> · also {focus.also.map((g) => goalName(g)).join(", ")}</span> : null}
+                </p>
+                <div className={s.sum} data-today-sum>
+                  <div>
+                    <b data-today-count="priorities">{advice.length}</b>
+                    <span>Priorities</span>
+                  </div>
+                  <div>
+                    <b data-today-count="done">{done.length}</b>
+                    <span>Done</span>
+                  </div>
+                  <div>
+                    <b data-today-count="known">
+                      {told.length}/{FIELD_IDS.length}
+                    </b>
+                    <span>Details known</span>
+                  </div>
+                </div>
+                <p className={s.fine}>Counts of what is on this screen. Not a score for your company.</p>
+
+                <div className={s.todayNext} data-today-next={next.kind}>
+                  <span className={s.lab}>Next</span>
+                  {next.kind === "tell" ? (
+                    <>
+                      <b>Tell me about your business.</b>
+                      <button className={cx(s.btn, s.primary)} type="button" onClick={() => go("talk", "advisor-tell")} data-today-go="tell">
+                        Tell me about it
+                      </button>
+                    </>
+                  ) : next.kind === "advice" ? (
+                    <>
+                      <b>Get your first advice: up to three things, the most important first.</b>
+                      <button className={cx(s.btn, s.primary)} type="button" onClick={() => go("plan")} data-today-go="advice">
+                        Go to My plan
+                      </button>
+                    </>
+                  ) : next.kind === "answer" && snapshot?.question ? (
+                    <>
+                      <b>{snapshot.question.ask}</b>
+                      <div className={s.chips}>
+                        {snapshot.question.options.map((o) => (
+                          <button key={o} className={s.chip} type="button" disabled={making} onClick={() => answerQuestion(snapshot.question!.topic, o)} data-today-answer={o}>
+                            {o}
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  ) : next.kind === "priority" && nextAdvice ? (
+                    <>
+                      <b>
+                        Priority {nextAdvice.n}: {nextAdvice.title}
+                      </b>
+                      {nextAdvice.thisWeek[0] ? <span>Start with: {nextAdvice.thisWeek[0]}</span> : null}
+                    </>
+                  ) : (
+                    <>
+                      <b>All {advice.length} priorities are done. Update your advice to see what comes next.</b>
+                      <button className={cx(s.btn, s.primary)} type="button" onClick={() => go("plan")} data-today-go="update">
+                        Go to My plan
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {advice.length ? (
+                  <div className={s.todayList} data-today-priorities>
+                    <span className={s.lab}>Top priorities</span>
+                    {advice.map((a) => {
+                      const isDone = done.includes(a.n);
+                      return (
+                        <article key={a.n} className={s.todayItem} data-today-item={a.n} data-tone={a.tone} data-done={isDone ? "yes" : "no"}>
+                          <span className={s.todayNo} aria-hidden="true">
+                            {isDone ? "✓" : a.n}
+                          </span>
+                          <div className={s.todayBody}>
+                            <span className={s.todayArea}>{isDone ? `${a.areaName} · done` : a.areaName}</span>
+                            <p>{a.title}</p>
+                            {a.where ? (
+                              <Link className={s.todayWhere} href={a.where.href as Route} data-today-where>
+                                {a.where.name}
+                              </Link>
+                            ) : null}
+                          </div>
+                          <div className={s.todayBtns}>
+                            <button className={s.btn} type="button" disabled={ticking} onClick={() => mark(a.n, !isDone)} data-today-done={a.n}>
+                              {isDone ? "Undo" : "Mark done"}
+                            </button>
+                            <button
+                              className={s.btn}
+                              type="button"
+                              onClick={() => {
+                                setOpenAdvice([a.n]);
+                                go("plan", `advice-${a.n}`);
+                              }}
+                              data-today-open={a.n}
+                            >
+                              Why, and the steps
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : null}
+                {todayError ? (
+                  <p className={s.error} role="alert" data-today-error>
+                    {todayError}
+                  </p>
+                ) : null}
+
+                <button className={s.talkBig} type="button" onClick={() => go("talk", "advisor-ask")} data-today-talk>
+                  <Icon name="mic" />
+                  Talk to Advisor
+                </button>
+                <button className={s.quiet} type="button" onClick={() => go("talk", "advisor-tell")} data-today-correct>
+                  Something I have wrong about your business? Correct it
+                </button>
+
+                {view.today.changes ? (
+                  <div className={s.changed} data-today-changed={view.today.changes.length}>
+                    <span className={s.lab}>What changed since your advice of {snapshot?.madeLabel ?? "before"}</span>
+                    {view.today.changes.length ? (
+                      <ul>
+                        {view.today.changes.map((c) => (
+                          <li key={c.name} data-today-change>
+                            <b>{c.name}</b>
+                            <span>
+                              {c.was} → <em>{c.now}</em>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>Nothing I can see has changed since then.</p>
+                    )}
+                    <p className={s.fine}>Compared by plain code: what you told me and JobFlex&apos;s own counts, then and now. Reload to see a change you just made.</p>
+                  </div>
+                ) : null}
+                <p className={s.fine} data-today-quiet>
+                  No reminders or messages are sent. The Advisor waits for you to come back.
+                </p>
+              </section>
+            );
+          })()}
+
+          <section className={s.biz} data-advisor-business hidden={tab !== "business"}>
             <div className={s.bizTop}>
               <div>
                 <span className={s.bizKick}>My business</span>
@@ -474,13 +672,33 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
             </div>
           </section>
 
-          <section className={s.card} data-advisor-advice data-advice={snapshot ? "yes" : "no"} aria-busy={making}>
+          <section className={s.card} data-advisor-advice data-advice={snapshot ? "yes" : "no"} aria-busy={making} hidden={tab !== "plan"}>
             <div className={s.cardHead}>
               <h2>My first advice</h2>
               <span className={s.sub} data-advice-made>
                 {snapshot ? `Made ${snapshot.madeLabel}` : "From what you told me and what JobFlex holds"}
               </span>
             </div>
+            {snapshot ? (
+              <p className={s.progress} data-plan-progress>
+                <b>
+                  {done.length} of {snapshot.advice.length}
+                </b>{" "}
+                priorities done. Mark them done on Today.
+              </p>
+            ) : null}
+            {view.today.past.length ? (
+              <div data-plan-history>
+                <span className={s.lab}>Earlier plans</span>
+                <ul className={s.list}>
+                  {view.today.past.map((p, i) => (
+                    <li key={`${p.label}-${i}`}>
+                      Advice of {p.label}: {p.done} of {p.of} done
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {snapshot ? (
               <>
                 <div className={s.aHero} data-advice-headline>
@@ -693,9 +911,9 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                 </button>
               ) : (
                 <>
-                  <a className={cx(s.btn, s.primary)} href="#advisor-tell" data-advice-tell>
+                  <button className={cx(s.btn, s.primary)} type="button" onClick={() => go("talk", "advisor-tell")} data-advice-tell>
                     Tell me about your business first
-                  </a>
+                  </button>
                   <span className={s.fine} data-advice-not-ready>
                     {NOT_READY}
                   </span>
@@ -710,12 +928,12 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
           </section>
 
           {focus.primary === "scale" || focus.also.includes("scale") ? (
-            <AdvisorReady answers={answers} pace={view.pace} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
+            <div className={s.tabPart} hidden={tab !== "business"}>
+              <AdvisorReady answers={answers} pace={view.pace} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
+            </div>
           ) : null}
 
-          <AdvisorAsk initial={view.decision} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
-
-          <section className={s.card} data-advisor-numbers data-window={view.numbers.windowDays}>
+          <section className={s.card} data-advisor-numbers data-window={view.numbers.windowDays} hidden={tab !== "business"}>
             <div className={s.cardHead}>
               <h2>Your numbers</h2>
               <div className={s.seg} role="group" aria-label="Period">
@@ -791,7 +1009,7 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
             </p>
           </section>
 
-          <section className={s.card} id="advisor-tell" data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"}>
+          <section className={s.card} id="advisor-tell" data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"} hidden={tab !== "talk"}>
             <div className={s.cardHead}>
               <h2>{draft.rows.length ? "Here's what I understood" : "Tell me about your business"}</h2>
               <span className={s.sub}>{draft.rows.length ? "Nothing is saved until you press Save" : "In your own words"}</span>
@@ -962,6 +1180,10 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
               )}
             </div>
           </section>
+
+          <div className={s.tabPart} hidden={tab !== "talk"}>
+            <AdvisorAsk initial={view.decision} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
+          </div>
         </>
       ) : null}
 
