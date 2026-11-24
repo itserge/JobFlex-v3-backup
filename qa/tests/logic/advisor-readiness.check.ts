@@ -131,6 +131,7 @@ function main() {
     ok(factsForCase(CASES.grow, FACTS, INPUT.told).find((f) => f.id === READINESS_ID)?.text.startsWith("Not yet.") === true, "with less than 2 weeks of cash the verdict handed over is not yet");
     const sys = decisionSystem(CASES.grow);
     ok(/The verdict is NOT yours to make/.test(sys) && /\[c\.readiness\]/.test(sys) && /Never answer yes where it says/.test(sys) && /Never put a number on how many crews/.test(sys) && /sometimes the right answer is to steady the business first/.test(sys), "the model is told the verdict is code's, never to say yes against it, and never to size crews, cash or leads");
+    ok(/If the verdict cannot tell yet, the first step is to answer the questions it still needs — they are on the Ready to grow card, one tap each/.test(sys) && /never a vague \\?"start tracking\\?"/.test(sys), "real-AI fix (2026-11-24): when it cannot tell yet, the first step is the card's missing questions, never a vague start tracking");
     ok(/Never answer yes where it says/.test(decisionSystem(CASES.thirdCrew)) && /Never answer yes where it says/.test(decisionSystem(CASES.doubleAds)) && !/Never answer yes where it says/.test(decisionSystem(CASES.noCash)), "the crew and advertising questions are told it too; the others are not");
   }
 
