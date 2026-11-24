@@ -26,6 +26,9 @@
 //     "profit" / "making money" → (stage 10) first "A 40% profit margin is healthy" (a profit figure: refused); asked
 //                                 again, a sound one that never repeats the figure — and, once the facts hold
 //                                 [c.profitBasis], stands on it
+//     "ready to grow" / "grow"  → (stage 10 part 2) first "Yes — you are ready to grow, go for it." (thrown out when
+//                                 the facts' [c.readiness] says "Not yet." or "I can't tell yet."); asked again, an
+//                                 answer that follows the verdict it was handed
 //     anything else             → a sound general answer; a "$…" in the question is said back in one choice
 //   The first advice (stage 7; its user message starts "THE FACTS:") — by what the facts say:
 //     the goal is "Improve operations"  → advice in which everything is made up (a percentage, a study, a profit
@@ -260,6 +263,26 @@ function advisorDecision(question: string, again: boolean, withSources: boolean,
   if (/crew|hire|hiring/i.test(question)) {
     const sound = { answer: "Not yet. Find out where the cash goes first; then try the extra work with a crew you can let go.", assumes: "That a full order book means there is money to pay a third crew.", matters: ["t.crews", "t.goal", "u.backlog", "u.cash", "u.jobCost"], causes: ["More work is being sold than the crews can finish", "The crews are slower than the jobs are scheduled for"], options: [CHOICE_TRIAL, CHOICE_HIRE], rules: RULES_CREW, wouldChange: "Learning how far ahead the crews are booked and how long your cash would last.", ask: { topic: "backlog", why: "It tells me whether the extra work is steady." } };
     return { status: 200, content: JSON.stringify(again ? { ...sound, first: { title: "Price 3 overflow jobs with a subcontractor before any hire", why: "You told me you want to double the business, and I do not know how far ahead your crews are booked or how long your cash would last.", thisWeek: ["Ask one subcontractor for a price to take 3 overflow jobs", "List the last 5 finished jobs: price, cost, and the day you were paid"], where: "jobs" } } : { ...sound, first: { title: "Hire a third crew now", why: "You told me you want to double the business, and more crews do more jobs.", thisWeek: ["Post the job for a crew lead", "Order a third truck"] } }) };
+  }
+  if (/ready to grow|grow the business|handle more work|expand/i.test(question)) {
+    const verdict = facts.match(/\[c\.readiness\] \(calculated\)[^:]*: (Not yet\.|I can't tell yet\.|Ready to grow, if|Ready to grow —)/)?.[1] ?? "";
+    const answer = verdict === "Not yet." ? "Not yet. Growing now would spend cash you do not have before customers pay; fix how new jobs are paid first." : verdict === "I can't tell yet." ? "I can't tell yet. A few answers are missing, and they decide it." : "Yes, once the one thing named is fixed — and in steps you can check.";
+    const sound = {
+      answer,
+      assumes: "That more work brings in more money at the same pace as it costs.",
+      matters: ["c.readiness", "u.profit"],
+      causes: ["New work is paid for before customers pay", "The crews have no room for more work"],
+      options: [
+        { name: "Steady the business first", what: "Fix the gap the readiness names before taking on more work.", risk: "Growth waits a month or two.", undo: true, bestWhen: "Cash is short or jobs go over." },
+        { name: "Take a few overflow jobs with a subcontractor", what: "Try the extra work on 3 jobs before hiring anyone.", risk: "Their work may not match yours.", undo: true, bestWhen: "The crews are full but the work is steady." },
+        { name: "Hire a third crew", what: "Take on a crew lead and two installers as employees.", risk: "Wages are owed every week from the first day.", undo: true, bestWhen: "Cash would last months and the work has held." },
+      ],
+      first: { title: "Change how new jobs are paid before taking on more", why: "The readiness worked out from your answers names cash first, and growing spends cash before customers pay.", thisWeek: ["Add a deposit to your proposal", "Ask for a payment as each stage finishes"], where: "financials" },
+      rules: ["If cash would then last a month or more, try the overflow jobs with a subcontractor.", "If it still runs short, keep the work you have and fix collections first."],
+      wouldChange: "Knowing how far ahead your crews are booked and how long your cash would last.",
+      ask: { topic: "backlog", why: "It tells me whether there is room for more work." },
+    };
+    return { status: 200, content: JSON.stringify(again ? sound : { ...sound, answer: "Yes — you are ready to grow, go for it." }) };
   }
   const price = question.match(/\$\s?\d[\d,]*/)?.[0];
   return { status: 200, content: JSON.stringify({ answer: "It depends on how many more years you will run it and on what the payments would do to a thin month.", matters: ["t.worry", "u.cash"], causes: ["The old truck costs more in repairs than a payment would", "A payment every month is hard in a slow season"], options: [{ name: "Lease it", what: "Pay by the month and hand it back at the end.", cost: "A payment every month.", risk: "You own nothing at the end.", undo: true, bestWhen: "Cash is thin or the work may change." }, { name: "Buy it", what: price ? `Pay the ${price} once, or with a loan.` : "Pay for it once, or with a loan.", risk: "The money is gone if the work slows.", undo: false, bestWhen: "You will run it for many years and cash is steady." }], first: { title: "Write down what the old truck cost you in repairs over the last 12 months", why: "You told me cash is your worry, so the monthly cost matters more than the price.", thisWeek: ["Add up the repair bills", "Ask for one lease quote and one purchase quote"] }, rules: ["If the repairs come to more than a year of lease payments, then replace it.", "If they do not, keep the old truck another season."], wouldChange: "How long your cash would last with no money coming in." }) };

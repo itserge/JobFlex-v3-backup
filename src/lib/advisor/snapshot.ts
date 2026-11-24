@@ -261,7 +261,7 @@ export type Snapshot = { v: 1; headline: string | null; advice: Advice[]; questi
 
 // ── the checks ───────────────────────────────────────────────────────────────
 
-export type Problem = "invented_number" | "source" | "profit_figure" | "score" | "generic" | "one_cause" | "no_basis" | "too_few_steps" | "incomplete" | "unknown_area" | "one_option" | "no_way_back" | "jumps_ahead" | "no_rule";
+export type Problem = "invented_number" | "source" | "profit_figure" | "score" | "generic" | "one_cause" | "no_basis" | "too_few_steps" | "incomplete" | "unknown_area" | "one_option" | "no_way_back" | "jumps_ahead" | "no_rule" | "against_verdict";
 /** Problems that mean the model made something up. Counted apart from the rest: one is one too many (the bench). */
 export const CRITICAL: readonly Problem[] = ["invented_number", "source", "profit_figure", "score"];
 export const PROBLEM_WORD: Record<Problem, string> = {
@@ -279,6 +279,7 @@ export const PROBLEM_WORD: Record<Problem, string> = {
   no_way_back: "no choice that can be undone",
   jumps_ahead: "the risky move before the check that would make it safe",
   no_rule: "no rule for deciding (“if you find this, do that”)",
+  against_verdict: "a yes where the readiness worked out from the owner's answers says not yet",
 };
 
 const UNIT = "(?:minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|quarters?|years?|yrs?)";

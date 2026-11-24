@@ -307,3 +307,29 @@
   .root[data-nest] .micSmall { width: 64px; height: 64px; }
 }
 
+
+/* ── stage 10: ready to grow? ─────────────────────────────────────────────── */
+.root[data-nest] .verdict { display: grid; gap: 4px; padding: 12px 14px; border: 2px solid var(--ink); border-left-width: 8px; background: var(--paper-deep); }
+.root[data-nest] .verdict b { font-size: 19px; font-weight: 900; line-height: 1.25; }
+.root[data-nest] .verdict span { font-size: 14.5px; line-height: 1.45; }
+.root[data-nest] .verdict[data-tone="ready"] { border-color: var(--emerald); background: color-mix(in srgb, var(--emerald) 8%, var(--paper-deep)); }
+.root[data-nest] .verdict[data-tone="readyIf"] { border-color: var(--accent); background: var(--accent-soft); }
+.root[data-nest] .verdict[data-tone="notYet"] { border-color: var(--rose); background: color-mix(in srgb, var(--rose) 8%, var(--paper-deep)); }
+.root[data-nest] .verdict[data-tone="cannotTell"] { border-color: var(--amber); border-style: dashed; background: color-mix(in srgb, var(--amber) 8%, var(--paper-deep)); }
+.root[data-nest] .readyRows { display: grid; gap: 0; border: 1.5px solid var(--ink-line); }
+.root[data-nest] .readyRows li { display: grid; grid-template-columns: minmax(0, 15em) auto minmax(0, 1fr); align-items: baseline; gap: 4px 12px; padding: 10px 12px; border-top: 1.5px solid var(--ink-line); }
+.root[data-nest] .readyRows li:first-child { border-top: 0; }
+.root[data-nest] .readyName { font-weight: 800; font-size: 14px; }
+.root[data-nest] .readyState { padding: 1px 7px; border: 1.5px solid currentColor; font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+.root[data-nest] .readyWhy { min-width: 0; color: var(--ink-soft); font-size: 13.5px; line-height: 1.45; }
+.root[data-nest] .readyRows li[data-state="ok"] .readyState { color: var(--emerald); }
+.root[data-nest] .readyRows li[data-state="gap"] .readyState { color: var(--rose); }
+.root[data-nest] .readyRows li[data-state="unknown"] .readyState { color: var(--amber); border-style: dashed; }
+.root[data-nest] .readyFix { display: grid; gap: 8px; justify-items: start; padding: 12px 14px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .readyFix p, .root[data-nest] [data-ready-breaks] p { font-size: 15px; line-height: 1.45; }
+.root[data-nest] .readyPace { padding: 10px 12px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; line-height: 1.45; }
+.root[data-nest] .readyPace b { margin-right: 6px; font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; }
+@media (max-width: 768px) {
+  .root[data-nest] .readyRows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .root[data-nest] .readyWhy { grid-column: 1 / -1; }
+}

@@ -22,7 +22,7 @@ import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
 import { addMessage, confirmDraft, keepAnswer, keepDecision, keepSnapshot, lastOwnerMessageId, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
 import { adviseFrom, decideFrom } from "@/lib/advisor/advise";
-import { ASK_FIRST, DECISION_FAILED, DECISION_REFUSED, QUESTION_MAX, QUESTION_MIN, routeCase, type DecisionView, type KeptDecision } from "@/lib/advisor/decision";
+import { ASK_FIRST, DECISION_FAILED, DECISION_REFUSED, QUESTION_MAX, QUESTION_MIN, factsForCase, routeCase, type DecisionView, type KeptDecision } from "@/lib/advisor/decision";
 import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
 import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
 import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
@@ -252,7 +252,8 @@ export async function askAdvisor(question: string, how: "text" | "voice" = "text
     await addMessage(g.org, thread.id, "owner", asked, { asked: true }, how === "voice" ? "voice" : "text");
     const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
     const def = routeCase(asked, focus.primary);
-    const facts = snapshotFacts(focus, raw, nums, told);
+    // A question about growing is handed code's own verdict on whether the business is ready (lib/advisor/readiness).
+    const facts = factsForCase(def, snapshotFacts(focus, raw, nums, told), told);
     const approved = await sourcesForAdvice();
     const decided = await decideFrom(asked, facts, focus.primary, def, approved);
     if (!decided.ok) {
