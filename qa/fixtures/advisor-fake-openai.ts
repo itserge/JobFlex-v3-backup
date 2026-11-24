@@ -45,6 +45,8 @@
 //     own check fails); the roofer who wants to double falls to "anything else" below (four made-up things)
 //     (when the message carries "THE SOURCES:", stage 8, the first piece of advice attaches the accrual source of
 //      the IRS — if it was handed it — and a made-up one the checker must leave out)
+//    · a worry about the winter, or trucks with a month of cash → a first answer that can be shown but misses the
+//      point (the worry never dealt with; nothing about getting paid), and a second that deals with it
 //     anything else                     → two sound pieces of advice, PLUS what a careless model would add, which
 //                                         the checker must throw out: a third piece built on "a 30% deposit", a
 //                                         step with "$2,000", a fact id that was never given, a page that is not
@@ -128,6 +130,59 @@ const SNAP_ADVICE_DEPOSIT = {
 };
 
 function advisorSnapshot(facts: string, again: boolean): { status: number; content: string } {
+  // Real-AI fixes, round 3 (2026-11-24): two answers that can be shown but miss the point. Code asks once more, and
+  // the second answer deals with it — the owner's worry (a winter with no work), and cash first (a month of cash).
+  if (/\[t\.worry\][^\n]*Winter/.test(facts)) {
+    const piece = again
+      ? {
+          area: "keep",
+          title: "Write down what the winter months cost you, December to March",
+          why: "You told me there is no work from December to March. The summer has to pay for those months, and I do not know what the business pays out while nothing comes in.",
+          basedOn: ["t.worry", "t.crews", "u.overhead"],
+          causes: ["The bills of the winter months are paid from what the summer left", "Nothing is sold in the autumn that brings money in over the winter"],
+          thisWeek: ["List what the business pays out in each winter month: trucks, insurance, any pay kept on", "Ask 5 regular customers whether they would sign next season's plan in the autumn with a deposit"],
+          where: "financials",
+          alternative: "Add a winter service the crews can already do, if customers ask for one.",
+          wouldChange: "Knowing your monthly overhead and how customers pay you.",
+        }
+      : {
+          area: "keep",
+          title: "Pick 5 recent jobs and write down what you charged and what you spent on each",
+          why: "You want more profit, but I do not know what a job costs you or what is left after it.",
+          basedOn: ["t.focus", "u.jobCost"],
+          causes: ["Jobs are priced too low for what they cost", "Costs are higher than you think"],
+          thisWeek: ["List 5 jobs you finished in the last month", "Write down what you charged and what you paid out on each"],
+          where: "jobs",
+          alternative: "Use your last 5 invoices instead, if the jobs are hard to list.",
+          wouldChange: "Knowing what a typical job costs you.",
+        };
+    return { status: 200, content: JSON.stringify({ headline: again ? "The winter months decide your year." : "Nothing is recorded yet, so what your jobs leave is not known.", advice: [piece], question: { topic: "overhead", why: "It tells me what the winter costs." }, plan7: ["Make the list"], plan30: ["Decide what to sell in the autumn"], track: ["What goes out each month"] }) };
+  }
+  if (/\[t\.goal\][^\n]*trucks/.test(facts) && /\[t\.q\.cash\][^\n]*About a month/.test(facts)) {
+    const crews = {
+      area: "leads",
+      title: "Check that your crews are full before thinking about new trucks",
+      why: "You want to buy trucks before storm season, and I do not know how far ahead your crews are booked.",
+      basedOn: ["t.goal", "t.crews", "u.backlog"],
+      causes: ["The crews may already be full", "There may not be enough work to keep them busy"],
+      thisWeek: ["List the jobs each crew has for the next 2 weeks", "Note the jobs you turned away last month"],
+      where: "leads",
+      alternative: "If the crews are full, look at what a truck payment would do to a thin month.",
+      wouldChange: "Knowing how far ahead the crews are booked.",
+    };
+    const paid = {
+      area: "paid",
+      title: "Find out how fast storm work pays before you sign for trucks",
+      why: "You told me your cash would last about a month, and truck payments are owed whether the storms come or not.",
+      basedOn: ["t.q.cash", "t.goal", "u.terms"],
+      causes: ["Insurance jobs often pay weeks after the work", "Materials are paid for before the customer pays"],
+      thisWeek: ["List your last 5 storm jobs: the day you finished and the day you were paid", "Ask what renting one truck for the season would cost"],
+      where: "financials",
+      alternative: "Rent or borrow one vehicle for the season and see whether the extra work holds.",
+      wouldChange: "Knowing how customers pay you.",
+    };
+    return { status: 200, content: JSON.stringify({ headline: "Trucks on credit with a month of cash is a risk worth checking first.", advice: again ? [paid, crews] : [crews], question: { topic: "terms", why: "It tells me how fast the storm work pays." }, plan7: ["Make the lists"], plan30: ["Decide on one rented truck"], track: ["The day each job is paid"] }) };
+  }
   if (/\[t\.focus\][^\n]*Improve operations/.test(facts) || (/\[t\.focus\][^\n]*Get more customers/.test(facts) && !again)) {
     return { status: 200, content: JSON.stringify({ headline: "Your business health score is 72 out of 100.", advice: [SNAP_ADVICE_DEPOSIT, { ...SNAP_ADVICE_DEPOSIT, area: "keep", title: "Your profit is about $18,000 a month, so hire a manager", why: "The industry average for a company your size is higher than that." }] }) };
   }

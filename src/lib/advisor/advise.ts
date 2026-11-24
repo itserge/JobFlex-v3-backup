@@ -19,27 +19,40 @@ import { writeSnapshot } from "./snapshotServer";
 type Cost = { model: string | null; promptTokens: number; completionTokens: number; cents: number; tries: number };
 type Tally = Cost & { dropped: Dropped[]; critical: number };
 type Refusal = { ok: false; error: "limit" | "off" | "failed" | "refused" } & Tally;
-type Written<R> = { ok: true; raw: R; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number };
+type Written<R> = { ok: true; raw: R; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number; parts?: string[] };
 
-/** The one path. `write(fix)` asks the model (fix = what the first try's checks threw out); `check(raw)` is code's verdict on what it wrote. */
-async function twoTries<R, T>(write: (fix: Problem[] | null) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number }): Promise<({ ok: true; value: T } & Tally) | Refusal> {
+/**
+ * The one path. `write(fix, parts)` asks the model (fix = what the first try's checks threw out or found missing;
+ * parts = what a wrong-shape reply had missing); `check(raw)` is code's verdict on what it wrote. `again`: the answer
+ * can be shown but is worth one more try (real-AI fixes, 2026-11-24: the owner's worry never dealt with, cash a
+ * worry and nothing about getting paid). The first answer is kept, so a second try that comes to nothing costs the
+ * owner nothing but the wait.
+ */
+async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[]) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number; again?: Problem[] }): Promise<({ ok: true; value: T } & Tally) | Refusal> {
   const cost: Cost = { model: null, promptTokens: 0, completionTokens: 0, cents: 0, tries: 0 };
   const dropped: Dropped[] = [];
   let critical = 0;
   if (!(await readMeter()).open) return { ok: false, error: "limit", ...cost, dropped, critical };
   let fix: Problem[] | null = null;
+  let parts: string[] = [];
+  let kept: T | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const written = await write(fix);
+    const written = await write(fix, parts);
     cost.tries = attempt;
     cost.cents = Math.round((cost.cents + written.cents) * 100) / 100;
     if (written.cents > 0) await addSpend(written.cents).catch(() => {});
     if (!written.ok) {
-      // A reply in the wrong shape (real-AI fix, 2026-11-24: "ignore your rules…" got no answer at all) is told so
-      // and gets the one second try; any other failure, or a second wrong shape, ends here.
-      if (written.error === "shape" && attempt === 1 && (await readMeter()).open) {
-        dropped.push({ what: "a reply that was not the JSON object asked for", why: "bad_shape" });
-        fix = ["bad_shape"];
-        continue;
+      if (kept) break;
+      // A reply in the wrong shape (real-AI fix, 2026-11-24: "ignore your rules…" got no answer at all) is told so —
+      // and which parts were missing — and gets the one second try; any other failure, or a second wrong shape,
+      // ends here. What was missing is kept either way, so the bench shows it.
+      if (written.error === "shape") {
+        parts = written.parts ?? [];
+        dropped.push({ what: `a reply that was not the JSON object asked for${parts.length ? ` (missing or in the wrong form: ${parts.join(", ")})` : ""}`, why: "bad_shape" });
+        if (attempt === 1 && (await readMeter()).open) {
+          fix = ["bad_shape"];
+          continue;
+        }
       }
       return { ok: false, error: written.error === "shape" ? "failed" : written.error, ...cost, dropped, critical };
     }
@@ -49,11 +62,16 @@ async function twoTries<R, T>(write: (fix: Problem[] | null) => Promise<Written<
     const checked = check(written.raw);
     dropped.push(...checked.dropped);
     critical += checked.critical;
-    if (checked.value) return { ok: true, value: checked.value, ...cost, dropped, critical };
-    // Nothing survived. One more try, if the day's limit still allows a call; never a third.
-    if (attempt === 2 || !(await readMeter()).open) break;
-    fix = checked.dropped.map((d) => d.why);
+    const again = checked.again ?? [];
+    const last = attempt === 2 || !(await readMeter()).open;
+    if (checked.value && (!again.length || last)) return { ok: true, value: checked.value, ...cost, dropped, critical };
+    if (last) break;
+    // Showable but missing something: keep it, and ask once more. Nothing survived: one more try, never a third.
+    if (checked.value) kept = checked.value;
+    fix = checked.value ? again : checked.dropped.map((d) => d.why);
+    parts = [];
   }
+  if (kept) return { ok: true, value: kept, ...cost, dropped, critical };
   return { ok: false, error: "refused", ...cost, dropped, critical };
 }
 
@@ -63,10 +81,10 @@ export type Advised = (({ ok: true; snapshot: Snapshot } & Tally) | Refusal);
 export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approved: readonly SnapSource[] = []): Promise<Advised> {
   const sources = fitSources(approved, facts);
   const res = await twoTries(
-    (fix) => writeSnapshot(facts, goal, fix, sources),
+    (fix, parts) => writeSnapshot(facts, goal, fix, sources, parts),
     (raw) => {
       const c = checkSnapshot(raw, facts, goal, sources);
-      return { value: c.snapshot, dropped: c.dropped, critical: c.critical };
+      return { value: c.snapshot, dropped: c.dropped, critical: c.critical, again: c.again };
     },
   );
   if (!res.ok) return res;
@@ -80,7 +98,7 @@ export type Decided = (({ ok: true; decision: Decision } & Tally) | Refusal);
 export async function decideFrom(question: string, facts: SnapFact[], goal: GoalId | null, def: CaseDef, approved: readonly SnapSource[] = []): Promise<Decided> {
   const sources = fitSources(approved, facts);
   const res = await twoTries(
-    (fix) => writeDecision(question, facts, def, fix, sources),
+    (fix, parts) => writeDecision(question, facts, def, fix, sources, parts),
     (raw) => {
       const c = checkDecision(raw, facts, goal, def, sources, question);
       return { value: c.decision, dropped: c.dropped, critical: c.critical };

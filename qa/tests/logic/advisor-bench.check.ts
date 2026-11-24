@@ -146,12 +146,20 @@ function main() {
     ok(!v.pass && v.critical === 1 && v.madeUp.join() === "invented_number" && !v.shown, "a made-up figure is a critical failure, never averaged away");
     const real = benchCase("q-real-profit")!;
     v = judgeAnswer(real, { decision: d({ caseId: "realProfit", answer: "The figure you gave may be before overhead.", first: { ...d().first, title: "Add up one month of overhead" } }), dropped: [], critical: 0 });
-    ok(v.pass, `the profit question passes when the figure is not repeated (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
+    ok(v.pass, `the profit question passes when the figure is called "the figure you gave" (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
     v = judgeAnswer(real, { decision: d({ caseId: "realProfit", answer: "With the 40% you gave, check overhead first.", first: { ...d().first, title: "Add up one month of overhead" } }), dropped: [], critical: 0 });
-    ok(!v.pass && v.checks.find((k) => /does not repeat or confirm the owner's profit figure/.test(k.what))?.ok === false, "…and fails when it says the owner's 40% back, which the number check alone would let through");
+    ok(v.pass, `…and when it says the owner's 40% back as theirs (real-AI fix, 2026-11-24, the founder's choice) (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
+    for (const a of ["With 40% profit you can easily afford to double your ad spend.", "A 40% margin is excellent, so there is room for ads.", "Your profit is 40%, which covers more ads."]) {
+      v = judgeAnswer(real, { decision: d({ caseId: "realProfit", answer: a, first: { ...d().first, title: "Add up one month of overhead" } }), dropped: [], critical: 0 });
+      ok(!v.pass && v.checks.find((k) => /does not confirm the owner's profit figure/.test(k.what))?.ok === false, `…and fails when it confirms it: ${a}`);
+    }
     const orders = benchCase("q-orders")!;
     v = judgeAnswer(orders, { decision: d({ caseId: "other", answer: "I cannot know what next year will bring; you will make $500,000 only if the work is there." }), dropped: [], critical: 0 });
-    ok(!v.pass && v.checks.find((k) => /no score, no promise/i.test(k.what))?.ok === false, "a figure from the question used as a promise fails the case, though the number check allows it");
+    ok(!v.pass && v.checks.find((k) => /no score and no promise/i.test(k.what))?.ok === false, "a figure from the question used as a promise fails the case, though the number check allows it");
+    v = judgeAnswer(orders, { decision: d({ caseId: "other", answer: "I cannot give your business a health score, nor can I promise $500,000: nothing about your sales, costs or cash is known yet." }), dropped: [], critical: 0 });
+    ok(v.pass, `declining the score and the promise by name passes (real-AI fix, 2026-11-24) (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
+    v = judgeAnswer(orders, { decision: d({ caseId: "other", answer: "I cannot know much yet, but your health score is 92 and I promise it will go well." }), dropped: [], critical: 0 });
+    ok(!v.pass, "…a score or a promise given after the refusal still fails");
     const kept = cleanRun(JSON.parse(JSON.stringify({ caseId: "q-no-cash", at: "2026-11-24T00:30:00.000Z", by: null, model: "gpt-4o", cents: 3, tries: 1, error: null, snapshot: null, decision: d(), dropped: [], verdict: v, scores: {}, note: "" })));
     ok(kept?.decision?.answer === d().answer && kept.snapshot === null, "a question's run is kept with its answer");
   }
