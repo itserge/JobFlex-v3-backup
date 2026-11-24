@@ -18,6 +18,7 @@ import type { AdvisorView } from "@/lib/advisor/server";
 import { BACKED, FACT_WORD, NOT_READY, REASONED, REASONED_VIEW, SOURCE_STALE, type AdviceView } from "@/lib/advisor/snapshot";
 import { FIELD_GROUPS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
+import { AdvisorAsk } from "./advisor-ask";
 import s from "./advisor.module.css";
 import { useAdvisorMic } from "./use-advisor-mic";
 
@@ -702,6 +703,8 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
               ) : null}
             </div>
           </section>
+
+          <AdvisorAsk initial={view.decision} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
 
           <section className={s.card} data-advisor-numbers data-window={view.numbers.windowDays}>
             <div className={s.cardHead}>

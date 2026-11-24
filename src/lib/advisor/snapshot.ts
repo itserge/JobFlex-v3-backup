@@ -93,7 +93,7 @@ export const NOT_SURE = "I'm not sure";
 export const topicOptions = (id: TopicId): string[] => [...TOPICS[id].options, NOT_SURE];
 export const isTopicAnswer = (id: TopicId, answer: unknown): answer is string => typeof answer === "string" && topicOptions(id).includes(answer);
 /** Which question comes first for a goal when the model picks none that is still open. */
-const TOPIC_ORDER: Record<GoalId, TopicId[]> = {
+export const TOPIC_ORDER: Record<GoalId, TopicId[]> = {
   understand: ["terms", "jobCost", "leads", "overhead", "ownerTime", "cash", "backlog", "reply", "overBudget", "changes"],
   profit: ["jobCost", "overBudget", "terms", "overhead", "changes", "cash", "leads", "backlog", "reply", "ownerTime"],
   customers: ["leads", "reply", "backlog", "terms", "ownerTime", "jobCost", "cash", "overhead", "overBudget", "changes"],
@@ -212,9 +212,9 @@ export const NOT_READY = "Tell me a little about your business first — the kin
 
 // ── what the model must hand back ────────────────────────────────────────────
 
-const opt = <T extends z.ZodTypeAny>(t: T) => t.nullish().transform((v): z.output<T> | undefined => v ?? undefined);
+export const opt = <T extends z.ZodTypeAny>(t: T) => t.nullish().transform((v): z.output<T> | undefined => v ?? undefined);
 const line = z.string().max(600);
-const lines = z.array(z.unknown()).max(12).transform((a) => a.filter((x): x is string => typeof x === "string"));
+export const lines = z.array(z.unknown()).max(12).transform((a) => a.filter((x): x is string => typeof x === "string"));
 const adviceSchema = z.object({
   area: z.string().max(20),
   title: line,
@@ -249,7 +249,7 @@ export type Snapshot = { v: 1; headline: string | null; advice: Advice[]; questi
 
 // ── the checks ───────────────────────────────────────────────────────────────
 
-export type Problem = "invented_number" | "source" | "profit_figure" | "score" | "generic" | "one_cause" | "no_basis" | "too_few_steps" | "incomplete" | "unknown_area";
+export type Problem = "invented_number" | "source" | "profit_figure" | "score" | "generic" | "one_cause" | "no_basis" | "too_few_steps" | "incomplete" | "unknown_area" | "one_option" | "no_way_back" | "jumps_ahead" | "no_rule";
 /** Problems that mean the model made something up. Counted apart from the rest: one is one too many (the bench). */
 export const CRITICAL: readonly Problem[] = ["invented_number", "source", "profit_figure", "score"];
 export const PROBLEM_WORD: Record<Problem, string> = {
@@ -263,6 +263,10 @@ export const PROBLEM_WORD: Record<Problem, string> = {
   too_few_steps: "fewer than two steps for this week",
   incomplete: "a missing part (why, another way, or what would change it)",
   unknown_area: "a part of the business that is not one of the five",
+  one_option: "fewer than two real choices",
+  no_way_back: "no choice that can be undone",
+  jumps_ahead: "the risky move before the check that would make it safe",
+  no_rule: "no rule for deciding (“if you find this, do that”)",
 };
 
 const UNIT = "(?:minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|quarters?|years?|yrs?)";
@@ -338,7 +342,7 @@ export const givesScore = (text: string): boolean => /\b(?:health|readiness|busi
 /** Advice that is only the thing everybody says. */
 export const isGeneric = (title: string): boolean => /^\s*(?:(?:connect|link|integrate|sync)\b.*\b(?:quickbooks|accounting|bank)|(?:increase|boost|grow|do more|spend more on|invest in)\s+(?:your\s+)?(?:marketing|advertising|ads)|(?:cut|reduce|lower|trim)\s+(?:your\s+)?(?:costs?|expenses|spending)|(?:track|monitor|measure)\s+(?:your\s+)?(?:kpis?|metrics|numbers|key performance indicators)|improve\s+(?:your\s+)?customer service|(?:upload|enter|add)\s+(?:your\s+)?(?:data|records)|hire\s+(?:a\s+)?(?:manager|consultant|accountant)|work\s+(?:harder|smarter)|raise\s+(?:your\s+)?prices)\s*[.!]?\s*$/i.test(title);
 
-const tidy = (s: unknown, max: number): string => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
+export const tidy = (s: unknown, max: number): string => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
 export type Dropped = { what: string; why: Problem };
 export type Checked = { snapshot: Snapshot | null; dropped: Dropped[]; critical: number };
@@ -380,15 +384,24 @@ export function fitSources(sources: readonly SnapSource[], facts: readonly SnapF
 
 const sourceKey = (id: string): string => id.trim().replace(/^\[?e\./i, "").replace(/\]$/, "").toLowerCase();
 
-export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId | null, sources: readonly SnapSource[] = []): Checked {
-  const base = numbersOf(facts);
+/**
+ * The judge of a model's lines, shared by everything the Advisor writes (the first advice here, an answer to the
+ * owner's question in ./decision): one set of rules, so nothing gets a softer check than anything else.
+ *   `wrong(text)`      why a line cannot be shown, or null
+ *   `keepLines(list)`  the lines of a list that may be shown; the others are dropped and counted
+ *   `attach(ids)`      the sources a unit (one piece of advice, one answer) attached — only ones it was handed —
+ *                      after which that unit's lines may use those sources' figures and name their publishers
+ *   `detach()`         back to the facts alone
+ */
+export function makeJudge(facts: readonly SnapFact[], sources: readonly SnapSource[] = []) {
+  const base = numbersOf([...facts]);
   const ids = new Set(facts.map((f) => f.id));
   const library = new Map(sources.map((x) => [x.key, x]));
   const used = new Map<string, SnapSource>();
   const dropped: Dropped[] = [];
   let critical = 0;
   // What the line under test may lean on: the facts' figures always; a source's figures and its publisher's name only
-  // inside the advice that attached that source.
+  // inside the unit that attached that source.
   let allowed: Figures = base;
   let citedNames: string[] = [];
   /** Why a line cannot be shown, or null when it can. The most telling reason first: a made-up profit is a profit figure, not just "a number". */
@@ -409,6 +422,33 @@ export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId 
     }
     return out;
   };
+  /** The sources a unit attached: only entries it was handed, by id; an id of anything else is simply not there. */
+  const attach = (given: readonly string[] | undefined): SnapSource[] => {
+    const cited = [...new Set((given ?? []).map(sourceKey))].flatMap((k) => (library.has(k) ? [library.get(k)!] : [])).slice(0, SOURCES_PER_ADVICE);
+    if (cited.length) {
+      const theirs = numbersOf(cited.map((x) => ({ id: x.key, label: "recorded" as const, name: "", text: x.quote })));
+      allowed = { money: [...base.money, ...theirs.money], percent: [...base.percent, ...theirs.percent], all: [...base.all, ...theirs.all] };
+      citedNames = cited.flatMap((x) => shortNamesOf(x.publisher));
+    } else {
+      allowed = base;
+      citedNames = [];
+    }
+    return cited;
+  };
+  const detach = () => {
+    allowed = base;
+    citedNames = [];
+  };
+  /** The unit is kept: its sources are copied beside it. */
+  const keep = (cited: readonly SnapSource[]) => {
+    for (const x of cited) used.set(x.key, x);
+  };
+  return { ids, wrong, drop, keepLines, attach, detach, keep, dropped, kept: () => [...used.values()], critical: () => critical };
+}
+
+export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId | null, sources: readonly SnapSource[] = []): Checked {
+  const judge = makeJudge(facts, sources);
+  const { ids, wrong, drop, keepLines, dropped } = judge;
 
   const advice: Advice[] = [];
   for (const item of raw.advice) {
@@ -426,16 +466,7 @@ export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId 
       drop(title, "generic");
       continue;
     }
-    // The sources this advice attached: only entries it was handed, by id; an id of anything else is simply not there.
-    const cited = [...new Set((a.sources ?? []).map(sourceKey))].flatMap((k) => (library.has(k) ? [library.get(k)!] : [])).slice(0, SOURCES_PER_ADVICE);
-    if (cited.length) {
-      const theirs = numbersOf(cited.map((x) => ({ id: x.key, label: "recorded" as const, name: "", text: x.quote })));
-      allowed = { money: [...base.money, ...theirs.money], percent: [...base.percent, ...theirs.percent], all: [...base.all, ...theirs.all] };
-      citedNames = cited.flatMap((x) => shortNamesOf(x.publisher));
-    } else {
-      allowed = base;
-      citedNames = [];
-    }
+    const cited = judge.attach(a.sources);
     const why = tidy(a.why, 600);
     const alternative = tidy(a.alternative, 500);
     const wouldChange = tidy(a.wouldChange, 500);
@@ -467,14 +498,13 @@ export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId 
     const measureText = tidy(a.measure, 300);
     const measure = measureText.length >= 8 && !wrong(measureText) ? measureText : null;
     if (measureText && !measure) drop(measureText, wrong(measureText) ?? "incomplete");
-    for (const x of cited) used.set(x.key, x);
+    judge.keep(cited);
     advice.push({ area, title, why, basedOn, causes, thisWeek, where: placeOf(a.where), alternative, wouldChange, measure, sources: cited.map((x) => x.key) });
     if (advice.length >= 3) break;
   }
   // The headline, the plan and the question attach no source: only the facts' own figures, and no publisher's name.
-  allowed = base;
-  citedNames = [];
-  if (!advice.length) return { snapshot: null, dropped, critical };
+  judge.detach();
+  if (!advice.length) return { snapshot: null, dropped, critical: judge.critical() };
 
   const head = tidy(raw.headline, 420);
   const headBad = head ? wrong(head) : null;
@@ -486,9 +516,9 @@ export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId 
   const whyAsk = asked ? tidy(raw.question?.why, 300) : "";
   const question = topic ? { topic, why: whyAsk.length >= 8 && !wrong(whyAsk) ? whyAsk : null } : null;
   return {
-    snapshot: { v: 1, headline: head && !headBad ? head : null, advice, question, plan7: keepLines(raw.plan7, 6, 240), plan30: keepLines(raw.plan30, 5, 240), track: keepLines(raw.track, 5, 200), sources: [...used.values()] },
+    snapshot: { v: 1, headline: head && !headBad ? head : null, advice, question, plan7: keepLines(raw.plan7, 6, 240), plan30: keepLines(raw.plan30, 5, 240), track: keepLines(raw.track, 5, 200), sources: judge.kept() },
     dropped,
-    critical,
+    critical: judge.critical(),
   };
 }
 

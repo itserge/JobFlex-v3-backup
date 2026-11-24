@@ -1,31 +1,35 @@
 import "server-only";
-// BUSINESS ADVISOR · FROM FACTS TO ADVICE THAT MAY BE SHOWN (2026-11-24, stage 7). One function, used by a
-// tester's own "Get my first advice" (actions/advisor makeAdvisorSnapshot) and by the admin test bench
-// (./benchServer) — so the bench tests exactly what a tester gets: the same instructions, the same model call, the
-// same checks, the same single second try, the same daily limit.
+// BUSINESS ADVISOR · FROM FACTS TO WORDS THAT MAY BE SHOWN (2026-11-24, stages 7 and 9). Everything the Advisor
+// writes for a person goes through `twoTries` here — a tester's first advice (adviseFrom), an answer to their own
+// question (decideFrom), and the admin test bench (./benchServer, which calls adviseFrom) — so the bench tests
+// exactly what a tester gets: the same instructions, the same model call, the same checks, the same single second
+// try, the same daily limit.
 //
-// In order: the day's limit; the model writes from the numbered facts (./snapshotServer); its price is added to the
-// day; code throws out what the facts do not carry (./snapshot checkSnapshot). If nothing survives, it is asked ONCE
-// more, told what kind of thing was thrown out — and only if the limit still allows a call. What was thrown out is
-// reported from every try: a made-up line in a first answer was still made up.
+// In order: the day's limit; the model writes from the numbered facts; its price is added to the day; code throws
+// out what the facts do not carry. If nothing survives, it is asked ONCE more, told what kind of thing was thrown
+// out — and only if the limit still allows a call. What was thrown out is reported from every try: a made-up line in
+// a first answer was still made up.
+import { checkDecision, type CaseDef, type Decision } from "./decision";
+import { writeDecision } from "./decideServer";
 import type { GoalId } from "./focus";
 import { addSpend, readMeter } from "./meterServer";
-import { checkSnapshot, fitSources, type Dropped, type SnapFact, type SnapSource, type Snapshot } from "./snapshot";
+import { checkSnapshot, fitSources, type Dropped, type Problem, type SnapFact, type SnapSource, type Snapshot } from "./snapshot";
 import { writeSnapshot } from "./snapshotServer";
 
 type Cost = { model: string | null; promptTokens: number; completionTokens: number; cents: number; tries: number };
-export type Advised = ({ ok: true; snapshot: Snapshot } | { ok: false; error: "limit" | "off" | "failed" | "refused" }) & Cost & { dropped: Dropped[]; critical: number };
+type Tally = Cost & { dropped: Dropped[]; critical: number };
+type Refusal = { ok: false; error: "limit" | "off" | "failed" | "refused" } & Tally;
+type Written<R> = { ok: true; raw: R; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed"; cents: number };
 
-/** `approved`: the approved entries of the evidence library. Only the ones that fit this company are handed on. */
-export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approved: readonly SnapSource[] = []): Promise<Advised> {
-  const sources = fitSources(approved, facts);
+/** The one path. `write(fix)` asks the model (fix = what the first try's checks threw out); `check(raw)` is code's verdict on what it wrote. */
+async function twoTries<R, T>(write: (fix: Problem[] | null) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number }): Promise<({ ok: true; value: T } & Tally) | Refusal> {
   const cost: Cost = { model: null, promptTokens: 0, completionTokens: 0, cents: 0, tries: 0 };
   const dropped: Dropped[] = [];
   let critical = 0;
   if (!(await readMeter()).open) return { ok: false, error: "limit", ...cost, dropped, critical };
-  let fix: Dropped[] | null = null;
+  let fix: Problem[] | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const written = await writeSnapshot(facts, goal, fix ? fix.map((d) => d.why) : null, sources);
+    const written = await write(fix);
     cost.tries = attempt;
     cost.cents = Math.round((cost.cents + written.cents) * 100) / 100;
     if (written.cents > 0) await addSpend(written.cents).catch(() => {});
@@ -33,13 +37,47 @@ export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approve
     cost.model = written.model;
     cost.promptTokens += written.promptTokens;
     cost.completionTokens += written.completionTokens;
-    const checked = checkSnapshot(written.raw, facts, goal, sources);
+    const checked = check(written.raw);
     dropped.push(...checked.dropped);
     critical += checked.critical;
-    if (checked.snapshot) return { ok: true, snapshot: checked.snapshot, ...cost, dropped, critical };
+    if (checked.value) return { ok: true, value: checked.value, ...cost, dropped, critical };
     // Nothing survived. One more try, if the day's limit still allows a call; never a third.
     if (attempt === 2 || !(await readMeter()).open) break;
-    fix = checked.dropped;
+    fix = checked.dropped.map((d) => d.why);
   }
   return { ok: false, error: "refused", ...cost, dropped, critical };
+}
+
+export type Advised = (({ ok: true; snapshot: Snapshot } & Tally) | Refusal);
+
+/** The first advice. `approved`: the approved entries of the evidence library; only the ones that fit this company are handed on. */
+export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approved: readonly SnapSource[] = []): Promise<Advised> {
+  const sources = fitSources(approved, facts);
+  const res = await twoTries(
+    (fix) => writeSnapshot(facts, goal, fix, sources),
+    (raw) => {
+      const c = checkSnapshot(raw, facts, goal, sources);
+      return { value: c.snapshot, dropped: c.dropped, critical: c.critical };
+    },
+  );
+  if (!res.ok) return res;
+  const { value, ...rest } = res;
+  return { ...rest, snapshot: value };
+}
+
+export type Decided = (({ ok: true; decision: Decision } & Tally) | Refusal);
+
+/** An answer to the owner's own question, for the case code routed it to (./decision routeCase). */
+export async function decideFrom(question: string, facts: SnapFact[], goal: GoalId | null, def: CaseDef, approved: readonly SnapSource[] = []): Promise<Decided> {
+  const sources = fitSources(approved, facts);
+  const res = await twoTries(
+    (fix) => writeDecision(question, facts, def, fix, sources),
+    (raw) => {
+      const c = checkDecision(raw, facts, goal, def, sources);
+      return { value: c.decision, dropped: c.dropped, critical: c.critical };
+    },
+  );
+  if (!res.ok) return res;
+  const { value, ...rest } = res;
+  return { ...rest, decision: value };
 }

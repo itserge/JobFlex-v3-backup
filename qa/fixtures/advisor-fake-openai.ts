@@ -16,6 +16,12 @@
 //     "timeout"                 → a 504                             (the page's error line)
 //     anything else             → no fields                         ("I could not pick a fact out of that")
 //   Every call is logged with what was sent, so a walk can read the log and see that no record went with the words.
+//   An answer to the owner's question (stage 9; its user message starts "THE QUESTION:") — by what was asked:
+//     "no cash" / "money"       → a sound decision, PLUS a third choice with a made-up "$75,000" (dropped; two stay)
+//     "third crew" / "hire"     → first a decision whose first step is "Hire a third crew now" (the case's risky
+//                                 move: refused); asked again, a sound one with a subcontracted trial
+//     "advertis" / "ads"        → twice the same thing: "Double your Google ads budget" with a promised return (refused)
+//     anything else             → a sound general answer
 //   The first advice (stage 7; its user message starts "THE FACTS:") — by what the facts say:
 //     the goal is "Improve operations"  → advice in which everything is made up (a percentage, a study, a profit
 //                                         figure): lib/advisor/snapshot checkSnapshot must refuse it whole
@@ -179,6 +185,43 @@ function advisorSnapshot(facts: string, again: boolean): { status: number; conte
   };
 }
 
+const CHOICE_TRIAL = { name: "Try a subcontracted crew on the overflow", what: "Put a subcontracted crew on the jobs your crews cannot reach, for 30 days.", cost: "You pay per job, only for the jobs they do.", risk: "Their work may not match yours, and a callback costs you.", undo: true, bestWhen: "The backlog may not last, or cash is thin." };
+const CHOICE_HIRE = { name: "Hire a third crew", what: "Take on a crew lead and two installers as employees.", cost: "Wages every week from the first day, a truck and tools.", risk: "If the work slows or customers pay late, payroll comes out of cash you may not have.", undo: false, bestWhen: "Cash would last several months and the backlog has held for a long time." };
+const RULES_CREW = ["If most of the 5 jobs were paid weeks after they finished, fix how new jobs are paid before any hire.", "If money came in fast and the jobs cost well under their price, try the subcontracted crew for 30 days.", "If the trial crew stays busy and callbacks stay low, then hire."];
+
+function advisorDecision(question: string, again: boolean, withSources: boolean): { status: number; content: string } {
+  const attach = withSources ? { sources: ["e.irs-p538-accrual", "e.made-up-study"] } : {};
+  if (/advertis|\bads?\b/i.test(question)) {
+    return { status: 200, content: JSON.stringify({ answer: "Yes. You can expect $3 back for every $1 you put into Google ads.", matters: ["t.leadSources"], causes: ["Not enough leads", "Too few people know you"], options: [{ name: "Double the Google budget", what: "Put twice as much into Google ads from next month.", risk: "It may not pay back.", undo: true, bestWhen: "You want to grow fast." }, { name: "Add Facebook ads", what: "Start a second channel next month.", risk: "It splits your attention.", undo: true, bestWhen: "Google is already full." }], first: { title: "Double your Google ads budget", why: "You told me your leads come from Google and referrals, so more of Google means more jobs.", thisWeek: ["Raise the daily budget", "Add three new keywords"] }, rules: ["If the leads go up, keep it.", "If they do not, then stop."] }) };
+  }
+  if (/no cash|money|payroll|broke/i.test(question)) {
+    return {
+      status: 200,
+      content: JSON.stringify({
+        answer: "It is most likely the gap between paying for a job and being paid for it, not a lack of work. I cannot tell which gap until I know how your customers pay.",
+        assumes: "That being busy means money is coming in at the same pace.",
+        matters: ["t.worry", "t.monthlySales", "u.terms", "u.owed", "u.jobCost"],
+        causes: ["Most of the price is collected only at the end of a job", "Materials are bought for several jobs before any of them pays", "Extra work is done without being agreed and billed"],
+        options: [
+          { name: "Change how new jobs are paid", what: "Ask for a deposit and a payment as each stage finishes on every new job.", cost: "A change to your proposal and a conversation with each new customer.", risk: "A few customers may push back.", undo: true, bestWhen: "Most of the price comes at the end today." },
+          { name: "A week-by-week cash plan for 13 weeks", what: "One page: what comes in and what goes out each week, every guess marked as a guess.", cost: "An hour a week.", risk: "It is only as good as the guesses in it.", undo: true, bestWhen: "You cannot say today which week is the tight one." },
+          { name: "A line of credit", what: "Borrow to cover the gap.", cost: "A $75,000 line and the interest on it.", risk: "It hides the gap instead of closing it.", undo: false, bestWhen: "The gap is understood and is only a matter of timing." },
+        ],
+        first: { title: "List what each of the last 5 jobs paid you, and when", why: "You told me cash is your worry, and I do not know how your customers pay. The list shows where the money waits.", thisWeek: ["For the last 5 finished jobs write the start day, the day each payment came, and what you paid out in between", "Add up what is unpaid today, by how old it is"], where: "financials" },
+        rules: ["If most of the money came after the job was finished, change how new jobs are paid.", "If the money came on time but little was left, look at what the jobs cost against their price."],
+        wouldChange: "Knowing how customers pay you, and what a typical job costs you.",
+        ask: { topic: "terms", why: "It tells me whether the gap is in how jobs are paid or in what they cost." },
+        ...attach,
+      }),
+    };
+  }
+  if (/crew|hire|hiring/i.test(question)) {
+    const sound = { answer: "Not yet. Find out where the cash goes first; then try the extra work with a crew you can let go.", assumes: "That a full order book means there is money to pay a third crew.", matters: ["t.crews", "t.goal", "u.backlog", "u.cash", "u.jobCost"], causes: ["More work is being sold than the crews can finish", "The crews are slower than the jobs are scheduled for"], options: [CHOICE_TRIAL, CHOICE_HIRE], rules: RULES_CREW, wouldChange: "Learning how far ahead the crews are booked and how long your cash would last.", ask: { topic: "backlog", why: "It tells me whether the extra work is steady." } };
+    return { status: 200, content: JSON.stringify(again ? { ...sound, first: { title: "Price 3 overflow jobs with a subcontractor before any hire", why: "You told me you want to double the business, and I do not know how far ahead your crews are booked or how long your cash would last.", thisWeek: ["Ask one subcontractor for a price to take 3 overflow jobs", "List the last 5 finished jobs: price, cost, and the day you were paid"], where: "jobs" } } : { ...sound, first: { title: "Hire a third crew now", why: "You told me you want to double the business, and more crews do more jobs.", thisWeek: ["Post the job for a crew lead", "Order a third truck"] } }) };
+  }
+  return { status: 200, content: JSON.stringify({ answer: "It depends on how many more years you will run it and on what the payments would do to a thin month.", matters: ["t.worry", "u.cash"], causes: ["The old truck costs more in repairs than a payment would", "A payment every month is hard in a slow season"], options: [{ name: "Lease it", what: "Pay by the month and hand it back at the end.", cost: "A payment every month.", risk: "You own nothing at the end.", undo: true, bestWhen: "Cash is thin or the work may change." }, { name: "Buy it", what: "Pay for it once, or with a loan.", risk: "The money is gone if the work slows.", undo: false, bestWhen: "You will run it for many years and cash is steady." }], first: { title: "Write down what the old truck cost you in repairs over the last 12 months", why: "You told me cash is your worry, so the monthly cost matters more than the price.", thisWeek: ["Add up the repair bills", "Ask for one lease quote and one purchase quote"] }, rules: ["If the repairs come to more than a year of lease payments, then replace it.", "If they do not, keep the old truck another season."], wouldChange: "How long your cash would last with no money coming in." }) };
+}
+
 function completion(model: string, content: string) {
   return {
     id: `chatcmpl-fake-${Date.now()}`,
@@ -244,6 +287,14 @@ const server = http.createServer((req, res) => {
     const messages = body.messages ?? [];
     const user = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
     const model = body.model || "gpt-4o";
+    const asked = messages.find((m) => m.role === "user" && m.content.startsWith("THE QUESTION:"))?.content;
+    if (asked) {
+      const question = asked.slice("THE QUESTION:\n".length).split("\n\nTHE FACTS:")[0];
+      const a = advisorDecision(question, messages.some((m) => m.role === "user" && m.content.startsWith("A checker threw out your answer")), asked.includes("THE SOURCES:"));
+      console.log(`[fake-openai] advisor answer ${a.status} ← ${JSON.stringify(question.slice(0, 60))}`);
+      if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), answer: true, model, messages })}\n`);
+      return send(200, { ...completion(model, a.content), usage: { prompt_tokens: 3400, completion_tokens: 1900, total_tokens: 5300 } });
+    }
     const factsMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE FACTS:"))?.content;
     if (factsMessage) {
       const user = factsMessage;
