@@ -105,6 +105,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "It asks one question at a time, with answers to tap. “I’m not sure” is always an answer.",
   "When you come back you land on Today: your focus, your priorities, the one next thing to do and a big Talk button — no setup again. Today, Talk, My business and My plan are tabs.",
   "On other JobFlex pages a small black “Advisor” button stands in the bottom-right corner, above Help and the AI Operator’s button. It opens Talk / Type / Open full Advisor — the same conversation as this page — and it can be hidden for today.",
+  "On a job or a proposal, the button offers to read it: tick “Ask about this job” and it reads that one record from JobFlex — its status, dates and money, never the client’s name or address. If it cannot read it, it says so instead of guessing.",
   "You mark a priority done (or undo it) on Today, and see what changed since your advice: what you told it since, and JobFlex’s own counts — compared by plain code. A new advice starts a new plan; the old one is kept.",
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
   "An AI reads only what you tell it and the facts listed on the page, inside a daily spending limit set in Admin.",
@@ -117,7 +118,7 @@ export const ADVISOR_NOT_YET: readonly string[] = [
   "“Ready to grow?” reads only your answers, not your JobFlex records yet, and it is not the full Scaling Readiness Report (that comes in Phase 2). A question outside the six gets a general answer, by the same rules.",
   "It sends no reminders: it waits for you to come back. A weekly review comes in Phase 2.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
-  "It does not talk back, and it hears English only for now. The floating button reads no page yet: it answers general questions (reading an invoice or a job is the second part of stage 12).",
+  "It does not talk back, and it hears English only for now. The floating button reads only a job or a proposal; on any other page it answers general questions and says so. JobFlex has no invoice page of its own yet for it to read.",
   "No price, no billing, no emails to anyone. Those stay off until you release it.",
 ];
 

@@ -19,6 +19,8 @@ import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
 import { readFocus, readKnown, readProgress, shownDecision, shownSnapshot, snapshotFacts, writeFocus, writeProgress } from "@/lib/advisor/server";
 import { doneFor, tick } from "@/lib/advisor/today";
+import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
+import { readPageFacts } from "@/lib/advisor/pageServer";
 import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
 import { addMessage, confirmDraft, keepAnswer, keepDecision, keepSnapshot, lastOwnerMessageId, latestSnapshot, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
@@ -265,7 +267,7 @@ export type AskResult = { ok: true; decision: DecisionView & { madeLabel: string
  * lib/advisor/advise decideFrom — the day's limit, the model, its price, the checks, one second try — and what is
  * left is kept beside the question and the facts it stood on. Nothing in JobFlex is changed or sent.
  */
-export async function askAdvisor(question: string, how: "text" | "voice" = "text"): Promise<AskResult> {
+export async function askAdvisor(question: string, how: "text" | "voice" = "text", page: unknown = null): Promise<AskResult> {
   const g = await gate();
   if (!g.ok) return g;
   const asked = typeof question === "string" ? question.replace(/\s+/g, " ").trim().slice(0, QUESTION_MAX) : "";
@@ -274,12 +276,17 @@ export async function askAdvisor(question: string, how: "text" | "voice" = "text
     const now = new Date();
     const [focus, raw] = await Promise.all([readFocus(g.org), readKnown(g.org, now)]);
     if (!raw) return { ok: false, error: "Not found." };
+    // Asked from the floating button about the page it was on (stage 12): that one record, read inside this company —
+    // or, when it cannot be read, said so and nothing guessed (FLOAT-08). Read before anything is kept.
+    const on = cleanPage(page);
+    const pageFacts = on ? await readPageFacts(g.org, on, now) : [];
+    if (on && !pageFacts) return { ok: false, error: PAGE_UNREADABLE(on.kind) };
     const thread = await threadOf(g.org, g.userId);
-    await addMessage(g.org, thread.id, "owner", asked, { asked: true }, how === "voice" ? "voice" : "text");
+    await addMessage(g.org, thread.id, "owner", asked, on ? { asked: true, page: on.kind } : { asked: true }, how === "voice" ? "voice" : "text");
     const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
     const def = routeCase(asked, focus.primary);
     // A question about growing is handed code's own verdict on whether the business is ready (lib/advisor/readiness).
-    const facts = factsForCase(def, snapshotFacts(focus, raw, nums, told), told);
+    const facts = [...factsForCase(def, snapshotFacts(focus, raw, nums, told), told), ...(pageFacts ?? [])];
     const approved = await sourcesForAdvice();
     const decided = await decideFrom(asked, facts, focus.primary, def, approved);
     if (!decided.ok) {

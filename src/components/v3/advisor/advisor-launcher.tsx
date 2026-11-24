@@ -18,6 +18,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { askAdvisor } from "@/actions/advisor";
 import { QUESTION_MAX, QUESTION_MIN, type DecisionView } from "@/lib/advisor/decision";
+import { PAGE_NAME, PAGE_OFFER, pageOf, type PageRef } from "@/lib/advisor/page";
 import { FULL_ADVISOR_HREF, FULL_IN_NEW_TAB, HIDDEN_TODAY, LAUNCHER_REST_DESK, LAUNCHER_REST_PHONE, NO_PAGE_CONTEXT, cornerBottom, dayOf, draftKey, hideKey, keyboardUp, standAside, type Box } from "@/lib/advisor/launcher";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import s from "./advisor-launcher.module.css";
@@ -59,6 +60,10 @@ export function AdvisorLauncher({ scope }: { scope: string }) {
   const [words, setWords] = useState("");
   const [spoken, setSpoken] = useState(false);
   const [answer, setAnswer] = useState<Shown | null>(null);
+  // The page the panel was opened on, if it is one the Advisor can read (lib/advisor/page), and whether the person
+  // ticked "Ask about this …". Nothing is assumed: unticked until they tick it.
+  const [page, setPage] = useState<PageRef | null>(null);
+  const [usePage, setUsePage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
   const button = useRef<HTMLButtonElement>(null);
@@ -148,7 +153,7 @@ export function AdvisorLauncher({ scope }: { scope: string }) {
     start(async () => {
       setError(null);
       try {
-        const res = await askAdvisor(words, spoken ? "voice" : "text");
+        const res = await askAdvisor(words, spoken ? "voice" : "text", page && usePage ? page : null);
         if (!res.ok) return setError(res.error);
         setAnswer(res.decision);
         setWords("");
@@ -161,6 +166,9 @@ export function AdvisorLauncher({ scope }: { scope: string }) {
   const openSheet = () => {
     // What was typed before (on this page or another) is back in the box.
     if (!words) setWords(read(draftKey(scope)) ?? "");
+    const here = pageOf(window.location.pathname, window.location.search);
+    if (here?.id !== page?.id) setUsePage(false);
+    setPage(here);
     setOpen(true);
   };
   const hideForToday = () => {
@@ -200,13 +208,28 @@ export function AdvisorLauncher({ scope }: { scope: string }) {
               Close
             </button>
           </div>
-          <p className={s.context} data-advisor-context="none">
-            {NO_PAGE_CONTEXT}
-          </p>
+          {page ? (
+            <div className={s.context} data-advisor-context={page.kind}>
+              <p>{PAGE_OFFER(page.kind)}</p>
+              <label className={s.tick}>
+                <input type="checkbox" checked={usePage} disabled={busy} onChange={(e) => setUsePage(e.target.checked)} data-advisor-use-page />
+                <span>Ask about this {PAGE_NAME[page.kind]}</span>
+              </label>
+            </div>
+          ) : (
+            <p className={s.context} data-advisor-context="none">
+              {NO_PAGE_CONTEXT}
+            </p>
+          )}
           {answer ? (
             <div className={s.answer} data-advisor-sheet-answer data-case={answer.caseId}>
               <span className={s.lab}>You asked · {answer.madeLabel}</span>
               <p className={s.asked}>“{answer.question}”</p>
+              {answer.page ? (
+                <span className={s.lab} data-advisor-sheet-page={answer.page}>
+                  About this {answer.page} — read from JobFlex
+                </span>
+              ) : null}
               <p className={s.said}>{answer.answer}</p>
               <span className={s.lab}>What I would do first</span>
               <p>{answer.first.title}</p>
@@ -279,7 +302,7 @@ export function AdvisorLauncher({ scope }: { scope: string }) {
                   mic.rest();
                 }
               }}
-              placeholder="For example: Should I hire a third crew?"
+              placeholder={page?.kind === "job" ? "For example: Is this job on track for money?" : page?.kind === "proposal" ? "For example: Why hasn't this been accepted yet?" : "For example: Should I hire a third crew?"}
               data-advisor-sheet-words
             />
           </label>

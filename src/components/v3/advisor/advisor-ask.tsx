@@ -183,6 +183,11 @@ export function AdvisorAsk({ initial, onAnswered }: { initial: Shown | null; onA
           <div className={s.asked}>
             <span className={s.lab}>You asked · {decision.madeLabel}</span>
             <p data-ask-question>“{decision.question}”</p>
+            {decision.page ? (
+              <span className={s.kind} data-ask-page={decision.page}>
+                Asked about a {decision.page} — read from JobFlex
+              </span>
+            ) : null}
             <span className={cx(s.kind, decision.deep ? s.kindSource : undefined)} data-ask-case>
               {decision.deep ? decision.caseTitle : GENERAL_ANSWER}
             </span>
