@@ -15,7 +15,8 @@ export type ReadResult =
 export const AI_OFF = "The AI reader is not set up on this server, so the Advisor cannot read text yet.";
 export const AI_FAILED = "The Advisor could not read that just now. What you typed is kept. Try again in a moment.";
 
-function jsonOf(text: string): unknown | null {
+/** The JSON object in a model's answer, or null. Shared with the other files that ask a model (./snapshotServer). */
+export function jsonOf(text: string): unknown | null {
   try {
     return JSON.parse(text);
   } catch {

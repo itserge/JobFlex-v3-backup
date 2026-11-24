@@ -112,7 +112,7 @@ function main() {
     ok(!/stripe|square|sendEmail|sendSMS|sendText|twilio|resend|enforcePlanLimit|subscription/i.test(words), "ADMIN-03: no billing and no message anywhere in the Advisor");
     // A model is asked in exactly one file, and that file touches no database and no company.
     const askers = fs.readdirSync(path.join(ROOT, "src/lib/advisor")).filter((f) => /getOpenAI\(|anthropic/i.test(read(`src/lib/advisor/${f}`)));
-    eq(askers, ["hearServer.ts", "understandServer.ts"], "a model is asked from two files only: the reader of the owner's words (understandServer) and the writer-down of a recording (hearServer)");
+    eq(askers, ["hearServer.ts", "snapshotServer.ts", "understandServer.ts"], "a model is asked from three files only: the reader of the owner's words (understandServer), the writer-down of a recording (hearServer) and the writer of the first advice (snapshotServer)");
     ok(!/getOpenAI|anthropic/i.test(["src/actions/advisor.ts", "src/actions/advisorAdmin.ts", "src/components/v3/advisor/advisor-page.tsx", "src/components/v3/advisor/use-advisor-mic.ts", "src/app/dashboard/advisor/page.tsx", "src/app/api/advisor/transcribe/route.ts"].map(read).join("\n")), "no page, action or route calls a model itself");
     ok(!/db\.(project|proposal|invoice|payment|client|lead|job)\b/.test(lock), "ADMIN-03: the lock itself reads and writes no company record");
     ok(!/db\.(?!syncState|advisorThread|advisorMessage|advisorFact)\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/.test(all), "ADMIN-03: the Advisor writes only its own rows and tables (SyncState advisor:*, AdvisorThread, AdvisorMessage, AdvisorFact) — never a company\'s records");
@@ -191,7 +191,7 @@ function main() {
     ok(ADVISOR_STAGE.now >= 2 && ADVISOR_STAGE.now <= ADVISOR_STAGE.of && ADVISOR_STAGE.of === 25, `a stage of the 25 (${ADVISOR_STAGE.now})`);
     ok(ADVISOR_TODAY.length >= 3 && ADVISOR_NOT_YET.length >= 3, "both lists have something to say");
     eq(new Set([...ADVISOR_TODAY, ...ADVISOR_NOT_YET]).size, ADVISOR_TODAY.length + ADVISOR_NOT_YET.length, "no line is printed twice");
-    ok(/No advice yet/i.test(ADVISOR_NOT_YET[0]), "first thing it is not: advice");
+    ok(/No checked outside sources yet: every piece of advice is a reasoned view/.test(ADVISOR_NOT_YET[0]), "first thing it is not: advice from a checked source");
     eq(ADVISOR_CHECKLIST.map((c) => c.id), ["ADMIN-01", "ADMIN-02", "ADMIN-03", "ADMIN-04", "ADMIN-05", "ADMIN-06"], "the prompt's six admin-only tests, in order");
     for (const l of [...ADVISOR_TODAY, ...ADVISOR_NOT_YET, ...ADVISOR_CHECKLIST.flatMap((c) => [c.what, c.how])]) ok(!/guarantee|save[sd]? \$|increase your profit by|% (more|growth)/i.test(l), `no line promises a result: "${l.slice(0, 50)}"`);
   }

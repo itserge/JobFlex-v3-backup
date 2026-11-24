@@ -9,12 +9,13 @@
 import Link from "next/link";
 import type { Route } from "next";
 import { useState, useTransition } from "react";
-import { answerAdvisor, discardAdvisorDraft, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
+import { answerAdvisor, answerAdvisorQuestion, discardAdvisorDraft, makeAdvisorSnapshot, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
 import { ADVISOR_HREF, INTERNAL_TEST } from "@/lib/advisor/gate";
 import { ADVISOR_GOALS, ALSO_MAX, CHECKUP_GOAL, LATER_GOAL, goalName, type GoalId } from "@/lib/advisor/focus";
 import type { KnownFact, KnownGroup } from "@/lib/advisor/known";
 import { LABEL_WORD, WINDOWS, money, type AgeBucket, type Metric } from "@/lib/advisor/numbers";
 import type { AdvisorView } from "@/lib/advisor/server";
+import { FACT_WORD, NOT_READY, REASONED_VIEW, type AdviceView } from "@/lib/advisor/snapshot";
 import { FIELD_GROUPS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import s from "./advisor.module.css";
@@ -107,6 +108,42 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
   const [words, setWords] = useState("");
   const [tellError, setTellError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // The first advice (stage 7): the newest one, which cards are open, and the answers given to its questions.
+  const [snapshot, setSnapshot] = useState(initial.snapshot);
+  const [answers, setAnswers] = useState(initial.answers);
+  const [openAdvice, setOpenAdvice] = useState<number[]>([1]);
+  const [making, startMaking] = useTransition();
+  const [adviceError, setAdviceError] = useState<string | null>(null);
+  const [adviceNote, setAdviceNote] = useState<string | null>(null);
+  const makeAdvice = () =>
+    startMaking(async () => {
+      setAdviceError(null);
+      setAdviceNote(null);
+      try {
+        const res = await makeAdvisorSnapshot();
+        if (!res.ok) return setAdviceError(res.error);
+        setSnapshot(res.snapshot);
+        setOpenAdvice([1]);
+      } catch {
+        setAdviceError("That did not go through. Check the connection and try again.");
+      }
+    });
+  const answerQuestion = (topic: string, answer: string) =>
+    startMaking(async () => {
+      setAdviceError(null);
+      try {
+        const res = await answerAdvisorQuestion(topic, answer);
+        if (!res.ok) return setAdviceError(res.error);
+        setAnswers((list) => [...list.filter((a) => a.topic !== res.topic), { topic: res.topic, ask: res.ask, text: res.text }]);
+        setSnapshot((snap) => (snap ? { ...snap, question: null } : snap));
+        setAdviceNote("Saved. Press “Update my advice” and I will use it.");
+      } catch {
+        setAdviceError("That did not go through. Check the connection and try again.");
+      }
+    });
+  const toggleAdvice = (n: number) => setOpenAdvice((open) => (open.includes(n) ? open.filter((x) => x !== n) : [...open, n]));
+  // Enough to go on: three saved facts, or a company JobFlex already knows well. Saving here counts at once.
+  const adviceReady = view.snapshotReady || told.length >= 3;
   // Were the words in the box spoken (at least in part)? Kept with the message, and with each fact read from it.
   const [spoken, setSpoken] = useState(false);
   // What was heard goes into the same box, after anything already typed there: read it, fix it, then Send.
@@ -387,6 +424,28 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                 </dl>
               </div>
             ) : null}
+            {answers.length ? (
+              <div data-advisor-answers>
+                <div className={s.bizGroup}>
+                  <Icon name="goal" />
+                  <span>Your answers to my questions</span>
+                </div>
+                <dl className={s.bizRows}>
+                  {answers.map((a) => (
+                    <div className={s.bizRow} key={a.topic} data-advisor-answer={a.topic}>
+                      <dt>
+                        {a.ask}
+                        <small>You picked this answer</small>
+                      </dt>
+                      <dd>
+                        <i className={cx(s.dot, s.dotTold)} />
+                        {a.text}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ) : null}
             <div className={s.bizFoot}>
               <p className={s.asOf} data-advisor-asof>
                 Read from JobFlex on {view.asOfLabel}. Nothing was changed.
@@ -406,6 +465,213 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                 </span>
               </div>
               <p className={s.fine}>“Recorded” means this is what JobFlex holds. It is not checked accounting, and no money is shown yet.</p>
+            </div>
+          </section>
+
+          <section className={s.card} data-advisor-advice data-advice={snapshot ? "yes" : "no"} aria-busy={making}>
+            <div className={s.cardHead}>
+              <h2>My first advice</h2>
+              <span className={s.sub} data-advice-made>
+                {snapshot ? `Made ${snapshot.madeLabel}` : "From what you told me and what JobFlex holds"}
+              </span>
+            </div>
+            {snapshot ? (
+              <>
+                <div className={s.aHero} data-advice-headline>
+                  <p>{snapshot.headline}</p>
+                </div>
+                <p className={s.cover} data-advice-coverage>
+                  This stands on <b>{snapshot.coverage.told}</b> {snapshot.coverage.told === 1 ? "thing" : "things"} you told me, <b>{snapshot.coverage.recorded}</b> JobFlex {snapshot.coverage.recorded === 1 ? "record" : "records"} and <b>{snapshot.coverage.calculated}</b> calculated from those. <b>{snapshot.coverage.unknown}</b> {snapshot.coverage.unknown === 1 ? "thing is" : "things are"} not known yet.
+                </p>
+                <div className={s.map} data-advice-map>
+                  <h3>Where in your business I am advising</h3>
+                  <div className={s.mapRow}>
+                    {snapshot.stops.map((stop) =>
+                      stop.n ? (
+                        <a key={stop.area} href={`#advice-${stop.n}`} className={s.stop} data-tone={stop.tone} data-stop={stop.area} data-stop-n={stop.n} onClick={() => setOpenAdvice((open) => (open.includes(stop.n!) ? open : [...open, stop.n!]))}>
+                          <span className={s.pin}>{stop.n}</span>
+                          {stop.name}
+                        </a>
+                      ) : (
+                        <span key={stop.area} className={cx(s.stop, s.stopNone)} data-stop={stop.area} data-stop-n="">
+                          <span className={s.pin}>–</span>
+                          {stop.name}
+                        </span>
+                      ),
+                    )}
+                  </div>
+                  <p className={s.fine}>The numbers are the order I would act in. A dash means I have nothing to say there yet.</p>
+                </div>
+                {snapshot.advice.map((a: AdviceView) => {
+                  const open = openAdvice.includes(a.n);
+                  return (
+                    <article className={s.adv} key={a.n} id={`advice-${a.n}`} data-advice-card={a.n} data-tone={a.tone} data-open={open ? "yes" : "no"}>
+                      <div className={s.advTop}>
+                        <span className={s.advNo}>{a.n}</span>
+                        <span className={s.advArea}>{a.areaName}</span>
+                        <span className={s.advWhen}>{a.n === 1 ? "Do this first" : a.n === 2 ? "Then this" : "After that"}</span>
+                      </div>
+                      <div className={s.advBody}>
+                        <p className={s.advTitle} data-advice-title>
+                          {a.title}
+                        </p>
+                        {open ? (
+                          <>
+                            <div data-advice-why>
+                              <span className={s.lab}>Why it matters for you</span>
+                              <p>{a.why}</p>
+                            </div>
+                            <div data-advice-based>
+                              <span className={s.lab}>Based on</span>
+                              <div className={s.based}>
+                                {a.based.map((b) => (
+                                  <span className={s.src} key={`${b.label}:${b.name}`} data-src={b.label}>
+                                    <b>{FACT_WORD[b.label]}</b>
+                                    {b.name}
+                                    {b.label === "unknown" ? "" : `: ${b.text}`}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                            <div data-advice-causes>
+                              <span className={s.lab}>What could be behind it</span>
+                              <ul className={s.list}>
+                                {a.causes.map((c) => (
+                                  <li key={c}>{c}</li>
+                                ))}
+                              </ul>
+                            </div>
+                            <div data-advice-steps>
+                              <span className={s.lab}>Do this week</span>
+                              <ul className={s.todo}>
+                                {a.thisWeek.map((t) => (
+                                  <li key={t}>{t}</li>
+                                ))}
+                              </ul>
+                            </div>
+                            {a.where ? (
+                              <div className={s.where}>
+                                <span className={s.lab}>Where in JobFlex</span>
+                                <Link href={a.where.href as Route} className={s.pill} data-advice-where>
+                                  {a.where.name}
+                                </Link>
+                              </div>
+                            ) : null}
+                            <div className={s.more}>
+                              <div data-advice-alternative>
+                                <span className={s.lab}>Another way to go at it</span>
+                                <p>{a.alternative}</p>
+                              </div>
+                              <div data-advice-change>
+                                <span className={s.lab}>What would change my advice</span>
+                                <p>{a.wouldChange}</p>
+                              </div>
+                              {a.measure ? (
+                                <div data-advice-measure>
+                                  <span className={s.lab}>How you will know it worked</span>
+                                  <p>{a.measure}</p>
+                                </div>
+                              ) : null}
+                            </div>
+                          </>
+                        ) : null}
+                        <button className={s.quiet} type="button" onClick={() => toggleAdvice(a.n)} aria-expanded={open} data-advice-toggle>
+                          {open ? "Hide the reasoning" : "Show why, the steps and another way"}
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+                {snapshot.question ? (
+                  <div className={s.ask} data-advice-question={snapshot.question.topic}>
+                    <span className={s.lab}>One question that makes my advice better</span>
+                    <b>{snapshot.question.ask}</b>
+                    {snapshot.question.why ? <span>{snapshot.question.why}</span> : null}
+                    <div className={s.chips}>
+                      {snapshot.question.options.map((o) => (
+                        <button key={o} className={s.chip} type="button" disabled={making} onClick={() => answerQuestion(snapshot.question!.topic, o)} data-advice-answer={o}>
+                          {o}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                {snapshot.plan7.length || snapshot.plan30.length ? (
+                  <div className={s.two} data-advice-plan>
+                    {snapshot.plan7.length ? (
+                      <div className={s.col}>
+                        <h3>The next 7 days</h3>
+                        <ul className={s.todo}>
+                          {snapshot.plan7.map((t) => (
+                            <li key={t}>{t}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {snapshot.plan30.length ? (
+                      <div className={s.col}>
+                        <h3>The 30 days after</h3>
+                        <ul className={s.list}>
+                          {snapshot.plan30.map((t) => (
+                            <li key={t}>{t}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+                {snapshot.track.length ? (
+                  <div className={s.col} data-advice-track>
+                    <h3>Start keeping in JobFlex, so my next read stands on more than estimates</h3>
+                    <ul className={s.list}>
+                      {snapshot.track.map((t) => (
+                        <li key={t}>{t}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                <p className={s.fine} data-advice-view>
+                  {REASONED_VIEW}
+                </p>
+              </>
+            ) : (
+              <p className={s.lead}>I look at what you told me and what JobFlex holds, say where I would start and why, and give you a short plan for the week. Up to three things, the most important first.</p>
+            )}
+            {making ? (
+              <div className={s.thinking} role="status" data-advice-making>
+                <span className={s.spin} aria-hidden="true" />
+                <span>Thinking it through. This can take up to a minute.</span>
+              </div>
+            ) : null}
+            {adviceError ? (
+              <p className={s.error} role="alert" data-advice-error>
+                {adviceError}
+              </p>
+            ) : adviceNote ? (
+              <p className={s.noteOk} role="status" data-advice-note>
+                {adviceNote}
+              </p>
+            ) : null}
+            <div className={s.actions}>
+              {adviceReady ? (
+                <button className={cx(s.btn, snapshot ? undefined : s.primary)} type="button" disabled={making || busy} onClick={makeAdvice} data-advice-make>
+                  {making ? "Working…" : snapshot ? "Update my advice" : "Get my first advice"}
+                </button>
+              ) : (
+                <>
+                  <a className={cx(s.btn, s.primary)} href="#advisor-tell" data-advice-tell>
+                    Tell me about your business first
+                  </a>
+                  <span className={s.fine} data-advice-not-ready>
+                    {NOT_READY}
+                  </span>
+                </>
+              )}
+              {adviceReady ? (
+                <span className={s.fine} data-advice-sent>
+                  To write it, the AI is sent what you told me and JobFlex&apos;s counts and totals — never your company&apos;s name, a client or a record. It runs inside the daily limit set in Admin, and nothing in JobFlex is changed.
+                </span>
+              ) : null}
             </div>
           </section>
 
@@ -485,7 +751,7 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
             </p>
           </section>
 
-          <section className={s.card} data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"}>
+          <section className={s.card} id="advisor-tell" data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"}>
             <div className={s.cardHead}>
               <h2>{draft.rows.length ? "Here's what I understood" : "Tell me about your business"}</h2>
               <span className={s.sub}>{draft.rows.length ? "Nothing is saved until you press Save" : "In your own words"}</span>

@@ -1,6 +1,6 @@
 "use server";
 
-// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3, 5 and 6). What a person can do: choose what they want
+// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3, 5, 6 and 7). What a person can do: choose what they want
 // help with first; tell the Advisor about the business in their own words; answer what it will not guess; untick a
 // row; and Save. Every action asks the lock first (lib/advisor/access canUseAdvisor — the same rule as the page and
 // the menu), then the role. One of them — tellAdvisor — asks a model, after the day's spending limit, and with the
@@ -14,12 +14,17 @@ import { logServerError } from "@/lib/server-events";
 import { canUseAdvisor } from "@/lib/advisor/access";
 import { ADVISOR_HREF } from "@/lib/advisor/gate";
 import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
-import { readFocus, writeFocus } from "@/lib/advisor/server";
-import { LIMIT_REACHED } from "@/lib/advisor/meter";
+import { dataState } from "@/lib/advisor/known";
+import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
+import { readNumbers } from "@/lib/advisor/numbersServer";
+import { readFocus, readKnown, shownSnapshot, snapshotFacts, writeFocus } from "@/lib/advisor/server";
+import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
-import { addMessage, confirmDraft, lastOwnerMessageId, savedFacts, threadOf, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { addMessage, confirmDraft, keepAnswer, keepSnapshot, lastOwnerMessageId, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, checkSnapshot, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
+import { writeSnapshot } from "@/lib/advisor/snapshotServer";
 import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
-import { readOwnerWords } from "@/lib/advisor/understandServer";
+import { AI_OFF, readOwnerWords } from "@/lib/advisor/understandServer";
 
 export type AdvisorResult = { ok: true; focus: FocusRecord } | { ok: false; error: string };
 
@@ -159,5 +164,82 @@ export async function discardAdvisorDraft(): Promise<DraftResult> {
   } catch (err) {
     logServerError("advisor:discard", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not clear the draft. Try again." };
+  }
+}
+
+// ── stage 7: the first advice ────────────────────────────────────────────────
+
+export type SnapshotResult = { ok: true; snapshot: SnapshotView & { madeLabel: string } } | { ok: false; error: string };
+export type AnswerResult = { ok: true; topic: string; ask: string; text: string } | { ok: false; error: string };
+
+/**
+ * "Get my first advice". In order: the lock, the role, enough to go on, the day's limit; then the numbered facts
+ * are put together by code, a model writes from them, code throws out what the facts do not carry, the price is
+ * added, and what is left is kept beside the facts it stood on. Nothing in JobFlex is changed and nothing is sent.
+ */
+export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    const [focus, raw] = await Promise.all([readFocus(g.org), readKnown(g.org, now)]);
+    if (!raw) return { ok: false, error: "Not found." };
+    const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
+    if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
+    const meter = await readMeter();
+    if (!meter.open) return { ok: false, error: LIMIT_REACHED_ADVICE };
+    const facts = snapshotFacts(focus, raw, nums, told);
+    let written = await writeSnapshot(facts, focus.primary);
+    if (written.cents > 0) await addSpend(written.cents).catch(() => {});
+    if (!written.ok) return { ok: false, error: written.error === "off" ? AI_OFF : SNAPSHOT_FAILED };
+    let checked = checkSnapshot(written.raw, facts, focus.primary);
+    // Nothing survived the checks: it is asked ONCE more, told what kind of thing was thrown out — and only if the
+    // day's limit still allows a call. A second answer that fails the same checks is refused like the first.
+    if (!checked.snapshot && (await readMeter()).open) {
+      const again = await writeSnapshot(facts, focus.primary, checked.dropped.map((d) => d.why));
+      if (again.cents > 0) await addSpend(again.cents).catch(() => {});
+      if (again.ok) {
+        const rechecked = checkSnapshot(again.raw, facts, focus.primary);
+        if (rechecked.snapshot) {
+          written = again;
+          checked = rechecked;
+        }
+      }
+    }
+    if (!checked.snapshot) {
+      console.warn(`[advisor] first advice refused by its own checks: ${checked.dropped.map((d) => d.why).join(", ") || "nothing usable"}`);
+      return { ok: false, error: SNAPSHOT_REFUSED };
+    }
+    const kept: KeptSnapshot = { v: 1, madeAt: now.toISOString(), goal: focus.primary, facts, snapshot: checked.snapshot };
+    const thread = await threadOf(g.org, g.userId);
+    await keepSnapshot(g.org, thread.id, kept, { model: written.model, promptTokens: written.promptTokens, completionTokens: written.completionTokens, cents: written.cents, dropped: checked.dropped.length, critical: checked.critical });
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, snapshot: shownSnapshot(kept, told, raw) };
+  } catch (err) {
+    logServerError("advisor:snapshot", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: SNAPSHOT_FAILED };
+  }
+}
+
+/** The owner tapped an answer to the Advisor's one question. Kept as something they told it. No model. */
+export async function answerAdvisorQuestion(topic: string, answer: string): Promise<AnswerResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  if (!isTopic(topic) || !isTopicAnswer(topic, answer)) return { ok: false, error: "Pick one of the answers shown." };
+  try {
+    await keepAnswer(g.org, g.userId, topic, answer);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, topic, ask: TOPICS[topic].ask, text: answer };
+  } catch (err) {
+    logServerError("advisor:question", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not keep that answer. Try again." };
   }
 }

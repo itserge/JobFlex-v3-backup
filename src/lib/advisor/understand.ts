@@ -444,6 +444,11 @@ const valueSchema = z.union([
   z.object({ kind: z.literal("money"), min: z.number().min(0), max: z.number().min(0), approx: z.boolean() }),
   z.object({ kind: z.literal("yesno"), yes: z.boolean() }),
 ]);
+/** A fact's value as it was kept (AdvisorFact.valueJson), or null when it is not one of the six shapes. */
+export function cleanValue(raw: unknown): FieldValue | null {
+  const p = valueSchema.safeParse(raw);
+  return p.success ? (p.data as FieldValue) : null;
+}
 const draftSchema = z.object({
   fields: z.array(z.object({ id: z.string(), value: valueSchema, quote: z.string().max(300), on: z.boolean(), from: z.enum(["owner_text", "owner_voice"]), was: z.string().max(200).nullable(), meaning: z.enum(SALES_MEANINGS).optional(), relation: z.enum(["crews", "extra"]).optional() })).max(40),
   answers: z.object({ sales: z.enum([...SALES_MEANINGS, "unsure"]).optional(), people: z.enum(["crews", "extra", "skip"]).optional() }),

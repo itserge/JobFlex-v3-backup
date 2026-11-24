@@ -3,7 +3,8 @@ import "server-only";
 // AdvisorFact). What the owner said, the draft of what the Advisor understood, and — only after the owner's Save —
 // the facts. Every row carries the company's id and every read asks by it. No JobFlex record is touched.
 import { db } from "@/lib/db";
-import { FIELD_IDS, FIELD_META, cleanDraft, emptyDraft, toFacts, type Draft, type FieldGroup, type FieldId } from "./understand";
+import { cleanKept, isTopic, isTopicAnswer, type KeptSnapshot, type ToldFact, type TopicId } from "./snapshot";
+import { FIELD_IDS, FIELD_META, cleanDraft, cleanValue, emptyDraft, toFacts, type Draft, type FieldGroup, type FieldId } from "./understand";
 
 export async function threadOf(org: string, userId: string): Promise<{ id: string; draft: Draft }> {
   const t = await db.advisorThread.upsert({ where: { organizationId_userId: { organizationId: org, userId } }, create: { organizationId: org, userId }, update: {}, select: { id: true, draftJson: true } });
@@ -33,7 +34,7 @@ export async function writeDraft(org: string, threadId: string, draft: Draft | n
   await db.advisorThread.updateMany({ where: { id: threadId, organizationId: org }, data: { draftJson: draft && draft.fields.length ? JSON.stringify(cleanDraft(draft)) : null } });
 }
 
-export async function addMessage(org: string, threadId: string, role: "owner" | "advisor", body: string, meta: Record<string, unknown> | null = null, kind: "text" | "voice" = "text"): Promise<string> {
+export async function addMessage(org: string, threadId: string, role: "owner" | "advisor", body: string, meta: Record<string, unknown> | null = null, kind: "text" | "voice" | "snapshot" = "text"): Promise<string> {
   const m = await db.advisorMessage.create({ data: { organizationId: org, threadId, role, kind, body: body.slice(0, 8000), metaJson: meta ? JSON.stringify(meta) : null }, select: { id: true } });
   return m.id;
 }
@@ -75,4 +76,64 @@ export async function confirmDraft(org: string, threadId: string, userId: string
 export async function lastOwnerMessageId(org: string, threadId: string): Promise<string | null> {
   const m = await db.advisorMessage.findFirst({ where: { organizationId: org, threadId, role: "owner" }, orderBy: { createdAt: "desc" }, select: { id: true } });
   return m?.id ?? null;
+}
+
+// ── stage 7: what the first advice is made from, and where it is kept ────────
+
+/**
+ * Everything the owner confirmed, with its value: the twelve profile facts and their answers to the Advisor's own
+ * questions (key `q.<topic>`). One per key, the newest. This is what the first advice may stand on.
+ */
+export async function toldFacts(org: string): Promise<ToldFact[]> {
+  const rows = await db.advisorFact.findMany({ where: { organizationId: org, status: "CONFIRMED" }, orderBy: { confirmedAt: "desc" }, select: { key: true, text: true, valueJson: true } });
+  const seen = new Set<string>();
+  const out: ToldFact[] = [];
+  for (const r of rows) {
+    if (seen.has(r.key)) continue;
+    const profile = (FIELD_IDS as readonly string[]).includes(r.key);
+    if (!profile && !(r.key.startsWith("q.") && isTopic(r.key.slice(2)))) continue;
+    seen.add(r.key);
+    let value = null;
+    if (profile) {
+      try {
+        value = cleanValue(JSON.parse(r.valueJson));
+      } catch {
+        value = null;
+      }
+    }
+    out.push({ key: r.key, text: r.text, value });
+  }
+  return out;
+}
+
+/**
+ * The owner tapped an answer to one of the Advisor's questions. It is kept as something they told it — they chose it
+ * themselves, from choices code wrote — and an older answer to the same question is retired, dated, never deleted.
+ */
+export async function keepAnswer(org: string, userId: string, topic: TopicId, answer: string): Promise<boolean> {
+  if (!isTopicAnswer(topic, answer)) return false;
+  const now = new Date();
+  const key = `q.${topic}`;
+  await db.$transaction([
+    db.advisorFact.updateMany({ where: { organizationId: org, status: "CONFIRMED", key }, data: { status: "RETIRED", retiredAt: now } }),
+    db.advisorFact.create({ data: { organizationId: org, key, text: answer, valueJson: JSON.stringify({ kind: "answer", topic, answer }), source: "owner_answer", quote: answer, confirmedById: userId, confirmedAt: now } }),
+  ]);
+  return true;
+}
+
+/** The first advice, kept with the facts it stood on that day. A later one is added beside it; none is rewritten. */
+export async function keepSnapshot(org: string, threadId: string, kept: KeptSnapshot, cost: { model: string; promptTokens: number; completionTokens: number; cents: number; dropped: number; critical: number }): Promise<string> {
+  const said = kept.snapshot.advice.map((a, i) => `${i + 1}. ${a.title}`).join(" ");
+  return addMessage(org, threadId, "advisor", `First advice. ${said}`, { kept, ...cost }, "snapshot");
+}
+
+/** The company's newest advice, or null when none was made (or the kept one cannot be read back). */
+export async function latestSnapshot(org: string): Promise<KeptSnapshot | null> {
+  const m = await db.advisorMessage.findFirst({ where: { organizationId: org, role: "advisor", kind: "snapshot" }, orderBy: { createdAt: "desc" }, select: { metaJson: true } });
+  if (!m?.metaJson) return null;
+  try {
+    return cleanKept((JSON.parse(m.metaJson) as { kept?: unknown }).kept);
+  } catch {
+    return null;
+  }
 }

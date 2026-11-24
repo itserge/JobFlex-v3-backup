@@ -6,11 +6,12 @@ import "server-only";
 // already asked ./access canUseAdvisor; these functions are given the company's id and read nothing outside it.
 import { db } from "@/lib/db";
 import { parseTradeTypes } from "@/lib/tradeTypes";
-import { cleanFocus, type FocusRecord } from "./focus";
+import { cleanFocus, goalName, type FocusRecord } from "./focus";
 import { asOfLabel, dataState, knownFacts, knownTiles, placeOf, ASK_YOU, type DataState, type KnownFact, type KnownRaw } from "./known";
-import { WINDOW_LABEL, aging, metrics, type Aging, type Metric, type NumbersRaw, type WindowDays } from "./numbers";
+import { WINDOW_LABEL, aging, metrics, money, type Aging, type Metric, type NumbersRaw, type WindowDays } from "./numbers";
 import { readNumbers } from "./numbersServer";
-import { readDraft, savedFacts, type SavedFact } from "./profile";
+import { latestSnapshot, readDraft, savedFacts, toldFacts, type SavedFact } from "./profile";
+import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
 
 const focusKey = (org: string) => `advisor:focus:${org}`;
@@ -76,10 +77,49 @@ export type AdvisorView = {
   /** What the owner told the Advisor and confirmed (its own notes), and what it understood but has not been told to keep. */
   told: SavedFact[];
   draft: DraftView;
+  /** The owner's answers to the Advisor's own questions (stage 7), shown beside what they told it. */
+  answers: { topic: string; ask: string; text: string }[];
+  /** The newest first advice, with when it was made on the company's clock; null when none has been made. */
+  snapshot: (SnapshotView & { madeLabel: string }) | null;
+  /** Is there enough to ask for a first advice? (./snapshot readyFor) */
+  snapshotReady: boolean;
 };
 
-export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft): AdvisorView {
-  return { focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
+/** What never goes to the model that writes the advice: the company's name and its street address. */
+const NOT_SENT = new Set(["name", "address"]);
+
+/**
+ * The numbered facts a first advice is made from, for one company at one moment. Always the last 90 days. They are
+ * counts, totals and what the owner said — the company's name and street address are left out (the town and state
+ * stay: weather and season matter to a contractor), and no client, lead or record is in them at all.
+ */
+export function snapshotFacts(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: ToldFact[]): SnapFact[] {
+  const owed = aging(nums);
+  const town = placeOf(raw.company.address);
+  return assemble({
+    goal: focus.primary,
+    goalName: goalName(focus.primary),
+    also: focus.also.map((g) => goalName(g)),
+    told,
+    known: [...knownFacts(raw).filter((f) => !NOT_SENT.has(f.id)), ...(town ? [{ id: "place", label: "Where the company is", value: town, recorded: true }] : [])].map((f) => ({ id: f.id, label: f.label, value: f.value, recorded: f.recorded })),
+    metrics: metrics(nums).map((m) => ({ id: m.id, title: m.title, value: m.value, count: m.count, what: m.what, caveats: m.caveats, label: m.label })),
+    windowLabel: WINDOW_LABEL[nums.windowDays],
+    aging: { known: owed.known, total: money(owed.total), n: owed.n, late: owed.late > 0 ? money(owed.late) : null, note: owed.note },
+  });
+}
+
+/** A kept advice as the page shows it: the question already answered since is not asked again. */
+export function shownSnapshot(kept: KeptSnapshot, told: ToldFact[], raw: Pick<KnownRaw, "company">): SnapshotView & { madeLabel: string } {
+  const answered = told.filter((t) => t.key.startsWith("q.")).map((t) => t.key.slice(2));
+  return { ...snapshotView(kept, answered), madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }) };
+}
+
+export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null): AdvisorView {
+  const answers = all.flatMap((t) => {
+    const topic = t.key.startsWith("q.") ? t.key.slice(2) : "";
+    return isTopic(topic) ? [{ topic, ask: TOPICS[topic].ask, text: t.text }] : [];
+  });
+  return { answers, snapshot: kept ? shownSnapshot(kept, all, raw) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */
@@ -87,6 +127,6 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   const now = new Date();
   const [focus, raw] = await Promise.all([readFocus(org), readKnown(org, now)]);
   if (!raw) return null;
-  const [nums, told, draft] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId)]);
-  return viewOf(focus, raw, nums, told, draft);
+  const [nums, told, draft, all, kept] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org)]);
+  return viewOf(focus, raw, nums, told, draft, all, kept);
 }

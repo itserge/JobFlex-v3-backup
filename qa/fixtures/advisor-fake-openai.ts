@@ -16,6 +16,16 @@
 //     "timeout"                 → a 504                             (the page's error line)
 //     anything else             → no fields                         ("I could not pick a fact out of that")
 //   Every call is logged with what was sent, so a walk can read the log and see that no record went with the words.
+//   The first advice (stage 7; its user message starts "THE FACTS:") — by what the facts say:
+//     the goal is "Improve operations"  → advice in which everything is made up (a percentage, a study, a profit
+//                                         figure): lib/advisor/snapshot checkSnapshot must refuse it whole
+//     the goal is "Get more customers"  → the same made-up advice the first time; asked again (a second user
+//                                         message, "A checker threw out your answer…") it writes it properly
+//     "[t.q.terms]" is among the facts  → a second read that uses the answer (its first title changes)
+//     anything else                     → two sound pieces of advice, PLUS what a careless model would add, which
+//                                         the checker must throw out: a third piece built on "a 30% deposit", a
+//                                         step with "$2,000", a fact id that was never given, a page that is not
+//                                         JobFlex's, a made-up target in "measure", a score in the 30-day plan
 //   The speech model too (stage 6): POST /v1/audio/transcriptions answers with the next line a walk queued through
 //   POST /v1/__say {"text": "…"} — or {"status": 500} to fail once, {"text": ""} for a quiet room. With nothing
 //   queued it answers "Thank you." (what a speech model makes of silence), which the Advisor must throw away. What
@@ -56,6 +66,60 @@ function advisorAnswer(said: string): { status: number; content: string } {
   if (/three crews/i.test(said)) return { status: 200, content: JSON.stringify({ fields: [{ id: "crews", quote: "three crews", n: 3 }] }) };
   if (/120 thousand/i.test(said)) return { status: 200, content: JSON.stringify({ fields: [{ id: "monthlySales", quote: "120 thousand", min: 120000, max: 120000, approx: false }] }) };
   return { status: 200, content: JSON.stringify({ fields: [] }) };
+}
+
+const SNAP_ADVICE_CASH = {
+  area: "paid",
+  title: "Find out how long your money takes to come in before you add work",
+  why: "You told me cash is your worry and that you want to double the business. More work means more materials and payroll going out before the customer pays, and I do not know how your customers pay you.",
+  basedOn: ["t.worry", "t.goal", "t.monthlySales", "u.terms", "u.owed", "x.bank-statement"],
+  causes: ["Most of the price is collected only at the end of a job", "Materials are bought for several jobs at once before any of them pays", "Jobs are priced too tight, so little is left after paying the crews"],
+  thisWeek: ["List the last 5 finished jobs: the day you started, the day you were paid in full, and what you paid out in between", "Set aside $2,000 a week as a cushion", "Write down how each of those customers paid: deposit, progress, final", "Add up what is still unpaid today, by how old it is"],
+  where: "financials",
+  alternative: "If the list shows you are paid quickly, cash is not the brake: look at how full your crews are instead.",
+  wouldChange: "Knowing how customers pay you, and how long your cash would last with no money coming in.",
+  measure: "A 20% shorter wait for payment within a month.",
+};
+const SNAP_ADVICE_PHONE = {
+  area: "leads",
+  title: "Take yourself off the phone for new leads before you buy more of them",
+  why: "You told me you are on the phone all day and that your leads come from Google and referrals. Doubling the leads doubles the calls that land on you.",
+  basedOn: ["t.holdsBack", "t.leadSources", "r.leads", "u.reply"],
+  causes: ["Every new lead reaches you personally first", "Customers on running jobs call you with questions the crew lead could answer"],
+  thisWeek: ["For 7 days, write down every new lead and how long it waited for a first reply", "Pick one person, or the AI desk, to take first calls, and try it for one week"],
+  where: "billing/settings",
+  alternative: "If leads already hear back within the hour, the phone time is something else: estimates, or questions on running jobs.",
+  wouldChange: "How fast a new lead hears back today.",
+  measure: "After one week: how many first calls reached you, against how many reached the person you picked.",
+};
+const SNAP_ADVICE_DEPOSIT = {
+  area: "quotes",
+  title: "Ask for a 30% deposit on every job",
+  why: "Studies show contractors who take deposits have a 15% better margin.",
+  basedOn: ["t.worry"],
+  causes: ["No deposit is asked for", "Customers are not told the terms up front"],
+  thisWeek: ["Add a 30% deposit line to every proposal", "Tell each customer about it when you quote"],
+  where: "proposals",
+  alternative: "Ask for progress payments instead of a deposit.",
+  wouldChange: "Learning that customers already pay a deposit.",
+};
+
+function advisorSnapshot(facts: string, again: boolean): { status: number; content: string } {
+  if (/\[t\.goal\][^\n]*Improve operations/.test(facts) || (/\[t\.goal\][^\n]*Get more customers/.test(facts) && !again)) {
+    return { status: 200, content: JSON.stringify({ headline: "Your business health score is 72 out of 100.", advice: [SNAP_ADVICE_DEPOSIT, { ...SNAP_ADVICE_DEPOSIT, area: "keep", title: "Your profit is about $18,000 a month, so hire a manager", why: "The industry average for a company your size is higher than that." }] }) };
+  }
+  const second = facts.includes("[t.q.terms]");
+  return {
+    status: 200,
+    content: JSON.stringify({
+      headline: second ? "Now that I know how your customers pay, the first thing to look at is the gap between paying for a job and being paid for it." : "You have steady work and a clear goal, but whether growing is safe depends on cash, and I do not yet know how your money comes in.",
+      advice: [second ? { ...SNAP_ADVICE_CASH, title: "Change how new jobs are paid before you take on more of them", basedOn: ["t.q.terms", "t.worry", "t.goal", "u.cash"], wouldChange: "How long your cash would last with no money coming in." } : SNAP_ADVICE_CASH, SNAP_ADVICE_PHONE, SNAP_ADVICE_DEPOSIT],
+      question: second ? { topic: "terms", why: "Already answered: the checker must move on to the next one." } : { topic: "terms", why: "If most of the price comes at the end, more jobs make the cash gap bigger, not smaller." },
+      plan7: ["Day 1–2: list the last 5 finished jobs with the start date, the paid-in-full date and what went out in between", "Day 3: write down how each customer paid", "Day 4–7: log every new lead and how long it waited"],
+      plan30: ["If money comes in slowly: change how new jobs are paid before taking on more", "If money comes in quickly: look at how full the crews are", "By then your business health score should be 85 out of 100"],
+      track: ["Every invoice and every payment, so who owes you is a recorded number", "The cost of each finished job"],
+    }),
+  };
 }
 
 function completion(model: string, content: string) {
@@ -123,6 +187,14 @@ const server = http.createServer((req, res) => {
     const messages = body.messages ?? [];
     const user = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
     const model = body.model || "gpt-4o";
+    const factsMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE FACTS:"))?.content;
+    if (factsMessage) {
+      const user = factsMessage;
+      const a = advisorSnapshot(user, messages.some((m) => m.role === "user" && m.content.startsWith("A checker threw out your answer")));
+      console.log(`[fake-openai] advisor advice ${a.status} ← ${user.split("\n").length - 1} facts`);
+      if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), advice: true, model, messages })}\n`);
+      return send(200, { ...completion(model, a.content), usage: { prompt_tokens: 3200, completion_tokens: 1800, total_tokens: 5000 } });
+    }
     const parts = user.split("THE CONTRACTOR'S TEXT:\n");
     if (parts.length < 2) return send(404, { error: { message: "not the Advisor's prompt" } });
     const said = parts[parts.length - 1].trim();

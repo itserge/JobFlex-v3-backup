@@ -234,3 +234,47 @@
   .root[data-nest] .micBtn { width: 84px; height: 84px; }
   .root[data-nest] .micBtn .ic { width: 36px; height: 36px; }
 }
+
+/* ── stage 7: the first advice — the route map and one card per piece of advice, in its area's colour ───────── */
+.root[data-nest] [data-tone="cash"] { --area: var(--emerald); --area-soft: color-mix(in srgb, var(--emerald) 10%, var(--paper-deep)); }
+.root[data-nest] [data-tone="costs"] { --area: var(--amber); --area-soft: color-mix(in srgb, var(--amber) 12%, var(--paper-deep)); }
+.root[data-nest] [data-tone="growth"] { --area: var(--accent); --area-soft: var(--accent-soft); }
+.root[data-nest] .lab { display: block; color: var(--ink-muted); font: 700 10.5px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .aHero { padding: 16px 16px; border: 2px solid var(--ink); border-left: 10px solid var(--accent); background: var(--paper); font-size: 18px; font-weight: 700; line-height: 1.35; text-wrap: pretty; }
+.root[data-nest] .cover { font-size: 13.5px; color: var(--ink-soft); }
+.root[data-nest] .cover b { color: var(--ink); font: 800 14px/1 var(--font-mono); }
+.root[data-nest] .map { display: grid; gap: 12px; }
+.root[data-nest] .mapRow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; background: linear-gradient(var(--ink), var(--ink)) 0 17px / 100% 2px no-repeat; }
+.root[data-nest] .stop { display: grid; justify-items: center; align-content: start; gap: 6px; min-height: 66px; padding: 0 0 4px; color: var(--ink); font: 700 11.5px/1.25 var(--font-sans); text-align: center; text-decoration: none; }
+.root[data-nest] .pin { display: grid; place-items: center; width: 36px; height: 36px; border: 2px solid var(--ink); border-radius: 50%; background: var(--area); color: #ffffff; font: 800 15px/1 var(--font-mono); }
+.root[data-nest] .stopNone { color: var(--ink-muted); }
+.root[data-nest] .stopNone .pin { border-style: dashed; background: var(--paper-deep); color: var(--ink-muted); }
+.root[data-nest] .adv { min-width: 0; border: 2px solid var(--ink); background: var(--paper-deep); scroll-margin-top: 72px; }
+.root[data-nest] .advTop { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 12px; background: var(--area); color: #ffffff; }
+.root[data-nest] .advNo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #ffffff; color: var(--ink); font: 800 14px/1 var(--font-mono); }
+.root[data-nest] .advArea { font: 800 13px/1.2 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; }
+.root[data-nest] .advWhen { margin-left: auto; padding: 2px 8px; border: 1.5px solid #ffffff; font: 800 10px/1.5 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+.root[data-nest] .advBody { display: grid; gap: 14px; padding: 14px 14px 10px; }
+.root[data-nest] .advTitle { font-size: 22px; font-weight: 800; line-height: 1.25; letter-spacing: 0; text-wrap: balance; }
+.root[data-nest] .advBody p { font-size: 15px; }
+.root[data-nest] .based { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.root[data-nest] .src { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; padding: 4px 8px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13px; }
+.root[data-nest] .src b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.root[data-nest] .src[data-src="told"] b { color: var(--emerald); }
+.root[data-nest] .src[data-src="calculated"] b { color: var(--ink); }
+.root[data-nest] .src[data-src="unknown"] { border-style: dashed; }
+.root[data-nest] .src[data-src="unknown"] b { color: var(--amber); }
+.root[data-nest] .todo { display: grid; gap: 7px; margin-top: 4px; }
+.root[data-nest] .todo li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 15px; }
+.root[data-nest] .todo li::before { content: ""; width: 16px; height: 16px; margin-top: 3px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-top: 12px; border-top: 1px solid var(--ink-line); }
+.root[data-nest] .pill { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-weight: 700; font-size: 13.5px; text-decoration: none; }
+.root[data-nest] .more { display: grid; gap: 10px; padding: 10px 12px; border: 1.5px dashed var(--ink-muted); background: var(--paper); }
+.root[data-nest] .more p { font-size: 14px; }
+.root[data-nest] .thinking { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 2px solid var(--ink); background: var(--paper); font-weight: 700; }
+.root[data-nest] .ask b { font-size: 16px; }
+@media (max-width: 768px) {
+  .root[data-nest] .stop { font-size: 10.5px; }
+  .root[data-nest] .pill { min-height: 44px; }
+  .root[data-nest] .advTitle { font-size: 20px; }
+}
