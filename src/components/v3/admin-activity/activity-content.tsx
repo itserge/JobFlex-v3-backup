@@ -19,6 +19,12 @@
 // the whole page to them — their counts, their trail and the screens they
 // opened — and "Working right now" lists everyone in the app this minute,
 // refreshed every half minute, one click from their trail.
+//
+// 2026-11-23 (owner: "add the complimentary accounts to see what they do … and
+// show how they buy something … and become a paying user — important to know
+// that it is from a free account"): the Complimentary accounts' own section
+// (./comp-section), a tag on their people and rows, their steps in the trail
+// ("Complimentary" filter), and ?who=comp to narrow the page to them.
 
 import type { Route } from "next";
 import Link from "next/link";
@@ -28,6 +34,9 @@ import { refreshWorkingNow } from "@/actions/adminActivity";
 import type { WorkingNowRow } from "@/lib/adminActivityRead";
 import type { ActivityInsights } from "@/lib/activityInsights";
 import { InsightsPanel } from "./insights-panel";
+import { CompSection } from "./comp-section";
+import type { CompActivity } from "@/lib/compPlan/activityRead";
+import { COMP_TAG_WORDS, isCompTrailKind, type CompTag } from "@/lib/compPlan/journey";
 import { longDate, money, relative, shortDate } from "@/lib/format";
 import { TEAM_TZ } from "@/lib/adminTasks/teamShared";
 import { Chip, Empty, Ic, KpiStrip, Sheet, type Tone, cx, useMdl, useReveal } from "@/components/v3/admin-influencers/admin-ui";
@@ -57,6 +66,8 @@ export interface ActivityUserRow {
   /** Estimates made: roof measurements, HVAC sizings. */
   roof: number;
   hvac: number;
+  /** A member of a Complimentary company: still free, or bought a plan from it (null: neither). */
+  comp?: CompTag | null;
 }
 
 export interface ActivityEventDTO {
@@ -67,6 +78,8 @@ export interface ActivityEventDTO {
   actorId: string | null;
   actorName: string;
   orgName: string;
+  /** The row's company is a Complimentary one: still free, or bought a plan from it. */
+  comp?: CompTag | null;
   proposalId: string | null;
   leadId: string | null;
   clientId: string | null;
@@ -162,6 +175,17 @@ function describe(e: ActivityEventDTO): { verb: string; tone: Tone } {
       return { verb: "Plan changed by support", tone: "bp" };
     case "USAGE_RESET":
       return { verb: "Usage reset by support", tone: "bp" };
+    // A Complimentary company's steps (lib/compPlan/journey compSteps) — every purchase said to be from the free account.
+    case "COMP_CLAIMED":
+      return { verb: "Signed up free", tone: "bp" };
+    case "COMP_BOUGHT":
+      return { verb: "Bought a paid plan", tone: "ok" };
+    case "COMP_PAYING":
+      return { verb: "Started paying", tone: "ok" };
+    case "COMP_ENDED":
+      return { verb: "Paid plan ended", tone: "bad" };
+    case "COMP_ROOF":
+      return { verb: "Bought a roof report", tone: "ok" };
     default: {
       const words = e.kind.toLowerCase().replace(/_/g, " ");
       return { verb: words.charAt(0).toUpperCase() + words.slice(1), tone: "mute" };
@@ -169,17 +193,21 @@ function describe(e: ActivityEventDTO): { verb: string; tone: Tone } {
   }
 }
 
-type Group = "ALL" | "PROPOSALS" | "ESTIMATES" | "PEOPLE" | "SCREENS" | "OTHER";
+type Group = "ALL" | "PROPOSALS" | "ESTIMATES" | "PEOPLE" | "SCREENS" | "COMP" | "OTHER";
 const GROUPS: { key: Group; label: string }[] = [
   { key: "ALL", label: "All" },
   { key: "PROPOSALS", label: "Proposals" },
   { key: "ESTIMATES", label: "Estimates" },
   { key: "PEOPLE", label: "Leads & clients" },
   { key: "SCREENS", label: "Screens" },
+  { key: "COMP", label: "Complimentary" },
   { key: "OTHER", label: "Other" },
 ];
+/** Groups drawn only when the trail has a row of theirs. */
+const SOMETIMES: readonly Group[] = ["SCREENS", "COMP"];
 function groupOf(e: ActivityEventDTO): Exclude<Group, "ALL"> {
   if (e.kind === "SCREEN") return "SCREENS";
+  if (isCompTrailKind(e.kind)) return "COMP";
   if (e.kind === "ESTIMATE_ROOF" || e.kind === "ESTIMATE_HVAC") return "ESTIMATES";
   if (e.proposalId) return "PROPOSALS";
   if (e.leadId || e.clientId) return "PEOPLE";
@@ -211,11 +239,12 @@ const PAGE = 60;
 
 type PeekHandle = { open: (p: ProposalPeek, trail: ActivityEventDTO[]) => void };
 
-/** The page's address for a range and a search. */
-function hrefFor(range: ActivityRange, q: string): Route {
+/** The page's address for a range and a search (or the Complimentary accounts only). */
+function hrefFor(range: ActivityRange, q: string, comp = false): Route {
   const sp = new URLSearchParams();
   if (range !== "30") sp.set("range", range);
   if (q.trim()) sp.set("q", q.trim());
+  else if (comp) sp.set("who", "comp");
   const qs = sp.toString();
   return (qs ? `/admin/activity?${qs}` : "/admin/activity") as Route;
 }
@@ -232,6 +261,8 @@ export function AdminActivityContent({
   found,
   working: workingAtLoad,
   insights,
+  comp,
+  compOnly,
 }: {
   range: ActivityRange;
   users: ActivityUserRow[];
@@ -245,6 +276,10 @@ export function AdminActivityContent({
   working: WorkingNowRow[];
   /** The analyst's reading of the range (2026-10-28); null under a search or when the read failed. */
   insights: ActivityInsights | null;
+  /** The Complimentary accounts (2026-11-23); null under a search or when the read failed. */
+  comp: CompActivity | null;
+  /** The page narrowed to the Complimentary accounts' people (?who=comp): how many; null otherwise. */
+  compOnly: number | null;
   /** The server's clock at render. "4m ago" is drawn from it, so the server's
    *  HTML and the hydrating page agree (QA F-7f3279fd); this browser's clock
    *  takes over after mount. */
@@ -278,14 +313,14 @@ export function AdminActivityContent({
     const id = window.setInterval(() => void tick(), REFRESH_MS);
     return () => window.clearInterval(id);
   }, []);
-  const lookAt = useCallback(
-    (w: WorkingNowRow) => {
-      const term = w.email ?? w.name;
+  const lookFor = useCallback(
+    (term: string) => {
       setDraft(term);
       startSearch(() => router.push(hrefFor(range, term), { scroll: false }));
     },
     [range, router],
   );
+  const lookAt = (w: WorkingNowRow) => lookFor(w.email ?? w.name);
   // Days on the team's clock, never the machine's: the server runs on UTC.
   const when = { now: clock, timeZone: TEAM_TZ };
   const rootRef = useRef<HTMLDivElement>(null);
@@ -318,7 +353,7 @@ export function AdminActivityContent({
 
   const groupCounts = useMemo(() => {
     const base = userId ? feed.filter((e) => e.actorId === userId) : feed;
-    const c: Record<Group, number> = { ALL: base.length, PROPOSALS: 0, ESTIMATES: 0, PEOPLE: 0, SCREENS: 0, OTHER: 0 };
+    const c: Record<Group, number> = { ALL: base.length, PROPOSALS: 0, ESTIMATES: 0, PEOPLE: 0, SCREENS: 0, COMP: 0, OTHER: 0 };
     for (const e of base) c[groupOf(e)] += 1;
     return c;
   }, [feed, userId]);
@@ -365,7 +400,7 @@ export function AdminActivityContent({
         <div className="page-actions">
           <nav className={styles.range} aria-label="Range">
             {(Object.keys(RANGE_LABEL) as ActivityRange[]).map((r) => (
-              <Link key={r} href={hrefFor(r, q)} className={cx(styles.rangeBtn, r === range && styles.rangeOn)} aria-current={r === range ? "page" : undefined}>
+              <Link key={r} href={hrefFor(r, q, compOnly !== null)} className={cx(styles.rangeBtn, r === range && styles.rangeOn)} aria-current={r === range ? "page" : undefined}>
                 {RANGE_LABEL[r]}
               </Link>
             ))}
@@ -414,6 +449,11 @@ export function AdminActivityContent({
           <Link href={hrefFor(range, "")} onClick={() => setDraft("")}>
             Show everyone
           </Link>
+        </p>
+      ) : compOnly !== null ? (
+        <p className={styles.findNote} data-activity-comp-only>
+          Complimentary accounts only — the counts, the people and the trail below are their {compOnly === 1 ? "1 member's" : `${compOnly} members'`}, with every screen they opened
+          {range === "all" ? "" : ` in the last ${RANGE_LABEL[range].toLowerCase()}`}. <Link href={hrefFor(range, "")}>Show everyone</Link>
         </p>
       ) : null}
 
@@ -477,6 +517,19 @@ export function AdminActivityContent({
         )}
       </section>
 
+      {/* ── the Complimentary accounts (2026-11-23) ── */}
+      {!q ? (
+        <CompSection
+          comp={comp}
+          rangeWords={range === "all" ? "all time" : `the last ${RANGE_LABEL[range].toLowerCase()}`}
+          now={clock}
+          onlyHref={hrefFor(range, "", true)}
+          everyoneHref={hrefFor(range, "")}
+          compOnly={compOnly !== null}
+          onLook={lookFor}
+        />
+      ) : null}
+
       <KpiStrip
         cols={6}
         cells={[
@@ -532,6 +585,7 @@ export function AdminActivityContent({
                     {u.name}
                   </div>
                   <div className={ui.tdSub} title={u.email ?? undefined}>
+                    {u.comp ? <CompBadge tag={u.comp} /> : null}
                     {[u.orgName, u.role ? u.role.toLowerCase() : null, u.email && u.email !== u.name ? u.email : null].filter(Boolean).join(" · ") || "—"}
                   </div>
                 </div>
@@ -590,7 +644,7 @@ export function AdminActivityContent({
                 </button>
               </span>
             ) : null}
-            {GROUPS.filter((g) => g.key !== "SCREENS" || groupCounts.SCREENS > 0).map((g) => (
+            {GROUPS.filter((g) => !SOMETIMES.includes(g.key) || groupCounts[g.key] > 0).map((g) => (
               <button key={g.key} type="button" className={cx(ui.filter, group === g.key && ui.filterOn)} aria-pressed={group === g.key} onClick={() => setGroup(g.key)}>
                 {g.label}
                 <i>{groupCounts[g.key]}</i>
@@ -629,6 +683,7 @@ export function AdminActivityContent({
                       <span className={ui.tdLbl}>Member</span>
                       <div className={ui.tdName}>{e.actorName}</div>
                       <div className={ui.tdSub} title={e.orgName}>
+                        {e.comp ? <CompBadge tag={e.comp} /> : null}
                         {e.orgName}
                       </div>
                     </div>
@@ -670,6 +725,15 @@ export function AdminActivityContent({
 
       <ProposalSheet handleRef={peekRef} />
     </div>
+  );
+}
+
+/** A Complimentary company's person or row: still free, or bought a plan from the free account. */
+function CompBadge({ tag }: { tag: CompTag }) {
+  return (
+    <span className={cx(styles.compTag, tag === "from-comp" && styles.compTagBought)} data-comp-tag={tag}>
+      {COMP_TAG_WORDS[tag]}
+    </span>
   );
 }
 
