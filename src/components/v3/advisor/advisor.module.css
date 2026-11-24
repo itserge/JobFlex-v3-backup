@@ -286,3 +286,24 @@
   .root[data-nest] .pill { min-height: 44px; }
   .root[data-nest] .advTitle { font-size: 20px; }
 }
+
+/* ── stage 9: an answer to the owner's own question ──────────────────────── */
+.root[data-nest] .micSmall { width: 56px; height: 56px; }
+.root[data-nest] .micSmall .ic { width: 26px; height: 26px; }
+.root[data-nest] .decision { display: grid; gap: 16px; min-width: 0; padding-top: 16px; border-top: 2px solid var(--ink); }
+.root[data-nest] .asked { display: grid; gap: 6px; justify-items: start; }
+.root[data-nest] .asked p { font-size: 17px; font-weight: 700; }
+.root[data-nest] .aHero .lab { margin-bottom: 4px; }
+.root[data-nest] .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 6px; }
+.root[data-nest] .opt { display: grid; gap: 6px; align-content: start; min-width: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root[data-nest] .opt[data-undo="yes"] { border-color: var(--emerald); }
+.root[data-nest] .optHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.root[data-nest] .optHead b { font-size: 16px; }
+.root[data-nest] .opt p { font-size: 14px; }
+.root[data-nest] .opt i { color: var(--ink-muted); font-style: normal; font-weight: 700; }
+.root[data-nest] .rules { display: grid; gap: 8px; margin-top: 6px; }
+.root[data-nest] .rules li { padding: 10px 12px; border-left: 4px solid var(--accent); background: var(--paper); font-size: 15px; }
+@media (max-width: 768px) {
+  .root[data-nest] .micSmall { width: 64px; height: 64px; }
+}
+

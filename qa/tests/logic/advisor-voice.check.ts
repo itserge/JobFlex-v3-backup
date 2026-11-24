@@ -133,8 +133,9 @@ function main() {
     ok(/const URL_HEAR = "\/api\/advisor\/transcribe";/.test(hook) && (hook.match(/fetch\(/g) ?? []).length === 1 && /fetch\(URL_HEAR,/.test(hook), "a recording goes to the Advisor's own route and nowhere else");
     ok(!/use-deck-speech|\/api\/assistant\/|\/api\/deck\//.test(hook), "it is not the AI Operator's listener, and does not use its routes");
     ok(!/localStorage|sessionStorage|indexedDB|createObjectURL|download/.test(hook), "the recording is never stored or offered as a file");
-    ok(hook.indexOf("micHeldBy(ME)") > 0 && hook.indexOf("micHeldBy(ME)") < hook.indexOf("getUserMedia({"), "it asks whether another tool is listening before it opens the microphone");
-    ok(/noteMic\(ME, got\);/.test(hook), "and announces itself when it has it");
+    ok(hook.indexOf("micHeldBy(me.current)") > 0 && hook.indexOf("micHeldBy(me.current)") < hook.indexOf("getUserMedia({"), "it asks whether another tool is listening before it opens the microphone");
+    ok(/noteMic\(me\.current, got\);/.test(hook), "and announces itself when it has it");
+    ok(/export function useAdvisorMic\(onHeard: \(text: string\) => void, who: string = ME\)/.test(hook) && /who !== me\.current && stateNow\.current === "recording"\) finish\("taken"\)/.test(hook), "each of the Advisor's microphones has its own name, so two on one page take turns like any two voice tools");
     ok(/go\("idle", kind === "noMic" \? MIC_WORDS\.noMic : MIC_WORDS\.startFailed, true\)/.test(hook), "a microphone that will not start is said in its own words");
     ok(/if \(mine !== run\.current \|\| !alive\.current\) \{\s*for \(const t of got\.getTracks\(\)\) t\.stop\(\);/.test(hook), "a microphone that arrives after Cancel, or after the page was left, is closed again at once");
     ok(/document\.addEventListener\("visibilitychange", hidden\)/.test(hook) && /finish\("hidden"\)/.test(hook), "it never records in the background: a hidden page ends the recording");

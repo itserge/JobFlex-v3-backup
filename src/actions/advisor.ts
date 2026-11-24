@@ -1,6 +1,6 @@
 "use server";
 
-// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3, 5, 6 and 7). What a person can do: choose what they want
+// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3, 5, 6, 7 and 9). What a person can do: choose what they want
 // help with first; tell the Advisor about the business in their own words; answer what it will not guess; untick a
 // row; and Save. Every action asks the lock first (lib/advisor/access canUseAdvisor — the same rule as the page and
 // the menu), then the role. One of them — tellAdvisor — asks a model, after the day's spending limit, and with the
@@ -17,11 +17,12 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { readFocus, readKnown, shownSnapshot, snapshotFacts, writeFocus } from "@/lib/advisor/server";
+import { readFocus, readKnown, shownDecision, shownSnapshot, snapshotFacts, writeFocus } from "@/lib/advisor/server";
 import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
-import { addMessage, confirmDraft, keepAnswer, keepSnapshot, lastOwnerMessageId, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
-import { adviseFrom } from "@/lib/advisor/advise";
+import { addMessage, confirmDraft, keepAnswer, keepDecision, keepSnapshot, lastOwnerMessageId, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { adviseFrom, decideFrom } from "@/lib/advisor/advise";
+import { ASK_FIRST, DECISION_FAILED, DECISION_REFUSED, QUESTION_MAX, QUESTION_MIN, routeCase, type DecisionView, type KeptDecision } from "@/lib/advisor/decision";
 import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
 import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
 import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
@@ -227,3 +228,48 @@ export async function answerAdvisorQuestion(topic: string, answer: string): Prom
     return { ok: false, error: "Could not keep that answer. Try again." };
   }
 }
+
+// ── stage 9: the owner's own question ────────────────────────────────────────
+
+export type AskResult = { ok: true; decision: DecisionView & { madeLabel: string } } | { ok: false; error: string };
+
+/**
+ * "Ask me a question". In order: the lock, the role, a real question; the question is kept first (the owner's own
+ * words, typed or spoken); code decides which case it is; the numbered facts are put together by code and handed to
+ * lib/advisor/advise decideFrom — the day's limit, the model, its price, the checks, one second try — and what is
+ * left is kept beside the question and the facts it stood on. Nothing in JobFlex is changed or sent.
+ */
+export async function askAdvisor(question: string, how: "text" | "voice" = "text"): Promise<AskResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const asked = typeof question === "string" ? question.replace(/\s+/g, " ").trim().slice(0, QUESTION_MAX) : "";
+  if (asked.length < QUESTION_MIN) return { ok: false, error: ASK_FIRST };
+  try {
+    const now = new Date();
+    const [focus, raw] = await Promise.all([readFocus(g.org), readKnown(g.org, now)]);
+    if (!raw) return { ok: false, error: "Not found." };
+    const thread = await threadOf(g.org, g.userId);
+    await addMessage(g.org, thread.id, "owner", asked, { asked: true }, how === "voice" ? "voice" : "text");
+    const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
+    const def = routeCase(asked, focus.primary);
+    const facts = snapshotFacts(focus, raw, nums, told);
+    const approved = await sourcesForAdvice();
+    const decided = await decideFrom(asked, facts, focus.primary, def, approved);
+    if (!decided.ok) {
+      if (decided.error === "refused") console.warn(`[advisor] answer refused by its own checks after ${decided.tries} ${decided.tries === 1 ? "try" : "tries"} (${def.id}): ${[...new Set(decided.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
+      return { ok: false, error: decided.error === "limit" ? LIMIT_REACHED_ADVICE : decided.error === "off" ? AI_OFF : decided.error === "refused" ? DECISION_REFUSED : DECISION_FAILED };
+    }
+    const kept: KeptDecision = { v: 1, madeAt: now.toISOString(), goal: focus.primary, question: asked, facts, decision: decided.decision };
+    await keepDecision(g.org, thread.id, kept, { model: decided.model ?? "", promptTokens: decided.promptTokens, completionTokens: decided.completionTokens, cents: decided.cents, dropped: decided.dropped.length, critical: decided.critical });
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, decision: shownDecision(kept, told, raw, approved) };
+  } catch (err) {
+    logServerError("advisor:ask", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: DECISION_FAILED };
+  }
+}
+

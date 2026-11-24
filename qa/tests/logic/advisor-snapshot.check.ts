@@ -315,11 +315,11 @@ function main() {
     eq([shortNamesOf("Internal Revenue Service"), shortNamesOf("US Small Business Administration"), shortNamesOf("A blog")], [["IRS"], ["SBA"], []], "the short name a publisher goes by");
     // The server side of it.
     const advise = code("src/lib/advisor/advise.ts");
-    ok(/const sources = fitSources\(approved, facts\);/.test(advise) && advise.indexOf("fitSources(approved, facts)") < advise.indexOf("await writeSnapshot("), "only the sources that fit the company are handed to the model");
+    ok((advise.match(/const sources = fitSources\(approved, facts\);/g) ?? []).length === 2 && advise.indexOf("fitSources(approved, facts)") < advise.indexOf("writeSnapshot(facts, goal, fix, sources)"), "only the sources that fit the company are handed to the model");
     ok(/const approved = await sourcesForAdvice\(\);/.test(code("src/actions/advisor.ts")) && /adviseFrom\(benchFacts\(c\), c\.goal, await sourcesForAdvice\(\)\)/.test(code("src/lib/advisor/benchServer.ts")), "a tester's advice and the bench are both handed the approved sources, the same way");
     const ev = code("src/lib/advisor/evidenceServer.ts");
     ok(/const list = await approvedSources\(\)\.catch\(\(\) => \[\] as Source\[\]\);/.test(ev), "a library that cannot be read hands over nothing: advice is then a reasoned view, never blocked");
-    ok(/const approved = kept\?\.snapshot\.sources\.length \? await sourcesForAdvice\(\) : null;/.test(code("src/lib/advisor/server.ts")), "the page looks up today's library only when the advice on screen attached a source");
+    ok(/const approved = kept\?\.snapshot\.sources\.length \|\| asked\?\.decision\.sources\.length \? await sourcesForAdvice\(\) : null;/.test(code("src/lib/advisor/server.ts")), "the page looks up today's library only when the advice or the answer on screen attached a source");
   }
 
   // ── the questions it may ask ─────────────────────────────────────────────────
@@ -369,14 +369,16 @@ function main() {
     ok(/if \(!advised\.ok\) \{[\s\S]*?return \{ ok: false, error: /.test(make) && make.indexOf("if (!advised.ok)") < make.indexOf("await keepSnapshot(") && /advised\.error === "refused" \? SNAPSHOT_REFUSED/.test(make) && /advised\.error === "limit" \? LIMIT_REACHED_ADVICE/.test(make) && /cannot write advice until tomorrow/.test(LIMIT_REACHED_ADVICE), "advice that was refused, or stopped by the day's limit, is said in words and neither shown nor kept");
     ok(/readNumbers\(g\.org, DEFAULT_WINDOW, now\)/.test(make), "the advice always reads the same period, whatever the page shows");
     ok(!/db\.(?!user\b)\w+\.(create|update|upsert|delete)/.test(make) && !/writeSnapshot|checkSnapshot|readMeter|addSpend/.test(make), "making advice writes nothing itself and asks no model itself: one function does that, for a tester and for the bench alike");
-    // The one pipeline (lib/advisor/advise), shared with the test bench.
+    // The one pipeline (lib/advisor/advise), shared with the test bench and with answers to the owner's questions.
     const advise = code("src/lib/advisor/advise.ts");
-    const step = (needle: string) => { const i = advise.indexOf(needle); ok(i >= 0, `adviseFrom has ${needle}`); return i; };
-    const steps = [step("if (!(await readMeter()).open) return { ok: false, error: \"limit\""), step("await writeSnapshot(facts, goal, fix ? fix.map((d) => d.why) : null, sources)"), step("if (written.cents > 0) await addSpend(written.cents)"), step("checkSnapshot(written.raw, facts, goal, sources)"), step("if (checked.snapshot) return { ok: true, snapshot: checked.snapshot")];
-    ok(steps.every((v, i) => i === 0 || v > steps[i - 1]), "adviseFrom: the day's limit, the model, its price added, the checks, and only then an answer — in that order");
-    ok(/for \(let attempt = 1; attempt <= 2; attempt\+\+\)/.test(advise) && /if \(attempt === 2 \|\| !\(await readMeter\(\)\)\.open\) break;/.test(advise), "when nothing survives it is asked once more — only inside the day's limit, never a third time");
-    ok(/dropped\.push\(\.\.\.checked\.dropped\);\s*critical \+= checked\.critical;/.test(advise), "what was thrown out is counted from every try: a made-up line in a first answer was still made up");
-    ok(/return \{ ok: false, error: "refused", \.\.\.cost, dropped, critical \};/.test(advise) && !/from "@\/lib\/db"|\bdb\./.test(advise), "two failed tries are a refusal; the function itself reads and writes no record");
+    const core = advise.slice(advise.indexOf("async function twoTries<"), advise.indexOf("export type Advised"));
+    const step = (needle: string) => { const i = core.indexOf(needle); ok(i >= 0, `twoTries has ${needle}`); return i; };
+    const steps = [step("if (!(await readMeter()).open) return { ok: false, error: \"limit\""), step("await write(fix)"), step("if (written.cents > 0) await addSpend(written.cents)"), step("check(written.raw)"), step("if (checked.value) return { ok: true, value: checked.value")];
+    ok(steps.every((v, i) => i === 0 || v > steps[i - 1]), "the one path: the day's limit, the model, its price added, the checks, and only then an answer — in that order");
+    ok(/for \(let attempt = 1; attempt <= 2; attempt\+\+\)/.test(core) && /if \(attempt === 2 \|\| !\(await readMeter\(\)\)\.open\) break;/.test(core), "when nothing survives it is asked once more — only inside the day's limit, never a third time");
+    ok(/dropped\.push\(\.\.\.checked\.dropped\);\s*critical \+= checked\.critical;/.test(core), "what was thrown out is counted from every try: a made-up line in a first answer was still made up");
+    ok(/return \{ ok: false, error: "refused", \.\.\.cost, dropped, critical \};/.test(core) && !/from "@\/lib\/db"|\bdb\./.test(advise), "two failed tries are a refusal; the file itself reads and writes no record");
+    ok(/\(fix\) => writeSnapshot\(facts, goal, fix, sources\)/.test(advise) && /checkSnapshot\(raw, facts, goal, sources\)/.test(advise) && (advise.match(/await twoTries\(/g) ?? []).length === 2, "the first advice and an answer to a question both go through that one path, each with its own writer and its own checks");
     const answer = action.slice(action.indexOf("export async function answerAdvisorQuestion("));
     ok(answer.indexOf("await gate()") < answer.indexOf("isTopicAnswer(topic, answer)") && answer.indexOf("isTopicAnswer(topic, answer)") < answer.indexOf("keepAnswer(") && !/writeSnapshot|readOwnerWords|readMeter/.test(answer), "answering a question: the lock, one of the answers shown, kept — and no model");
     const profile = code("src/lib/advisor/profile.ts");
@@ -402,7 +404,7 @@ function main() {
     ok(page.indexOf("data-advisor-advice") < page.indexOf("data-advisor-numbers"), "the advice sits right under the company's card");
     ok(ADVISOR_STAGE.now >= 7 && ADVISOR_STAGE.of === 25, "stage 7 or later, of 25");
     ok(ADVISOR_TODAY.some((l) => /a first advice: up to three things/.test(l)) && ADVISOR_TODAY.some((l) => /no number that is not in your facts/.test(l)), "what works today says: a first advice, and its rules");
-    ok(ADVISOR_NOT_YET.some((l) => /cannot ask it your own question yet/.test(l)) && ADVISOR_NOT_YET.some((l) => /does not follow up on the plan yet/.test(l)), "what is not there yet says: your own question, and follow-up");
+    ok(ADVISOR_NOT_YET.some((l) => /does not follow up on the plan yet/.test(l)), "what is not there yet says: no follow-up on the plan");
   }
 
   console.log(fails ? `advisor-snapshot: ${fails} of ${n} FAILED` : `advisor-snapshot: ${n} checks ok`);

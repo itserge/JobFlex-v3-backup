@@ -40,7 +40,9 @@ export type AdvisorMic = {
 
 type Take = { blob: Blob; seconds: number; why: StopWhy };
 
-export function useAdvisorMic(onHeard: (text: string) => void): AdvisorMic {
+/** `who`: this microphone's own name, so two of the Advisor's microphones on one page never record at once. */
+export function useAdvisorMic(onHeard: (text: string) => void, who: string = ME): AdvisorMic {
+  const me = useRef(who);
   const [state, setState] = useState<MicState>("idle");
   const [seconds, setSeconds] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
@@ -144,7 +146,7 @@ export function useAdvisorMic(onHeard: (text: string) => void): AdvisorMic {
     const now = stateNow.current;
     if (now === "asking" || now === "recording" || now === "processing" || now === "unsupported") return;
     if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) return go("unsupported", MIC_WORDS.unsupported);
-    const other = micHeldBy(ME);
+    const other = micHeldBy(me.current);
     if (other) return go("idle", micTaken(other), true);
     kept.current = null;
     const mine = ++run.current;
@@ -164,7 +166,7 @@ export function useAdvisorMic(onHeard: (text: string) => void): AdvisorMic {
         return;
       }
       stream.current = got;
-      noteMic(ME, got);
+      noteMic(me.current, got);
       const mimeType = MIME_ORDER.find((m) => MediaRecorder.isTypeSupported(m));
       let rec: MediaRecorder;
       try {
@@ -236,7 +238,7 @@ export function useAdvisorMic(onHeard: (text: string) => void): AdvisorMic {
     };
     const taken = (e: Event) => {
       const who = (e as CustomEvent<{ who?: string }>).detail?.who;
-      if (who && who !== ME && stateNow.current === "recording") finish("taken");
+      if (who && who !== me.current && stateNow.current === "recording") finish("taken");
     };
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", hidden);

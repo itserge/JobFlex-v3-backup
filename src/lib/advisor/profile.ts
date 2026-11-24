@@ -3,6 +3,7 @@ import "server-only";
 // AdvisorFact). What the owner said, the draft of what the Advisor understood, and — only after the owner's Save —
 // the facts. Every row carries the company's id and every read asks by it. No JobFlex record is touched.
 import { db } from "@/lib/db";
+import { cleanKeptDecision, type KeptDecision } from "./decision";
 import { cleanKept, isTopic, isTopicAnswer, type KeptSnapshot, type ToldFact, type TopicId } from "./snapshot";
 import { FIELD_IDS, FIELD_META, cleanDraft, cleanValue, emptyDraft, toFacts, type Draft, type FieldGroup, type FieldId } from "./understand";
 
@@ -34,7 +35,7 @@ export async function writeDraft(org: string, threadId: string, draft: Draft | n
   await db.advisorThread.updateMany({ where: { id: threadId, organizationId: org }, data: { draftJson: draft && draft.fields.length ? JSON.stringify(cleanDraft(draft)) : null } });
 }
 
-export async function addMessage(org: string, threadId: string, role: "owner" | "advisor", body: string, meta: Record<string, unknown> | null = null, kind: "text" | "voice" | "snapshot" = "text"): Promise<string> {
+export async function addMessage(org: string, threadId: string, role: "owner" | "advisor", body: string, meta: Record<string, unknown> | null = null, kind: "text" | "voice" | "snapshot" | "decision" = "text"): Promise<string> {
   const m = await db.advisorMessage.create({ data: { organizationId: org, threadId, role, kind, body: body.slice(0, 8000), metaJson: meta ? JSON.stringify(meta) : null }, select: { id: true } });
   return m.id;
 }
@@ -137,3 +138,22 @@ export async function latestSnapshot(org: string): Promise<KeptSnapshot | null> 
     return null;
   }
 }
+
+// ── stage 9: an answer to the owner's own question ───────────────────────────
+
+/** The answer, kept with the question and the facts it stood on that day. A later one is added beside it. */
+export async function keepDecision(org: string, threadId: string, kept: KeptDecision, cost: { model: string; promptTokens: number; completionTokens: number; cents: number; dropped: number; critical: number }): Promise<string> {
+  return addMessage(org, threadId, "advisor", `Answer. ${kept.decision.answer}`, { keptDecision: kept, ...cost }, "decision");
+}
+
+/** The company's newest answer, or null when no question was answered yet (or the kept one cannot be read back). */
+export async function latestDecision(org: string): Promise<KeptDecision | null> {
+  const m = await db.advisorMessage.findFirst({ where: { organizationId: org, role: "advisor", kind: "decision" }, orderBy: { createdAt: "desc" }, select: { metaJson: true } });
+  if (!m?.metaJson) return null;
+  try {
+    return cleanKeptDecision((JSON.parse(m.metaJson) as { keptDecision?: unknown }).keptDecision);
+  } catch {
+    return null;
+  }
+}
+
