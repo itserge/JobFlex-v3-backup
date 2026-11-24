@@ -31,8 +31,46 @@
 :global(.jf-blueprint .content) .limit { display: grid; gap: 4px; font-size: 12px; font-weight: 700; }
 :global(.jf-blueprint .content) .input { width: 120px; min-height: 40px; padding: 6px 10px; border: 1.5px solid var(--ink, #0a0a0a); background: var(--paper-deep, #fff); font: 15px/1.4 var(--font-mono); }
 
+/* The test bench (2026-11-24). */
+:global(.jf-blueprint .content) .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+:global(.jf-blueprint .content) .medians { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 0 16px 14px; border: 1.5px solid var(--ink, #0a0a0a); }
+:global(.jf-blueprint .content) .median { display: grid; gap: 2px; padding: 8px 10px; border-right: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); border-bottom: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); font-size: 12px; min-width: 0; }
+:global(.jf-blueprint .content) .median b { font: 800 20px/1.1 var(--font-mono); }
+:global(.jf-blueprint .content) .median small { color: var(--muted); }
+:global(.jf-blueprint .content) .factList { margin: 8px 0 0; padding: 0; display: grid; gap: 4px; list-style: none; font-size: 13px; }
+:global(.jf-blueprint .content) .factList b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; margin-right: 4px; }
+:global(.jf-blueprint .content) .verdict { margin: 0 16px 12px; padding: 0; display: grid; gap: 4px; list-style: none; font-size: 13.5px; }
+:global(.jf-blueprint .content) .verdict li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; }
+:global(.jf-blueprint .content) .verdict li[data-ok="yes"] span { color: var(--ok, #1f7a4d); font-weight: 800; }
+:global(.jf-blueprint .content) .verdict li[data-ok="no"] { color: var(--bad, #a83232); font-weight: 700; }
+:global(.jf-blueprint .content) .three { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0; margin: 0 16px 14px; border: 1.5px solid var(--ink, #0a0a0a); }
+:global(.jf-blueprint .content) .answer { display: grid; gap: 8px; align-content: start; padding: 12px; border-right: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); font-size: 13.5px; line-height: 1.45; min-width: 0; }
+:global(.jf-blueprint .content) .answer:last-child { border-right: 0; }
+:global(.jf-blueprint .content) .answer ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; list-style: disc outside; }
+:global(.jf-blueprint .content) .answer li { display: list-item; }
+:global(.jf-blueprint .content) .answer p { margin: 0; }
+:global(.jf-blueprint .content) .colHead { font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .headline { font-weight: 700; }
+:global(.jf-blueprint .content) .adv { display: grid; gap: 4px; padding-top: 8px; border-top: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); }
+:global(.jf-blueprint .content) .adv small { color: var(--muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+:global(.jf-blueprint .content) .scores { display: grid; gap: 0; margin: 0 16px 6px; }
+:global(.jf-blueprint .content) .scoreRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); font-size: 13.5px; }
+:global(.jf-blueprint .content) .scoreRow small { display: block; color: var(--muted); }
+:global(.jf-blueprint .content) .scale { display: flex; gap: 4px; }
+:global(.jf-blueprint .content) .scoreBtn { width: 40px; height: 40px; border: 1.5px solid var(--ink, #0a0a0a); background: var(--paper-deep, #fff); font: 800 15px/1 var(--font-mono); cursor: pointer; }
+:global(.jf-blueprint .content) .scoreOn { background: var(--ink, #0a0a0a); color: #fff; }
+:global(.jf-blueprint .content) .noteField { display: grid; gap: 4px; margin: 10px 0; font-size: 12px; font-weight: 700; }
+:global(.jf-blueprint .content) .noteField textarea { min-height: 60px; padding: 8px 10px; border: 1.5px solid var(--ink, #0a0a0a); background: var(--paper-deep, #fff); font: 14px/1.4 var(--font-sans); resize: vertical; }
+:global(.jf-blueprint .content) .scores .actions { margin: 0 0 12px; }
+
 @media (max-width: 860px) {
   :global(.jf-blueprint .content) .two { grid-template-columns: minmax(0, 1fr); }
+  :global(.jf-blueprint .content) .three { grid-template-columns: minmax(0, 1fr); }
+  :global(.jf-blueprint .content) .answer { border-right: 0; border-bottom: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); }
+  :global(.jf-blueprint .content) .medians { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :global(.jf-blueprint .content) .scoreRow { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  :global(.jf-blueprint .content) .scoreBtn { width: 44px; height: 44px; }
+  :global(.jf-blueprint .content) .chips { justify-content: flex-start; }
   :global(.jf-blueprint .content) .cols { grid-template-columns: minmax(0, 1fr); }
   :global(.jf-blueprint .content) .checks li, :global(.jf-blueprint .content) .log li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }

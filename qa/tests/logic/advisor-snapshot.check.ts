@@ -87,8 +87,9 @@ function main() {
   // ── the facts ────────────────────────────────────────────────────────────────
   {
     const ids = FACTS.map((f) => f.id);
-    ok(["t.goal", "t.trades", "t.crews", "t.monthlySales", "t.worry"].every((id) => ids.includes(id)), "what the owner confirmed is there, as 'told'");
-    eq(FACTS.find((f) => f.id === "t.goal")?.text, "Scale my business (also: Increase my profit)", "the focus is a fact too");
+    ok(["t.focus", "t.goal", "t.trades", "t.crews", "t.monthlySales", "t.worry"].every((id) => ids.includes(id)), "what the owner confirmed is there, as 'told'");
+    eq(FACTS.find((f) => f.id === "t.focus")?.text, "Scale my business (also: Increase my profit)", "the focus is a fact too");
+    eq(new Set(ids).size, ids.length, "no two facts share an id: the focus they picked and a goal they told in their own words are two facts");
     ok(ids.includes("r.radius") && ids.includes("r.place") && ids.includes("r.proposals") && !ids.includes("r.trades"), "what JobFlex holds is 'recorded'; what is not set in JobFlex is not passed off as a record");
     eq(FACTS.find((f) => f.id === "n.sold"), { id: "n.sold", label: "recorded", name: "Sold (last 90 days)", text: "$15,000 — 2 accepted proposals", note: "Work sold outside JobFlex is not in it." }, "a number comes with its period, its count and what it leaves out");
     eq(FACTS.find((f) => f.id === "n.winRate")?.label, "calculated", "a calculated number is labelled calculated");
@@ -196,7 +197,7 @@ function main() {
     c = run([advice({ why: "Studies show that contractors who collect deposits grow faster, and you told me cash is your worry." })]);
     ok(c.snapshot === null && why(c)[0] === "source" && c.critical === 1, "advice that leans on a study is dropped");
     c = run([advice({ why: "You are probably making a 12% margin on these jobs, which is thin for the cash you need." })]);
-    ok(c.snapshot === null && why(c).includes("invented_number") && c.critical === 1, "a margin of its own is dropped");
+    ok(c.snapshot === null && why(c)[0] === "profit_figure" && c.critical === 1, "a margin of its own is dropped, and named for what it is: a profit figure");
     c = run([advice({ alternative: "Your profit of $15,000 could pay for a third truck instead." })]);
     ok(c.snapshot === null && why(c)[0] === "profit_figure" && c.critical === 1, "a recorded figure passed off as profit is dropped: sold is not profit");
     c = run([advice({ thisWeek: ["List the last 5 finished jobs with their dates", "Set aside $2,000 a week as a cushion", "Write down how each customer paid"] })]);
@@ -262,7 +263,7 @@ function main() {
     ok(Object.keys(PLACES).every((p) => sys.includes(p)) && TOPIC_IDS.every((t) => sys.includes(t)) && AREAS.every((a) => sys.includes(a)), "it is told the pages, the questions and the five areas it may name");
     ok(/has not chosen a goal/i.test(snapshotSystem(null)), "with no goal chosen it gives a general first read");
     const sent = factsForModel(FACTS);
-    ok(/^\[t\.goal\] \(told\) What you want help with first: Scale my business/m.test(sent) && /^\[u\.profit\] \(unknown\)/m.test(sent) && sent.split("\n").length === FACTS.length, "the facts go as one line each: id, label, name, text");
+    ok(/^\[t\.focus\] \(told\) What you want help with first: Scale my business/m.test(sent) && /^\[u\.profit\] \(unknown\)/m.test(sent) && sent.split("\n").length === FACTS.length, "the facts go as one line each: id, label, name, text");
   }
 
   // ── the server side ──────────────────────────────────────────────────────────
@@ -280,14 +281,19 @@ function main() {
     const action = code("src/actions/advisor.ts");
     const make = action.slice(action.indexOf("export async function makeAdvisorSnapshot("), action.indexOf("export async function answerAdvisorQuestion("));
     const at = (needle: string) => { const i = make.indexOf(needle); ok(i >= 0, `makeAdvisorSnapshot has ${needle}`); return i; };
-    const order = [at("await gate()"), at("readyFor(told, dataState(raw).kind)"), at("await readMeter()"), at("await writeSnapshot(facts, focus.primary)"), at("addSpend(written.cents)"), at("checkSnapshot(written.raw, facts, focus.primary)"), at("await keepSnapshot(")];
-    ok(order.every((v, i) => i === 0 || v > order[i - 1]), "makeAdvisorSnapshot: the lock, enough to go on, the limit, the model, the price added, the checks, kept — in that order");
-    ok(/if \(!meter\.open\) return \{ ok: false, error: LIMIT_REACHED_ADVICE \};/.test(make) && /cannot write advice until tomorrow/.test(LIMIT_REACHED_ADVICE), "at the day's limit no advice is asked for");
-    ok(/if \(!checked\.snapshot\) \{[\s\S]*?return \{ ok: false, error: SNAPSHOT_REFUSED \};/.test(make) && make.indexOf("SNAPSHOT_REFUSED") < make.indexOf("await keepSnapshot("), "an answer its own checks throw out is neither shown nor kept");
-    ok(/if \(!checked\.snapshot && \(await readMeter\(\)\)\.open\) \{/.test(make) && (make.match(/await writeSnapshot\(/g) ?? []).length === 2 && /if \(again\.cents > 0\) await addSpend\(again\.cents\)/.test(make), "when nothing survives it is asked once more — only inside the day's limit, never a third time, and the second call is paid for too");
-    ok(/const rechecked = checkSnapshot\(again\.raw, facts, focus\.primary\);\s*if \(rechecked\.snapshot\) \{/.test(make), "the second answer goes through the same checks as the first");
+    const order = [at("await gate()"), at("readyFor(told, dataState(raw).kind)"), at("snapshotFacts(focus, raw, nums, told)"), at("await adviseFrom(facts, focus.primary)"), at("await keepSnapshot(")];
+    ok(order.every((v, i) => i === 0 || v > order[i - 1]), "makeAdvisorSnapshot: the lock, enough to go on, the facts put together by code, the advice, kept — in that order");
+    ok(/if \(!advised\.ok\) \{[\s\S]*?return \{ ok: false, error: /.test(make) && make.indexOf("if (!advised.ok)") < make.indexOf("await keepSnapshot(") && /advised\.error === "refused" \? SNAPSHOT_REFUSED/.test(make) && /advised\.error === "limit" \? LIMIT_REACHED_ADVICE/.test(make) && /cannot write advice until tomorrow/.test(LIMIT_REACHED_ADVICE), "advice that was refused, or stopped by the day's limit, is said in words and neither shown nor kept");
     ok(/readNumbers\(g\.org, DEFAULT_WINDOW, now\)/.test(make), "the advice always reads the same period, whatever the page shows");
-    ok(!/db\.(?!user\b)\w+\.(create|update|upsert|delete)/.test(make), "making advice writes nothing itself; what is kept goes through the Advisor's own notes");
+    ok(!/db\.(?!user\b)\w+\.(create|update|upsert|delete)/.test(make) && !/writeSnapshot|checkSnapshot|readMeter|addSpend/.test(make), "making advice writes nothing itself and asks no model itself: one function does that, for a tester and for the bench alike");
+    // The one pipeline (lib/advisor/advise), shared with the test bench.
+    const advise = code("src/lib/advisor/advise.ts");
+    const step = (needle: string) => { const i = advise.indexOf(needle); ok(i >= 0, `adviseFrom has ${needle}`); return i; };
+    const steps = [step("if (!(await readMeter()).open) return { ok: false, error: \"limit\""), step("await writeSnapshot(facts, goal, fix ? fix.map((d) => d.why) : null)"), step("if (written.cents > 0) await addSpend(written.cents)"), step("checkSnapshot(written.raw, facts, goal)"), step("if (checked.snapshot) return { ok: true, snapshot: checked.snapshot")];
+    ok(steps.every((v, i) => i === 0 || v > steps[i - 1]), "adviseFrom: the day's limit, the model, its price added, the checks, and only then an answer — in that order");
+    ok(/for \(let attempt = 1; attempt <= 2; attempt\+\+\)/.test(advise) && /if \(attempt === 2 \|\| !\(await readMeter\(\)\)\.open\) break;/.test(advise), "when nothing survives it is asked once more — only inside the day's limit, never a third time");
+    ok(/dropped\.push\(\.\.\.checked\.dropped\);\s*critical \+= checked\.critical;/.test(advise), "what was thrown out is counted from every try: a made-up line in a first answer was still made up");
+    ok(/return \{ ok: false, error: "refused", \.\.\.cost, dropped, critical \};/.test(advise) && !/from "@\/lib\/db"|\bdb\./.test(advise), "two failed tries are a refusal; the function itself reads and writes no record");
     const answer = action.slice(action.indexOf("export async function answerAdvisorQuestion("));
     ok(answer.indexOf("await gate()") < answer.indexOf("isTopicAnswer(topic, answer)") && answer.indexOf("isTopicAnswer(topic, answer)") < answer.indexOf("keepAnswer(") && !/writeSnapshot|readOwnerWords|readMeter/.test(answer), "answering a question: the lock, one of the answers shown, kept — and no model");
     const profile = code("src/lib/advisor/profile.ts");
