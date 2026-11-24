@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ASK_FIRST, CASES, CASE_IDS, DECISION_REFUSED, GENERAL_ANSWER, QUESTION_MAX, QUESTION_MIN, caseOf, checkDecision, cleanKeptDecision, decisionSchema, decisionSystem, decisionView, routeCase, stillMissing, type KeptDecision, type RawDecision } from "../../../src/lib/advisor/decision";
-import { PLACES, PROBLEM_WORD, TOPICS, assemble, type AssembleInput, type SnapSource, type ToldFact } from "../../../src/lib/advisor/snapshot";
+import { PLACES, PROBLEM_WORD, TOPICS, TOPIC_IDS, TOPIC_ORDER, assemble, calculated, isTopicAnswer, type AssembleInput, type SnapSource, type ToldFact } from "../../../src/lib/advisor/snapshot";
 import { ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "../../../src/lib/advisor/gate";
 
 let fails = 0;
@@ -61,14 +61,14 @@ const run = (raw: RawDecision, def = CREW, sources: SnapSource[] = []) => checkD
 function main() {
   // ── which case is it? Code decides ───────────────────────────────────────────
   {
-    eq([...CASE_IDS], ["noCash", "thirdCrew", "doubleAds"], "three cases it goes deep on: the prompt's cases 1, 2 and 3");
+    eq([...CASE_IDS], ["noCash", "thirdCrew", "doubleAds", "overBudget", "realProfit"], "five cases it goes deep on: the prompt's cases 1, 2, 3, 4 and 8");
     const route = (q: string) => routeCase(q, "scale").id;
     for (const q of ["We have plenty of work but no cash. Why?", "Why are we always out of money?", "I can't make payroll again this month", "We're busy but broke", "Where did all the money go?", "cash flow is killing us"]) eq(route(q), "noCash", `no cash: ${JSON.stringify(q)}`);
     for (const q of ["Should I hire a third crew?", "Is it time to add another crew", "thinking about hiring two more installers", "Do I bring on a second technician?", "should I hire?"]) eq(route(q), "thirdCrew", `another crew: ${JSON.stringify(q)}`);
     for (const q of ["Should I double my advertising?", "Is it worth spending more on Google ads", "I want to buy more leads", "should we do facebook marketing", "Would door hangers work?"]) eq(route(q), "doubleAds", `more advertising: ${JSON.stringify(q)}`);
     eq(route("Should I hire a third crew? We have no cash."), "noCash", "a hiring question that says there is no cash is a cash question first");
     eq(route("Should I hire someone to run our ads?"), "doubleAds", "advertising is weighed before the hire that would run it");
-    for (const q of ["Should I buy a new truck or lease it?", "Is it time to raise my prices?", "My partner wants out. What now?"]) eq(route(q), "other", `none of the three: ${JSON.stringify(q)}`);
+    for (const q of ["Should I buy a new truck or lease it?", "Is it time to raise my prices?", "My partner wants out. What now?"]) eq(route(q), "other", `none of the built cases: ${JSON.stringify(q)}`);
     eq(route("We added a dormer to the Smith job"), "other", "a word that only looks like 'ads' does not make it an advertising question");
     ok(CASE_IDS.every((id) => CASES[id].example.length > 10 && routeCase(CASES[id].example).id === id), "each case's own example question routes to it");
     ok(CASE_IDS.every((id) => CASES[id].needs.length >= 4 && CASES[id].needs.length <= 5 && CASES[id].needs.every((t) => t in TOPICS)), "each names the three to five things its decision turns on, from the questions code may ask");
@@ -205,7 +205,7 @@ function main() {
     ok(!/from "@\/lib\/db"|\bdb\.\w+\./.test(srv), "the file that asks for an answer reads no database");
     ok(/content: decisionSystem\(def, sources\.length > 0\)/.test(srv) && /content: `THE QUESTION:\\n\$\{question\}\\n\\nTHE FACTS:\\n\$\{factsForModel\(facts\)\}/.test(srv) && (srv.match(/role: "/g) ?? []).length === 3, "what is sent: the instructions for the case, the question, the numbered facts, the fitting sources — nothing else");
     const advise = code("src/lib/advisor/advise.ts");
-    ok(/\(fix\) => writeDecision\(question, facts, def, fix, sources\)/.test(advise) && /checkDecision\(raw, facts, goal, def, sources\)/.test(advise), "an answer goes through the same one path as the first advice: the limit, the model, the price, the checks, one second try");
+    ok(/\(fix\) => writeDecision\(question, facts, def, fix, sources\)/.test(advise) && /checkDecision\(raw, facts, goal, def, sources, question\)/.test(advise), "an answer goes through the same one path as the first advice: the limit, the model, the price, the checks, one second try");
     const action = code("src/actions/advisor.ts");
     const ask = action.slice(action.indexOf("export async function askAdvisor("));
     const at = (needle: string) => { const i = ask.indexOf(needle); ok(i >= 0, `askAdvisor has ${needle}`); return i; };
@@ -222,10 +222,75 @@ function main() {
     ok(/askAdvisor\(words, spoken \? "voice" : "text"\)/.test(view) && /"The Business Advisor \(your question\)"/.test(view), "the question can be spoken, through a microphone of its own name");
     ok(/never your company&apos;s name, a client or a record/.test(view) && /\{REASONED_VIEW\}/.test(view), "the card says what the AI is sent, and what a shown source does and does not vouch for");
     ok(!/toLocale(Date)?String/.test(view), "the card formats no date itself");
-    eq([ADVISOR_STAGE.now, ADVISOR_STAGE.of], [9, 25], "stage 9 of 25");
-    ok(ADVISOR_TODAY.some((l) => /ask it your own question/.test(l)) && ADVISOR_TODAY.some((l) => /one of them always a choice you can undo/.test(l)) && ADVISOR_NOT_YET.some((l) => /stage 10/.test(l)), "what works today says: your own question, and how it answers; what is not there yet says: two more cases with stage 10");
+    ok(ADVISOR_STAGE.now >= 9 && ADVISOR_STAGE.of === 25, "stage 9 or later, of 25");
+    ok(ADVISOR_TODAY.some((l) => /ask it your own question/.test(l)) && ADVISOR_TODAY.some((l) => /one of them always a choice you can undo/.test(l)) && ADVISOR_NOT_YET.some((l) => /gets a general answer, by the same rules/.test(l)), "what works today says: your own question, and how it answers; what is not there yet says: any other question gets a general answer");
   }
 
+
+  // ── stage 10: jobs that go over, and a profit figure (the prompt's cases 4 and 8) ───────────────────────────────
+  {
+    const route = (q: string) => routeCase(q, "profit").id;
+    for (const q of ["Our remodels keep running over budget. Why?", "Every kitchen costs more than I quoted", "we keep underbidding bathrooms", "cost overruns are eating us", "We lost money on the last three jobs", "My jobs always run over"]) eq(route(q), "overBudget", `over budget: ${JSON.stringify(q)}`);
+    for (const q of ["Am I really making money on my jobs?", "Our jobs are 40% profitable", "We make 40% on every job, so why is the account empty?", "I mark up 50 percent, is that enough margin?", "What is my real profit?", "how much do we actually make", "we run a forty percent margin"]) eq(route(q), "realProfit", `a profit figure: ${JSON.stringify(q)}`);
+    for (const q of ["Are we actually profitable?", "Is my business really profitable?", "Am I making any money?"]) eq(route(q), "realProfit", `what they really keep: ${JSON.stringify(q)}`);
+    eq(route("Do Google ads actually make money?"), "doubleAds", "'actually make money' said of the ads is an advertising question");
+    eq(route("Should I really hire a crew to make more money?"), "thirdCrew", "…and said of a hire, a hiring question");
+    eq(route("Our jobs are 40% profitable but we have no cash"), "realProfit", "a profit figure is looked at before the cash it is supposed to explain");
+    eq(route("We run 35% margins. Should I hire a third crew?"), "realProfit", "…and before a hire that would be built on it");
+    eq(route("Jobs run over budget and now we have no cash"), "noCash", "cash still comes before jobs that go over");
+    eq(route("Should I hire another crew? Our jobs keep running over."), "overBudget", "jobs that go over come before a way of growing");
+    for (const q of ["How do I make 20% more sales?", "Should I offer a 10% discount?", "Is a 30 percent deposit too much to ask?", "Can you go over my numbers with me?", "We lose money on ads"]) ok(!["realProfit", "overBudget"].includes(route(q)), `not a profit figure, not an overrun: ${JSON.stringify(q)} (${route(q)})`);
+
+    eq(stillMissing(CASES.overBudget, FACTS), ["overWhere", "changes", "overBudget", "jobCost"], "over budget turns on: where it goes over, changes in writing, how often, job cost");
+    eq(stillMissing(CASES.realProfit, FACTS), ["profitMeans", "overhead", "jobCost", "terms"], "a profit figure turns on: what it leaves out, overhead, job cost, how customers pay");
+
+    // The two new questions: tap answers like every other, and in every goal's order.
+    eq(TOPIC_IDS.length, 12, "twelve questions it may ask");
+    ok(isTopicAnswer("overWhere", "The customer added work") && isTopicAnswer("overWhere", "I'm not sure") && !isTopicAnswer("overWhere", "Bad luck"), "where a job goes over: one of the choices, or 'I'm not sure'");
+    ok(isTopicAnswer("profitMeans", "Only the materials and labor on the job") && isTopicAnswer("profitMeans", "All of that, plus overhead and my own pay") && !isTopicAnswer("profitMeans", "40%"), "what a profit figure leaves out: a choice, never a number");
+    ok(Object.values(TOPIC_ORDER).every((order) => order.length === TOPIC_IDS.length && new Set(order).size === TOPIC_IDS.length), "every goal's order holds every question once");
+
+    // What the owner takes off a job's price says what the figure is. Plain logic; no number of anyone's.
+    const basis = (answer: string) => calculated([{ key: "q.profitMeans", text: answer, value: null }]).find((f) => f.id === "c.profitBasis");
+    const b1 = basis("Only the materials and labor on the job");
+    ok(b1?.label === "calculated" && /before overhead/.test(b1.text) && /only the materials and labor/.test(b1.text) && /lower than that figure/.test(b1.note ?? "") && !/\d/.test(`${b1.text} ${b1.note}`), "'only materials and labor' → the figure is before overhead, said without a number");
+    ok(/materials, labor and subcontractors/.test(basis("Materials, labor and subcontractors")?.text ?? ""), "…the same with subcontractors taken off");
+    ok(basis("All of that, plus overhead and my own pay") === undefined && basis("I don't work it out") === undefined && basis("I'm not sure") === undefined, "nothing is concluded from the other answers");
+
+    // The first step is not the knee-jerk move.
+    const first = (def: typeof CREW, title: string) => checkDecision(answer({ first: { title, why: "You told me cash would last less than 2 weeks and that you are booked a month or more ahead.", thisWeek: ["List the last 5 finished jobs with their dates", "Write what each one cost against its price"] } }), FACTS, "profit", def);
+    for (const t of ["Pad every bid from now on", "Add a contingency to every estimate", "Increase your markup on remodels", "Replace the framing subcontractor"]) eq(first(CASES.overBudget, t).dropped[0]?.why, "jumps_ahead", `over budget — not first: ${JSON.stringify(t)}`);
+    for (const t of ["Add up what the last 5 finished jobs cost against their price", "Go through one finished job stage by stage", "Put every change in writing before the work starts", "Compare what each subcontractor quoted with what they billed"]) ok(first(CASES.overBudget, t).decision !== null, `over budget — a fine first step: ${JSON.stringify(t)}`);
+    for (const t of ["Hire an estimator", "Buy the second truck", "Raise your prices on remodels", "Spend more on Google ads", "Cut your prices to win more work"]) eq(first(CASES.realProfit, t).dropped[0]?.why, "jumps_ahead", `a profit figure — not first: ${JSON.stringify(t)}`);
+    for (const t of ["Take 3 finished jobs and write down everything each one cost", "Add up one month of overhead: office, trucks, insurance and your own pay", "Open your last 3 finished jobs and list what was taken off the price"]) ok(first(CASES.realProfit, t).decision !== null, `a profit figure — a fine first step: ${JSON.stringify(t)}`);
+    ok(CASES.overBudget.never?.sticks === false && CASES.realProfit.never?.sticks === false, "neither new case has a move that cannot be taken back");
+
+    // A figure the owner wrote in the question is theirs: saying it back is not making one up…
+    const Q = "Our jobs are 40% profitable. Should I spend $5,000 a month on ads?";
+    const back = answer({ assumes: "That the 40% you gave is what is left after everything is paid.", options: [option({ what: "Hold the $5,000 a month until three finished jobs have been checked by hand, for 30 days." }), option({ name: "Hire a third crew", what: "Take on a crew lead and two installers as employees.", undo: false })] });
+    let c = checkDecision(back, FACTS, "profit", CASES.realProfit, [], Q);
+    ok(c.decision !== null && c.critical === 0 && /40%/.test(c.decision.assumes ?? "") && /\$5,000/.test(c.decision.options[0].what), `the owner's own 40% and $5,000 may be said back (${JSON.stringify(c.dropped)})`);
+    c = checkDecision(back, FACTS, "profit", CASES.realProfit, []);
+    ok(c.critical > 0 && c.dropped.some((x) => x.why === "invented_number"), "without the question, the same figures are made up");
+    c = checkDecision(answer({ options: [option({ what: "Hold the $50,000 a month until three finished jobs have been checked by hand." }), option({ name: "Hire a third crew", what: "Take on a crew lead and two installers as employees.", undo: false })] }), FACTS, "profit", CASES.realProfit, [], Q);
+    ok(c.dropped.some((x) => x.why === "invented_number"), "a figure that is NOT in the question is still made up");
+    // …but a profit figure is still never stated, the owner's own included.
+    c = checkDecision(answer({ answer: "Yes. A 40% profit margin is strong, so there is room to spend more." }), FACTS, "profit", CASES.realProfit, [], Q);
+    ok(c.decision === null && c.dropped[0]?.why === "profit_figure" && c.critical === 1, "'a 40% profit margin is strong' is thrown out, even though 40% is the owner's own figure");
+    c = checkDecision(answer({ answer: "I cannot tell yet. The figure you gave may be what a job leaves before overhead, not what the business keeps." }), FACTS, "profit", CASES.realProfit, [], Q);
+    ok(c.decision !== null && c.critical === 0, "'the figure you gave may be before overhead' is kept");
+    // The question lends figures, not footing.
+    c = checkDecision(answer({ matters: ["t.asked"] }), FACTS, "profit", CASES.realProfit, [], Q);
+    ok(c.decision === null && c.dropped.some((x) => x.why === "no_basis"), "the question itself is not a fact an answer can stand on");
+
+    // What the model is told for the two.
+    const over = decisionSystem(CASES.overBudget);
+    ok(/OVERRUN/.test(over) && /SCOPE GROWTH/.test(over) && /agreed in writing/.test(over) && /stage-by-stage/.test(over) && /Do not tell them to pad every price/.test(over), "over budget: overrun against scope growth, a stage-by-stage look, changes in writing, no padding first");
+    const real = decisionSystem(CASES.realProfit);
+    ok(/Profit is NOT known to you/.test(real) && /do not write the number anywhere/.test(real) && /the figure you gave/.test(real) && /Without accusing/.test(real) && /what it leaves out/.test(real), "a profit figure: not confirmed, not corrected, not repeated; no accusing; ask what it leaves out");
+    ok(/or in the owner's own question/.test(real) && /never as something you confirm/.test(real) && /overWhere, changes, overBudget, jobCost/.test(over) && /profitMeans, overhead, jobCost, terms/.test(real), "the question's figures are the owner's; each case's own questions are offered");
+    ok(ADVISOR_TODAY.some((l) => /goes deep on five/.test(l)) && ADVISOR_TODAY.some((l) => /never confirms one, and never states one of its own/.test(l)) && ADVISOR_NOT_YET.some((l) => /ready to grow/.test(l)), "what works today says the five, and how a profit figure is treated; not yet: growth readiness");
+  }
   console.log(fails ? `advisor-decision: ${fails} of ${n} FAILED` : `advisor-decision: ${n} checks ok`);
   process.exit(fails ? 1 : 0);
 }

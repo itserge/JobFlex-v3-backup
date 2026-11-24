@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 9, of: 25, name: "Ask me a question" } as const;
+export const ADVISOR_STAGE = { now: 10, of: 25, name: "More questions I go deep on" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -98,7 +98,8 @@ export const ADVISOR_TODAY: readonly string[] = [
   "You tell it about your business in your own words, by talking or typing. It shows what it understood, and you save what is right.",
   "It gives a first advice: up to three things, the most important first, each with why, the steps for this week, another way, and what would change it.",
   "Under each piece of advice it shows what it stands on: what you told it, what JobFlex recorded, what it calculated, and what it does not know.",
-  "You can ask it your own question, by typing or talking. It goes deep on three: work but no cash, hiring another crew, and spending more on advertising.",
+  "You can ask it your own question, by typing or talking. It goes deep on five: work but no cash, hiring another crew, spending more on advertising, jobs that cost more than their price, and what you really keep.",
+  "A profit figure you give it stays yours: it explains what such a figure can and cannot mean and asks what it leaves out. It never confirms one, and never states one of its own.",
   "It answers with your choices — one of them always a choice you can undo — what it would do first, and a rule for deciding. Its first step is never the big move itself.",
   "It asks one question at a time, with answers to tap. “I’m not sure” is always an answer.",
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
@@ -109,7 +110,7 @@ export const ADVISOR_TODAY: readonly string[] = [
 
 export const ADVISOR_NOT_YET: readonly string[] = [
   "Most advice still shows no outside source: the library is small, and where nothing in it fits a point, the advice says it is a reasoned view.",
-  "Two more questions it will go deep on come with stage 10: remodels that run over budget, and “we are 40% profitable”. Any other question gets a general answer, by the same rules.",
+  "It does not say yet whether the business is ready to grow (growth readiness is the second part of stage 10). A question outside the five gets a general answer, by the same rules.",
   "It does not follow up on the plan yet (the Today page and check-ins come with stage 11).",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
   "It does not talk back, and it hears English only for now. No floating button (stage 12).",

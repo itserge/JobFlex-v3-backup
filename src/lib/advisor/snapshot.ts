@@ -69,6 +69,9 @@ export function areaOf(v: unknown): Area | null {
   return AREAS.find((a) => a === t || AREA_NAME[a].toLowerCase() === t) ?? null;
 }
 
+const PROFIT_JOB_ONLY = "Only the materials and labor on the job";
+const PROFIT_WITH_SUBS = "Materials, labor and subcontractors";
+const PROFIT_ALL = "All of that, plus overhead and my own pay";
 /**
  * The questions the Advisor may ask, one at a time. The model only picks WHICH (by id) and says why; the wording and
  * the choices are these, so nothing is asked that leads the owner, and every answer is one a person tapped.
@@ -84,6 +87,10 @@ export const TOPICS = {
   ownerTime: { ask: "Where does most of your own week go?", options: ["Selling and estimates", "Running the jobs", "Office and phones", "A bit of everything"], unknown: "Where your own week goes" },
   overBudget: { ask: "How often does a job cost more than you priced it?", options: ["Rarely", "Some jobs", "Most jobs", "I don't know until the end"], unknown: "How often a job costs more than its price" },
   changes: { ask: "When a customer changes the job, is the extra agreed in writing before the work?", options: ["Always", "Sometimes", "Rarely"], unknown: "Whether changes are agreed in writing before the work" },
+  // Stage 10. Where a job goes over tells an overrun (the same work cost more) from scope growth (more work was done).
+  overWhere: { ask: "When a job costs more than you priced it, where does it usually go over?", options: ["Labor took longer", "Materials cost more", "Subcontractors charged more", "The customer added work", "A bit of everything"], unknown: "Where the extra cost comes from when a job goes over" },
+  // Stage 10. "The missing cost definition": what a profit figure leaves out decides what the figure means.
+  profitMeans: { ask: "When you work out what a job made, what do you take off its price?", options: [PROFIT_JOB_ONLY, PROFIT_WITH_SUBS, PROFIT_ALL, "I don't work it out"], unknown: "What your profit figure leaves out" },
 } as const;
 export type TopicId = keyof typeof TOPICS;
 export const TOPIC_IDS = Object.keys(TOPICS) as TopicId[];
@@ -94,11 +101,11 @@ export const topicOptions = (id: TopicId): string[] => [...TOPICS[id].options, N
 export const isTopicAnswer = (id: TopicId, answer: unknown): answer is string => typeof answer === "string" && topicOptions(id).includes(answer);
 /** Which question comes first for a goal when the model picks none that is still open. */
 export const TOPIC_ORDER: Record<GoalId, TopicId[]> = {
-  understand: ["terms", "jobCost", "leads", "overhead", "ownerTime", "cash", "backlog", "reply", "overBudget", "changes"],
-  profit: ["jobCost", "overBudget", "terms", "overhead", "changes", "cash", "leads", "backlog", "reply", "ownerTime"],
-  customers: ["leads", "reply", "backlog", "terms", "ownerTime", "jobCost", "cash", "overhead", "overBudget", "changes"],
-  scale: ["backlog", "cash", "leads", "terms", "ownerTime", "jobCost", "overhead", "reply", "overBudget", "changes"],
-  operations: ["ownerTime", "backlog", "overBudget", "changes", "reply", "jobCost", "terms", "leads", "cash", "overhead"],
+  understand: ["terms", "jobCost", "leads", "overhead", "ownerTime", "cash", "backlog", "reply", "overBudget", "changes", "profitMeans", "overWhere"],
+  profit: ["jobCost", "profitMeans", "overBudget", "overWhere", "terms", "overhead", "changes", "cash", "leads", "backlog", "reply", "ownerTime"],
+  customers: ["leads", "reply", "backlog", "terms", "ownerTime", "jobCost", "cash", "overhead", "overBudget", "changes", "profitMeans", "overWhere"],
+  scale: ["backlog", "cash", "leads", "terms", "ownerTime", "jobCost", "overhead", "reply", "overBudget", "changes", "profitMeans", "overWhere"],
+  operations: ["ownerTime", "backlog", "overBudget", "overWhere", "changes", "reply", "jobCost", "terms", "leads", "cash", "overhead", "profitMeans"],
 };
 
 export type ToldFact = { key: string; text: string; value: FieldValue | null };
@@ -150,6 +157,11 @@ export function calculated(told: ToldFact[]): SnapFact[] {
   // Two things the owner said that do not agree are said to be so — never smoothed over, never "corrected".
   if (perJob && a && (a.min > perJob.max * 1.25 || a.max < perJob.min * 0.75)) {
     out.push({ id: "c.jobSizeGap", label: "calculated", name: "Two figures that do not agree", text: `You said a typical job is ${said(avg!.value)}, but your monthly sales divided by your jobs a month gives about ${moneySpan(perJob.min, perJob.max)} a job`, note: "One of the three figures is off, or they are not counting the same thing. Worth asking, not assuming." });
+  }
+  // What the owner takes off a job's price says what their profit figure is — and what it is not. Plain logic, no figure.
+  const basis = told.find((t) => t.key === "q.profitMeans")?.text;
+  if (basis === PROFIT_JOB_ONLY || basis === PROFIT_WITH_SUBS) {
+    out.push({ id: "c.profitBasis", label: "calculated", name: "What your profit figure covers", text: `It is what a job leaves before overhead: you told me you take off ${basis === PROFIT_JOB_ONLY ? "only the materials and labor on the job" : "materials, labor and subcontractors"}. Office, trucks, insurance and your own pay are not in it`, note: "So what the business keeps is lower than that figure, by an amount that is not known yet." });
   }
   return out;
 }

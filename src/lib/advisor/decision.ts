@@ -14,7 +14,12 @@
 //   · A RULE FOR DECIDING, in words: "if you find this, do that". No thresholds in numbers the facts do not hold.
 //   · WHAT IS STILL MISSING is code's list, not the model's: the handful of things each case turns on, less what the
 //     owner already told the Advisor. The one question asked comes from that list.
-// A question that is none of the three still gets an answer by the same rules, said to be a general one.
+// A question that is none of the built cases still gets an answer by the same rules, said to be a general one.
+//
+// Stage 10 (2026-11-24) adds the prompt's cases 4 and 8: "our jobs run over budget" (an overrun told apart from scope
+// growth) and a profit figure the owner states or asks about ("our jobs are 40% profitable") — where the Advisor
+// explains what such a figure can and cannot mean, asks what it leaves out, and never repeats or confirms it. A
+// figure the owner wrote in the question is theirs and may be said back; the profit rule still holds for every line.
 
 import { z } from "zod";
 import type { GoalId } from "./focus";
@@ -24,7 +29,7 @@ import { FACT_WORD, PLACES, TOPICS, TOPIC_ORDER, isGeneric, isTopic, lines, make
 export const QUESTION_MAX = 600;
 export const QUESTION_MIN = 8;
 
-export const CASE_IDS = ["noCash", "thirdCrew", "doubleAds"] as const;
+export const CASE_IDS = ["noCash", "thirdCrew", "doubleAds", "overBudget", "realProfit"] as const;
 export type CaseId = (typeof CASE_IDS)[number];
 
 export type CaseDef = {
@@ -45,6 +50,10 @@ export type CaseDef = {
    */
   never: { pattern: string; what: string; sticks: boolean } | null;
 };
+
+/** A percentage as people write or say it, and the words for what a job or a business makes. */
+const PCT = "(?:\\d{1,3}(?:\\.\\d+)?\\s?(?:%|percent\\b|per cent\\b)|(?:ten|fifteen|twenty|twenty[- ]five|thirty|thirty[- ]five|forty|forty[- ]five|fifty|sixty|seventy)\\s(?:percent|per cent)\\b)";
+const PROFIT = "(?:profit|profits|profitable|profitability|margin|margins|markup|mark-up)";
 
 export const CASES: Record<CaseId, CaseDef> = {
   noCash: {
@@ -77,6 +86,39 @@ export const CASES: Record<CaseId, CaseDef> = {
     needs: ["leads", "reply", "backlog", "cash"],
     never: { pattern: "^(double|increase|raise|boost|grow|up|spend more|put more)\\b.{0,50}\\b(ads?|advertising|marketing|budget|spend|google|facebook)\\b", what: "more advertising before the leads already paid for are answered", sticks: false },
   },
+  overBudget: {
+    id: "overBudget",
+    title: "Jobs that cost more than their price",
+    example: "Our remodels keep running over budget. Why?",
+    hears: /\bover[- ]?budget\b|\bover-?runs?\b|\b(run|runs|running|ran) (way |well |far )?over\b|\bcost(s|ing)? (me |us )?more than (i |we )?(quoted|bid|priced|estimated|planned|thought|expected|charged)\b|\b(blow|blew|blowing|blown) (the|my|our|every) budgets?\b|\b(lose|losing|lost) money on\b[^.?!]{0,30}\b(jobs?|projects?|remodels?|kitchens?|baths?|bathrooms?|additions?|roofs?|decks?|installs?)\b|\bunder-?(bid|bidding|priced|pricing|estimated|estimating|quoted|quoting)\b/i,
+    brief:
+      "Their jobs cost more than they were priced. Tell apart an OVERRUN — the same work cost more than planned: labor took longer, materials or subcontractors cost more, work was done twice, the job stood waiting — from SCOPE GROWTH — more work was done than was priced: the customer added or changed things, an allowance was too small, something was found once the work was opened up — and whether that extra work was agreed and billed or done on a handshake. Weigh: what the original price covered and what was left as an allowance, changes agreed in writing against changes simply done, what subcontractors quoted against what they billed, costs already committed on jobs still open, hours planned against hours worked, and customer decisions that came late. If they have only a story and no records, teach a stage-by-stage look at one job — what was priced, what is spent and committed so far, what it will still take to finish — and a checkpoint where no extra work starts before its price is agreed in writing. Do not tell them to pad every price or to replace people before they know where the jobs go over.",
+    needs: ["overWhere", "changes", "overBudget", "jobCost"],
+    never: { pattern: "^(raise|increase|pad|mark up)\\b.{0,50}\\b(prices?|markup|margins?|bids?|estimates?|quotes?)\\b|^(add|build in|put)\\b.{0,30}\\b(contingency|buffer|cushion|padding|markup)\\b|^(fire|replace|drop|switch|change)\\b.{0,40}\\b(subs?|subcontractors?|crews?|foreman|estimator|suppliers?)\\b", what: "padding every price, or replacing people, before knowing where the jobs go over", sticks: false },
+  },
+  realProfit: {
+    id: "realProfit",
+    title: "What you really keep",
+    example: "Am I really making money on my jobs?",
+    hears: new RegExp(
+      [
+        `${PCT}[^.?!]{0,60}\\b${PROFIT}\\b`,
+        `\\b${PROFIT}\\b[^.?!]{0,60}${PCT}`,
+        `\\b(?:make|making|made|clear|clearing|cleared|net|netting)\\s(?:about |around |roughly |like |at least |almost )?${PCT}\\s(?:on|per|a|each|every|from)\\b`,
+        // "really" only counts when it is about the owner's own business: "do Google ads really make money?" is about ads.
+        `\\b(?:am i|are we|do i|do we|i'm|i am|we're|we are|is (?:my|our|the) (?:company|business|shop)|are (?:my|our) jobs)\\b[^.?!]{0,20}\\b(?:real|really|actual|actually|true|truly)\\b[^.?!]{0,20}\\b(?:${PROFIT}|making (?:any )?money|make (?:any )?money)\\b`,
+        "\\b(?:am i|are we) (?:even |really |actually )?(?:making|losing) (?:any )?money\\b",
+        "\\bhow profitable\\b",
+        "\\bhow much (?:profit|do (?:i|we) (?:really |actually )?(?:make|keep|clear))\\b",
+        "\\bwhat(?: is| are|'s) (?:my|our) (?:real |actual |true )?(?:profit|profits|margin|margins)\\b",
+      ].join("|"),
+      "i",
+    ),
+    brief:
+      "The owner states a profit figure or asks what they really make. Profit is NOT known to you. If they gave a percentage or an amount, it is THEIR figure: do not confirm it, do not correct it, and do not write the number anywhere in your answer — call it “the figure you gave”. Without accusing them of anything, explain in plain words the difference between what a job leaves after its own labor, materials and subcontractors, and what the business keeps after overhead as well — office, trucks, insurance, fuel, software and the owner's own pay; and that a markup on cost and a margin on price are different things that are often mixed up. Say that the figure can be right for one of these and far off for another, and that you cannot tell which it is until you know what it leaves out. Ask for that. Give a way to check it by hand on a few finished jobs with their own numbers, never with numbers of yours. If cash is also short, say how a healthy-looking job figure and an empty account can both be true. If the question also asks about another decision — hiring, advertising, a purchase — say that it hangs on what the figure really is.",
+    needs: ["profitMeans", "overhead", "jobCost", "terms"],
+    never: { pattern: "^(hire|buy|lease|expand)\\b|^(spend|put)\\b.{0,50}\\b(ads?|advertising|marketing|trucks?|equipment)\\b|^(raise|cut|lower|drop|discount|increase)\\b.{0,30}\\b(prices?|rates?|bids?)\\b", what: "spending, hiring or changing prices on a profit figure that has not been checked", sticks: false },
+  },
 };
 
 const OTHER = (goal: GoalId | null): CaseDef => ({
@@ -89,10 +131,14 @@ const OTHER = (goal: GoalId | null): CaseDef => ({
   never: null,
 });
 
-/** Which case the owner's words are. Cash first: "should I hire, we have no cash" is a cash question before it is a hiring one. */
+/**
+ * Which case the owner's words are. A profit figure first: nothing is built on one that has not been checked. Then
+ * cash: "should I hire, we have no cash" is a cash question before it is a hiring one. Then jobs that go over, before
+ * any way of growing.
+ */
 export function routeCase(question: string, goal: GoalId | null = null): CaseDef {
   const q = question.toLowerCase();
-  for (const id of ["noCash", "doubleAds", "thirdCrew"] as const) if (CASES[id].hears!.test(q)) return CASES[id];
+  for (const id of ["realProfit", "noCash", "overBudget", "doubleAds", "thirdCrew"] as const) if (CASES[id].hears!.test(q)) return CASES[id];
   return OTHER(goal);
 }
 export const caseOf = (id: unknown, goal: GoalId | null = null): CaseDef => (typeof id === "string" && id in CASES ? CASES[id as CaseId] : OTHER(goal));
@@ -139,6 +185,9 @@ export type Decision = {
 
 export type CheckedDecision = { decision: Decision | null; dropped: Dropped[]; critical: number };
 
+/** The owner's question, as the judge sees it: a place figures may come from, never a fact. */
+const ASKED = "t.asked";
+
 /** A rule for deciding reads "If <what you find>, <what to do>". */
 const isRule = (t: string): boolean => /^if\b.{8,}?(,|\bthen\b)/i.test(t);
 
@@ -147,8 +196,10 @@ const isRule = (t: string): boolean => /^if\b.{8,}?(,|\bthen\b)/i.test(t);
  * needs. An answer without two real choices, without one that can be undone, without a rule for deciding, or whose
  * first step is the case's risky move, is not shown at all: half a decision is worse than none.
  */
-export function checkDecision(raw: RawDecision, facts: SnapFact[], goal: GoalId | null, def: CaseDef, sources: readonly SnapSource[] = []): CheckedDecision {
-  const judge = makeJudge(facts, sources);
+export function checkDecision(raw: RawDecision, facts: SnapFact[], goal: GoalId | null, def: CaseDef, sources: readonly SnapSource[] = [], question = ""): CheckedDecision {
+  // A figure the owner wrote in the question is theirs: saying it back is not making one up. It lends its figures to
+  // the number check only — it is not a fact an answer can stand on, and a profit figure is still never stated.
+  const judge = makeJudge(question ? [...facts, { id: ASKED, label: "told", name: "", text: question }] : facts, sources);
   const { ids, wrong, drop, keepLines, dropped } = judge;
   const out = (decision: Decision | null): CheckedDecision => ({ decision, dropped, critical: judge.critical() });
   const fail = (what: string, why: Problem): CheckedDecision => {
@@ -201,7 +252,7 @@ export function checkDecision(raw: RawDecision, facts: SnapFact[], goal: GoalId 
   if (rules.length < 2) return fail(answer, "no_rule");
   const causes = keepLines(raw.causes, 4, 220);
   if (causes.length < 2) return fail(answer, "one_cause");
-  const matters = [...new Set((raw.matters ?? []).map((x) => x.trim()).filter((x) => ids.has(x)))].slice(0, 8);
+  const matters = [...new Set((raw.matters ?? []).map((x) => x.trim()).filter((x) => ids.has(x) && x !== ASKED))].slice(0, 8);
   if (!matters.length) return fail(answer, "no_basis");
 
   const assumesText = tidy(raw.assumes, 300);
@@ -334,7 +385,7 @@ export function decisionSystem(def: CaseDef, withSources = false): string {
     `THIS QUESTION: ${def.brief}`,
     "",
     "RULES — a line that breaks one is thrown away by a checker, and an answer left without its parts is not shown at all:",
-    "- NUMBERS: use a dollar amount, a percentage or any figure ONLY if it appears in the facts, written the same way. Never work out a new figure, never suggest one of your own, never promise a return. Small counts of things to look at (“the last 5 jobs”) and lengths of time (“for 13 weeks”, “a 30-day trial”) are fine. A rule for deciding is said in words (“if most of them…”, “if the crews are booked more than a month ahead…”), not in figures the facts do not hold.",
+    "- NUMBERS: use a dollar amount, a percentage or any figure ONLY if it appears in the facts or in the owner's own question, written the same way. A figure from the question is THEIR figure: say it back as theirs, never as something you confirm. Never work out a new figure, never suggest one of your own, never promise a return. Small counts of things to look at (“the last 5 jobs”) and lengths of time (“for 13 weeks”, “a 30-day trial”) are fine. A rule for deciding is said in words (“if most of them…”, “if the crews are booked more than a month ahead…”), not in figures the facts do not hold.",
     withSources
       ? "- SOURCES: below the facts you are given SOURCES, each with an id, one exact quotation, what it supports and its limits. You may attach one or two — by id, in \"sources\" — ONLY when a quotation directly supports a point of your answer and its limits allow it for this company. Most answers need none; never stretch one to fit. A figure from a quotation may be used only if you attach that source, exactly as it states it — it is not a fact about this company and never a target. Apart from a source you attached, do not name an organisation, a study, a benchmark, an “industry average”, a “best practice”, a “rule of thumb” or what “most contractors” do."
       : "- NO SOURCES: you have no checked source. Do not name an organisation, a study, a benchmark, an “industry average”, a “best practice”, a “rule of thumb” or what “most contractors” do.",
