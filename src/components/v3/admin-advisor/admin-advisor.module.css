@@ -102,3 +102,14 @@
   :global(.jf-blueprint .content) .cols { grid-template-columns: minmax(0, 1fr); }
   :global(.jf-blueprint .content) .checks li, :global(.jf-blueprint .content) .log li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
+
+/* Stage 13 part 2: the test round. Three counts, and a test's id and verdict on the left. */
+:global(.jf-blueprint .content) .roundCounts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:global(.jf-blueprint .content) .roundHead { justify-content: flex-start; align-items: center; }
+:global(.jf-blueprint .content) .roundTest { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); }
+@media (max-width: 768px) {
+  :global(.jf-blueprint .content) .roundCounts { grid-template-columns: minmax(0, 1fr); }
+}
+/* Not tried yet is not a failure: muted, not red. */
+:global(.jf-blueprint .content) .verdict li[data-ok="wait"] { color: var(--muted, #666); }
+:global(.jf-blueprint .content) .verdict li[data-ok="wait"] b { color: var(--ink, #0a0a0a); }
