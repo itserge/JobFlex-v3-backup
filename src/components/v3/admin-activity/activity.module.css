@@ -102,3 +102,26 @@
   :global(.jf-blueprint .content .pmdl) .pCell:nth-child(-n+2) { border-bottom: 1.5px solid var(--ink); }
   :global(.jf-blueprint .content .pmdl) .pTimeline li { grid-template-columns: 1fr; gap: 3px; }
 }
+
+/* The Complimentary accounts (2026-11-23): company · signed up free · did · last seen · bought · action */
+:global(.jf-blueprint .content) .compCols { grid-template-columns: minmax(0, 1.6fr) 104px minmax(0, 1.3fr) 92px minmax(0, 2.2fr) 140px; }
+/* [role=row]: above the shared table's own padding at every width. */
+:global(.jf-blueprint .content) .compCols[role="row"] { padding-left: 12px; }
+/* A company that bought a plan from the free account: a green rule down its left edge (every row keeps the same
+   inset, so the columns stay in line). */
+:global(.jf-blueprint .content) .compBought { box-shadow: inset 3px 0 0 var(--success); }
+:global(.jf-blueprint .content) .compBuy { margin-top: 6px; }
+:global(.jf-blueprint .content) .compMute { color: var(--muted-light); }
+:global(.jf-blueprint .content) .compNote { margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+:global(.jf-blueprint .content) .compNote a { color: var(--blueprint); font-weight: 700; }
+/* The tag on a Complimentary company's person or row, ahead of the company's name: an ink-ruled label, green once it
+   bought a plan from the free account. */
+:global(.jf-blueprint .content) .compTag {
+  display: inline-block; margin-right: 6px; padding: 1px 5px; border: 1px solid var(--blueprint); border-radius: 2px;
+  font-family: var(--font-mono); font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--blueprint); vertical-align: 1px;
+}
+:global(.jf-blueprint .content) .compTagBought { border-color: var(--success); color: var(--success); }
+@media (max-width: 860px) {
+  :global(.jf-blueprint .content) .compNote a { display: inline-flex; align-items: center; min-height: 44px; }
+}

@@ -12,6 +12,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { statsHiddenIds } from "@/lib/statsHidden";
 import { compOnlyIds } from "@/lib/compPlan/stats";
+import { readCompRecords } from "@/lib/compPlan/server";
 import { screenWords } from "@/lib/trialBoardRead";
 
 export const ONLINE_MS = 10 * 60_000;
@@ -93,9 +94,10 @@ export async function readWorkingNow(now = Date.now()): Promise<WorkingNowRow[]>
   ]);
   const user = new Map(users.map((u) => [u.id, u]));
   // A company on the complimentary plan that has bought nothing is in no statistic (lib/compPlan/stats); here, where
-  // people are named one by one, it stays — said to be what it is.
-  const comp = await compOnlyIds().catch(() => new Set<string>());
-  const org = new Map(orgs.map((o) => [o.id, comp.has(o.id) ? `${o.name} · Complimentary plan` : o.name]));
+  // people are named one by one, it stays — said to be what it is. One that bought a plan from it is said to have
+  // come from the free account (2026-11-23).
+  const [comp, marks] = await Promise.all([compOnlyIds().catch(() => new Set<string>()), readCompRecords().catch(() => new Map<string, unknown>())]);
+  const org = new Map(orgs.map((o) => [o.id, comp.has(o.id) ? `${o.name} · Complimentary plan` : marks.has(o.id) ? `${o.name} · From Complimentary` : o.name]));
   const last = new Map<string, (typeof events)[number]>();
   for (const e of events) if (e.actorId && !last.has(e.actorId)) last.set(e.actorId, e);
   return live.map(([id, list]) => {

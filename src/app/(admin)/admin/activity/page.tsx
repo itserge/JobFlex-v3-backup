@@ -17,11 +17,16 @@
 // narrows the whole page to the members it finds — by name, email or company, active in the range or not — and
 // weaves the screens they opened (the trial watch's page views) into their trail. Above it all, who is working in
 // the app right now, refreshed every half minute.
+//
+// The Complimentary companies (2026-11-23, lib/compPlan/activityRead): a section of their own — what each did, and
+// the ones that bought a paid plan from the free one, marked as such — a tag on their people and rows, their steps in
+// the trail, and `?who=comp` to narrow the page to them.
 
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import { findMembers, readWorkingNow, screenRuns } from "@/lib/adminActivityRead";
 import { readActivityInsights } from "@/lib/activityInsightsRead";
+import { readCompActivity } from "@/lib/compPlan/activityRead";
 import { TEAM_TZ } from "@/lib/adminTasks/teamShared";
 import {
   AdminActivityContent,
@@ -43,7 +48,7 @@ const ESTIMATE_LIMIT = 200;
 /** A searched member's screens: this many page views read, newest first. */
 const VIEW_LIMIT = 1500;
 
-export default async function AdminActivityPage({ searchParams }: { searchParams: Promise<{ range?: string; q?: string }> }) {
+export default async function AdminActivityPage({ searchParams }: { searchParams: Promise<{ range?: string; q?: string; who?: string }> }) {
   await requirePlatformAdmin();
   const sp = await searchParams;
   const range: ActivityRange = sp.range && sp.range in RANGES ? (sp.range as ActivityRange) : "30";
@@ -56,12 +61,21 @@ export default async function AdminActivityPage({ searchParams }: { searchParams
 
   // A search narrows every count and the trail to the members it finds.
   const q = (sp.q ?? "").trim().slice(0, 80);
+  // The Complimentary companies (2026-11-23 — owner: "add the complimentary accounts to see what they do … and show
+  // how they buy something … and become a paying user — important to know that it is from a free account"): their
+  // own section, a tag on each of their people and rows, and their steps in the trail. `?who=comp` narrows the whole
+  // page to their people the way a search does (a search wins over it).
+  const compOnly = sp.who === "comp" && q.length < 2;
+  const compP = readCompActivity({ since, now });
   // The analyst (2026-10-28): what members do across every workspace, read beside the rest; a search narrows the
   // page to people, so it steps aside then. A failed read leaves the page without it, never without the trail.
-  const insightsP = q.length >= 2 ? Promise.resolve(null) : readActivityInsights(since, now, TEAM_TZ).catch(() => null);
-  const [found, working] = await Promise.all([q.length >= 2 ? findMembers(q) : Promise.resolve(null), readWorkingNow(now).catch(() => [])]);
-  const foundIds = found?.map((u) => u.id) ?? null;
+  const insightsP = q.length >= 2 || compOnly ? Promise.resolve(null) : readActivityInsights(since, now, TEAM_TZ).catch(() => null);
+  const [found, working, comp] = await Promise.all([q.length >= 2 ? findMembers(q) : Promise.resolve(null), readWorkingNow(now).catch(() => []), compP]);
+  const compMembers = compOnly ? [...new Set((comp?.rows ?? []).flatMap((r) => r.memberIds))] : null;
+  const foundIds = found?.map((u) => u.id) ?? compMembers;
   const who = foundIds ? { in: foundIds } : { not: null };
+  const tagOfUser = (id: string | null | undefined) => (id ? (comp?.userTags[id] ?? null) : null);
+  const tagOfOrg = (id: string | null | undefined) => (id ? (comp?.orgTags[id] ?? null) : null);
 
   // Rows a user is behind. The notification self-test is the one kind that
   // is nobody's work.
@@ -239,6 +253,7 @@ export default async function AdminActivityPage({ searchParams }: { searchParams
       orgName: m?.organization.name ?? null,
       role: m?.role ?? null,
       memberSince: u ? u.createdAt.toISOString() : null,
+      comp: tagOfUser(id),
       ...a,
     };
   });
@@ -280,6 +295,7 @@ export default async function AdminActivityPage({ searchParams }: { searchParams
       actorId: e.actorId,
       actorName: u?.name?.trim() || u?.email || "Former member",
       orgName: e.organization.name,
+      comp: tagOfOrg(e.organization.id),
       proposalId: e.proposalId,
       leadId: e.leadId,
       clientId: e.clientId,
@@ -298,6 +314,7 @@ export default async function AdminActivityPage({ searchParams }: { searchParams
       actorId: r.createdById,
       actorName: u?.name?.trim() || u?.email || "Former member",
       orgName: orgName.get(r.organizationId) ?? "—",
+      comp: tagOfOrg(r.organizationId),
       proposalId: null,
       leadId: null,
       clientId: null,
@@ -315,6 +332,7 @@ export default async function AdminActivityPage({ searchParams }: { searchParams
       actorId: h.createdById,
       actorName: u?.name?.trim() || u?.email || "Former member",
       orgName: orgName.get(h.organizationId) ?? "—",
+      comp: tagOfOrg(h.organizationId),
       proposalId: h.proposalId,
       leadId: null,
       clientId: null,
@@ -330,10 +348,34 @@ export default async function AdminActivityPage({ searchParams }: { searchParams
       actorId: r.userId,
       actorName: u?.name?.trim() || u?.email || "Former member",
       orgName: orgName.get(r.organizationId) ?? "—",
+      comp: tagOfOrg(r.organizationId),
       proposalId: null,
       leadId: null,
       clientId: null,
     });
+  }
+  // A Complimentary company's steps — took the free plan, bought a plan, first charged, ended, bought a roof report —
+  // each in the range, said as the company's owner's (a search: only the owners it found).
+  const sinceIso = since?.toISOString() ?? "";
+  const foundSet = foundIds ? new Set(foundIds) : null;
+  for (const r of comp?.rows ?? []) {
+    if (!r.owner || (foundSet && !foundSet.has(r.owner.id))) continue;
+    for (const s of r.steps) {
+      if (s.at < sinceIso || Date.parse(s.at) > now) continue;
+      feed.push({
+        id: `comp:${r.orgId}:${s.kind}:${s.at}`,
+        at: s.at,
+        kind: s.kind,
+        summary: s.summary,
+        actorId: r.owner.id,
+        actorName: r.owner.name,
+        orgName: r.company,
+        comp: r.journey.bought ? "from-comp" : "comp",
+        proposalId: null,
+        leadId: null,
+        clientId: null,
+      });
+    }
   }
   feed.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 
@@ -348,5 +390,20 @@ export default async function AdminActivityPage({ searchParams }: { searchParams
   };
 
   const insights = await insightsP;
-  return <AdminActivityContent range={range} users={userRows} feed={feed} proposals={proposals} totals={totals} now={now} q={q} found={found ? found.length : null} working={working} insights={insights} />;
+  return (
+    <AdminActivityContent
+      range={range}
+      users={userRows}
+      feed={feed}
+      proposals={proposals}
+      totals={totals}
+      now={now}
+      q={q}
+      found={found ? found.length : null}
+      working={working}
+      insights={insights}
+      comp={q.length >= 2 ? null : comp}
+      compOnly={compOnly ? (compMembers?.length ?? 0) : null}
+    />
+  );
 }
