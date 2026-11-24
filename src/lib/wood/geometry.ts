@@ -33,7 +33,9 @@ export type Shape =
    */
   | { type: "sweep"; straightIn: number; size: number; endSize: number; bendY: number; bendZ: number; radiusIn: number; roundBelow: boolean }
   /** A round steel rod along local X (a hairpin leg's rods). */
-  | { type: "rod" };
+  | { type: "rod" }
+  /** A steel ring lying flat: `l` (= `w`) across, its rod `t` thick (a rod pedestal's hoops). */
+  | { type: "ring" };
 
 export type SweepShape = Extract<Shape, { type: "sweep" }>;
 export type Ring = { x: number; size: number; cy: number; cz: number; r: number };
@@ -709,6 +711,82 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
     connections.push({ id: "c-top", kind: "steel-top", a: "top", b: "hairpin-plate", count: 16, memberT: 0.25, memberW: plate, runIn: W - 2 * m.insetIn, note: "hairpin" });
     notes.push("The hairpin legs are bought ready-made (add their price under Extras): four screws through each leg's plate.");
     if (L > 60) notes.push("Hairpin legs flex: past about 60 in. long, use three-rod legs or a frame under the top (a rule of thumb).");
+  } else if (style === "metal-spider") {
+    // a bought "spider" base: four box-section legs, each from the floor at one corner up through the middle to under
+    // the top at the corner opposite — they cross above the middle of their height. Cut level at the floor and the top.
+    const m = t.metal;
+    const tube = m.tubeIn;
+    const curvedTop = t.top.shape === "round" || t.top.shape === "oval";
+    const fx = Math.max(8, curvedTop ? L * 0.3 : Math.min(L / 2 - m.insetIn, L * 0.36));
+    const fz = Math.max(6, curvedTop ? W * 0.3 : W / 2 - Math.max(3, m.insetIn));
+    const upK = 0.8;
+    const run = Math.hypot(fx * (1 + upK), fz * (1 + upK));
+    const ang = Math.atan2(legTop, run);
+    const sn = Math.sin(ang);
+    const cs = Math.cos(ang);
+    const lo = (y: number) => (-legTop / 2 - y * cs) / sn;
+    const hi = (y: number) => (legTop / 2 - y * cs) / sn;
+    const pts: Pt[] = [[lo(-tube / 2), -tube / 2], [hi(-tube / 2), -tube / 2], [hi(tube / 2), tube / 2], [lo(tube / 2), tube / 2]];
+    const legs: Placement[] = [];
+    const plates: Placement[] = [];
+    const plate = Math.max(5, tube + 2.5);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const foot: Vec3 = [sx * fx, 0, sz * fz];
+      const head: Vec3 = [-sx * fx * upK, legTop, -sz * fz * upK];
+      const u = norm([head[0] - foot[0], head[1] - foot[1], head[2] - foot[2]]);
+      // the leg's own "up": plumb, less what of it runs along the leg
+      const v = norm([-u[0] * u[1], 1 - u[1] * u[1], -u[2] * u[1]]);
+      legs.push({ c: [(foot[0] + head[0]) / 2, legTop / 2, (foot[2] + head[2]) / 2], u, v });
+      plates.push(flatX([head[0], legTop - 0.125, head[2]]));
+    }
+    const legL = roundTo(hi(-tube / 2) - lo(tube / 2), 2);
+    parts.push({ id: "steel-0", name: "Steel spider leg", role: "steel", species: m.color, material: "steel", t: tube, w: tube, l: legL, qty: 4, shape: { type: "outline", plane: "xy", pts }, placements: legs, grain: "long", sawn: "flat", bought: true, note: `Bought: a steel "spider" base ${fmtIn(roundTo(legTop, 0))} tall, about ${fmtIn(roundTo(2 * fx, 0))} × ${fmtIn(roundTo(2 * fz, 0))} on the floor, ${fmtIn(tube)} box section.` });
+    parts.push({ id: "steel-plate", name: "Mounting plate", role: "plate", species: m.color, material: "steel", t: 0.25, w: plate, l: plate, qty: 4, shape: { type: "box" }, placements: plates, grain: "long", sawn: "flat", bought: true });
+    connections.push({ id: "c-top", kind: "steel-top", a: "top", b: "steel-plate", count: 16, memberT: 0.25, memberW: plate, runIn: 2 * fz * upK, note: "plates" });
+    notes.push("The steel spider base is bought ready-made (add its price under Extras): the shop builds the top and screws it to the base's four plates.");
+    if (Math.max(L / 2 - fx, W / 2 - fz) > 16) notes.push("The top overhangs this base by more than 16 in.: a heavy lean on the edge can tip it. Choose a wider base, or move it out (a rule of thumb).");
+  } else if (style === "metal-hourglass") {
+    // a bought pedestal of thin steel rods: a hoop on the floor, the rods drawn in to a waist band, then out again to
+    // a hoop and a plate under the top
+    const m = t.metal;
+    const rod = 0.3125;
+    const span = Math.min(L, W);
+    const rB = roundTo(Math.max(7, span * 0.25), 2);
+    const rW = roundTo(rB * 0.42, 2);
+    const rT = roundTo(rB * 0.66, 2);
+    const yW = legTop * 0.7;
+    const yT = legTop - 0.25;
+    const n = 40;
+    const lower: Placement[] = [];
+    const upper: Placement[] = [];
+    let lowL = 0;
+    let upL = 0;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const tang: Vec3 = [-sa, 0, ca];
+      const seg = (r0: number, y0: number, r1: number, y1: number): { pl: Placement; len: number } => {
+        const d: Vec3 = [(r1 - r0) * ca, y1 - y0, (r1 - r0) * sa];
+        return { pl: { c: [((r0 + r1) / 2) * ca, (y0 + y1) / 2, ((r0 + r1) / 2) * sa], u: norm(d), v: tang }, len: Math.hypot(d[0], d[1], d[2]) };
+      };
+      const lowSeg = seg(rB, rod, rW, yW);
+      const upSeg = seg(rW, yW, rT, yT);
+      lower.push(lowSeg.pl);
+      upper.push(upSeg.pl);
+      lowL = lowSeg.len;
+      upL = upSeg.len;
+    }
+    const hoop = (id: string, name: string, r: number, y: number, thick: number) => parts.push({ id, name, role: "steel", species: m.color, material: "steel", t: thick, w: 2 * r, l: 2 * r, qty: 1, shape: { type: "ring" }, placements: [flatX([0, y, 0])], grain: "long", sawn: "flat", bought: true });
+    parts.push({ id: "steel-0", name: "Pedestal rod, lower", role: "steel", species: m.color, material: "steel", t: rod, w: rod, l: roundTo(lowL, 2), qty: n, shape: { type: "rod" }, placements: lower, grain: "long", sawn: "flat", bought: true, note: `Bought: a steel rod "hourglass" pedestal ${fmtIn(roundTo(legTop, 0))} tall, ${fmtIn(roundTo(2 * rB, 0))} across at the floor.` });
+    parts.push({ id: "steel-1", name: "Pedestal rod, upper", role: "steel", species: m.color, material: "steel", t: rod, w: rod, l: roundTo(upL, 2), qty: n, shape: { type: "rod" }, placements: upper, grain: "long", sawn: "flat", bought: true });
+    hoop("steel-hoop-floor", "Floor hoop", rB, 0.3, 0.6);
+    hoop("steel-hoop-waist", "Waist band", rW, yW, 0.9);
+    hoop("steel-hoop-top", "Top hoop", rT, yT - 0.2, 0.5);
+    parts.push({ id: "steel-plate", name: "Mounting plate", role: "plate", species: m.color, material: "steel", t: 0.25, w: 2 * rT, l: 2 * rT, qty: 1, shape: { type: "cylinder" }, placements: [flatX([0, legTop - 0.125, 0])], grain: "long", sawn: "flat", bought: true });
+    connections.push({ id: "c-top", kind: "steel-top", a: "top", b: "steel-plate", count: 8, memberT: 0.25, memberW: 2 * rT, runIn: 2 * rT });
+    notes.push("The steel pedestal is bought ready-made (add its price under Extras): the shop builds the top and screws it to the pedestal's plate.");
+    if (span > 60 || Math.max(L, W) / 2 - rB > 22) notes.push("One pedestal under a top this big tips easily: past about 60 in. choose a wider base or two pedestals (a rule of thumb).");
   } else {
     const m = t.metal;
     const xE = L / 2 - m.insetIn - m.tubeIn / 2;

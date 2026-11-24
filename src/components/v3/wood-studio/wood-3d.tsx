@@ -28,10 +28,13 @@ import type { Stage, StageItem } from "@/lib/wood/guide";
 import { speciesName } from "@/lib/wood/species";
 import { fmtIn } from "@/lib/wood/units";
 import { finishOf } from "@/lib/wood/consumables";
+import { finishTint } from "@/lib/wood/finishing";
 import { panelFace, panelSides, partMaps, disposeMaps, setTextureDraft, type WoodMaps } from "./wood-textures";
+import { labelSprite } from "./wood-tools-3d";
 import s from "./wood-studio.module.css";
 
-export type Backdrop = "studio" | "warm" | "dark";
+/** "white": a shop's product picture — a pure white ground that shows only the piece's soft shadow (2026-11-24). */
+export type Backdrop = "white" | "studio" | "warm" | "dark";
 
 export type Wood3DHandle = { photo: (scale?: number) => string | null; reset: () => void };
 
@@ -57,7 +60,7 @@ type Props = {
   height?: number;
 };
 
-const BACK: Record<Backdrop, number> = { studio: 0xe9e7e2, warm: 0xefe5d6, dark: 0x2a2928 };
+const BACK: Record<Backdrop, number> = { white: 0xffffff, studio: 0xe9e7e2, warm: 0xefe5d6, dark: 0x2a2928 };
 const PICK_GLOW = new THREE.Color(0xff8a3d);
 const ACTIVE_GLOW = new THREE.Color(0xffa24a);
 /** The handles wear the sheet's own colours (globals.css tokens, read off the page when the 3D is made); these are
@@ -65,17 +68,24 @@ const ACTIVE_GLOW = new THREE.Color(0xffa24a);
 const HANDLE_TOKEN: Record<HandleKind, string> = { stretch: "--accent-bright", move: "--tool-smart", bend: "--tool-deck", round: "--emerald", thick: "--rose" };
 const HANDLE_COLOR: Record<HandleKind, string> = { stretch: "#2d6ed7", move: "#6a4bd1", bend: "#a0582a", round: "#3a7d44", thick: "#a83232" };
 
-function sheenOf(d: WoodDesign): { roughness: number; clearcoat: number; clearcoatRoughness: number } {
+export type Sheen3D = { roughness: number; clearcoat: number; clearcoatRoughness: number; tint?: number };
+
+export function sheenOf(d: WoodDesign): Sheen3D {
   const f = finishOf(d.finish);
-  if (f.kind === "none") return { roughness: 0.82, clearcoat: 0, clearcoatRoughness: 0.5 };
-  if (f.kind === "board-oil" || f.kind === "oil") return { roughness: 0.6, clearcoat: 0.12, clearcoatRoughness: 0.45 };
-  if (f.kind === "hardwax") return { roughness: 0.55, clearcoat: 0.18, clearcoatRoughness: 0.38 };
+  // the finish changes the wood's colour as well as its shine: an oil deepens it, a water-based film leaves it pale
+  const tint = finishTint(d.finish);
+  if (f.kind === "none") return { roughness: 0.82, clearcoat: 0, clearcoatRoughness: 0.5, tint };
+  if (f.kind === "board-oil" || f.kind === "oil") return { roughness: 0.6, clearcoat: 0.12, clearcoatRoughness: 0.45, tint };
+  if (f.kind === "hardwax") return { roughness: 0.55, clearcoat: 0.18, clearcoatRoughness: 0.38, tint };
   const by = { matte: [0.62, 0.15, 0.45], satin: [0.48, 0.4, 0.24], "semi-gloss": [0.36, 0.7, 0.12], gloss: [0.24, 1, 0.04] }[d.sheen];
-  return { roughness: by[0], clearcoat: by[1], clearcoatRoughness: by[2] };
+  return { roughness: by[0], clearcoat: by[1], clearcoatRoughness: by[2], tint };
 }
 
-function woodMat(m: WoodMaps, sh: ReturnType<typeof sheenOf>): THREE.MeshPhysicalMaterial {
-  return new THREE.MeshPhysicalMaterial({ map: m.map, bumpMap: m.bump, bumpScale: 0.35, roughness: sh.roughness, metalness: 0, clearcoat: sh.clearcoat, clearcoatRoughness: sh.clearcoatRoughness, specularIntensity: 0.5 });
+export function woodMat(m: WoodMaps, sh: Sheen3D): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({ map: m.map, bumpMap: m.bump, bumpScale: 0.35, roughness: sh.roughness, metalness: 0, clearcoat: sh.clearcoat, clearcoatRoughness: sh.clearcoatRoughness, specularIntensity: 0.5 });
+  // an oil or an oil-based finish deepens and warms the wood; bare wood is a little paler (lib/wood/finishing)
+  if (sh.tint !== undefined) mat.color.setRGB(1 - 0.1 * Math.max(0, sh.tint), 1 - 0.17 * Math.max(0, sh.tint), 1 - 0.3 * Math.max(0, sh.tint));
+  return mat;
 }
 
 function bboxOf(pts: readonly Pt[]) {
@@ -121,7 +131,7 @@ function convex(pts: readonly Pt[]): boolean {
 
 /** A panel as one solid: outline extruded, the edge profile as a bevel, the face picture on top and bottom, the edge
  *  picture round the sides (long grain where the side runs along the grain, end grain where it crosses it). */
-function panelMesh(p: Panel, coarse: boolean, sh: ReturnType<typeof sheenOf>, owned: Array<{ dispose: () => void }>): THREE.Mesh {
+export function panelMesh(p: Panel, coarse: boolean, sh: Sheen3D, owned: Array<{ dispose: () => void }>): THREE.Mesh {
   const bb = bboxOf(p.outline);
   const L = bb.x1 - bb.x0;
   const W = bb.z1 - bb.z0;
@@ -184,7 +194,7 @@ function basis(pl: Placement): THREE.Matrix4 {
 
 /** A tapered leg: square from its top end down `straight`, then tapering to `endT × endW`; `align` says which faces
  *  stay plumb (+1 the + face, −1 the − face, 0 both move). Faces grouped as a BoxGeometry's: ±x ends, ±y, ±z sides. */
-function taperGeometry(l: number, t: number, w: number, straight: number, endT: number, endW: number, align: [number, number]): THREE.BufferGeometry {
+export function taperGeometry(l: number, t: number, w: number, straight: number, endT: number, endW: number, align: [number, number]): THREE.BufferGeometry {
   const yr = (full: number, end: number, a: number): [number, number] => (a > 0 ? [full / 2 - end, full / 2] : a < 0 ? [-full / 2, -full / 2 + end] : [-end / 2, end / 2]);
   const [yb0, yb1] = yr(t, endT, align[0]);
   const [zb0, zb1] = yr(w, endW, align[1]);
@@ -237,7 +247,7 @@ function taperGeometry(l: number, t: number, w: number, straight: number, endT: 
 /** A swept leg (curved, turned, or square with rounded corners): ring by ring down its length, each ring a rounded
  *  square (a circle when its radius is half its size). Group 0: the sides (long grain wrapped round); group 1: the two
  *  ends (end grain). */
-function sweepGeometry(sh: SweepShape, l: number, align: [number, number]): THREE.BufferGeometry {
+export function sweepGeometry(sh: SweepShape, l: number, align: [number, number]): THREE.BufferGeometry {
   const rings = sweepRings(sh, l, align, 26);
   const PER = 7; // points per corner arc
   const N = PER * 4;
@@ -449,7 +459,10 @@ function build(model: Model, design: WoodDesign, labels: Map<string, string>, co
       } else if (part.shape.type === "rod") {
         geo = new THREE.CylinderGeometry(part.t / 2, part.t / 2, L, 14);
         geo.rotateZ(Math.PI / 2);
-      } else if (part.shape.type === "cylinder") geo = new THREE.CylinderGeometry(part.w / 2, part.w / 2, part.t, 24);
+      } else if (part.shape.type === "ring") {
+        geo = new THREE.TorusGeometry(L / 2, part.t / 2, 12, 72);
+        geo.rotateX(Math.PI / 2);
+      } else if (part.shape.type === "cylinder") geo = new THREE.CylinderGeometry(part.w / 2, part.w / 2, part.t, part.material === "steel" ? 64 : 24);
       else if (part.shape.type === "outline" && part.shape.plane === "xy") {
         const shape = new THREE.Shape(part.shape.pts.map(([x, y]) => new THREE.Vector2(x, y)));
         const eg = new THREE.ExtrudeGeometry(shape, { depth: part.w, bevelEnabled: false });
@@ -550,7 +563,7 @@ function buildEndGrain(p: Panel, sh: ReturnType<typeof sheenOf>, group: THREE.Gr
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 function targetOf(it: Item, b: Built, stage: Stage | null, explode: number): { pose: Pose; state: StageItem["state"]; scaleY: number } {
-  const st: StageItem = stage ? stage.items[it.key] ?? stage.rest : { state: "solid", apart: explode };
+  const st: StageItem = stage ? stage.items[it.uid] ?? stage.items[it.key] ?? stage.rest : { state: "solid", apart: explode };
   const apart = st.apart ?? 0;
   if (it.slice) {
     const ph = stage?.endGrain ?? "turned";
@@ -679,6 +692,8 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
     renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls; key: THREE.DirectionalLight; floor: THREE.Mesh; contact: THREE.Mesh;
     built: Built | null; render: () => void; fit: (keep?: boolean) => void; coarse: boolean;
     handleGroup: THREE.Group; handleTex: Map<HandleKind, THREE.CanvasTexture>; loop: () => void;
+    /** Name tags on single pieces (a stage's `tags`), kept over their pieces as they move. */
+    tagGroup: THREE.Group; tags: Array<{ uid: string; sprite: THREE.Sprite }>; tagOwned: Array<{ dispose: () => void }>;
   };
   const api = React.useRef<Api | null>(null);
   const [hover, setHover] = React.useState<{ name: string; words: string } | null>(null);
@@ -745,6 +760,10 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
+    // on the white ground the floor is unseen: only the shadow that falls on it is drawn
+    const shadowMat = new THREE.ShadowMaterial({ opacity: 0.09 });
+    floor.userData.lit = floorMat;
+    floor.userData.shadow = shadowMat;
     scene.add(floor);
     const cc = document.createElement("canvas");
     cc.width = cc.height = 128;
@@ -764,6 +783,9 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
     handleGroup.renderOrder = 999;
     scene.add(handleGroup);
     const handleTex = new Map<HandleKind, THREE.CanvasTexture>();
+    const tagGroup = new THREE.Group();
+    scene.add(tagGroup);
+    const box3 = new THREE.Box3();
     const css = getComputedStyle(el);
     for (const k of Object.keys(HANDLE_TOKEN) as HandleKind[]) {
       const v = css.getPropertyValue(HANDLE_TOKEN[k]).trim();
@@ -805,6 +827,14 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
         if (tw && k < 1) more = true;
         if (st && st.items && [...looks.values()].includes("active")) more = true;
         if (tw && k >= 1) tween.current = null;
+        if (a) for (const tg of a.tags) {
+          const it = b.items.find((x) => x.uid === tg.uid) ?? b.items.find((x) => x.key === tg.uid);
+          tg.sprite.visible = !!it && it.obj.visible;
+          if (it) {
+            box3.setFromObject(it.obj);
+            tg.sprite.position.set((box3.min.x + box3.max.x) / 2, box3.max.y + 1.6, (box3.min.z + box3.max.z) / 2);
+          }
+        }
         renderer.shadowMap.needsUpdate = true;
       }
       renderer.render(scene, camera);
@@ -824,9 +854,11 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
       const radius = b.getBoundingSphere(new THREE.Sphere()).radius * 1.04 + 1;
       const vfov = (camera.fov * Math.PI) / 180;
       const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
-      const dist = radius / Math.sin(Math.min(vfov, hfov) / 2);
+      // the sphere round a table is mostly air above and below it: stand a little nearer than the sphere asks
+      const dist = (radius / Math.sin(Math.min(vfov, hfov) / 2)) * 0.88;
       controls.target.set(centre.x, Math.max(centre.y * 0.8, size.y * 0.35), centre.z);
-      if (!keep) camera.position.set(centre.x + dist * 0.62, centre.y + dist * 0.46, centre.z + dist * 0.64);
+      const flat = size.y < Math.max(size.x, size.z) * 0.22;
+      if (!keep) camera.position.set(centre.x + dist * (flat ? 0.3 : 0.62), centre.y + dist * (flat ? 0.6 : 0.46), centre.z + dist * (flat ? 0.74 : 0.64));
       controls.minDistance = radius * 0.4;
       controls.maxDistance = dist * 3;
       camera.near = Math.max(0.2, dist / 200);
@@ -843,7 +875,8 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
       sc.updateProjectionMatrix();
       rim.position.set(centre.x + span * 0.6, span * 0.6, centre.z - span * 0.9);
       contact.scale.set(size.x * 1.35 + 6, size.z * 1.35 + 6, 1);
-      contact.position.set(centre.x, 0.02, centre.z);
+      // the light comes from the front left: the soft shadow lies a little to the back right
+      contact.position.set(centre.x + size.x * 0.05, 0.02, centre.z - size.z * 0.08);
       renderer.shadowMap.needsUpdate = true;
       render();
     };
@@ -954,7 +987,7 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
     renderer.domElement.addEventListener("pointerup", onUp);
     renderer.domElement.addEventListener("pointercancel", onUp);
     renderer.domElement.addEventListener("pointerleave", onLeave);
-    api.current = { renderer, scene, camera, controls, key, floor, contact, built: null, render, fit, coarse, handleGroup, handleTex, loop: render };
+    api.current = { renderer, scene, camera, controls, key, floor, contact, built: null, render, fit, coarse, handleGroup, handleTex, loop: render, tagGroup, tags: [], tagOwned: [] };
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -967,6 +1000,7 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
       const b = api.current?.built;
       if (b) for (const o of b.owned) o.dispose();
       for (const t of handleTex.values()) t.dispose();
+      for (const o of api.current?.tagOwned ?? []) o.dispose();
       for (const c of handleGroup.children) {
         const m = c as THREE.Sprite | THREE.Line;
         (m.material as THREE.Material).dispose();
@@ -975,7 +1009,11 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
       env.dispose();
       pmrem.dispose();
       contactTex.dispose();
+      floorMat.dispose();
+      shadowMat.dispose();
+      floor.geometry.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       renderer.domElement.remove();
       api.current = null;
     };
@@ -1032,6 +1070,15 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
     for (const it of a.built.items) from.set(it.uid, { pos: it.obj.position.clone(), quat: it.obj.quaternion.clone(), scaleY: it.obj.scale.y });
     tween.current = { from, at: performance.now() };
     a.controls.autoRotate = !!stage?.spin;
+    // the stage's name tags
+    for (const tg of a.tags) a.tagGroup.remove(tg.sprite);
+    for (const o of a.tagOwned) o.dispose();
+    a.tagOwned = [];
+    a.tags = (stage?.tags ?? []).map((tg) => {
+      const sprite = labelSprite(tg.text, "ink", a.tagOwned);
+      a.tagGroup.add(sprite);
+      return { uid: tg.uid, sprite };
+    });
     a.render();
   }, [stage]);
 
@@ -1071,9 +1118,12 @@ export const Wood3D = React.forwardRef<Wood3DHandle, Props>(function Wood3D({ mo
     if (!a) return;
     const c = BACK[backdrop];
     a.scene.background = new THREE.Color(c);
-    (a.floor.material as THREE.MeshStandardMaterial).color.set(c);
-    a.scene.environmentIntensity = backdrop === "dark" ? 0.45 : 0.75;
-    a.renderer.toneMappingExposure = backdrop === "dark" ? 1.15 : 1.05;
+    (a.floor.userData.lit as THREE.MeshStandardMaterial).color.set(c);
+    a.floor.material = backdrop === "white" ? (a.floor.userData.shadow as THREE.Material) : (a.floor.userData.lit as THREE.Material);
+    a.scene.environmentIntensity = backdrop === "dark" ? 0.45 : backdrop === "white" ? 0.95 : 0.75;
+    a.renderer.toneMappingExposure = backdrop === "dark" ? 1.15 : backdrop === "white" ? 1.12 : 1.05;
+    (a.contact.material as THREE.MeshBasicMaterial).opacity = backdrop === "white" ? 0.7 : 1;
+    a.renderer.shadowMap.needsUpdate = true;
     a.render();
   }, [backdrop]);
 

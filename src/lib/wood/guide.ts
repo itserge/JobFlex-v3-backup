@@ -9,6 +9,7 @@ import type { ProjectPlan } from "./plan";
 import type { Step } from "./operations";
 import { PHASES } from "./operations";
 import type { Model } from "./geometry";
+import { subStages, type SubStage } from "./shop";
 
 // ── The 3D scene of a step ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -29,6 +30,8 @@ export type Stage = {
   pour: number | null;
   /** Turn slowly: the finished piece. */
   spin: boolean;
+  /** Name tags on single pieces (by part id and its number: "leg#0"), for the stages that put the piece together. */
+  tags?: Array<{ uid: string; text: string }>;
 };
 
 export type GuideStep = {
@@ -51,6 +54,8 @@ export type GuideStep = {
   people: number;
   blocked: boolean;
   stage: Stage;
+  /** The step in pictures: its numbered stages, each a workshop scene or the piece going together (./shop). */
+  stages: SubStage[];
 };
 
 // ── What every step is for, in a beginner's words ────────────────────────────────────────────────────────────────
@@ -289,7 +294,7 @@ export function guideFor(plan: ProjectPlan): GuideStep[] {
       id, n, phase, phaseLabel: PHASES.find((p) => p.id === phase)?.label ?? phase, title: s.title,
       what: s.detail, why: w.why, tip: w.tip, mistake: w.mistake ?? "", level: Math.max(level, wayLevel) as 1 | 2 | 3,
       how: s.choice.way ? s.choice.way.label : s.choice.words, safety: s.safety, laborMin: s.laborMin, waitMin: s.waitMin, waitWhy: s.waitWhy, people: s.people,
-      blocked: s.choice.state === "blocked", stage,
+      blocked: s.choice.state === "blocked", stage, stages: subStages(plan, s, stage),
     });
   }
   return out;

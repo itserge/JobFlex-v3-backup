@@ -159,6 +159,14 @@ export function runChecks(d: WoodDesign, model: Model, joints: readonly Joint[],
       // it stands on its two sides, the full width and the full length
       baseHalfL = L / 2;
       baseHalfW = W / 2;
+    } else if (t.base.style === "metal-spider") {
+      // where its four feet stand (./geometry, the spider base)
+      const curvedTop = t.top.shape === "round" || t.top.shape === "oval";
+      baseHalfL = Math.max(8, curvedTop ? L * 0.3 : Math.min(L / 2 - t.metal.insetIn, L * 0.36));
+      baseHalfW = Math.max(6, curvedTop ? W * 0.3 : W / 2 - Math.max(3, t.metal.insetIn));
+    } else if (t.base.style === "metal-hourglass") {
+      baseHalfL = Math.max(7, Math.min(L, W) * 0.25);
+      baseHalfW = baseHalfL;
     } else if (t.base.style === "hairpin") {
       baseHalfL = L / 2 - t.metal.insetIn + 0.75;
       baseHalfW = W / 2 - t.metal.insetIn + 0.75;

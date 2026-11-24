@@ -25,6 +25,13 @@ import { MACHINE_CATALOG, machineFromCatalog, sampleShop } from "../../../src/li
 import { chooseWay } from "../../../src/lib/wood/ways";
 import { piecesDxf, cutListCsv, views } from "../../../src/lib/wood/drawings";
 import { epoxyOf, pourLayers } from "../../../src/lib/wood/consumables";
+import { TEMPLATES, metalBase } from "../../../src/lib/wood/design";
+import { jointMenu, setJoint } from "../../../src/lib/wood/joinery";
+import { jointPicture, jointShot } from "../../../src/lib/wood/shopJoints";
+import { connCtx } from "../../../src/lib/wood/shop";
+import { shotBounds } from "../../../src/lib/wood/shopCore";
+import { isoSvg, patternSvg } from "../../../src/lib/wood/shopSvg";
+import { finishAdvice } from "../../../src/lib/wood/finishing";
 
 let bad = 0;
 const check = (name: string, ok: boolean, extra: unknown = "") => {
@@ -249,6 +256,66 @@ check("…the top's boards are drawn apart before the glue-up and slide together
 const egGuide = guideFor(planProject(templateOf("board-end")!.make(), confirmed, null, null));
 check("…an end-grain board: the blank, then sliced, then turned end grain up", ["blank", "sliced", "turned"].every((ph) => egGuide.some((g) => g.stage.endGrain === ph)) && egGuide.findIndex((g) => g.stage.endGrain === "sliced") < egGuide.findIndex((g) => g.stage.endGrain === "turned"));
 check("…words a beginner may not know are explained", termsIn("Face-joint on the jointer, then cut the mortise and the tenon").includes("jointer") && termsIn("glue the mortise").includes("mortise") && !!GLOSSARY.jointer);
+
+// ── Part 3 (2026-11-24): every step in pictures, the connections and the finish to choose, bought steel bases ──
+// the pictures: each step of every template is a few numbered stages; no scene is broken
+const allGuides = TEMPLATES.map((tp) => ({ id: tp.id, plan: planProject(tp.make(), confirmed, null, null) })).map((x) => ({ ...x, guide: guideFor(x.plan) }));
+const brokenScenes: string[] = [];
+let shown = 0;
+let stagesN = 0;
+for (const g of allGuides) for (const st of g.guide) {
+  if (!st.stages.length || st.stages.length > 6) brokenScenes.push(`${g.id}/${st.id}: ${st.stages.length} stages`);
+  for (const sub of st.stages) {
+    stagesN++;
+    if (!sub.title || !sub.text) brokenScenes.push(`${g.id}/${st.id}: a stage without words`);
+    if (!sub.shot === !sub.piece) brokenScenes.push(`${g.id}/${st.id}: a stage is a scene or the piece, one of them`);
+    if (!sub.shot) continue;
+    shown++;
+    const ids = sub.shot.things.map((t) => t.id);
+    if (new Set(ids).size !== ids.length) brokenScenes.push(`${g.id}/${st.id}/${sub.title}: two things share a name`);
+    const b = shotBounds(sub.shot, g.plan.model);
+    if (![...b.min, ...b.max].every(Number.isFinite) || b.max[0] - b.min[0] > 400) brokenScenes.push(`${g.id}/${st.id}/${sub.title}: the scene has no sane size`);
+    for (const t of sub.shot.things) {
+      if (t.kind === "part" && !g.plan.model.parts.some((x) => x.id === t.part)) brokenScenes.push(`${g.id}/${st.id}: a scene shows part ${t.part}, which the piece has not`);
+      if (t.kind === "panel" && !g.plan.model.panels.some((x) => x.id === t.panel)) brokenScenes.push(`${g.id}/${st.id}: a scene shows panel ${t.panel}, which the piece has not`);
+    }
+  }
+}
+check(`every step of all ${TEMPLATES.length} templates is shown in numbered stages (${stagesN} stages, ${shown} of them workshop scenes), none broken`, brokenScenes.length === 0 && shown > stagesN * 0.6, brokenScenes.slice(0, 5));
+const classic = allGuides.find((g) => g.id === "dining-classic")!;
+const stagesOf = (g: typeof classic, id: string) => g.guide.find((x) => x.id === id)?.stages ?? [];
+const kinds = (g: typeof classic, id: string, k: string) => stagesOf(g, id).flatMap((x) => x.shot?.things ?? []).filter((t) => (t.kind === "line" && t.style === k) || (t.kind === "tool" && t.tool === k)).length;
+check("…a glue-up shows the glue, the clamps and the wait; sanding shows the sander; a cut shows its red line", kinds(classic, "glue-top", "glue") > 0 && kinds(classic, "glue-top", "clamp") >= 3 && kinds(classic, "glue-top", "clock") === 1 && kinds(classic, "sand", "sander") > 0 && kinds(classic, "size-top", "cut") > 0);
+check("…a leg tapered by hand is shown with a hand saw, not a machine the shop was not told to use", (() => { const st = classic.plan.steps.find((x) => x.id === "taper"); const things = stagesOf(classic, "taper").flatMap((x) => x.shot?.things ?? []); const saws = things.filter((t) => t.kind === "tool").map((t) => (t.kind === "tool" ? t.tool : "")); return !st || (st.choice.way?.id === "hand" ? saws.includes("hand-saw") && !saws.includes("table-saw") : true); })());
+const egg = allGuides.find((g) => g.id === "board-end")!;
+const sliceStages = egg.guide.find((x) => /^Slice the blank/.test(x.title))?.stages ?? [];
+const rowStages = egg.guide.find((x) => /^Glue the rows/.test(x.title))?.stages ?? [];
+check("an end-grain board: where to cut is drawn across the strips with numbered cuts, then one slice on the sled", sliceStages.length === 3 && /Where to cut/.test(sliceStages[0].title) && (sliceStages[0].shot?.things.filter((t) => t.kind === "line" && t.style === "cut").length ?? 0) >= 5 && (sliceStages[1].shot?.things.some((t) => t.kind === "tool" && t.tool === "sled") ?? false));
+check("…each slice is stood up (end grain up), every other one end for end; the rows are glued as their real blocks", /end grain up/i.test(rowStages[0]?.title ?? "") && /end for end/i.test(rowStages[1]?.title ?? "") && rowStages.slice(2).every((x) => !!x.shot) && new Set((rowStages[3]?.shot?.things ?? []).filter((t) => t.kind === "wood" && /^s0_/.test(t.id)).map((t) => (t.kind === "wood" ? t.species : ""))).size === 2);
+check("…the board's pattern is drawn from the top, and a joint's picture is a drawing with something in it", /<rect/.test(patternSvg(egg.plan.model.panels.find((x) => x.id === "board")!)) && (() => { const m = jointMenu(classic.plan.design, classic.plan.model, confirmed, classic.plan.joints); const sl = m.find((x) => x.id === "leg")!; const pic = jointPicture(sl.options[0].kind, connCtx(classic.plan, sl.connection)); return !!pic && (isoSvg(jointShot(pic, "apart")).match(/<polygon/g) ?? []).length >= 6; })());
+// the connections: seen, compared, chosen
+const menu = jointMenu(classic.plan.design, classic.plan.model, confirmed, classic.plan.joints);
+const legSlot = menu.find((x) => x.id === "leg")!;
+check("the connections of a table can be chosen: legs, top to base and the top's boards, each with several joints and one in the plan", ["leg", "top", "panel"].every((id) => { const sl = menu.find((x) => x.id === id); return !!sl && sl.options.length >= 2 && sl.options.filter((o) => o.used).length === 1; }), menu.map((x) => `${x.id}:${x.options.length}`));
+check("…every joint offered has its picture, its strength and what it needs; one this shop cannot cut says what is missing", menu.every((sl) => sl.options.every((o) => !!jointPicture(o.kind, connCtx(classic.plan, sl.connection)) && o.info.strength >= 1 && o.info.strength <= 5 && o.info.plain.length > 20)) && legSlot.options.some((o) => o.choice.state !== "ok" && /Needs/.test(o.choice.words)), legSlot.options.map((o) => `${o.kind}:${o.choice.state}`));
+const otherLeg = legSlot.options.find((o) => !o.used)!;
+const rePlanned = planProject(applied(classic.plan.design, (d) => setJoint(d, "leg", otherLeg.kind)), confirmed, null, null);
+check(`…choosing "${otherLeg.label}" puts it in the plan; "let the studio pick" takes the choice back`, rePlanned.joints.find((j) => j.connection.kind === "leg-apron")?.kind === otherLeg.kind && jointMenu(rePlanned.design, rePlanned.model, confirmed, rePlanned.joints).find((x) => x.id === "leg")!.auto === false && planProject(applied(rePlanned.design, (d) => setJoint(d, "leg", "auto")), confirmed, null, null).joints.find((j) => j.connection.kind === "leg-apron")?.kind === legSlot.options.find((o) => o.used)!.kind);
+// the finish
+const tableAdvice = finishAdvice(classic.plan.design);
+const boardAdvice = finishAdvice(egg.plan.design);
+check("the finish for a dining table: a hard film first, a hardwax oil named as the natural way, board oil marked not for furniture", tableAdvice.rows[0].fit === "best" && tableAdvice.rows[0].guide.protect >= 4 && tableAdvice.rows.some((r) => r.guide.repair === "easy" && /natural/i.test(r.badge)) && tableAdvice.rows.find((r) => r.finish.kind === "board-oil")?.fit === "avoid" && /dining table/.test(tableAdvice.headline));
+check("…for a cutting board: only finishes whose maker speaks of food contact are recommended; films are marked not for a board", boardAdvice.rows.filter((r) => r.fit === "best").length >= 1 && boardAdvice.rows.filter((r) => r.fit === "best").every((r) => !!r.finish.food) && boardAdvice.rows.filter((r) => r.finish.kind === "film").every((r) => r.fit === "avoid") && boardAdvice.rows[0].fit === "best");
+check("…a pale wood is told which finish keeps it pale; the makers' coats and times are quoted as theirs", finishAdvice(applied(classic.plan.design, (d) => { d.species = "hard-maple"; })).rows.some((r) => /pale/i.test(r.badge) || /pale/.test(r.why)) && tableAdvice.rows.every((r) => /maker's figures|Nothing to apply/.test(r.schedule)));
+// bought steel bases (the owner's pictures: crossed "spider" legs, a thin-rod "hourglass" pedestal)
+const spider = allGuides.find((g) => g.id === "round-spider")!;
+const glass = allGuides.find((g) => g.id === "round-hourglass")!;
+const spiderLeg = spider.plan.model.parts.find((x) => x.id === "steel-0")!;
+const legTopY = spider.plan.model.size.h - spider.plan.design.table.top.thickIn;
+check("a steel spider base: four crossed legs cut level at the floor and under the top, bought not built", metalBase(spider.plan.design.table) && spiderLeg.qty === 4 && spiderLeg.bought === true && spiderLeg.shape.type === "outline" && spiderLeg.placements.every((pl) => near(pl.c[1], legTopY / 2, 0.01)) && (() => { const sh = spiderLeg.shape; if (sh.type !== "outline") return false; const pl = spiderLeg.placements[0]; const ys = sh.pts.map(([x, y]) => pl.c[1] + x * pl.u[1] + y * pl.v[1]); return near(Math.min(...ys), 0, 0.02) && near(Math.max(...ys), legTopY, 0.02); })() && !spider.plan.cut.pieces.some((x) => /steel|spider/i.test(JSON.stringify(x))), { legTopY, c: spiderLeg.placements[0].c });
+check("…its four feet stand apart on the floor and its legs cross in the middle; the top is screwed to four plates (16 screws)", (() => { const feet = spiderLeg.placements.map((pl) => { const k = pl.c[1] / pl.u[1]; return [pl.c[0] - pl.u[0] * k, pl.c[2] - pl.u[2] * k]; }); const xs = feet.map((f) => f[0]); const zs = feet.map((f) => f[1]); return Math.max(...xs) - Math.min(...xs) > 24 && Math.max(...zs) - Math.min(...zs) > 24; })() && spider.plan.joints.find((j) => j.connection.kind === "steel-top")?.hardware[0]?.qty === 16 && spider.plan.steps.some((x) => x.id === "attach" && /steel base/.test(x.title)));
+check("a steel hourglass pedestal: thin rods from a floor hoop in to a waist and out to the top, hoops and a plate; bought", metalBase(glass.plan.design.table) && glass.plan.model.parts.filter((x) => x.shape.type === "rod").every((x) => x.qty === 40 && x.bought === true) && glass.plan.model.parts.filter((x) => x.shape.type === "rod").length === 2 && glass.plan.model.parts.filter((x) => x.shape.type === "ring").length === 3 && glass.plan.model.parts.every((x) => x.material !== "steel" || x.bought === true) && glass.plan.joints.find((j) => j.connection.kind === "steel-top")?.hardware[0]?.qty === 8);
+check("…both are heard when described, kept through a save, and the bought base is asked for in the costs", readBrief("a round dining table on a black steel spider base").base === "metal-spider" && readBrief("round table with an hourglass wire pedestal").base === "metal-hourglass" && cleanDesign(JSON.parse(JSON.stringify(spider.plan.design))).table.base.style === "metal-spider" && cleanDesign(JSON.parse(JSON.stringify(glass.plan.design))).table.base.style === "metal-hourglass" && spider.plan.money.lines.some((l) => /spider base \(bought\)/i.test(l.name)), spider.plan.money.lines.map((l) => l.name).slice(0, 12));
 
 console.log(`\n${bad ? `${bad} FAILED` : "all passed"}`);
 process.exit(bad ? 1 : 0);
