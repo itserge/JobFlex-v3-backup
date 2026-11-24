@@ -255,6 +255,12 @@ export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notY
             <div className="card-sub">The admin-only tests from your prompt. All six must hold before any wider release.</div>
           </div>
         </div>
+        <div className={s.actions}>
+          <a className="btn btn-accent" href="/admin/advisor/round" data-advisor-open-round>
+            Open the test round &amp; QA report
+          </a>
+          <span className={s.hint}>Every blocking test, step by step, with Passed / Failed for each — and the QA report.</span>
+        </div>
         <ol className={s.checks}>
           {checklist.map((c) => (
             <li key={c.id}>
