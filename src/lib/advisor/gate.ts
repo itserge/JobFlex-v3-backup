@@ -90,24 +90,25 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 6, of: 25, name: "Say it instead of typing it" } as const;
+export const ADVISOR_STAGE = { now: 7, of: 25, name: "My first advice" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
   "You pick what you want help with first; it shows what JobFlex already holds about your company, and your numbers.",
-  "You tell it about your business in your own words: tap the microphone and talk, or type. Both work the same.",
-  "What it heard goes into the box first, for you to read and fix. Then it shows what it understood, row by row.",
-  "It asks instead of guessing: whether “sales” means sold, completed or collected, and whether your people are the crews.",
-  "You fix or untick anything. Only what you save is kept, in the Advisor’s own notes, never in your JobFlex records.",
-  "A recording is turned into text and thrown away. It never records in the background, and stops by itself at 2 minutes.",
-  "An AI reads only what you type or say, inside a daily spending limit set in Admin.",
+  "You tell it about your business in your own words, by talking or typing. It shows what it understood, and you save what is right.",
+  "It gives a first advice: up to three things, the most important first, each with why, the steps for this week, another way, and what would change it.",
+  "Under each piece of advice it shows what it stands on: what you told it, what JobFlex recorded, what it calculated, and what it does not know.",
+  "It asks one question at a time, with answers to tap. “I’m not sure” is always an answer.",
+  "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
+  "An AI reads only what you tell it and the facts listed on the page, inside a daily spending limit set in Admin.",
 ];
 
 export const ADVISOR_NOT_YET: readonly string[] = [
-  "No advice yet: the AI reads what you tell it, it does not give an opinion (that comes with stage 7).",
-  "It does not talk back, and it hears English only for now.",
+  "No checked outside sources yet: every piece of advice is a reasoned view (the evidence library comes with stage 8).",
+  "You cannot ask it your own question yet (“should I hire a third crew?” comes with stages 9 and 10).",
+  "It does not follow up on the plan yet (the Today page and check-ins come with stage 11).",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
-  "No floating button (stage 12).",
+  "It does not talk back, and it hears English only for now. No floating button (stage 12).",
   "No price, no billing, no emails to anyone. Those stay off until you release it.",
 ];
 

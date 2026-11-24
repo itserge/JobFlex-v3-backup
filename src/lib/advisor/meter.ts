@@ -33,5 +33,7 @@ export const dollars = (cents: number): string => `$${(Math.round(cents) / 100).
 export const spentWords = (cents: number): string => (cents > 0 && cents < 1 ? "under 1¢" : dollars(cents));
 
 export const LIMIT_REACHED = "The Advisor has reached today's AI limit, so it cannot read new text until tomorrow. What you typed is kept.";
+/** The same, for advice. */
+export const LIMIT_REACHED_ADVICE = "The Advisor has reached today's AI limit, so it cannot write advice until tomorrow. Nothing was changed.";
 /** The same, for a recording: nothing was turned into text, and typing would meet the same limit. */
 export const LIMIT_REACHED_VOICE = "The Advisor has reached today's AI limit, so it cannot turn a recording into text until tomorrow. Nothing was sent.";

@@ -164,8 +164,8 @@ function main() {
 
   // ── what the page says about itself ──────────────────────────────────────────
   {
-    eq([ADVISOR_STAGE.now, ADVISOR_STAGE.of], [6, 25], "stage 6 of 25");
-    ok(ADVISOR_TODAY.some((l) => /tap the microphone and talk, or type/.test(l)) && ADVISOR_TODAY.some((l) => /thrown away/.test(l) && /never records in the background/.test(l)), "what works today says: talk or type, and what happens to a recording");
+    ok(ADVISOR_STAGE.now >= 6 && ADVISOR_STAGE.of === 25, "stage 6 or later, of 25");
+    ok(ADVISOR_TODAY.some((l) => /by talking or typing/.test(l)), "what works today says: talk or type");
     ok(ADVISOR_NOT_YET.some((l) => /does not talk back/.test(l) && /English only/.test(l)) && !ADVISOR_NOT_YET.some((l) => /microphone comes with stage 6/.test(l)), "what is not there yet says: it does not talk back, English only");
   }
 
