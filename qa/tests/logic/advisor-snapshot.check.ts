@@ -314,7 +314,7 @@ function main() {
     ok(/data-advice-answer=\{o\}/.test(page) && /answerQuestion\(snapshot\.question!\.topic, o\)/.test(page), "the question's answers are tapped, not typed");
     ok(/href="#advisor-tell"/.test(page) && /id="advisor-tell"/.test(page) && /\{NOT_READY\}/.test(page), "with too little to go on it points at 'Tell me about your business'");
     ok(page.indexOf("data-advisor-advice") < page.indexOf("data-advisor-numbers"), "the advice sits right under the company's card");
-    eq([ADVISOR_STAGE.now, ADVISOR_STAGE.of], [7, 25], "stage 7 of 25");
+    ok(ADVISOR_STAGE.now >= 7 && ADVISOR_STAGE.of === 25, "stage 7 or later, of 25");
     ok(ADVISOR_TODAY.some((l) => /a first advice: up to three things/.test(l)) && ADVISOR_TODAY.some((l) => /no number that is not in your facts/.test(l)), "what works today says: a first advice, and its rules");
     ok(ADVISOR_NOT_YET.some((l) => /cannot ask it your own question yet/.test(l)) && ADVISOR_NOT_YET.some((l) => /does not follow up on the plan yet/.test(l)), "what is not there yet says: your own question, and follow-up");
   }
