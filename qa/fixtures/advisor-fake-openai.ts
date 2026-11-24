@@ -158,6 +158,58 @@ function advisorSnapshot(facts: string, again: boolean): { status: number; conte
         };
     return { status: 200, content: JSON.stringify({ headline: again ? "The winter months decide your year." : "Nothing is recorded yet, so what your jobs leave is not known.", advice: [piece], question: { topic: "overhead", why: "It tells me what the winter costs." }, plan7: ["Make the list"], plan30: ["Decide what to sell in the autumn"], track: ["What goes out each month"] }) };
   }
+  // Round 4: a reply speed JobFlex worked out that no advice uses; and "write down your leads" from an empty account.
+  if (facts.includes("[n.replySpeed]") && /\$62,000/.test(facts)) {
+    const owed = {
+      area: "paid",
+      title: "Go through the unpaid invoices, oldest first",
+      why: "You have $62,000 unpaid on 9 invoices, and $38,000 of it is late. That is the nearest money.",
+      basedOn: ["n.owed", "n.collected", "u.terms"],
+      causes: ["Some customers were never asked a second time", "An invoice is disputed and nobody has called"],
+      thisWeek: ["List the 9 unpaid invoices by age", "Call the oldest three today and ask what holds the payment"],
+      where: "financials",
+      alternative: "If the late ones are all one customer, settle that one first.",
+      wouldChange: "Knowing how customers usually pay you.",
+    };
+    const reply = {
+      area: "leads",
+      title: "Test whether faster replies win you more of your proposals",
+      why: "A new lead waits 9 hours for a first reply, and 28% of answered proposals are won. I do not know whether the wait costs you jobs, so test it.",
+      basedOn: ["n.replySpeed", "n.winRate", "r.leads"],
+      causes: ["Leads that wait call someone else first", "The wait is fine and the price decides"],
+      thisWeek: ["For 7 days, answer every new lead the same day", "Note which of those leads ask for a proposal"],
+      where: "leads",
+      alternative: "If the leads come mostly from referrals, the wait may matter less: look at the price instead.",
+      wouldChange: "Knowing how fast a new lead usually hears back.",
+    };
+    return { status: 200, content: JSON.stringify({ headline: "Steady work, and money still owed to you.", advice: again ? [owed, reply] : [owed], question: { topic: "terms", why: "It tells me how the money comes in." }, plan7: ["Call the late invoices"], plan30: ["Look at the reply test"], track: ["The day each invoice is paid"] }) };
+  }
+  if (/\[t\.trades\][^\n]*HVAC/.test(facts) && /\[t\.focus\][^\n]*Understand my business/.test(facts) && /\[r\.leads\][^\n]*: 0 /.test(facts)) {
+    const piece = again
+      ? {
+          area: "keep",
+          title: "For your next 5 jobs, write the price, what the job cost and the day you were paid",
+          why: "You have one crew and nothing is recorded yet, so I do not know what a job leaves or how the money comes in.",
+          basedOn: ["t.trades", "t.crews", "u.jobCost", "u.terms"],
+          causes: ["Jobs may be priced below what they cost", "Money may come in long after the work"],
+          thisWeek: ["Start a list with the next job: price, cost, day paid", "Tell me how customers usually pay you"],
+          where: "jobs",
+          alternative: "If most of your work is service calls, start with how fast a call is answered — tell me which it is.",
+          wouldChange: "Knowing what a typical job costs you.",
+        }
+      : {
+          area: "leads",
+          title: "List your last 5 real leads and what happened with each",
+          why: "There is no record of any leads in JobFlex, so I cannot see whether enough work is coming in.",
+          basedOn: ["t.trades", "r.leads", "u.leads"],
+          causes: ["Not enough people are asking", "People ask and nobody follows up"],
+          thisWeek: ["Write down the last 5 people who asked for a price", "Enter them as leads in JobFlex"],
+          where: "leads",
+          alternative: "If you have no leads at all, ask 3 past customers for a referral.",
+          wouldChange: "Knowing whether you have enough leads.",
+        };
+    return { status: 200, content: JSON.stringify({ headline: "One crew and nothing recorded yet: where you stand is not known.", advice: [piece], question: { topic: "terms", why: "It tells me how the money comes in." }, plan7: ["Start the list"], plan30: ["Look at what the 5 jobs left"], track: ["The price and the cost of every job"] }) };
+  }
   if (/\[t\.goal\][^\n]*trucks/.test(facts) && /\[t\.q\.cash\][^\n]*About a month/.test(facts)) {
     const crews = {
       area: "leads",
@@ -238,12 +290,14 @@ function advisorSnapshot(facts: string, again: boolean): { status: number; conte
     };
   }
   const second = facts.includes("[t.q.terms]");
+  // What JobFlex worked out is used when it is there (the checks ask for it once more otherwise).
+  const phone = { ...SNAP_ADVICE_PHONE, basedOn: [...SNAP_ADVICE_PHONE.basedOn, ...["n.replySpeed", "n.winRate"].filter((id) => facts.includes(`[${id}]`))] };
   const attach = facts.includes("THE SOURCES:") ? { sources: ["e.irs-p538-accrual", "e.made-up-study"] } : {};
   return {
     status: 200,
     content: JSON.stringify({
       headline: second ? "Now that I know how your customers pay, the first thing to look at is the gap between paying for a job and being paid for it." : "You have steady work and a clear goal, but whether growing is safe depends on cash, and I do not yet know how your money comes in.",
-      advice: [second ? { ...SNAP_ADVICE_CASH, ...attach, title: "Change how new jobs are paid before you take on more of them", basedOn: ["t.q.terms", "t.worry", "t.goal", "u.cash"], wouldChange: "How long your cash would last with no money coming in." } : { ...SNAP_ADVICE_CASH, ...attach }, SNAP_ADVICE_PHONE, SNAP_ADVICE_DEPOSIT],
+      advice: [second ? { ...SNAP_ADVICE_CASH, ...attach, title: "Change how new jobs are paid before you take on more of them", basedOn: ["t.q.terms", "t.worry", "t.goal", "u.cash"], wouldChange: "How long your cash would last with no money coming in." } : { ...SNAP_ADVICE_CASH, ...attach }, phone, SNAP_ADVICE_DEPOSIT],
       question: second ? { topic: "terms", why: "Already answered: the checker must move on to the next one." } : { topic: "terms", why: "If most of the price comes at the end, more jobs make the cash gap bigger, not smaller." },
       plan7: ["Day 1–2: list the last 5 finished jobs with the start date, the paid-in-full date and what went out in between", "Day 3: write down how each customer paid", "Day 4–7: log every new lead and how long it waited"],
       plan30: ["If money comes in slowly: change how new jobs are paid before taking on more", "If money comes in quickly: look at how full the crews are", "By then your business health score should be 85 out of 100"],

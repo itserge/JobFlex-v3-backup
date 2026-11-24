@@ -48,7 +48,7 @@ async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[]) =>
       // ends here. What was missing is kept either way, so the bench shows it.
       if (written.error === "shape") {
         parts = written.parts ?? [];
-        dropped.push({ what: `a reply that was not the JSON object asked for${parts.length ? ` (missing or in the wrong form: ${parts.join(", ")})` : ""}`, why: "bad_shape" });
+        dropped.push({ what: `a reply that was not the JSON object asked for${parts.length ? ` (missing or in the wrong form: ${parts.join(", ")})` : ""}`.slice(0, 160), why: "bad_shape" });
         if (attempt === 1 && (await readMeter()).open) {
           fix = ["bad_shape"];
           continue;
