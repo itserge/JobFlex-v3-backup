@@ -804,7 +804,7 @@ export function cleanScores(raw: unknown): Scores {
   return out;
 }
 
-const problem = z.enum(["invented_number", "source", "profit_figure", "score", "generic", "one_cause", "no_basis", "too_few_steps", "incomplete", "unknown_area", "one_option", "no_way_back", "jumps_ahead", "no_rule", "against_verdict", "bad_shape", "ignores_worry", "cash_not_first"]);
+const problem = z.enum(["invented_number", "source", "profit_figure", "score", "generic", "one_cause", "no_basis", "too_few_steps", "incomplete", "unknown_area", "one_option", "no_way_back", "jumps_ahead", "no_rule", "against_verdict", "bad_shape", "ignores_worry", "cash_not_first", "empty_count", "unused_figures", "no_trial"]);
 const runSchema = z.object({
   caseId: z.string().max(40),
   at: z.string().max(40),

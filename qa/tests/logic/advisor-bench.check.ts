@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { BENCH_CASES, DIMENSIONS, SIGNOFF_MEDIAN, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, median, summarize, type BenchRun, type Scores } from "../../../src/lib/advisor/bench";
 import { routeCase, type Decision } from "../../../src/lib/advisor/decision";
-import { AREAS, citesSource, givesScore, inventedNumbers, numbersOf, statesProfit, type Advice, type Checked, type Snapshot } from "../../../src/lib/advisor/snapshot";
+import { AREAS, PROBLEM_WORD, citesSource, givesScore, inventedNumbers, numbersOf, statesProfit, type Advice, type Checked, type Problem, type Snapshot } from "../../../src/lib/advisor/snapshot";
 
 let fails = 0;
 let n = 0;
@@ -110,6 +110,13 @@ function main() {
     eq(kept, all[0], "a kept run reads back as it was");
     eq([cleanRun({ ...all[0], caseId: "gone" }), cleanRun({ caseId: "roof-double" }), cleanRun(null)], [null, null, null], "a run for a case that does not exist, or one that is not a run, is nothing");
     eq(cleanRun({ ...all[0], scores: { diagnosis: 9, trade: 2 } })?.scores, { trade: 2 }, "kept scores are read back by the same rule");
+    {
+      // Every kind of thing the checks can throw out or find missing must be readable back from a kept run: a kind
+      // the reader does not know would make that case look as if it had never been run.
+      const kinds = Object.keys(PROBLEM_WORD) as Problem[];
+      const back = cleanRun(JSON.parse(JSON.stringify({ ...all[0], dropped: kinds.map((why) => ({ what: "x", why })) })));
+      ok(back !== null && back.dropped.length === kinds.length && kinds.includes("no_trial") && kinds.includes("empty_count") && kinds.includes("unused_figures"), `a kept run with every kind of problem (${kinds.length}) is read back whole`);
+    }
   }
 
   // ── real-AI fixes (2026-11-24): cash first, and a why answered with a reason ──
