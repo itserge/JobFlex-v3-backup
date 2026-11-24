@@ -9,7 +9,7 @@ import { useRef, useState } from "react";
 import { Chip, cx, useReveal } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
 import { runAdvisorBenchCase, scoreAdvisorBenchCase } from "@/actions/advisorBench";
-import { SCORE_MAX, SCORE_MIN, summarize, type BenchRun, type DimensionId } from "@/lib/advisor/bench";
+import { BENCH_NOT_RUN, SCORE_MAX, SCORE_MIN, summarize, type BenchRun, type DimensionId } from "@/lib/advisor/bench";
 import { ADVISOR_ADMIN_HREF, INTERNAL_TEST } from "@/lib/advisor/gate";
 import { dollars, spentWords } from "@/lib/advisor/meter";
 import type { MeterRead } from "@/lib/advisor/meterServer";
@@ -37,28 +37,46 @@ export function AdvisorBench({ cases, runs: first, on, meter, dimensions, areaNa
   const runOf = (id: string) => runs.find((r) => r.caseId === id) ?? null;
   const put = (run: BenchRun) => setRuns((list) => [...list.filter((r) => r.caseId !== run.caseId), run]);
 
-  const runOne = async (id: string): Promise<boolean> => {
+  /**
+   * "ok": run and kept. "skip": this one case did not go through — a stuck call, the connection. "stop": nothing can
+   * run now — the day's limit, the switch, not an admin. `quiet`: inside "Run all", which reports at the end.
+   */
+  const runOne = async (id: string, quiet = false): Promise<"ok" | "skip" | "stop"> => {
     setBusy(id);
-    setError(null);
+    if (!quiet) setError(null);
     setSaved(null);
     try {
       const res = await runAdvisorBenchCase(id);
       if (!res.ok) {
-        setError(res.error);
-        return false;
+        const skip = res.error === BENCH_NOT_RUN;
+        if (!quiet || !skip) setError(res.error);
+        return skip ? "skip" : "stop";
       }
       put(res.run);
       setDrafts((d) => ({ ...d, [id]: { scores: {}, note: "" } }));
-      return true;
+      return "ok";
     } catch {
-      setError("That did not go through. Check the connection and try again.");
-      return false;
+      if (!quiet) setError("That did not go through. Check the connection and try again.");
+      return "skip";
     } finally {
       setBusy(null);
     }
   };
+  // One case that does not go through must not cost the other twenty-nine (real run, 2026-11-24: "Run all" stopped
+  // at the 10th case and said little). It is skipped and named at the end. Only the limit or the switch stops the
+  // run — or three in a row, which is the connection, not a case.
   const runAll = async () => {
-    for (const c of cases) if (!(await runOne(c.id))) break;
+    setError(null);
+    const missed: string[] = [];
+    let inRow = 0;
+    for (const c of cases) {
+      const r = await runOne(c.id, true);
+      if (r === "stop") return;
+      inRow = r === "skip" ? inRow + 1 : 0;
+      if (r === "skip") missed.push(c.title);
+      if (inRow >= 3) return setError(`Three cases in a row did not go through, so the run stopped at “${c.title}”. Check the connection, then press Run all again.`);
+    }
+    if (missed.length) setError(`${missed.length} of ${cases.length} cases did not go through: ${missed.join("; ")}. Press Run on ${missed.length === 1 ? "it" : "each of them"} to try again — the others were run and kept.`);
   };
   const draftOf = (id: string) => drafts[id] ?? { scores: runOf(id)?.scores ?? {}, note: runOf(id)?.note ?? "" };
   const setScore = (id: string, dim: DimensionId, v: number) => setDrafts((d) => ({ ...d, [id]: { ...draftOf(id), scores: { ...draftOf(id).scores, [dim]: v } } }));

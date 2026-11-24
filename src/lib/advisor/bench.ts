@@ -794,6 +794,9 @@ export function judgeAnswer(c: BenchCase, checked: Pick<CheckedDecision, "decisi
 
 // ── what a run looks like when it is kept, and the founder's scores ──────────
 
+/** What the bench says when a case could not be run at all (./actions/advisorBench). "Run all" skips such a case and carries on. */
+export const BENCH_NOT_RUN = "Could not run the case. Try again.";
+
 export type Scores = Partial<Record<DimensionId, number>>;
 export type BenchRun = { caseId: string; at: string; by: string | null; model: string | null; cents: number; tries: number; error: string | null; snapshot: Snapshot | null; decision?: Decision | null; dropped: { what: string; why: Problem }[]; verdict: AutoVerdict; scores: Scores; note: string };
 

@@ -9,8 +9,11 @@ import "server-only";
 import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { openAiChatCents } from "@/lib/paidApiCosts";
 import type { GoalId } from "./focus";
-import { factsForModel, secondTry, shapeParts, snapshotSchema, snapshotSystem, sourcesForModel, type Problem, type RawSnapshot, type SnapFact, type SnapSource } from "./snapshot";
+import { MODEL_CALL_MS, factsForModel, secondTry, shapeParts, snapshotSchema, snapshotSystem, sourcesForModel, type Problem, type RawSnapshot, type SnapFact, type SnapSource } from "./snapshot";
 import { jsonOf } from "./understandServer";
+
+/** A call that hangs is a failed call — given up after MODEL_CALL_MS, never retried by the SDK — not a function the platform kills with nothing recorded. */
+const CALL_LIMITS = { timeout: MODEL_CALL_MS, maxRetries: 0 } as const;
 
 export type WrittenSnapshot = { ok: true; raw: RawSnapshot; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number; parts?: string[] };
 
@@ -34,7 +37,7 @@ export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix:
         ...(fix ? [{ role: "user" as const, content: secondTry(fix, parts) }] : []),
       ],
       response_format: { type: "json_object" },
-    });
+    }, CALL_LIMITS);
     const promptTokens = completion.usage?.prompt_tokens ?? 0;
     const completionTokens = completion.usage?.completion_tokens ?? 0;
     cents = openAiChatCents(model, promptTokens, completionTokens);

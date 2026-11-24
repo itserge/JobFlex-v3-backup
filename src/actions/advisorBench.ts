@@ -10,7 +10,7 @@ import { revalidatePath } from "next/cache";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { logServerError } from "@/lib/server-events";
 import { readAdvisorGate } from "@/lib/advisor/access";
-import { benchCase, cleanScores, type BenchRun } from "@/lib/advisor/bench";
+import { BENCH_NOT_RUN, benchCase, cleanScores, type BenchRun } from "@/lib/advisor/bench";
 import { runBench, scoreBench } from "@/lib/advisor/benchServer";
 import { ADVISOR_ADMIN_HREF } from "@/lib/advisor/gate";
 import { LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
@@ -50,7 +50,7 @@ export async function runAdvisorBenchCase(caseId: string): Promise<BenchResult> 
     return { ok: true, run };
   } catch (err) {
     logServerError("advisor-bench:run", err, { kind: "action" });
-    return { ok: false, error: "Could not run the case. Try again." };
+    return { ok: false, error: BENCH_NOT_RUN };
   }
 }
 
