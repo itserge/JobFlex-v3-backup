@@ -6,6 +6,7 @@ import "server-only";
 // record is read (the cases are made up) and nothing but those rows is written.
 import { db } from "@/lib/db";
 import { adviseFrom } from "./advise";
+import { sourcesForAdvice } from "./evidenceServer";
 import { BENCH_CASES, benchCase, benchFacts, cleanRun, cleanScores, judge, type BenchRun, type Scores } from "./bench";
 
 const key = (caseId: string) => `advisor:bench:${caseId}`;
@@ -35,7 +36,7 @@ async function keep(run: BenchRun): Promise<void> {
 export async function runBench(caseId: string, by: string | null): Promise<BenchRun | null> {
   const c = benchCase(caseId);
   if (!c) return null;
-  const advised = await adviseFrom(benchFacts(c), c.goal);
+  const advised = await adviseFrom(benchFacts(c), c.goal, await sourcesForAdvice());
   const snapshot = advised.ok ? advised.snapshot : null;
   const run: BenchRun = { caseId: c.id, at: new Date().toISOString(), by, model: advised.model, cents: advised.cents, tries: advised.tries, error: advised.ok ? null : advised.error, snapshot, dropped: advised.dropped.slice(0, 60), verdict: judge(c, { snapshot, dropped: advised.dropped, critical: advised.critical }), scores: {}, note: "" };
   // The day's limit stopped it before any call: nothing new to keep, the last run stays.

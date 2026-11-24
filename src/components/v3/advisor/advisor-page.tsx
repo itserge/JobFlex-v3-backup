@@ -15,7 +15,7 @@ import { ADVISOR_GOALS, ALSO_MAX, CHECKUP_GOAL, LATER_GOAL, goalName, type GoalI
 import type { KnownFact, KnownGroup } from "@/lib/advisor/known";
 import { LABEL_WORD, WINDOWS, money, type AgeBucket, type Metric } from "@/lib/advisor/numbers";
 import type { AdvisorView } from "@/lib/advisor/server";
-import { FACT_WORD, NOT_READY, REASONED_VIEW, type AdviceView } from "@/lib/advisor/snapshot";
+import { BACKED, FACT_WORD, NOT_READY, REASONED, REASONED_VIEW, SOURCE_STALE, type AdviceView } from "@/lib/advisor/snapshot";
 import { FIELD_GROUPS, TEXT_MAX, type DraftRow } from "@/lib/advisor/understand";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import s from "./advisor.module.css";
@@ -515,6 +515,9 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                         <p className={s.advTitle} data-advice-title>
                           {a.title}
                         </p>
+                        <span className={cx(s.kind, a.sources.length ? s.kindSource : undefined)} data-advice-kind={a.sources.length ? "source" : "reasoned"}>
+                          {a.sources.length ? BACKED : REASONED}
+                        </span>
                         {open ? (
                           <>
                             <div data-advice-why>
@@ -549,6 +552,31 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
                                 ))}
                               </ul>
                             </div>
+                            {a.sources.length ? (
+                              <div data-advice-sources>
+                                <span className={s.lab}>{a.sources.length === 1 ? "Source for this" : "Sources for this"}</span>
+                                {a.sources.map((x) => (
+                                  <div className={s.srcBox} key={x.key} data-advice-source={x.key} data-stale={x.stale ? "yes" : "no"}>
+                                    <a href={x.url} target="_blank" rel="noopener noreferrer" data-advice-source-link>
+                                      {x.publisher} · {x.title}
+                                    </a>
+                                    <blockquote data-advice-source-quote>“{x.quote}”</blockquote>
+                                    <p>
+                                      <b>Applies to:</b> {x.appliesTo} <b>Limits:</b> {x.limits}
+                                    </p>
+                                    <small>
+                                      Grade {x.grade}
+                                      {x.checkedLabel ? ` · quotation found on its page ${x.checkedLabel}` : ""}
+                                    </small>
+                                    {x.stale ? (
+                                      <p className={s.error} data-advice-source-stale>
+                                        {SOURCE_STALE}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : null}
                             {a.where ? (
                               <div className={s.where}>
                                 <span className={s.lab}>Where in JobFlex</span>

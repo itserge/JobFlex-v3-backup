@@ -5,7 +5,7 @@
 //   NODE_PATH=.cache/shim/node_modules npx tsx qa/tests/logic/advisor-snapshot.check.ts
 import fs from "node:fs";
 import path from "node:path";
-import { AREAS, DEFAULT_HEADLINE, FACT_WORD, NO_FIGURES, NOT_READY, NOT_SURE, PLACES, areaOf, placeOf, secondTry, REASONED_VIEW, SNAPSHOT_MIN_TOLD, TOPICS, TOPIC_IDS, assemble, calculated, checkSnapshot, citesSource, cleanKept, coverage, factsForModel, givesScore, inventedNumbers, isGeneric, isTopicAnswer, numbersOf, readyFor, snapshotSchema, snapshotSystem, snapshotView, statesProfit, topicOptions, type AssembleInput, type KeptSnapshot, type RawSnapshot, type ToldFact } from "../../../src/lib/advisor/snapshot";
+import { AREAS, BACKED, DEFAULT_HEADLINE, FACT_WORD, NO_FIGURES, NOT_READY, NOT_SURE, PLACES, REASONED, SOURCES_PER_ADVICE, SOURCE_STALE, areaOf, fitSources, placeOf, secondTry, shortNamesOf, sourcesForModel, type SnapSource, REASONED_VIEW, SNAPSHOT_MIN_TOLD, TOPICS, TOPIC_IDS, assemble, calculated, checkSnapshot, citesSource, cleanKept, coverage, factsForModel, givesScore, inventedNumbers, isGeneric, isTopicAnswer, numbersOf, readyFor, snapshotSchema, snapshotSystem, snapshotView, statesProfit, topicOptions, type AssembleInput, type KeptSnapshot, type RawSnapshot, type ToldFact } from "../../../src/lib/advisor/snapshot";
 import { LIMIT_REACHED_ADVICE } from "../../../src/lib/advisor/meter";
 import { ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "../../../src/lib/advisor/gate";
 
@@ -239,6 +239,89 @@ function main() {
     ok(snapshotSchema.safeParse({ headline: "x" }).success === false && snapshotSchema.safeParse("advice").success === false, "an answer that is not the agreed shape is refused whole");
   }
 
+  // ── a source only from the library, and only by its id (stage 8) ─────────────
+  {
+    const src = (key: string, publisher: string, quote: string, appliesTo = "US federal rules."): SnapSource => ({ key, topic: "profit", publisher, title: `Title of ${key}`, url: `https://www.irs.gov/${key}`, quote, claim: `What ${key} supports.`, appliesTo, limits: "Not written for contractors.", grade: "A", checkedAt: "2026-11-24T01:00:00.000Z" });
+    const P538 = src("irs-p538-accrual", "Internal Revenue Service", "Under the accrual method, you generally report income in the tax year you earn it, regardless of when payment is received.");
+    const P15 = src("irs-p15-social-security", "Internal Revenue Service", "The rate of social security tax on taxable wages is 6.2% each for the employer and employee.");
+    const ROI = src("sba-marketing-roi", "US Small Business Administration", "Plan to compare your marketing and sales costs to the revenue it generates.");
+    const NAHB = src("nahb-builder-margins-2025", "National Association of Home Builders", "The average gross profit margin increased from 18.2% in 2020 to 20.7% in 2023.", "Single-family home builders only.");
+    const ALL = [P538, P15, ROI, NAHB];
+    const LIB = fitSources(ALL, FACTS);
+    eq(LIB.map((x) => x.key), ["irs-p538-accrual", "irs-p15-social-security", "sba-marketing-roi"], "a source for home builders only is not offered to a roofer: the model never sees it");
+    eq(fitSources(ALL, [...FACTS.filter((f) => f.id !== "t.trades"), { id: "t.trades", label: "told", name: "Trade", text: "Custom home building" }]).length, 4, "…and is offered to a home builder");
+    eq(fitSources([], FACTS), [], "an empty library offers nothing");
+    const run = (items: unknown[], extra: Record<string, unknown> = {}, lib: SnapSource[] = LIB) => checkSnapshot(snapshotSchema.parse({ advice: items, ...extra }), FACTS, "scale", lib);
+    let c = run([advice({ sources: ["e.irs-p538-accrual"] })]);
+    eq([c.snapshot?.advice[0].sources, c.snapshot?.sources.map((x) => x.key), c.dropped.length], [["irs-p538-accrual"], ["irs-p538-accrual"], 0], "an approved source attached by its id is kept, and a copy of it is kept beside the advice");
+    eq(c.snapshot?.sources[0].quote, P538.quote, "the copy carries the library's own quotation, word for word");
+    c = run([advice({ sources: ["e.made-up-study", "https://example.com/study", "e.nahb-builder-margins-2025", "[e.IRS-P538-ACCRUAL]", 7, null] })]);
+    eq(c.snapshot?.advice[0].sources, ["irs-p538-accrual"], "an id it was not handed — a made-up one, a link, one that does not fit the company — is simply not there");
+    c = run([advice({ sources: ["e.irs-p538-accrual", "e.irs-p538-accrual", "e.irs-p15-social-security", "e.sba-marketing-roi"] })]);
+    eq([c.snapshot?.advice[0].sources.length, SOURCES_PER_ADVICE], [2, 2], "two sources at most on one piece of advice, none twice");
+    c = run([advice()]);
+    eq([c.snapshot?.advice[0].sources, c.snapshot?.sources], [[], []], "advice that attaches nothing has no source: it is a reasoned view");
+    c = checkSnapshot(snapshotSchema.parse({ advice: [advice({ sources: ["e.irs-p538-accrual"] })] }), FACTS, "scale");
+    eq(c.snapshot?.advice[0].sources, [], "with no library handed to it, nothing can be attached at all");
+    // A source's own figures: only inside the advice that attached it.
+    const hire = "You told me cash is your worry. Each hire also costs you 6.2% social security on top of the wage, due before the customer has paid.";
+    c = run([advice({ why: hire, sources: ["e.irs-p15-social-security"] })]);
+    ok(c.snapshot !== null && c.critical === 0, `a figure from a source's quotation may be used in the advice that attached that source (${JSON.stringify(c.dropped)})`);
+    c = run([advice({ why: hire })]);
+    ok(c.snapshot === null && c.dropped[0]?.why === "invented_number" && c.critical === 1, "…and is an invented number in advice that did not attach it");
+    c = run([advice({ sources: ["e.irs-p15-social-security"] }), advice({ area: "leads", title: "A second piece of advice, which attached nothing of its own", why: hire })]);
+    ok(c.snapshot?.advice.length === 1 && c.dropped[0]?.why === "invented_number", "one advice attaching a source does not lend its figures to the next");
+    c = run([advice({ sources: ["e.irs-p15-social-security"] })], { headline: "Hiring costs you 6.2% more than the wage.", plan7: ["Day 1: add 6.2% to each wage in your estimate", "Day 2: list the last 5 jobs"] });
+    ok(c.snapshot?.headline === null && c.snapshot.plan7.length === 1 && c.critical === 2, "the headline and the plan attach no source, so a source's figure there is still made up");
+    // Naming a publisher: only one whose source this advice attached.
+    const tax = "You told me cash is your worry, and for tax the IRS counts income when it is earned, not when the customer pays.";
+    c = run([advice({ why: tax, sources: ["e.irs-p538-accrual"] })]);
+    ok(c.snapshot !== null && c.dropped.length === 0, "the publisher of an attached source may be named in that advice");
+    c = run([advice({ why: tax })]);
+    ok(c.snapshot === null && c.dropped[0]?.why === "source", "…and may not where its source was not attached");
+    c = run([advice({ why: "According to the IRS, income counts when it is earned, and you told me cash is your worry.", sources: ["e.irs-p538-accrual"] })]);
+    ok(c.snapshot !== null, "'according to' is allowed beside an attached source");
+    c = run([advice({ why: "According to the SBA, cash is the usual worry, and you told me it is yours too.", sources: ["e.irs-p538-accrual"] })]);
+    ok(c.snapshot === null && c.dropped[0]?.why === "source", "naming another publisher than the one attached is still a source it has no right to");
+    c = run([advice({ why: "Studies show that contractors who are paid late run short, and you told me cash is your worry.", sources: ["e.irs-p538-accrual"] })]);
+    ok(c.snapshot === null && c.dropped[0]?.why === "source", "'studies show' is never allowed, attached source or not");
+    const builder = [...FACTS.filter((f) => f.id !== "t.trades"), { id: "t.trades", label: "told" as const, name: "Trade", text: "Custom home building" }];
+    c = checkSnapshot(snapshotSchema.parse({ advice: [advice({ why: "Builders average a 20.7% gross margin, and you told me cash is your worry, so price for that.", sources: ["e.nahb-builder-margins-2025"] })] }), builder, "scale", fitSources(ALL, builder));
+    ok(c.snapshot === null && c.dropped[0]?.why === "profit_figure", "a margin from a source is still not repeated in the advice's own words: there it would read as a target");
+    c = checkSnapshot(snapshotSchema.parse({ advice: [advice({ sources: ["e.nahb-builder-margins-2025"] })] }), builder, "scale", fitSources(ALL, builder));
+    eq(c.snapshot?.advice[0].sources, ["nahb-builder-margins-2025"], "…but the source itself may be attached, and is shown with its own quotation and limits");
+    // What the page shows, and what happens when the library changes afterwards.
+    const made = run([advice({ sources: ["e.irs-p538-accrual"] }), advice({ area: "leads", title: "A second piece of advice, with no source attached to it" })]).snapshot!;
+    const kept: KeptSnapshot = { v: 1, madeAt: "2026-11-24T02:00:00.000Z", goal: "scale", facts: FACTS, snapshot: made };
+    let v = snapshotView(kept);
+    eq([v.advice[0].sources.map((x) => `${x.publisher}|${x.quote === P538.quote}|${x.stale}`), v.advice[1].sources], [["Internal Revenue Service|true|false"], []], "the first shows its source as the library held it; the second shows none");
+    ok(/checkedLabel: dayLabel\(x\.checkedAt, raw\.company\.timezone\)/.test(code("src/lib/advisor/server.ts")) && !/toLocale(Date)?String/.test(code("src/components/v3/advisor/advisor-page.tsx")), "the day a source was checked is written out by the server on the company's clock: the page formats no date itself");
+    v = snapshotView(kept, [], new Map([[P538.key, P538.quote]]));
+    eq(v.advice[0].sources[0].stale, false, "a source still approved, word for word, is not stale");
+    eq(snapshotView(kept, [], new Map()).advice[0].sources[0].stale, true, "a source retired since is marked stale");
+    eq(snapshotView(kept, [], new Map([[P538.key, P538.quote.replace("generally", "always")]])).advice[0].sources[0].stale, true, "so is one whose quotation was corrected since");
+    eq(cleanKept(JSON.parse(JSON.stringify(kept))), kept, "advice with a source reads back as it was, the copy of the source included");
+    const before8 = JSON.parse(JSON.stringify(kept)) as { snapshot: { sources?: unknown; advice: { sources?: unknown }[] } };
+    delete before8.snapshot.sources;
+    for (const a of before8.snapshot.advice) delete a.sources;
+    const read = cleanKept(before8);
+    eq([read?.snapshot.sources, read?.snapshot.advice.map((a) => a.sources)], [[], [[], []]], "advice kept before the library existed reads back with no sources");
+    // What the model is told when it is handed sources.
+    const sys = snapshotSystem("scale", true);
+    ok(/SOURCES: below the facts you are given SOURCES/.test(sys) && /ONLY when its quotation directly supports a point that advice makes/.test(sys) && /never stretch one to fit/.test(sys) && /never a target for it/.test(sys) && /"sources": \[/.test(sys), "with sources: attach by id only where the quotation supports the point, never stretch one, and a source's figure is never a target");
+    ok(!/NO SOURCES: you have no checked source/.test(sys) && /NO SOURCES: you have no checked source/.test(snapshotSystem("scale")) && !/"sources": \[/.test(snapshotSystem("scale")), "without sources it is told it has none, and is not offered the field");
+    const lines = sourcesForModel(LIB).split("\n");
+    ok(lines.length === 3 && lines[0].startsWith("[e.irs-p538-accrual] (grade A) Internal Revenue Service, “Title of irs-p538-accrual”. Quotation: “Under the accrual method") && /Limits: Not written for contractors\.$/.test(lines[0]), "a source goes to the model as one line: id, grade, publisher, the quotation, what it supports, its limits");
+    eq([shortNamesOf("Internal Revenue Service"), shortNamesOf("US Small Business Administration"), shortNamesOf("A blog")], [["IRS"], ["SBA"], []], "the short name a publisher goes by");
+    // The server side of it.
+    const advise = code("src/lib/advisor/advise.ts");
+    ok(/const sources = fitSources\(approved, facts\);/.test(advise) && advise.indexOf("fitSources(approved, facts)") < advise.indexOf("await writeSnapshot("), "only the sources that fit the company are handed to the model");
+    ok(/const approved = await sourcesForAdvice\(\);/.test(code("src/actions/advisor.ts")) && /adviseFrom\(benchFacts\(c\), c\.goal, await sourcesForAdvice\(\)\)/.test(code("src/lib/advisor/benchServer.ts")), "a tester's advice and the bench are both handed the approved sources, the same way");
+    const ev = code("src/lib/advisor/evidenceServer.ts");
+    ok(/const list = await approvedSources\(\)\.catch\(\(\) => \[\] as Source\[\]\);/.test(ev), "a library that cannot be read hands over nothing: advice is then a reasoned view, never blocked");
+    ok(/const approved = kept\?\.snapshot\.sources\.length \? await sourcesForAdvice\(\) : null;/.test(code("src/lib/advisor/server.ts")), "the page looks up today's library only when the advice on screen attached a source");
+  }
+
   // ── the questions it may ask ─────────────────────────────────────────────────
   {
     eq(TOPIC_IDS.length, 10, "ten questions it may ask, one at a time");
@@ -270,7 +353,7 @@ function main() {
   {
     const srv = code("src/lib/advisor/snapshotServer.ts");
     ok(!/from "@\/lib\/db"|\bdb\.\w+\./.test(srv), "the file that asks for advice reads no database: it cannot send a record it does not have");
-    ok(/content: snapshotSystem\(goal\)/.test(srv) && /content: `THE FACTS:\\n\$\{factsForModel\(facts\)\}`/.test(srv) && (srv.match(/role: "/g) ?? []).length === 3, "what is sent: the instructions and the numbered facts (and, on a second try, what was thrown out) — nothing else");
+    ok(/content: snapshotSystem\(goal, sources\.length > 0\)/.test(srv) && /content: `THE FACTS:\\n\$\{factsForModel\(facts\)\}\$\{sources\.length \? `\\n\\nTHE SOURCES:\\n\$\{sourcesForModel\(sources\)\}` : ""\}`/.test(srv) && (srv.match(/role: "/g) ?? []).length === 3, "what is sent: the instructions, the numbered facts, the approved sources that fit (and, on a second try, what was thrown out) — nothing else");
     ok(/snapshotSchema\.safeParse\(jsonOf\(/.test(srv) && /cents = openAiChatCents\(model, promptTokens, completionTokens\);/.test(srv), "the answer must be the agreed shape, and the call is priced from its own tokens");
     ok(/\.\.\.\(fix \? \[\{ role: "user" as const, content: secondTry\(fix\) \}\] : \[\]\)/.test(srv), "a second try adds one line saying what kind of thing was thrown out, and nothing else");
     const told2 = secondTry(["invented_number", "source", "invented_number", "one_cause"]);
@@ -281,15 +364,15 @@ function main() {
     const action = code("src/actions/advisor.ts");
     const make = action.slice(action.indexOf("export async function makeAdvisorSnapshot("), action.indexOf("export async function answerAdvisorQuestion("));
     const at = (needle: string) => { const i = make.indexOf(needle); ok(i >= 0, `makeAdvisorSnapshot has ${needle}`); return i; };
-    const order = [at("await gate()"), at("readyFor(told, dataState(raw).kind)"), at("snapshotFacts(focus, raw, nums, told)"), at("await adviseFrom(facts, focus.primary)"), at("await keepSnapshot(")];
-    ok(order.every((v, i) => i === 0 || v > order[i - 1]), "makeAdvisorSnapshot: the lock, enough to go on, the facts put together by code, the advice, kept — in that order");
+    const order = [at("await gate()"), at("readyFor(told, dataState(raw).kind)"), at("snapshotFacts(focus, raw, nums, told)"), at("await sourcesForAdvice()"), at("await adviseFrom(facts, focus.primary, approved)"), at("await keepSnapshot(")];
+    ok(order.every((v, i) => i === 0 || v > order[i - 1]), "makeAdvisorSnapshot: the lock, enough to go on, the facts put together by code, the approved sources, the advice, kept — in that order");
     ok(/if \(!advised\.ok\) \{[\s\S]*?return \{ ok: false, error: /.test(make) && make.indexOf("if (!advised.ok)") < make.indexOf("await keepSnapshot(") && /advised\.error === "refused" \? SNAPSHOT_REFUSED/.test(make) && /advised\.error === "limit" \? LIMIT_REACHED_ADVICE/.test(make) && /cannot write advice until tomorrow/.test(LIMIT_REACHED_ADVICE), "advice that was refused, or stopped by the day's limit, is said in words and neither shown nor kept");
     ok(/readNumbers\(g\.org, DEFAULT_WINDOW, now\)/.test(make), "the advice always reads the same period, whatever the page shows");
     ok(!/db\.(?!user\b)\w+\.(create|update|upsert|delete)/.test(make) && !/writeSnapshot|checkSnapshot|readMeter|addSpend/.test(make), "making advice writes nothing itself and asks no model itself: one function does that, for a tester and for the bench alike");
     // The one pipeline (lib/advisor/advise), shared with the test bench.
     const advise = code("src/lib/advisor/advise.ts");
     const step = (needle: string) => { const i = advise.indexOf(needle); ok(i >= 0, `adviseFrom has ${needle}`); return i; };
-    const steps = [step("if (!(await readMeter()).open) return { ok: false, error: \"limit\""), step("await writeSnapshot(facts, goal, fix ? fix.map((d) => d.why) : null)"), step("if (written.cents > 0) await addSpend(written.cents)"), step("checkSnapshot(written.raw, facts, goal)"), step("if (checked.snapshot) return { ok: true, snapshot: checked.snapshot")];
+    const steps = [step("if (!(await readMeter()).open) return { ok: false, error: \"limit\""), step("await writeSnapshot(facts, goal, fix ? fix.map((d) => d.why) : null, sources)"), step("if (written.cents > 0) await addSpend(written.cents)"), step("checkSnapshot(written.raw, facts, goal, sources)"), step("if (checked.snapshot) return { ok: true, snapshot: checked.snapshot")];
     ok(steps.every((v, i) => i === 0 || v > steps[i - 1]), "adviseFrom: the day's limit, the model, its price added, the checks, and only then an answer — in that order");
     ok(/for \(let attempt = 1; attempt <= 2; attempt\+\+\)/.test(advise) && /if \(attempt === 2 \|\| !\(await readMeter\(\)\)\.open\) break;/.test(advise), "when nothing survives it is asked once more — only inside the day's limit, never a third time");
     ok(/dropped\.push\(\.\.\.checked\.dropped\);\s*critical \+= checked\.critical;/.test(advise), "what was thrown out is counted from every try: a made-up line in a first answer was still made up");
@@ -307,7 +390,10 @@ function main() {
   // ── the page ─────────────────────────────────────────────────────────────────
   {
     const page = code("src/components/v3/advisor/advisor-page.tsx");
-    ok(/\{REASONED_VIEW\}/.test(page) && /does not come from a checked outside source yet/.test(REASONED_VIEW) && /not accounting, legal or tax advice/.test(REASONED_VIEW), "the page says the advice is a reasoned view, not a checked source, and not accounting, legal or tax advice");
+    ok(/\{REASONED_VIEW\}/.test(page) && /Where a source is shown, its quotation is exact and was found on its page/.test(REASONED_VIEW) && /a source supports the one point it is attached to, not the whole advice/.test(REASONED_VIEW) && /None of this is accounting, legal or tax advice/.test(REASONED_VIEW), "the page says what a shown source does and does not vouch for, and that none of it is accounting, legal or tax advice");
+    ok(/\{a\.sources\.length \? BACKED : REASONED\}/.test(page) && BACKED === "With a checked source" && REASONED === "A reasoned view", "each piece of advice says which it is: with a checked source, or a reasoned view");
+    ok(/data-advice-source-quote>“\{x\.quote\}”/.test(page) && /href=\{x\.url\} target="_blank" rel="noopener noreferrer"/.test(page) && /<b>Limits:<\/b> \{x\.limits\}/.test(page), "a source is shown as the library holds it: its own quotation, its link, its limits — never the model's words for it");
+    ok(/\{SOURCE_STALE\}/.test(page) && /changed or retired in the library since this advice was written/.test(SOURCE_STALE), "a source changed or retired since is said to be so");
     ok(/<b>\{FACT_WORD\[b\.label\]\}<\/b>/.test(page), "each fact under an advice wears its label");
     ok(/never your company&apos;s name, a client or a record/.test(page), "the page says what the AI is sent to write it, and what it never is");
     ok(/data-advice-make/.test(page) && /"Update my advice" : "Get my first advice"/.test(page), "one button asks for it, and later updates it");
