@@ -59,7 +59,7 @@ const PANE_BODIES: Record<RailKey, ComponentType<PaneProps>> = {
   assistant: AssistantPane,
 };
 
-const SUB_KEYS = new Set<string>(["getpaid", "gmail", "meta", "ramp", "stripe", "square", "stax", "financing"]);
+const SUB_KEYS = new Set<string>(["getpaid", "gmail", "meta", "ramp", "quickbooks", "stripe", "square", "stax", "financing"]);
 
 export function SettingsContent({
   data,
