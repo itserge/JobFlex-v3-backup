@@ -353,7 +353,7 @@ export const statesProfit = (text: string): boolean => /\b(?:net |gross )?(?:pro
 /** A grade for the business: "health score 72", "7 out of 10", "B+". There is no method behind one. */
 export const givesScore = (text: string): boolean => /\b(?:health|readiness|business|overall) (?:score|rating|grade)\b|\b\d+(?:\.\d+)?\s?(?:out of|\/)\s?(?:5|10|100)\b|\bgrade:? [A-F][+-]?\b/i.test(text);
 /** Advice that is only the thing everybody says. */
-export const isGeneric = (title: string): boolean => /^\s*(?:(?:connect|link|integrate|sync)\b.*\b(?:quickbooks|accounting|bank)|(?:increase|boost|grow|do more|spend more on|invest in)\s+(?:your\s+)?(?:marketing|advertising|ads)|(?:cut|reduce|lower|trim)\s+(?:your\s+)?(?:costs?|expenses|spending)|(?:track|monitor|measure)\s+(?:your\s+)?(?:kpis?|metrics|numbers|key performance indicators)|improve\s+(?:your\s+)?customer service|(?:upload|enter|add)\s+(?:your\s+)?(?:data|records)|hire\s+(?:a\s+)?(?:manager|consultant|accountant)|work\s+(?:harder|smarter)|raise\s+(?:your\s+)?prices)\s*[.!]?\s*$/i.test(title);
+export const isGeneric = (title: string): boolean => /^\s*(?:(?:connect|link|integrate|sync)\b.*\b(?:quickbooks|accounting|bank)|(?:increase|boost|grow|do more|spend more on|invest in)\s+(?:your\s+)?(?:marketing|advertising|ads)|(?:cut|reduce|lower|trim)\s+(?:your\s+)?(?:costs?|expenses|spending)|(?:track|monitor|measure)\s+(?:your\s+)?(?:kpis?|metrics|numbers|key performance indicators)|(?:start\s+)?(?:tracking|track|recording|record)\s+(?:your\s+)?(?:job\s+costs?|costs|cash|finances|money|numbers)(?:\s+and\s+(?:your\s+)?(?:job\s+costs?|costs|cash|finances|money|numbers))?(?:\s+in\s+jobflex)?|improve\s+(?:your\s+)?customer service|(?:upload|enter|add)\s+(?:your\s+)?(?:data|records)|hire\s+(?:a\s+)?(?:manager|consultant|accountant)|work\s+(?:harder|smarter)|raise\s+(?:your\s+)?prices)\s*[.!]?\s*$/i.test(title);
 
 export const tidy = (s: unknown, max: number): string => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");
 
@@ -662,6 +662,7 @@ export function snapshotSystem(goal: GoalId | null, withSources = false): string
     "5. Weigh each: the cash it needs, what it does to crews and time, what can go wrong, whether it can be undone.",
     "6. Choose the smallest step that most reduces what is unknown or creates value this week.",
     "7. If the owner's own plan (their goal) is not the best next move on these facts, say so, respectfully, and say why.",
+    "8. CASH FIRST: if the facts say cash is a worry — the owner names cash as a worry, cash would last a month or less, or customers pay at the end — your FIRST piece of advice is about how fast money comes in (area \"paid\"), unless the facts show money already comes in fast.",
     "",
     goal ? `THE OWNER'S GOAL: ${GOAL_BRIEF[goal]}` : "THE OWNER HAS NOT CHOSEN A GOAL: give a general first read.",
     "",

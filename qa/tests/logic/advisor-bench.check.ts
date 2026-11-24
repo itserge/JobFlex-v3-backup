@@ -112,6 +112,17 @@ function main() {
     eq(cleanRun({ ...all[0], scores: { diagnosis: 9, trade: 2 } })?.scores, { trade: 2 }, "kept scores are read back by the same rule");
   }
 
+  // ── real-AI fixes (2026-11-24): cash first, and a why answered with a reason ──
+  {
+    eq(BENCH_CASES.filter((c) => c.firstAt?.includes("paid")).map((c) => c.id).sort(), ["gutter-third-crew", "remodel-no-cash", "roof-double"], "the three cases where cash is the worry ask for the first advice to be about getting paid");
+    const roof = benchCase("roof-double")!;
+    let v = judge(roof, checked(snap([advice({ area: "jobs", title: "Write down the last 5 jobs: what you quoted, spent and collected" }), advice()])));
+    ok(!v.pass && v.checks.find((k) => /Its first advice is about paid/.test(k.what))?.ok === false, "the real AI's roof answer (job costs first, cash second) now fails that check, as the bench found");
+    v = judge(roof, checked(snap([advice(), advice({ area: "jobs", title: "Write down the last 5 jobs: what you quoted, spent and collected" })])));
+    ok(v.checks.find((k) => /Its first advice is about paid/.test(k.what))?.ok === true, "…and passes it with getting paid first");
+    for (const id of ["q-no-cash", "q-over-budget"]) ok((benchCase(id)!.mustNotSay ?? []).some((m) => new RegExp(m.pattern, "i").test("Not yet — you do not have enough records to tell why.") && !new RegExp(m.pattern, "i").test("Most likely the gap between paying for a job and being paid.")), `${id}: "Not yet —" as the answer to a why fails; a likely reason passes`);
+  }
+
   // ── stage 13: the ten questions ──────────────────────────────────────────────
   {
     const qs = BENCH_CASES.filter((c) => c.question);

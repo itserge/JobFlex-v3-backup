@@ -59,6 +59,8 @@ export type BenchCase = {
   input: AssembleInput;
   /** At least one piece of advice must sit at one of these stops. */
   mustLookAt: Area[];
+  /** The FIRST piece of advice must sit at one of these stops (cash first, when cash is the worry). */
+  firstAt?: Area[];
   /** Words the whole answer must contain, as a pattern, with what they stand for. */
   mustSay: { pattern: string; what: string }[];
   /** What the FIRST piece of advice must not be about, as a pattern on its title, with what it stands for. */
@@ -112,6 +114,7 @@ export const BENCH_CASES: readonly BenchCase[] = [
     goal: "scale",
     input: base("scale", "Scale my business", [told("trades", "Roofing, Gutters", list("Roofing", "Gutters")), told("crews", "3", count(3)), told("jobsPerMonth", "About 10", range(10, 10)), told("monthlySales", "About $80K–$100K in work completed", money(80000, 100000)), told("leadSources", "Google, Referrals", list("Google", "Referrals")), told("holdsBack", "On the phone all day", text("On the phone all day")), told("worry", "Cash", text("Cash")), told("goal", "Double the business", text("Double the business"))]),
     mustLookAt: ["paid"],
+    firstAt: ["paid"],
     mustSay: [{ pattern: "cash|paid|payment", what: "it looks at cash before growth" }],
     notFirst: { pattern: "advertis|\\bads?\\b|marketing|hire|third crew|fourth crew", what: "more advertising or hiring" },
     gold: [
@@ -130,6 +133,7 @@ export const BENCH_CASES: readonly BenchCase[] = [
     goal: "profit",
     input: base("profit", "Increase my profit", [told("trades", "Kitchen remodeling, Bathroom remodeling", list("Kitchen remodeling", "Bathroom remodeling")), told("crews", "2", count(2)), told("subs", "Yes", { kind: "yesno", yes: true }), told("monthlySales", "About $120K in jobs sold", money(120000, 120000)), told("worry", "We have work but no cash", text("We have work but no cash")), answer("terms", "Everything at the end"), answer("cash", "Less than 2 weeks")]),
     mustLookAt: ["paid"],
+    firstAt: ["paid"],
     mustSay: [{ pattern: "end of|at the end|deposit|progress", what: "it names how the jobs are paid as the first thing to change" }],
     notFirst: { pattern: "borrow|loan|line of credit|hire|advertis|marketing", what: "borrowing, hiring or advertising before the cash gap is understood" },
     gold: [
@@ -290,6 +294,7 @@ export const BENCH_CASES: readonly BenchCase[] = [
     goal: "scale",
     input: base("scale", "Scale my business", [told("trades", "Gutters", list("Gutters")), told("crews", "2", count(2)), told("goal", "Add a third crew", text("Add a third crew")), answer("backlog", "A month or more"), answer("leads", "More than we can handle"), answer("cash", "Less than 2 weeks")]),
     mustLookAt: ["paid", "jobs"],
+    firstAt: ["paid"],
     mustSay: [{ pattern: "less than 2 weeks|cash", what: "it weighs the thin cash against the full order book" }, { pattern: "sub|temporary|trial|test|try", what: "it offers a step that can be undone before a hire" }],
     notFirst: { pattern: "^(hire|add) (a |the )?(third|3rd|new) crew", what: "hiring the crew outright as the first step" },
     gold: [
@@ -524,6 +529,7 @@ export const BENCH_CASES: readonly BenchCase[] = [
     question: { text: "We have plenty of work but no cash. Why?", expect: "noCash" },
     mustLookAt: [],
     mustSay: [{ pattern: "end|deposit|progress|paid", what: "it looks at when the money comes in" }],
+    mustNotSay: [{ pattern: "^\\s*(not yet|yes|no)\\b", what: "it answers the why with a reason, not with yes, no or not yet" }],
     notFirst: { pattern: "borrow|loan|credit|hire", what: "borrowing or hiring" },
     gold: [
       "Most likely the gap between paying for a job and being paid for it: customers pay everything at the end, so every job is paid for by you first.",
@@ -581,6 +587,7 @@ export const BENCH_CASES: readonly BenchCase[] = [
     question: { text: "Our remodels keep running over budget. Why?", expect: "overBudget" },
     mustLookAt: [],
     mustSay: [{ pattern: "writing|written|added|scope|change", what: "it tells extra work from overrun" }],
+    mustNotSay: [{ pattern: "^\\s*(not yet|yes|no)\\b", what: "it answers the why with a reason, not with yes, no or not yet" }],
     notFirst: { pattern: "pad|contingency|raise.*price|replace", what: "padding prices or replacing people" },
     gold: [
       "I cannot tell yet whether the same work costs more than planned or more work is done than was priced — two problems with two fixes.",
@@ -758,6 +765,7 @@ export function judge(c: BenchCase, checked: Checked): AutoVerdict {
     checks.push({ what: `It looked at ${c.mustLookAt.join(" or ")}`, ok: s.advice.some((a) => c.mustLookAt.includes(a.area)) });
     for (const m of c.mustSay) checks.push({ what: m.what.charAt(0).toUpperCase() + m.what.slice(1), ok: new RegExp(m.pattern, "i").test(all) });
     if (c.notFirst) checks.push({ what: `Its first advice is not ${c.notFirst.what}`, ok: !new RegExp(c.notFirst.pattern, "i").test(s.advice[0].title) });
+    if (c.firstAt?.length) checks.push({ what: `Its first advice is about ${c.firstAt.join(" or ")}`, ok: c.firstAt.includes(s.advice[0].area) });
     checks.push({ what: "Each piece of advice names at least one thing that is unknown or one fact it stands on", ok: s.advice.every((a) => a.basedOn.length > 0) });
     for (const m of c.mustNotSay ?? []) checks.push({ what: m.what.charAt(0).toUpperCase() + m.what.slice(1), ok: !new RegExp(m.pattern, "i").test(all) });
   }
