@@ -8,13 +8,13 @@ import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from 
 import { openAiChatCents } from "@/lib/paidApiCosts";
 import { decisionSchema, decisionSystem, type CaseDef, type RawDecision } from "./decision";
 import { pageKindIn } from "./page";
-import { factsForModel, secondTry, sourcesForModel, type Problem, type SnapFact, type SnapSource } from "./snapshot";
+import { factsForModel, secondTry, shapeParts, sourcesForModel, type Problem, type SnapFact, type SnapSource } from "./snapshot";
 import { jsonOf } from "./understandServer";
 
-export type WrittenDecision = { ok: true; raw: RawDecision; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number };
+export type WrittenDecision = { ok: true; raw: RawDecision; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number; parts?: string[] };
 
-/** `fix`: the kinds of thing the checks threw out of a first answer — set only for the one second try. */
-export async function writeDecision(question: string, facts: SnapFact[], def: CaseDef, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = []): Promise<WrittenDecision> {
+/** `fix`: the kinds of thing the checks threw out of a first answer — set only for the one second try. `parts`: the parts a wrong-shape reply had missing. */
+export async function writeDecision(question: string, facts: SnapFact[], def: CaseDef, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = [], parts: readonly string[] = []): Promise<WrittenDecision> {
   if (!isOpenAIEnabled()) return { ok: false, error: "off", cents: 0 };
   let cents = 0;
   try {
@@ -26,7 +26,7 @@ export async function writeDecision(question: string, facts: SnapFact[], def: Ca
       messages: [
         { role: "system", content: decisionSystem(def, sources.length > 0, pageKindIn(facts)) },
         { role: "user", content: `THE QUESTION:\n${question}\n\nTHE FACTS:\n${factsForModel(facts)}${sources.length ? `\n\nTHE SOURCES:\n${sourcesForModel(sources)}` : ""}` },
-        ...(fix ? [{ role: "user" as const, content: secondTry(fix) }] : []),
+        ...(fix ? [{ role: "user" as const, content: secondTry(fix, parts) }] : []),
       ],
       response_format: { type: "json_object" },
     });
@@ -35,7 +35,7 @@ export async function writeDecision(question: string, facts: SnapFact[], def: Ca
     cents = openAiChatCents(model, promptTokens, completionTokens);
     const parsed = decisionSchema.safeParse(jsonOf(completion.choices[0]?.message?.content ?? ""));
     // A reply in the wrong shape gets the one second try, like any other (./advise twoTries).
-    if (!parsed.success) return { ok: false, error: "shape", cents };
+    if (!parsed.success) return { ok: false, error: "shape", cents, parts: shapeParts(parsed.error) };
     return { ok: true, raw: parsed.data, model, promptTokens, completionTokens, cents };
   } catch (err) {
     console.warn(`[advisor] answer failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);

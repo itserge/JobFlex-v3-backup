@@ -9,17 +9,17 @@ import "server-only";
 import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { openAiChatCents } from "@/lib/paidApiCosts";
 import type { GoalId } from "./focus";
-import { factsForModel, secondTry, snapshotSchema, snapshotSystem, sourcesForModel, type Problem, type RawSnapshot, type SnapFact, type SnapSource } from "./snapshot";
+import { factsForModel, secondTry, shapeParts, snapshotSchema, snapshotSystem, sourcesForModel, type Problem, type RawSnapshot, type SnapFact, type SnapSource } from "./snapshot";
 import { jsonOf } from "./understandServer";
 
-export type WrittenSnapshot = { ok: true; raw: RawSnapshot; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number };
+export type WrittenSnapshot = { ok: true; raw: RawSnapshot; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number; parts?: string[] };
 
 /**
  * `fix`: the kinds of thing the checks threw out of a first answer — set only for the one second try.
  * `sources`: the approved entries of the evidence library that fit this company (./snapshot fitSources); the model
  * may attach one by its id, nothing more.
  */
-export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = []): Promise<WrittenSnapshot> {
+export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = [], parts: readonly string[] = []): Promise<WrittenSnapshot> {
   if (!isOpenAIEnabled()) return { ok: false, error: "off", cents: 0 };
   let cents = 0;
   try {
@@ -31,7 +31,7 @@ export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix:
       messages: [
         { role: "system", content: snapshotSystem(goal, sources.length > 0) },
         { role: "user", content: `THE FACTS:\n${factsForModel(facts)}${sources.length ? `\n\nTHE SOURCES:\n${sourcesForModel(sources)}` : ""}` },
-        ...(fix ? [{ role: "user" as const, content: secondTry(fix) }] : []),
+        ...(fix ? [{ role: "user" as const, content: secondTry(fix, parts) }] : []),
       ],
       response_format: { type: "json_object" },
     });
@@ -40,7 +40,7 @@ export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix:
     cents = openAiChatCents(model, promptTokens, completionTokens);
     const parsed = snapshotSchema.safeParse(jsonOf(completion.choices[0]?.message?.content ?? ""));
     // A reply in the wrong shape gets the one second try, like any other (./advise twoTries).
-    if (!parsed.success) return { ok: false, error: "shape", cents };
+    if (!parsed.success) return { ok: false, error: "shape", cents, parts: shapeParts(parsed.error) };
     return { ok: true, raw: parsed.data, model, promptTokens, completionTokens, cents };
   } catch (err) {
     console.warn(`[advisor] first advice failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);

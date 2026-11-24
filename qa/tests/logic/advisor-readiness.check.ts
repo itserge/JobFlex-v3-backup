@@ -173,6 +173,15 @@ function main() {
       c = checkDecision(raw({ first: { title: t, why: "Your cash would last less than 2 weeks, so growing now would run the account dry.", thisWeek: ["Write it into the proposal", "Tell the next customer"] } }), facts, "scale", CASES.grow);
       ok(c.decision !== null, `ready to grow — a fine first step: ${JSON.stringify(t)} (${JSON.stringify(c.dropped)})`);
     }
+    {
+      // Real-AI fix (2026-11-24): with every part in order, "take on a few more jobs and track it" is the small step
+      // that can be checked — it was thrown out twice as a hire, and a ready company got no answer at all.
+      const readyFacts = factsForCase(CASES.grow, assemble({ ...INPUT, told: [] }), []).map((f) => (f.id === READINESS_ID ? readinessFact(readiness(FINE)) : f));
+      const first = (t: string, f = readyFacts) => checkDecision(raw({ answer: "Yes, in steps you can check.", first: { title: t, why: "Every part looks ready from your answers, so the next step is a small one you can check.", thisWeek: ["Pick the jobs", "Check cash after a month"] } }), f, "scale", CASES.grow);
+      for (const t of ["Take on a few more jobs or leads than usual for the next month and track how it goes", "Take on a subcontracted crew for the overflow jobs for one month", "Add up what the last 5 jobs cost against their price"]) ok(first(t).decision !== null, `ready, every part in order — a fine first step: ${JSON.stringify(t)} (${JSON.stringify(first(t).dropped)})`);
+      for (const t of ["Take on a second crew", "Bring on two more installers", "Hire a crew lead", "Take on a loan for a truck", "Add a third crew"]) eq(first(t).dropped[0]?.why, "jumps_ahead", `ready, every part in order — people or debt is still not the first step: ${JSON.stringify(t)}`);
+      eq(checkDecision(raw({ first: { title: "Take on a few more jobs than usual for the next month and track how it goes", why: "Your cash would last less than 2 weeks, so growing now would run the account dry.", thisWeek: ["Pick the jobs", "Check cash after a month"] } }), facts, "scale", CASES.grow).dropped[0]?.why, "jumps_ahead", "…and while the verdict is not yet, more work is still the leap");
+    }
 
     // Hiring outright and debt are never "can be undone", in any case.
     c = checkDecision(raw({ options: [raw().options[0], { name: "Hire two more installers", what: "Take two installers on the payroll.", risk: "Wages are owed every week.", undo: true, bestWhen: "The work has held for months." }, { name: "Take out a loan for a truck", what: "Borrow for a third truck.", risk: "It is owed whatever happens.", undo: true, bestWhen: "The truck pays for itself." }] }), facts, "scale", CASES.grow);
