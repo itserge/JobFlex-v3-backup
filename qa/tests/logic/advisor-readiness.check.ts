@@ -193,7 +193,7 @@ function main() {
     ok(/focus\.primary === "scale" \|\| focus\.also\.includes\("scale"\) \? \(\s*<div className=\{s\.tabPart\} hidden=\{tab !== "business"\}>\s*<AdvisorReady answers=\{answers\} pace=\{view\.pace\}/.test(page), "shown only when growing is one of the company's goals, from the same answers the rest of the page holds");
     ok(/router\.refresh\(\)/.test(page), "after a Save the server's pace is read again");
     ok(/pace: paceOf\(all\)/.test(code("src/lib/advisor/server.ts")), "the server hands the page the owner's two figures");
-    ok(/const facts = factsForCase\(def, snapshotFacts\(focus, raw, nums, told\), told\);/.test(code("src/actions/advisor.ts")), "askAdvisor adds the verdict before the one shared path");
+    ok(/const facts = \[\.\.\.factsForCase\(def, snapshotFacts\(focus, raw, nums, told\), told\), \.\.\.\(pageFacts \?\? \[\]\)\];/.test(code("src/actions/advisor.ts")), "askAdvisor adds the verdict before the one shared path");
     const css = read("src/components/v3/advisor/advisor.module.css").split("stage 10: ready to grow?")[1] ?? "";
     ok(css.length > 200 && css.split("\n").filter((l) => l.startsWith(".")).every((l) => l.startsWith(".root[data-nest] ")), "every new style is inside the Advisor's own root");
   }

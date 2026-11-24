@@ -80,7 +80,7 @@ function main() {
   // ── the button and its panel ─────────────────────────────────────────────────
   {
     const c = code("src/components/v3/advisor/advisor-launcher.tsx");
-    ok(/const res = await askAdvisor\(words, spoken \? "voice" : "text"\);/.test(c) && !/getOpenAI|fetch\(/.test(c), "the question goes to the same action as the full page — the same thread, checks and daily limit; no model of its own");
+    ok(/const res = await askAdvisor\(words, spoken \? "voice" : "text", page && usePage \? page : null\);/.test(c) && !/getOpenAI|fetch\(/.test(c), "the question goes to the same action as the full page — the same thread, checks and daily limit; no model of its own");
     ok(/href=\{FULL_ADVISOR_HREF\} target="_blank" rel="noopener" data-advisor-sheet-full/.test(c), "FLOAT-02: Open full Advisor opens a new tab, so the page underneath keeps what is not saved");
     ok(/if \(m\.state === "recording" \|\| m\.state === "asking"\) m\.cancel\(\);/.test(c) && /if \(!open && \(mic\.state === "recording" \|\| mic\.state === "asking"\)\) mic\.cancel\(\);/.test(c), "FLOAT-03: closing the panel stops a recording; no microphone stays on behind it");
     ok(/useAdvisorMic\([\s\S]*?"The Business Advisor \(floating button\)"\)/.test(c), "FLOAT-04: the shared microphone, announced under its own name — it never runs at the same time as the Operator's");
@@ -91,7 +91,7 @@ function main() {
     ok(/data-advisor-context="none"/.test(c) && /\{NO_PAGE_CONTEXT\}/.test(c), "the panel says it reads no page");
     ok(/data-advisor-launcher-hide/.test(c) && /\{HIDDEN_TODAY\}/.test(c) && /data-advisor-launcher-unhide/.test(c), "hide for today, said, and undone with one tap");
     ok(/if \(e\.key === "Escape"\) close\(\);/.test(c) && /aria-expanded=\{open\}/.test(c) && /role="dialog"/.test(c), "Escape closes it; the button says whether it is open; the panel is a labelled dialog");
-    ok(!/window\.(open|location)/.test(c), "it never moves the page under it");
+    ok(!/window\.open\(|location\.(assign|replace|reload)\(|location(\.href)?\s*=[^=]/.test(c), "it never moves the page under it (it only reads the address, to know which page it is on)");
     ok(/const close = useCallback\([\s\S]*?\}, \[\]\);/.test(c) && /\}, \[open, close\]\);/.test(c), "close stays the same function, so only opening the panel moves the focus (typing or Talk never pulls it back)");
     const css = read("src/components/v3/advisor/advisor-launcher.module.css");
     ok(/bottom: calc\(var\(--advisor-bottom, 22px\) \+ env\(safe-area-inset-bottom, 0px\)\);/.test(css) && /z-index: 58;/.test(css), "safe-area aware, under Help's own layer (60)");
@@ -107,7 +107,7 @@ function main() {
 
   ok(ADVISOR_STAGE.now >= 12 && ADVISOR_STAGE.of === 25, "stage 12 or later, of 25");
   ok(ADVISOR_TODAY.some((l) => /“Advisor” button/.test(l) && /same conversation/.test(l) && /hidden for today/.test(l)), "what works today says: the floating button, the same conversation, hide for today");
-  ok(ADVISOR_NOT_YET.some((l) => /reads no page yet/.test(l)), "what is not there yet: reading a page");
+  ok(ADVISOR_NOT_YET.some((l) => /reads only a job or a proposal/.test(l)), "what is not there yet: pages other than a job or a proposal");
 
   console.log(failed.length ? `advisor-launcher: ${failed.length} of ${n} FAILED` : `advisor-launcher: ${n} checks ok`);
   if (failed.length) process.exit(1);

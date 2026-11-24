@@ -7,6 +7,7 @@ import "server-only";
 import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { openAiChatCents } from "@/lib/paidApiCosts";
 import { decisionSchema, decisionSystem, type CaseDef, type RawDecision } from "./decision";
+import { pageKindIn } from "./page";
 import { factsForModel, secondTry, sourcesForModel, type Problem, type SnapFact, type SnapSource } from "./snapshot";
 import { jsonOf } from "./understandServer";
 
@@ -23,7 +24,7 @@ export async function writeDecision(question: string, facts: SnapFact[], def: Ca
       model,
       ...(await samplingOptions(0)),
       messages: [
-        { role: "system", content: decisionSystem(def, sources.length > 0) },
+        { role: "system", content: decisionSystem(def, sources.length > 0, pageKindIn(facts)) },
         { role: "user", content: `THE QUESTION:\n${question}\n\nTHE FACTS:\n${factsForModel(facts)}${sources.length ? `\n\nTHE SOURCES:\n${sourcesForModel(sources)}` : ""}` },
         ...(fix ? [{ role: "user" as const, content: secondTry(fix) }] : []),
       ],

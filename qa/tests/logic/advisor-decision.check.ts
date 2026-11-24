@@ -203,7 +203,7 @@ function main() {
   {
     const srv = code("src/lib/advisor/decideServer.ts");
     ok(!/from "@\/lib\/db"|\bdb\.\w+\./.test(srv), "the file that asks for an answer reads no database");
-    ok(/content: decisionSystem\(def, sources\.length > 0\)/.test(srv) && /content: `THE QUESTION:\\n\$\{question\}\\n\\nTHE FACTS:\\n\$\{factsForModel\(facts\)\}/.test(srv) && (srv.match(/role: "/g) ?? []).length === 3, "what is sent: the instructions for the case, the question, the numbered facts, the fitting sources — nothing else");
+    ok(/content: decisionSystem\(def, sources\.length > 0, pageKindIn\(facts\)\)/.test(srv) && /content: `THE QUESTION:\\n\$\{question\}\\n\\nTHE FACTS:\\n\$\{factsForModel\(facts\)\}/.test(srv) && (srv.match(/role: "/g) ?? []).length === 3, "what is sent: the instructions for the case, the question, the numbered facts, the fitting sources — nothing else");
     const advise = code("src/lib/advisor/advise.ts");
     ok(/\(fix\) => writeDecision\(question, facts, def, fix, sources\)/.test(advise) && /checkDecision\(raw, facts, goal, def, sources, question\)/.test(advise), "an answer goes through the same one path as the first advice: the limit, the model, the price, the checks, one second try");
     const action = code("src/actions/advisor.ts");

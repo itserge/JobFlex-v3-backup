@@ -29,6 +29,8 @@
 //     "ready to grow" / "grow"  → (stage 10 part 2) first "Yes — you are ready to grow, go for it." (thrown out when
 //                                 the facts' [c.readiness] says "Not yet." or "I can't tell yet."); asked again, an
 //                                 answer that follows the verdict it was handed
+//     asked about a page        → (stage 12) when the facts carry [p.kind]: an answer that stands on the page's own
+//                                 facts ([p.price] and [p.costs] for a job, [p.sent] and [p.total] for a proposal)
 //     anything else             → a sound general answer; a "$…" in the question is said back in one choice
 //   The first advice (stage 7; its user message starts "THE FACTS:") — by what the facts say:
 //     the goal is "Improve operations"  → advice in which everything is made up (a percentage, a study, a profit
@@ -199,6 +201,23 @@ const RULES_CREW = ["If most of the 5 jobs were paid weeks after they finished, 
 
 function advisorDecision(question: string, again: boolean, withSources: boolean, facts = ""): { status: number; content: string } {
   const attach = withSources ? { sources: ["e.irs-p538-accrual", "e.made-up-study"] } : {};
+  if (facts.includes("[p.kind]")) {
+    const job = /\[p\.kind\][^\n]*A job/.test(facts);
+    return {
+      status: 200,
+      content: JSON.stringify({
+        answer: job ? "I cannot tell yet whether this job makes money: JobFlex holds its price, but only some of what it cost." : "It has been with the client a while without an answer; the next step is a call, not a new price.",
+        matters: job ? ["p.price", "p.costs", "u.profit"] : ["p.sent", "p.total", "p.status"],
+        causes: job ? ["Crew pay or bills for it were not entered", "Extra work was done without a change order"] : ["The client is comparing it with other prices", "The client has a question nobody answered"],
+        options: job
+          ? [{ name: "Enter what is missing on this job", what: "Add the crew pay and the bills for it, then look again.", risk: "It takes an evening.", undo: true, bestWhen: "Costs were not entered as the job went." }, { name: "Price the next one the same way", what: "Leave this job and keep pricing as before.", risk: "If it lost money, the next one will too.", undo: false, bestWhen: "You already know what it cost." }]
+          : [{ name: "Call the client this week", what: "Ask what is holding them back, and answer it.", risk: "They may say no.", undo: true, bestWhen: "They opened it but did not answer." }, { name: "Send a lower price", what: "Cut the price and send it again.", risk: "You give away money you did not have to.", undo: false, bestWhen: "You know price is the only reason." }],
+        first: job ? { title: "Enter this job's crew pay and bills in JobFlex", why: "JobFlex holds its price but not all of what it cost, so whether it made money is not known.", thisWeek: ["Add the crew pay for it", "Add the material bills for it"], where: "jobs" } : { title: "Call the client about this proposal", why: "It was sent and opened, and no answer came.", thisWeek: ["Call and ask what is holding them back", "Write down what they say"], where: "proposals" },
+        rules: job ? ["If the costs then come close to the price, look at how this kind of job is priced.", "If they stay well under it, price the next one the same way."] : ["If price is the reason, explain what is in it before lowering anything.", "If it is something else, answer that first."],
+        wouldChange: "Knowing everything this job cost.",
+      }),
+    };
+  }
   if (/profit|margin|markup|making money/i.test(question)) {
     const known = facts.includes("[c.profitBasis]");
     const sound = {

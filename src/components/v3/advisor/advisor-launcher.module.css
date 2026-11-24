@@ -128,3 +128,8 @@
 @media (prefers-reduced-motion: reduce) {
   .fab { transition: none; }
 }
+
+/* Stage 12 part 2: the page the panel was opened on, offered with a tick. */
+.context p { margin: 0; }
+.tick { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 4px; color: var(--ink, #0a0a0a); font-weight: 700; cursor: pointer; }
+.tick input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent, #1854a0); }
