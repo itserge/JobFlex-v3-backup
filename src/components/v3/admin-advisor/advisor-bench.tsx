@@ -16,7 +16,7 @@ import type { MeterRead } from "@/lib/advisor/meterServer";
 import { PROBLEM_WORD } from "@/lib/advisor/snapshot";
 import s from "./admin-advisor.module.css";
 
-type Case = { id: string; title: string; trade: string; kind: string; story: string; gold: string[]; weak: string; facts: { id: string; word: string; label: string; name: string; text: string }[] };
+type Case = { id: string; title: string; trade: string; kind: string; story: string; question: string | null; gold: string[]; weak: string; facts: { id: string; word: string; label: string; name: string; text: string }[] };
 type Dimension = { id: DimensionId; name: string; ask: string };
 
 const when = (iso: string) => {
@@ -86,7 +86,7 @@ export function AdvisorBench({ cases, runs: first, on, meter, dimensions, areaNa
           <div className="page-kicker">Business Advisor</div>
           <h1 className="page-title">Test bench</h1>
           <p className={s.hint}>
-            Ten made-up contractors, the same every time. Each goes through the Advisor exactly as a tester&apos;s own facts would. Code checks that nothing was made up; you score the rest. <Link href={ADVISOR_ADMIN_HREF as Route}>Back to the switch and the testers</Link>
+            Thirty made-up contractors, the same every time: twenty first advices and ten questions an owner asks. Each goes through the Advisor exactly as a tester&apos;s own facts and questions would. Code checks that nothing was made up; you score the rest. <Link href={ADVISOR_ADMIN_HREF as Route}>Back to the switch and the testers</Link>
           </p>
         </div>
         <Chip tone="bad">{INTERNAL_TEST}</Chip>
@@ -145,7 +145,7 @@ export function AdvisorBench({ cases, runs: first, on, meter, dimensions, areaNa
         </div>
         <div className={s.actions}>
           <button className="btn btn-accent" type="button" disabled={busy !== null || !on || !meter.open} onClick={runAll} data-bench-run-all>
-            {busy ? "Running…" : "Run all 10 cases"}
+            {busy ? "Running…" : `Run all ${cases.length} cases`}
           </button>
           <span className={s.hint}>
             Uses the AI: a few cents a case, inside today&apos;s limit ({spentWords(meter.spentCents)} of {dollars(meter.ceilingCents)} spent).{" "}
@@ -165,10 +165,16 @@ export function AdvisorBench({ cases, runs: first, on, meter, dimensions, areaNa
                   {i + 1}. {c.title}
                 </div>
                 <div className="card-sub">{c.story}</div>
+                {c.question ? (
+                  <div className="card-sub" data-bench-question>
+                    <b>The question:</b> “{c.question}”
+                  </div>
+                ) : null}
               </div>
               <div className={s.chips}>
                 <Chip tone="bp">{c.trade}</Chip>
                 <Chip tone="mute">{c.kind}</Chip>
+                {c.question ? <Chip tone="bp">A question</Chip> : null}
                 {run ? <Chip tone={run.verdict.pass ? "ok" : "bad"}>{run.verdict.pass ? "Passed the automatic checks" : "Failed an automatic check"}</Chip> : <Chip tone="wait">Not run</Chip>}
               </div>
             </div>
@@ -219,7 +225,32 @@ export function AdvisorBench({ cases, runs: first, on, meter, dimensions, areaNa
                 <div className={s.three}>
                   <div className={s.answer} data-bench-answer>
                     <div className={s.colHead}>What the Advisor wrote</div>
-                    {run.snapshot ? (
+                    {run.decision ? (
+                      <div data-bench-decision={run.decision.caseId}>
+                        <p className={s.headline}>{run.decision.answer}</p>
+                        {run.decision.options.map((o) => (
+                          <div key={o.name} className={s.adv}>
+                            <b>{o.name}</b>
+                            <small>{o.undo ? "Can be undone" : "Hard to undo"}</small>
+                            <p>{o.what}</p>
+                            <p>
+                              <i>Can go wrong:</i> {o.risk}
+                            </p>
+                          </div>
+                        ))}
+                        <div className={s.adv}>
+                          <b>First: {run.decision.first.title}</b>
+                          <ul>
+                            {run.decision.first.thisWeek.map((t) => (
+                              <li key={t}>{t}</li>
+                            ))}
+                          </ul>
+                          <p>
+                            <i>How to decide:</i> {run.decision.rules.join(" ")}
+                          </p>
+                        </div>
+                      </div>
+                    ) : run.snapshot ? (
                       <>
                         {run.snapshot.headline ? <p className={s.headline}>{run.snapshot.headline}</p> : null}
                         {run.snapshot.advice.map((a, k) => (

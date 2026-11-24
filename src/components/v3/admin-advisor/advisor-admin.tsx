@@ -238,7 +238,7 @@ export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notY
         <div className={cx("card-head", ui.cardHead)}>
           <div className="card-titles">
             <div className="card-title">Test bench</div>
-            <div className="card-sub">Ten made-up contractors, the same every time, put through the Advisor. Code checks that nothing was made up; you score the rest.</div>
+            <div className="card-sub">Thirty made-up contractors, the same every time — first advices and questions — put through the Advisor. Code checks that nothing was made up; you score the rest.</div>
           </div>
         </div>
         <div className={s.actions}>

@@ -1,5 +1,5 @@
 // ADMIN → BUSINESS ADVISOR → TEST BENCH — /admin/advisor/bench (owner's prompt, 2026-11-23: "an admin-only
-// evaluation harness"; stage 7 part 2). Ten made-up contractors, frozen, each put through the Advisor exactly as a
+// evaluation harness"; stage 7 part 2, thirty since stage 13). Thirty made-up contractors, frozen, each put through the Advisor exactly as a
 // tester's own facts would go; the automatic verdict, a careful answer and a generic answer beside what it wrote, and
 // the founder's scores. Platform admins only.
 //
@@ -18,12 +18,12 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "JobFlex Admin · Business Advisor · Test bench",
-  description: "Ten frozen cases for the Business Advisor: what it wrote, what its checks threw out, and the founder's scores. Platform admins only.",
+  description: "Thirty frozen cases for the Business Advisor: what it wrote, what its checks threw out, and the founder's scores. Platform admins only.",
 };
 
 export default async function AdminAdvisorBenchPage() {
   await requirePlatformAdmin();
   const [gate, runs, meter] = await Promise.all([readAdvisorGate(), readBench(), readMeter()]);
-  const cases = BENCH_CASES.map((c) => ({ id: c.id, title: c.title, trade: c.trade, kind: c.kind, story: c.story, gold: [...c.gold], weak: c.weak, facts: benchFacts(c).map((f) => ({ id: f.id, word: FACT_WORD[f.label], label: f.label, name: f.name, text: f.text })) }));
+  const cases = BENCH_CASES.map((c) => ({ id: c.id, title: c.title, trade: c.trade, kind: c.kind, story: c.story, question: c.question?.text ?? null, gold: [...c.gold], weak: c.weak, facts: benchFacts(c).map((f) => ({ id: f.id, word: FACT_WORD[f.label], label: f.label, name: f.name, text: f.text })) }));
   return <AdvisorBench cases={cases} runs={runs} on={gate.on} meter={meter} dimensions={DIMENSIONS.map((d) => ({ ...d }))} areaName={{ ...AREA_NAME }} />;
 }
