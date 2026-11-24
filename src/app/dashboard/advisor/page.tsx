@@ -18,6 +18,9 @@ import { cleanTab } from "@/lib/advisor/launcher";
 import { AdvisorPage } from "@/components/v3/advisor/advisor-page";
 
 export const dynamic = "force-dynamic";
+// The page's server actions ask a model, sometimes twice (the one second try): the platform's default time limit is
+// too short for that, and a call it kills leaves nothing behind (2026-11-24). Two calls of MODEL_CALL_MS fit inside.
+export const maxDuration = 300;
 
 export const metadata: Metadata = {
   title: "JobFlex · Business Advisor",

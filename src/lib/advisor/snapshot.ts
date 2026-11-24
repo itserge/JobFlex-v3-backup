@@ -226,6 +226,13 @@ export function readyFor(told: ToldFact[], dataKind: "new" | "some" | "establish
 }
 export const NOT_READY = "Tell me a little about your business first — the kind of work, your crews, about how much you sell. Three saved facts are enough for a first advice.";
 
+/**
+ * How long one model call of the Advisor may take before it is given up as failed (real run, 2026-11-24: a call that
+ * never came back stopped a 30-case bench run at the 10th case — nothing answered, nothing recorded). Never retried
+ * by the SDK: the one second try belongs to ./advise. Two calls of this length fit inside the pages' maxDuration.
+ */
+export const MODEL_CALL_MS = 90_000;
+
 // ── what the model must hand back ────────────────────────────────────────────
 
 export const opt = <T extends z.ZodTypeAny>(t: T) => t.nullish().transform((v): z.output<T> | undefined => v ?? undefined);

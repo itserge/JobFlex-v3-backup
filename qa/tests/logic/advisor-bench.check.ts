@@ -7,9 +7,9 @@
 //   NODE_PATH=.cache/shim/node_modules npx tsx qa/tests/logic/advisor-bench.check.ts
 import fs from "node:fs";
 import path from "node:path";
-import { BENCH_CASES, DIMENSIONS, SIGNOFF_MEDIAN, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, median, summarize, type BenchRun, type Scores } from "../../../src/lib/advisor/bench";
+import { BENCH_NOT_RUN, BENCH_CASES, DIMENSIONS, SIGNOFF_MEDIAN, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, median, summarize, type BenchRun, type Scores } from "../../../src/lib/advisor/bench";
 import { routeCase, type Decision } from "../../../src/lib/advisor/decision";
-import { AREAS, PROBLEM_WORD, citesSource, givesScore, inventedNumbers, numbersOf, statesProfit, type Advice, type Checked, type Problem, type Snapshot } from "../../../src/lib/advisor/snapshot";
+import { AREAS, MODEL_CALL_MS, PROBLEM_WORD, citesSource, givesScore, inventedNumbers, numbersOf, statesProfit, type Advice, type Checked, type Problem, type Snapshot } from "../../../src/lib/advisor/snapshot";
 
 let fails = 0;
 let n = 0;
@@ -195,6 +195,18 @@ function main() {
     const page = code("src/app/(admin)/admin/advisor/bench/page.tsx");
     ok(page.indexOf("await requirePlatformAdmin();") > 0 && page.indexOf("await requirePlatformAdmin();") < page.indexOf("readBench()"), "the page guards itself before it reads anything");
     const view = code("src/components/v3/admin-advisor/advisor-bench.tsx");
+    // A run that cannot be stopped by one stuck case (real run, 2026-11-24: "Run all" stopped at the 10th of 30).
+    ok(/import \{ BENCH_NOT_RUN,/.test(view) && /const skip = res\.error === BENCH_NOT_RUN;/.test(view) && /return skip \? "skip" : "stop";/.test(view) && /\} catch \{\s*if \(!quiet\) setError\("That did not go through\. Check the connection and try again\."\);\s*return "skip";/.test(view), "a case that did not go through is a skip; the limit, the switch or not being an admin is a stop");
+    ok(/const r = await runOne\(c\.id, true\);\s*if \(r === "stop"\) return;\s*inRow = r === "skip" \? inRow \+ 1 : 0;\s*if \(r === "skip"\) missed\.push\(c\.title\);\s*if \(inRow >= 3\) return setError\(/.test(view) && /cases did not go through: \$\{missed\.join\("; "\)\}/.test(view) && !/if \(!\(await runOne\(c\.id\)\)\) break;/.test(view), "Run all skips a case that did not go through and carries on, names the skipped ones at the end, and stops only for a stop or three skips in a row");
+    ok(/return \{ ok: false, error: BENCH_NOT_RUN \};/.test(act) && BENCH_NOT_RUN === "Could not run the case. Try again.", "the action says a case could not be run in the one sentence Run all knows as a skip");
+    {
+      const snapSrv = code("src/lib/advisor/snapshotServer.ts");
+      const decSrv = code("src/lib/advisor/decideServer.ts");
+      const limits = /const CALL_LIMITS = \{ timeout: MODEL_CALL_MS, maxRetries: 0 \} as const;/;
+      ok(limits.test(snapSrv) && limits.test(decSrv) && /\}, CALL_LIMITS\);/.test(snapSrv) && /\}, CALL_LIMITS\);/.test(decSrv), "every model call of a first advice and of an answer has a time limit and is never retried by the SDK: a call that hangs is a failed call");
+      const pages = ["src/app/(admin)/admin/advisor/bench/page.tsx", "src/app/dashboard/advisor/page.tsx"].map(code);
+      ok(pages.every((pg) => /export const maxDuration = 300;/.test(pg)) && MODEL_CALL_MS === 90_000 && 2 * MODEL_CALL_MS < 300_000, "the bench page and the Advisor's own page give their actions 300 seconds: two model calls at their limit fit inside");
+    }
     ok(/data-bench-gold/.test(view) && /data-bench-weak/.test(view) && /data-bench-answer/.test(view), "what the Advisor wrote, the careful answer and the generic answer sit side by side");
     ok(/data-bench-question/.test(view) && /data-bench-decision=\{run\.decision\.caseId\}/.test(view) && /\{o\.undo \? "Can be undone" : "Hard to undo"\}/.test(view), "a question case shows the question, and the answer with its choices, first step and rules");
     ok(/data-bench-dropped/.test(view) && /PROBLEM_WORD\[x\.why\]/.test(view), "what its checks threw out is listed, each with why");
