@@ -148,9 +148,109 @@
 .root .result:last-child { border-bottom: 0; }
 .root .result:hover { background: var(--accent-soft); }
 
+/* ── 2026-11-24: describe it / say it / show a photo ───────────────────────────────────────────────────── */
+.root .startCard { border-color: var(--tool-wood); box-shadow: inset 0 4px 0 var(--tool-wood); }
+.root .startActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.root .startActions svg { flex: none; }
+.root .listening { background: var(--rose); border-color: var(--rose); color: #fff; animation: wdPulse 1.2s ease-in-out infinite; }
+.root .listening:hover:not(:disabled) { background: var(--rose); }
+@keyframes wdPulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--rose) 25%, transparent); } }
+.root .picRow { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.root .picRow img { width: 96px; height: 72px; object-fit: cover; border: 1.5px solid var(--ink); }
+.root .idea { min-height: 32px; padding: 4px 10px; border: 1.5px dashed var(--tool-wood); background: color-mix(in srgb, var(--tool-wood) 6%, var(--paper-deep)); color: var(--ink); font: 700 12px/1.2 var(--font-sans); }
+.root .idea:hover { border-style: solid; }
+.root .heardLine { padding: 8px 12px; border-left: 3px solid var(--tool-wood); background: var(--paper); font-size: 13.5px; font-style: italic; }
+
+/* ── the hands-on 3D ─────────────────────────────────────────────────────────────────────────────────── */
+.root .stageTop { position: absolute; top: 10px; right: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: calc(100% - 20px); }
+.root .stageGo { background: var(--tool-wood); border-color: var(--ink); color: #fff; }
+.root .stageBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+.root .addMenu { position: absolute; top: 52px; right: 10px; z-index: 2; display: grid; gap: 10px; width: min(300px, calc(100% - 20px)); max-height: calc(100% - 110px); overflow-y: auto; padding: 12px; border: 2px solid var(--ink); background: var(--paper-deep); }
+.root .addGroup { display: grid; gap: 4px; }
+.root .addItem { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--ink-line); background: var(--paper); color: var(--ink); font: 650 13px/1.25 var(--font-sans); text-align: left; }
+.root .addItem i { display: inline-grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid var(--ink); font-style: normal; font-weight: 900; font-size: 12px; }
+.root .addItem[aria-checked="true"] { background: var(--accent-soft); }
+.root .addItem[aria-checked="true"] i { background: var(--accent); border-color: var(--accent); color: #fff; }
+.root .liveChip { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); padding: 6px 12px; border: 2px solid var(--ink); background: var(--ink); color: #fff; font: 700 13px/1.2 var(--font-sans); pointer-events: none; }
+.root .refPhoto { position: absolute; left: 10px; bottom: 112px; display: grid; gap: 0; width: 150px; padding: 0; border: 2px solid var(--ink); background: var(--paper-deep); cursor: zoom-in; transition: width 200ms var(--ease-out); }
+.root .refPhoto img { display: block; width: 100%; height: auto; }
+.root .refPhoto span { padding: 3px 6px; font: 800 10px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; text-align: left; }
+.root .refBig { width: min(420px, calc(100% - 20px)); cursor: zoom-out; }
+.root .handleRows { display: grid; gap: 6px; }
+.root .handleRow { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto 76px auto; align-items: center; gap: 8px; font-size: 13px; }
+.root .handleRow b { text-align: center; font-weight: 800; }
+.root .handleDot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--paper-deep); box-shadow: 0 0 0 1px var(--ink); }
+.root .handleDot[data-kind="stretch"] { background: var(--accent-bright); }
+.root .handleDot[data-kind="move"] { background: var(--tool-smart); }
+.root .handleDot[data-kind="bend"] { background: var(--tool-deck); }
+.root .handleDot[data-kind="round"] { background: var(--emerald); }
+.root .handleDot[data-kind="thick"] { background: var(--rose); }
+
+/* ── the build guide ─────────────────────────────────────────────────────────────────────────────────── */
+.root .guide { display: grid; gap: 14px; min-width: 0; }
+.root .guideTop { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 16px; }
+.root .guideTitle { font-size: 22px; font-weight: 900; text-transform: uppercase; letter-spacing: -0.01em; }
+.root .phaseBar { display: flex; gap: 3px; min-width: 0; overflow-x: auto; }
+.root .phaseSeg { position: relative; flex: 1 1 0; min-width: 64px; min-height: 34px; padding: 4px 8px; border: 1.5px solid var(--ink); background: var(--paper-deep); color: var(--ink); font: 800 10.5px/1.2 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; text-align: left; overflow: hidden; }
+.root .phaseSeg span { position: relative; z-index: 1; }
+.root .phaseSeg i { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--emerald); }
+.root .phaseSeg[data-on] { background: var(--tool-wood); color: #fff; }
+.root .phaseSeg[data-done] { box-shadow: inset 0 -4px 0 var(--emerald); }
+.root .guideGrid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--wd-gap); align-items: start; }
+.root .guideStage { position: relative; min-width: 0; }
+.root .guideStage .stage { height: min(64vh, 600px); }
+.root .guideCaption { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 2px solid var(--ink); background: rgba(255, 255, 255, 0.95); pointer-events: none; }
+.root .guideCaption b { display: grid; place-items: center; flex: none; width: 30px; height: 30px; background: var(--tool-wood); color: #fff; font: 900 13px/1 var(--font-sans); }
+.root .guideCaption span { font-weight: 800; font-size: 14px; }
+.root .stepCard { display: grid; gap: 12px; align-content: start; min-width: 0; padding: var(--wd-pad); border: 2px solid var(--ink); background: var(--paper-deep); }
+.root .stepMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.root .phaseChip { padding: 2px 8px; background: var(--tool-wood); color: #fff; font: 800 10.5px/1.5 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root .level { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; color: var(--ink-soft); }
+.root .level i { width: 9px; height: 9px; border: 1.5px solid var(--ink); border-radius: 50%; }
+.root .level i[data-on] { background: var(--ink); }
+.root .level[data-level="3"] i[data-on] { background: var(--rose); border-color: var(--rose); }
+.root .level i:last-of-type { margin-right: 5px; }
+.root .stepTitle { font-size: 20px; font-weight: 900; line-height: 1.2; text-wrap: balance; }
+.root .stepBlock { display: grid; gap: 3px; }
+.root .stepBlock p { font-size: 14px; line-height: 1.55; }
+.root .tipBox, .root .oopsBox, .root .safeBox { display: grid; gap: 2px; padding: 9px 12px; border-left: 4px solid currentColor; background: color-mix(in srgb, currentColor 7%, var(--paper-deep)); }
+.root .tipBox { color: var(--emerald); }
+.root .oopsBox { color: var(--amber); }
+.root .safeBox { color: var(--rose); }
+.root .tipBox b, .root .oopsBox b, .root .safeBox b { font: 800 10.5px/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root .tipBox p, .root .oopsBox p, .root .safeBox p { color: var(--ink); font-size: 13.5px; }
+.root .waitLine { padding: 8px 12px; border: 1.5px dashed var(--amber); font-size: 13px; font-weight: 600; }
+.root .doneCheck { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border: 2px solid var(--emerald); font-weight: 800; cursor: pointer; }
+.root .doneCheck input { width: 20px; height: 20px; accent-color: var(--emerald); }
+.root .progressLine { position: relative; height: 22px; border: 1.5px solid var(--ink); background: var(--paper); }
+.root .progressLine i { position: absolute; left: 0; top: 0; bottom: 0; background: color-mix(in srgb, var(--emerald) 70%, transparent); transition: width 400ms var(--ease-out); }
+.root .progressLine span { position: relative; display: block; padding: 0 8px; font: 800 11px/20px var(--font-mono); letter-spacing: 0.06em; }
+.root .stepStrip { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.root .stepStrip button { display: grid; place-items: center; width: 34px; height: 34px; border: 1.5px solid var(--ink); background: var(--paper-deep); color: var(--ink); font: 800 12px/1 var(--font-sans); }
+.root .stepStrip button[aria-current="step"] { background: var(--tool-wood); color: #fff; }
+.root .stepStrip button[data-done] { background: color-mix(in srgb, var(--emerald) 18%, var(--paper-deep)); border-color: var(--emerald); color: var(--emerald); }
+.root .termWrap { position: relative; display: inline; }
+.root .term { display: inline; padding: 0; border: 0; border-bottom: 1.5px dotted var(--accent); background: transparent; color: inherit; font: inherit; cursor: help; }
+.root .termTip { position: absolute; left: 0; top: calc(100% + 4px); z-index: 3; width: min(280px, 70vw); padding: 8px 10px; border: 2px solid var(--ink); background: var(--paper-deep); color: var(--ink); font-size: 12.5px; font-style: normal; font-weight: 500; line-height: 1.45; }
+.root .cheer { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; overflow: hidden; }
+.root .cheer i { position: absolute; top: -12px; width: 9px; height: 14px; background: var(--tool-deck); animation: wdFall 2.6s cubic-bezier(.2,.6,.4,1) forwards; }
+.root .cheer i:nth-child(6n + 1) { background: var(--accent-bright); }
+.root .cheer i:nth-child(6n + 2) { background: var(--emerald); }
+.root .cheer i:nth-child(6n + 3) { background: var(--rose); }
+.root .cheer i:nth-child(6n + 4) { background: var(--tool-smart); }
+.root .cheer i:nth-child(6n + 5) { background: var(--amber); }
+.root .cheer b { padding: 12px 20px; border: 2px solid var(--ink); background: var(--paper-deep); font-size: 22px; font-weight: 900; text-transform: uppercase; animation: wdPop 500ms var(--ease-out) both; }
+@keyframes wdFall { to { transform: translateY(620px) rotate(540deg); opacity: 0.2; } }
+@keyframes wdPop { from { transform: scale(0.6); opacity: 0; } }
+
 @media (max-width: 1180px) { .root[data-nest] { --wd-form: 400px; } }
 @media (max-width: 960px) {
+  .root .guideGrid { grid-template-columns: minmax(0, 1fr); }
+  .root .guideStage .stage { height: 420px; }
   .root .studio { grid-template-columns: minmax(0, 1fr); }
+  /* one column: what do you want to make first, then the 3D, then the form's cards */
+  .root .form { display: contents; }
+  .root .startCard { order: -2; }
   .root .viewer { position: static; order: -1; }
   .root .stage { height: 420px; }
 }
@@ -167,4 +267,16 @@
   .root .step { grid-template-columns: 30px minmax(0, 1fr); }
   .root .step .time { grid-column: 2; text-align: left; }
 }
-@media (prefers-reduced-motion: reduce) { .root .btn { transition: none; } }
+@media (max-width: 768px) {
+  .root .guideStage .stage { height: 340px; }
+  .root .refPhoto { width: 110px; bottom: 10px; }
+  .root .stageTop { top: 8px; right: 8px; left: 8px; gap: 4px; }
+  .root .stageTop .stageBtn { flex: 1 1 auto; padding: 4px 6px; font-size: 10.5px; letter-spacing: 0.02em; }
+  /* the picture's own buttons sit under it on a phone: over it they would hide the piece */
+  .root .stageBar { position: static; padding-top: 8px; }
+  .root .addMenu { top: 60px; left: 8px; right: 8px; width: auto; }
+  .root .liveChip { top: 60px; }
+  .root .picRow { grid-template-columns: 72px minmax(0, 1fr); }
+  .root .picRow img { width: 72px; height: 56px; }
+}
+@media (prefers-reduced-motion: reduce) { .root .btn { transition: none; } .root .listening, .root .cheer i, .root .cheer b { animation: none; } }

@@ -6,6 +6,7 @@
 // never machine code), CSV (the cut list). Pure: strings in, strings out.
 
 import type { Model, Placement, Pt, Vec3 } from "./geometry";
+import { partCorners, sweepRings } from "./geometry";
 import type { CutPlan, BoardPlan } from "./cutlist";
 import { cutRows } from "./cutlist";
 import { fmtIn, roundTo } from "./units";
@@ -57,12 +58,22 @@ export function views(model: Model): View[] {
     }
     for (const part of model.parts) {
       if (part.panel) continue;
-      const L = (part.drawL ?? part.l) / 2;
-      const T = part.t / 2;
-      const W = part.w / 2;
       for (const pl of part.placements) {
-        const c: Vec3[] = [];
-        for (const x of [-L, L]) for (const y of [-T, T]) for (const z of [-W, W]) c.push(apply(pl, [x, y, z]));
+        // a swept leg is drawn from its rings (its curve), a mitred piece from its outline: never its blank's box
+        const c: Vec3[] = partCorners(part, pl.align).map((q) => apply(pl, q));
+        if (part.shape.type === "sweep" && name !== "top") {
+          // seen from the front or the side, a curved leg is its two edges ring by ring — a hull would fill the curve in
+          const left: Pt[] = [];
+          const right: Pt[] = [];
+          for (const r of sweepRings(part.shape, part.l, pl.align ?? [0, 0], 16)) {
+            const pts = [-1, 1].flatMap((y) => [-1, 1].map((z) => proj(name, apply(pl, [r.x, r.cy + (y * r.size) / 2, r.cz + (z * r.size) / 2]))));
+            const v = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+            left.push([Math.min(...pts.map((p) => p[0])), v]);
+            right.push([Math.max(...pts.map((p) => p[0])), v]);
+          }
+          shapes.push({ pts: [...left, ...right.reverse()], kind: "wood", id: part.id });
+          continue;
+        }
         shapes.push({ pts: hull(c.map((q) => proj(name, q))), kind: part.material === "steel" ? "steel" : "wood", id: part.id });
       }
     }

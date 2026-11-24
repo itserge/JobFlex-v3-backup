@@ -103,6 +103,8 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
   const t = d.table;
   const river = d.kind === "table" && t.top.kind === "river";
   const boardsTop = d.kind === "table" && t.top.kind === "boards";
+  const wf = d.kind === "table" && t.base.style === "waterfall";
+  const legsBase = d.kind === "table" && t.base.style === "legs";
   const qty = Math.max(1, d.sell.qty);
   let last = "";
   const add = (s: Omit<Draft, "after"> & { after?: string[] }) => {
@@ -237,7 +239,7 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
       setupMin: 10, eachMin: 2, count: strips.length, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.tableSaw], settings: pro ? widths.map((w) => `Fence at ${fmtIn(w)}`) : [],
     });
     const g1 = model.glueUps[0];
-    const clamps1 = Math.max(3, Math.ceil((g1?.alongIn ?? b.lengthIn) / 6) + 1);
+    const clamps1 = Math.max(3, Math.ceil((g1?.alongIn ?? b.lengthIn) / (b.use === "counter" ? 10 : 6)) + 1);
     add({
       id: "glue1", phase: "assemble", title: endGrain ? "Glue the strips into the blank" : "Glue the strips into the board", parts: strips.map((p) => p.label).join(", "),
       detail: `Lay the strips in order, roll glue on every face that meets, and clamp across, alternating clamps over and under, until a thin bead squeezes out along each line. ${glue.name}: open time ${glue.openMin ? `${glue.openMin[0]}–${glue.openMin[1]} min` : "not printed"}.`,
@@ -313,6 +315,8 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
   if (!isBoard) {
     for (const j of joints) {
       if (j.kind === "edge-glue" || j.kind === "lift-off" || j.kind === "slotted-steel") continue;
+      // a waterfall's corners and its shelf's dados are cut after the long panel is cut in three; a shelf is screwed on at the end
+      if (j.connection.kind === "waterfall-mitre" || j.connection.kind === "shelf-dado" || j.connection.kind === "shelf-rail") continue;
       add({
         id: j.id, phase: "joinery", title: `${j.label}${j.count > 1 ? ` — ${j.count}` : ""}`, parts: j.connection.kind,
         detail: `${j.size}.${j.rule ? ` ${j.rule}` : ""}${beginner && j.kind === "mortise-tenon" ? " Cut the mortises first, then fit each tenon to its mortise: snug by hand, no hammer." : ""}`,
@@ -337,11 +341,61 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
     });
   }
 
+  if (legsBase) {
+    const leg = model.parts.find((p) => p.id === "leg");
+    const legJoints = joints.filter((j) => j.connection.kind === "leg-apron" || j.connection.kind === "leg-stretcher").map((j) => j.id);
+    const legL = leg?.l ?? t.heightIn;
+    if (t.legs.style === "curved" && leg) {
+      const two = t.legs.curveTo === "corners";
+      add({
+        id: "curve-legs", phase: "shape", title: "Saw the curves on the legs", parts: "Legs",
+        detail: `Draw the leg's curve full size on 1/4 in. hardboard and cut it out: that is the template every leg is traced from, so all four match. Trace it on ${two ? "two neighbouring outside faces" : "the blank's face"}, saw just outside the line, then smooth exactly to the line.${two ? " After the first face, tape the offcuts back on so the blank sits flat for the second cut." : ""} The joints are cut first, while the blank is still square.`,
+        ways: [
+          { id: "band+spindle", label: "Band saw, then a spindle sander to the line", needs: [{ has: "band_saw", field: "resawIn", min: leg.t }, { has: "spindle_sander" }], time: 1, skill: "intermediate" },
+          { id: "band+flush", label: "Band saw, then the template and a flush-trim bit on the router table", needs: [{ has: "band_saw", field: "resawIn", min: leg.t }, { has: "router_table" }, { has: "router", item: "flush-trim", list: "bits" }], time: 1.1, skill: "intermediate" },
+          { id: "band+hand", label: "Band saw, then a spokeshave and sandpaper", needs: [{ has: "band_saw", field: "resawIn", min: leg.t }, { has: "hand_plane", item: "spokeshave", list: "types" }], time: 1.5, skill: "intermediate" },
+          { id: "jig", label: "Jigsaw with a long blade, then a spokeshave and sandpaper (slow in thick stock)", needs: [{ has: "jigsaw" }], time: 2.4, skill: "intermediate" },
+        ],
+        setupMin: 40, eachMin: two ? 22 : 14, count: 4 * qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: ["On the band saw keep your fingers out of the blade's line and let the blade cut — never back out of a curve with it running."], settings: pro ? [`Sweep ${fmtIn(t.legs.curveIn)} at the foot`] : [],
+        after: legJoints.length ? legJoints : undefined,
+      });
+    }
+    if (t.legs.style === "round" && leg) {
+      const block = leg.shape.type === "sweep" ? leg.shape.straightIn : 0;
+      add({
+        id: "turn-legs", phase: "shape", title: "Turn the legs round", parts: "Legs",
+        detail: `Mount each leg between centres. Leave the top ${fmtIn(block)} square (it takes the apron joint); below it, rough the leg to a cylinder, mark the shoulder, then taper it to ${fmtIn(t.legs.taperToIn)} at the foot, checking with calipers. Sand on the lathe, the tool rest out of the way. Cut the joints first, while the leg is still square.`,
+        ways: [
+          { id: "lathe", label: "Lathe", needs: [{ has: "lathe", field: "centersIn", min: legL + 1 }, { has: "lathe", field: "swingIn", min: roundTo(t.legs.sizeIn * Math.SQRT2 + 0.5, 2) }], time: 1, skill: "intermediate" },
+          { id: "hand", label: "By hand: plane to eight sides, then sixteen, then round with a spokeshave and sandpaper", needs: [{ has: "hand_plane" }, { has: "hand_plane", item: "spokeshave", list: "types" }], time: 3.5, skill: "intermediate" },
+        ],
+        setupMin: 30, eachMin: 35, count: 4 * qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: ["At the lathe: no gloves, no loose sleeves, a face shield; start at a slow speed and check the blank spins clear of the rest."], settings: pro ? [`Foot ${fmtIn(t.legs.taperToIn)}`] : [],
+        after: legJoints.length ? legJoints : undefined,
+      });
+    }
+    if (t.legs.roundIn > 0 && t.legs.style !== "round") {
+      const r = t.legs.roundIn;
+      const bit = r <= 0.15 ? "roundover-1/8" : r <= 0.3 ? "roundover-1/4" : r <= 0.42 ? "roundover-3/8" : "roundover-1/2";
+      const bitWords = bit.replace("roundover-", "") + " in.";
+      add({
+        id: "round-corners", phase: "shape", title: `Round the legs' corners to ${fmtIn(r)}`, parts: "Legs",
+        detail: `Run each of the four long corners of every leg past a ${bitWords} round-over bit, stopping where the apron meets the leg so the joint stays square. Take two light passes on hard woods.`,
+        ways: [
+          { id: "rt", label: `Router table with a ${bitWords} round-over bit`, needs: [{ has: "router_table" }, { has: "router", item: bit, list: "bits" }], time: 1, skill: "beginner" },
+          { id: "router", label: `Router with a ${bitWords} round-over bit, the leg clamped down`, needs: [{ has: "router", item: bit, list: "bits" }], time: 1.3, skill: "beginner" },
+          { id: "hand", label: "Block plane, then sandpaper on a block", needs: [{ has: "hand_plane", item: "block", list: "types" }], time: 2.5, skill: "intermediate" },
+        ],
+        setupMin: 10, eachMin: 6, count: 4 * qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.router], settings: [],
+        after: legJoints.length ? legJoints : undefined,
+      });
+    }
+  }
+
   if (!isBoard && drafts.some((x) => x.phase === "joinery")) add({
     id: "dryfit", phase: "assemble", title: "Dry-fit everything", parts: "All parts",
     detail: "Assemble without glue, clamps in place, to check the joints close and the piece is square (equal diagonals). Practise the order the glue-up will take.",
     ways: [any("Clamps and a square")], setupMin: 15, eachMin: 10, count: Math.max(1, Math.ceil(model.parts.length / 3)), people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [], settings: [],
-    after: drafts.filter((x) => x.phase === "joinery" || x.id === "taper" || x.id === "plane" || x.id === "ply").map((x) => x.id),
+    after: drafts.filter((x) => x.phase === "joinery" || x.id === "taper" || x.id === "curve-legs" || x.id === "turn-legs" || x.id === "round-corners" || x.id === "plane" || x.id === "ply").map((x) => x.id),
   });
 
   // ── The top: glue-up, flatten, size, shape — glued the way the shop can flatten it
@@ -401,16 +455,16 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
         const spread = 5 + g.lines * 3 + (g.lines * g.lineIn) / 60;
         const tooSlow = glue.assemblyMin ? spread > glue.assemblyMin[1] : false;
         add({
-          id: "glue-top", phase: "assemble", title: "Glue up the top", parts: `${n} boards`,
-          detail: `Lay out the boards for the best grain match, alternating the growth rings where you can. Glue the edges and clamp across every 12 in., alternating over and under, with cauls at the ends to keep it flat.${tooSlow ? ` Spreading ${g.lines} glue lines takes about ${Math.round(spread)} minutes — longer than ${glue.name}'s ${glue.assemblyMin![1]} minutes of assembly time: glue it in two stages, or use Titebond Extend.` : ""}`,
+          id: "glue-top", phase: "assemble", title: wf ? "Glue up the long panel" : "Glue up the top", parts: `${n} boards`,
+          detail: `${wf ? "The top and both sides come out of this one panel, so lay the boards out with the side you like best up and the best grain in the middle of the length. " : ""}Lay out the boards for the best grain match, alternating the growth rings where you can. Glue the edges and clamp across every 12 in., alternating over and under, with cauls at the ends to keep it flat.${tooSlow ? ` Spreading ${g.lines} glue lines takes about ${Math.round(spread)} minutes — longer than ${glue.name}'s ${glue.assemblyMin![1]} minutes of assembly time: glue it in two stages, or use Titebond Extend.` : ""}`,
           ways: [{ id: "clamps", label: `${c.ideal} clamps across (at least ${c.min}), cauls at the ends`, needs: [{ clamps: c.min, openingIn: W + 2 }], time: 1, skill: "beginner" }],
           setupMin: 15, eachMin: 4, count: g.lines * qty, people: W >= 30 || g.alongIn >= 60 ? 2 : 1, ...glueWait, safety: [], settings: [],
           after: ["plane"].filter((id) => drafts.some((x) => x.id === id)),
         });
       }
       add({
-        id: "flatten-top", phase: "shape", title: "Flatten the top", parts: "Top",
-        detail: `Flatten both faces of the ${fmtIn(W)} top.`,
+        id: "flatten-top", phase: "shape", title: wf ? "Flatten the long panel" : "Flatten the top", parts: "Top",
+        detail: `Flatten both faces of the ${fmtIn(W)} ${wf ? "panel" : "top"}.`,
         ways: flatWays.filter((w) => w.id !== "sections"),
         setupMin: 15, eachMin: Math.max(20, model.topSqFt * 3), count: qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.dust], settings: [],
       });
@@ -446,7 +500,69 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
       setupMin: 30, eachMin: Math.max(45, model.topSqFt * 4), count: 1, people: 2, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.router, SAFETY.dust], settings: [],
     });
   }
-  if (d.kind === "table") {
+  // ── A shelf: glued and flattened like a small top
+  const gShelf = model.glueUps.find((x) => x.id === "g-shelf");
+  const shelfPart = model.parts.find((p) => p.id === "shelf");
+  if (d.kind === "table" && shelfPart) {
+    if (gShelf) add({
+      id: "glue-shelf", phase: "assemble", title: "Glue up the shelf", parts: `${shelfPart.qty} boards`,
+      detail: "Glue the shelf boards edge to edge like the top, clamps every 12 in., alternating over and under.",
+      ways: [{ id: "clamps", label: `${Math.ceil(gShelf.alongIn / 12) + 1} clamps`, needs: [{ clamps: Math.ceil(gShelf.alongIn / 15) + 1, openingIn: gShelf.acrossIn + 2 }], time: 1, skill: "beginner" }],
+      setupMin: 10, eachMin: 4, count: gShelf.lines * qty, people: 1, waitMin: noStressMin, waitWhy: `${glue.name}: do not stress the joint for ${glue.noStressH ?? 24} h`, waitSource: glueSource, safety: [], settings: [],
+      after: ["plane"].filter((id) => drafts.some((x) => x.id === id)),
+    });
+    add({
+      id: "size-shelf", phase: "shape", title: "Flatten the shelf and cut it to size", parts: "Shelf",
+      detail: `Level the glue lines, then cut the shelf to ${fmtIn(shelfPart.l)} × ${fmtIn(model.panels.find((p) => p.id === "shelf") ? roundTo(Math.max(...model.panels.find((p) => p.id === "shelf")!.outline.map((q) => q[1])) * 2, 3) : shelfPart.w)}${wf ? " — measure it between the dados of the folded-up sides first and cut it to that" : ""}.`,
+      ways: [{ id: "ts", label: "Table saw with a crosscut sled; random-orbit sander for the glue lines", needs: [{ has: "table_saw" }, { has: "orbital_sander" }], time: 1, skill: "beginner" }, { id: "track", label: "Track saw; random-orbit sander", needs: [{ has: "track_saw" }, { has: "orbital_sander" }], time: 1.2, skill: "beginner" }, { id: "circ", label: "Circular saw along a straightedge; sander", needs: [{ has: "circular_saw" }], time: 1.5, skill: "beginner" }],
+      setupMin: 10, eachMin: 20, count: qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.dust], settings: [],
+    });
+  }
+
+  // ── The waterfall: the long panel cut in three at 45°, the corners joined, folded up and glued
+  if (wf) {
+    add({
+      id: "wf-cut", phase: "shape", title: "Cut the long panel into the top and two sides", parts: "Long panel",
+      detail: `Draw a big V across the whole panel in chalk first, so the three pieces never lose their order. Mark the top's ${fmtIn(t.lengthIn)} in the middle, then cut both ends off at 45°, the long point on the show face, leaving each side ${fmtIn(t.heightIn)} long on the outside. Cut the sides' foot ends square. The grain now runs over each corner unbroken.`,
+      ways: [
+        { id: "track", label: "Track saw tilted to 45°", needs: [{ has: "track_saw" }], time: 1, skill: "intermediate" },
+        { id: "circ", label: "Circular saw tilted to 45°, along a clamped straightedge", needs: [{ has: "circular_saw" }], time: 1.4, skill: "intermediate" },
+        { id: "ts", label: "Table saw, blade at 45°, with a sled", needs: [{ has: "table_saw", flag: "sled" }], time: 1.2, skill: "intermediate", note: "Only when the panel is small enough to ride the sled safely." },
+      ],
+      setupMin: 25, eachMin: 20, count: 2 * qty, people: t.widthIn >= 24 ? 2 : 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.dust, "A bevel cut leaves a sharp, thin edge: support both pieces so the offcut cannot drop and splinter the point."], settings: pro ? ["Blade 45°, long point up"] : [],
+    });
+    const corner = "wf-cut";
+    const jAfter: string[] = [];
+    for (const j of joints.filter((x) => x.connection.kind === "waterfall-mitre" || x.connection.kind === "shelf-dado")) {
+      add({
+        id: j.id, phase: "joinery", title: `${j.label}${j.connection.kind === "shelf-dado" ? " for the shelf" : " at the corners"}`, parts: j.connection.kind,
+        detail: `${j.size}.${j.rule ? ` ${j.rule}` : ""}`,
+        ways: j.choice.results.map((r) => r.way),
+        setupMin: 20, eachMin: j.minutesEach, count: j.count * qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: j.kind === "dado" || j.kind === "miter-spline" ? [SAFETY.router] : [], settings: [],
+        after: [corner],
+      });
+      jAfter.push(j.id);
+    }
+    add({
+      id: "dryfit", phase: "assemble", title: "Fold it up dry", parts: "Top and sides",
+      detail: "Lay the three pieces face down in order, ends touching at the mitres, and run painter's tape across both joints on the show face. Fold the sides up to check both corners close and stand square; unfold for the glue.",
+      ways: [any("Painter's tape and a square")], setupMin: 15, eachMin: 10, count: qty, people: 2, waitMin: 0, waitWhy: "", waitSource: null, safety: [], settings: [],
+      after: jAfter.length ? jAfter : [corner],
+    });
+    const g = model.glueUps.find((x) => x.id === "g-wf");
+    add({
+      id: "glue-wf", phase: "assemble", title: "Glue the mitred corners", parts: "Top and sides",
+      detail: `Brush glue on both faces of each mitre${shelfPart ? " and in the shelf's dados, slide the shelf in" : ""}, fold the sides up on the tape hinge and clamp across with angled cauls (blocks glued on at 45° so the clamps pull straight across the joint). Check each corner is square and the sides are parallel before the glue grabs.`,
+      ways: [
+        { id: "cauls", label: "Clamps and angled cauls", needs: [{ clamps: 4, openingIn: (g?.acrossIn ?? t.lengthIn) + 2 }], time: 1, skill: "intermediate" },
+        { id: "band", label: "Band clamps round the whole piece, with corner blocks", needs: [{ has: "clamps", item: "strap", list: "style" }], time: 1.2, skill: "intermediate" },
+      ],
+      setupMin: 25, eachMin: 15, count: 2 * qty, people: 2, waitMin: noStressMin, waitWhy: `${glue.name}: clamp ${glue.clampMin ? `${glue.clampMin[1]} min` : ""}; do not stress for ${glue.noStressH ?? 24} h`, waitSource: glueSource, safety: [], settings: [],
+      after: ["dryfit", ...(drafts.some((x) => x.id === "size-shelf") ? ["size-shelf"] : [])],
+    });
+  }
+
+  if (d.kind === "table" && !wf) {
     const shaped = t.top.shape !== "rect" || t.top.kind !== "boards";
     add({
       id: "size-top", phase: "shape", title: t.top.shape === "round" ? "Cut the top round" : t.top.shape === "oval" ? "Cut the oval" : "Cut the top to size", parts: "Top",
@@ -456,9 +572,11 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
         : [{ id: "track", label: "Track saw", needs: [{ has: "track_saw", field: "depth90In", min: t.top.thickIn }], time: 1, skill: "beginner" }, { id: "circ", label: "Circular saw along a straightedge", needs: [{ has: "circular_saw", field: "depth90In", min: t.top.thickIn }], time: 1.3, skill: "beginner" }, { id: "hand", label: "Panel saw and a plane", needs: [{ has: "hand_saw" }], time: 2.5, skill: "intermediate" }],
       setupMin: 15, eachMin: 25 + (t.top.shape === "rounded" ? 15 : 0), count: qty, people: t.widthIn >= 30 ? 2 : 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.dust], settings: [],
     });
+  }
+  if (d.kind === "table") {
     const eb = edgeBit(t.top.edge, t.top.thickIn);
     if (eb.words) add({
-      id: "edge-top", phase: "shape", title: "Shape the top's edge", parts: "Top", detail: `Profile the edge with ${eb.words}, in two passes.`,
+      id: "edge-top", phase: "shape", title: wf ? "Shape the front and back edges" : "Shape the top's edge", parts: "Top", detail: `Profile the edge${wf ? "s along the front and back of the top and down the sides (not the mitred corners)" : ""} with ${eb.words}, in two passes.`,
       ways: eb.bit ? [{ id: "router", label: `Router with ${eb.words}`, needs: [{ has: "router", item: eb.bit, list: "bits" }], time: 1, skill: "beginner" }, { id: "hand", label: "Block plane and sandpaper", needs: [{ has: "hand_plane", item: "block", list: "types" }], time: 2.2, skill: "intermediate" }] : [any("Sandpaper on a block")],
       setupMin: 10, eachMin: 15, count: qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [SAFETY.router], settings: [],
     });
@@ -471,13 +589,13 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
   }
 
   // ── Base glue-ups (tables), the box's glue-up
-  if (d.kind === "table" && !metalBase(t)) {
+  if (d.kind === "table" && !metalBase(t) && !wf) {
     const frame = model.glueUps.find((x) => x.kind === "frame");
     if (frame && drafts.some((x) => x.id === "dryfit")) {
       const across = frame.acrossIn + 2;
       add({
         id: "glue-base", phase: "assemble", title: t.base.style === "trestle" ? "Glue up the trestle ends" : t.base.style === "pedestal" ? "Glue up the pedestal" : "Glue up the base", parts: frame.name,
-        detail: t.base.style === "legs" ? "Glue the two end assemblies first (two legs and the short apron), clamp, check square. Once out of the clamps, join them with the long aprons." : t.base.style === "trestle" ? "Glue each post into its foot and top rail; check it stands square. The stretcher goes in dry, held by its keys or bolts." : "Glue the crossed feet, then the column into them, then the cleats on top.",
+        detail: t.base.style === "legs" ? `Glue the two end assemblies first (two legs and the short apron), clamp, check square. Once out of the clamps, join them with the long aprons${shelfPart ? " and the shelf rails" : ""}.` : t.base.style === "trestle" ? "Glue each post into its foot and top rail; check it stands square. The stretcher goes in dry, held by its keys or bolts." : "Glue the crossed feet, then the column into them, then the cleats on top.",
         ways: [
           { id: "clamps", label: `4 clamps opening ${fmtIn(across)}`, needs: [{ clamps: 4, openingIn: across }], time: 1, skill: "beginner" },
           { id: "hooked", label: "Two clamps hooked jaw to jaw for each long joint", needs: [{ clamps: 4, openingIn: across / 2 + 2 }, { clamps: 8, openingIn: 12 }], time: 1.2, skill: "beginner", note: "The classic way to span a long assembly with shorter clamps." },
@@ -534,16 +652,30 @@ export function planSteps({ d, model, joints, cut, shop }: PlanInput): Step[] {
   }
 
   // ── Final assembly
-  if (d.kind === "table") {
+  const shelfJ = joints.find((j) => j.connection.kind === "shelf-rail");
+  if (d.kind === "table" && shelfJ) add({
+    id: "fit-shelf", phase: "final", title: "Screw the shelf onto its rails", parts: "Shelf",
+    detail: `${shelfJ.size}. Set the shelf on its rails, centre it, and drive the screws up from below — the middle ones tight, the outer ones snug in their slots.`,
+    ways: [{ id: "drill", label: "Drill and driver", needs: [{ has: "drill" }], time: 1, skill: "beginner" }],
+    setupMin: 10, eachMin: 2, count: shelfJ.count, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [], settings: [],
+    after: [drafts.filter((x) => x.phase === "finish").pop()?.id ?? last].filter(Boolean) as string[],
+  });
+  if (d.kind === "table" && !wf) {
     const attach = joints.find((j) => j.connection.kind === "top-base" || j.connection.kind === "steel-top");
     add({
-      id: "attach", phase: "final", title: metalBase(t) ? "Fix the top to the steel base" : "Fix the top to the base", parts: "Top, base",
+      id: "attach", phase: "final", title: t.base.style === "hairpin" ? "Screw on the hairpin legs" : metalBase(t) ? "Fix the top to the steel base" : "Fix the top to the base", parts: "Top, base",
       detail: `${attach ? `${attach.size}.` : ""} Lay the top face down on a blanket, centre the base on it, and drive the fasteners — the ones nearest the middle tight, the outer ones so the top can still move.`,
       ways: [{ id: "drill", label: "Drill and driver", needs: [{ has: "drill" }], time: 1, skill: "beginner" }],
       setupMin: 15, eachMin: 2, count: attach?.count ?? 8, people: 2, waitMin: 0, waitWhy: "", waitSource: null, safety: [], settings: [],
       after: [drafts.filter((x) => x.phase === "finish").pop()?.id ?? last].filter(Boolean) as string[],
     });
   }
+  if (isBoard && d.board.use === "counter") add({
+    id: "install", phase: "final", title: "Set the countertop on the cabinets", parts: "Countertop",
+    detail: "Screw it down from below through the cabinets' corner blocks, the screw holes in the blocks slotted front to back so the top can move with the seasons. Leave 1/8 in. at a wall for that movement; seal the cut-out edges round a sink before it goes in.",
+    ways: [{ id: "drill", label: "Drill and driver", needs: [{ has: "drill" }], time: 1, skill: "beginner" }],
+    setupMin: 20, eachMin: 4, count: Math.max(6, Math.ceil(d.board.lengthIn / 12)), people: 2, waitMin: 0, waitWhy: "", waitSource: null, safety: [], settings: [],
+  });
   if (isBoard && d.board.feet) add({
     id: "feet", phase: "final", title: "Fit the rubber feet", parts: "Feet", detail: "Pre-drill and screw a rubber foot near each corner (stainless screws).",
     ways: [{ id: "drill", label: "Drill and driver", needs: [{ has: "drill" }], time: 1, skill: "beginner" }], setupMin: 5, eachMin: 2, count: 4 * qty, people: 1, waitMin: 0, waitWhy: "", waitSource: null, safety: [], settings: [],

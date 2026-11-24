@@ -191,7 +191,7 @@ export function costJob({ d, model, joints, cut, steps, sched, shop }: MoneyInpu
     const group: MoneyGroup = e.kind === "outsourced" ? "outsourcing" : e.kind === "hardware" ? "hardware" : e.kind === "consumable" ? "consumables" : "other";
     push({ group, name: e.name, qty: "", amount: e.cost !== null ? roundTo(e.cost * (e.kind === "delivery" ? 1 : qty), 2) : null, from: e.cost !== null ? "yours" : "needed", note: e.note, key: null, unitWords: null });
   }
-  if (d.kind === "table" && metalBase(d.table) && !d.extras.some((e) => e.kind === "outsourced" || /base|steel|metal/i.test(e.name))) push({ group: "outsourcing", name: "Steel base (bought)", qty: "1", amount: null, from: "needed", note: "Add the base's price under Extras.", key: null, unitWords: null });
+  if (d.kind === "table" && metalBase(d.table) && !d.extras.some((e) => e.kind === "outsourced" || /base|steel|metal|hairpin/i.test(e.name))) push({ group: "outsourcing", name: d.table.base.style === "hairpin" ? "Hairpin legs (bought)" : "Steel base (bought)", qty: "1", amount: null, from: "needed", note: "Add the base's price under Extras.", key: null, unitWords: null });
   for (const s of steps.filter((x) => x.choice.state === "blocked")) push({ group: "outsourcing", name: `Not possible in your shop yet: ${s.title.toLowerCase()}`, qty: "", amount: null, from: "needed", note: s.unblock[0] ?? s.choice.words, key: null, unitWords: null });
 
   // ── Contingency

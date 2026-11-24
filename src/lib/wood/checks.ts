@@ -33,9 +33,10 @@ export const LOADS = {
 function weightLb(model: Model): number {
   let w = 0;
   for (const p of model.parts) {
-    if (p.material !== "wood") continue;
+    if (p.material !== "wood" || p.drawOnly) continue;
     const dens = densityLbFt3(speciesOf(p.species)) ?? 40;
-    const vol = p.shape.type === "outline" && p.shape.plane === "xz" ? polyArea(p.shape.pts) * p.t : p.t * p.w * p.l;
+    // a curved leg weighs its own section, not the blank it is sawn from (the offcut is waste)
+    const vol = p.shape.type === "outline" && p.shape.plane === "xz" ? polyArea(p.shape.pts) * p.t : p.shape.type === "sweep" ? ((p.shape.size + p.shape.endSize) / 2) ** 2 * p.l : p.t * p.w * p.l;
     w += (vol * p.qty * dens) / 1728;
   }
   return w;
@@ -154,6 +155,13 @@ export function runChecks(d: WoodDesign, model: Model, joints: readonly Joint[],
       const span = Math.min(L, W) * 0.72;
       baseHalfL = span / 2;
       baseHalfW = span / 2;
+    } else if (t.base.style === "waterfall") {
+      // it stands on its two sides, the full width and the full length
+      baseHalfL = L / 2;
+      baseHalfW = W / 2;
+    } else if (t.base.style === "hairpin") {
+      baseHalfL = L / 2 - t.metal.insetIn + 0.75;
+      baseHalfW = W / 2 - t.metal.insetIn + 0.75;
     } else {
       baseHalfL = L / 2 - t.metal.insetIn;
       baseHalfW = (W - 2 * Math.max(3, t.metal.insetIn)) / 2;
@@ -179,8 +187,8 @@ export function runChecks(d: WoodDesign, model: Model, joints: readonly Joint[],
         basis: "Simple beam, point load at mid-span; modulus of elasticity and rupture of clear wood at 12% (Wood Handbook Table 5-3b). An estimate, not an engineer's check.",
       });
     }
-    if ((t.base.style === "trestle" || t.base.style === "pedestal" || metalBase(t)) && sp?.moeMpsi) {
-      const span = t.base.style === "trestle" ? L - 2 * t.trestle.insetIn : metalBase(t) ? L - 2 * t.metal.insetIn : 0;
+    if ((t.base.style === "trestle" || t.base.style === "pedestal" || t.base.style === "waterfall" || metalBase(t)) && sp?.moeMpsi) {
+      const span = t.base.style === "trestle" ? L - 2 * t.trestle.insetIn : t.base.style === "waterfall" ? L - 2 * t.top.thickIn : metalBase(t) ? L - 2 * t.metal.insetIn : 0;
       if (span > 24) {
         const total = (LOADS.spreadPsf * L * W) / 144;
         const sag = beamSpread(span, W, t.top.thickIn, sp.moeMpsi, total);
@@ -188,10 +196,22 @@ export function runChecks(d: WoodDesign, model: Model, joints: readonly Joint[],
       }
     }
     if (t.base.style === "legs") {
-      const s = t.legs.style === "tapered" ? t.legs.taperToIn : t.legs.sizeIn;
+      const s = t.legs.style === "tapered" || t.legs.style === "curved" || t.legs.style === "round" ? t.legs.taperToIn : t.legs.sizeIn;
       if (t.heightIn >= 28 && s < 1.25) out.push({ id: "legs-thin", area: "structure", tone: "warn", title: "The legs are slender for a table this tall", text: `${fmtIn(s)} at the foot under a ${fmtIn(t.heightIn)} table: it may rack. A stretcher or thicker legs (a rule of thumb).`, basis: "" });
     }
     if (t.base.style === "legs" && t.legs.style === "splayed") out.push({ id: "splay", area: "safety", tone: "info", title: "Splayed legs: compound angles", text: "Every joint meets at two angles at once: make a test joint in scrap first.", basis: "" });
+    if (t.base.style === "legs" && t.legs.style === "curved") {
+      // a curve sawn from straight stock cuts across the grain: the more it sweeps, the shorter the grain at the foot
+      const share = t.legs.curveIn / Math.max(0.5, t.legs.taperToIn);
+      out.push({
+        id: "curve-grain", area: "structure", tone: share > 2.5 ? "risk" : share > 1.6 ? "warn" : "info",
+        title: share > 1.6 ? "The curve runs across the grain at the foot" : "Curved legs: lay the curve along the grain",
+        text: `The foot sweeps ${fmtIn(t.legs.curveIn)} on a ${fmtIn(t.legs.taperToIn)} foot. Sawn from a straight blank, the grain runs out of the curve near the foot${share > 2.5 ? ": this much sweep leaves short grain that can snap if the table is dragged — use less sweep, a thicker foot, or bend-laminate the legs from thin strips instead" : share > 1.6 ? ": pick blanks whose grain already curves the same way, or reduce the sweep a little" : ": pick straight-grained blanks and lay the template so the grain follows the curve as far as it can"}. (A rule of thumb.)`,
+        basis: "",
+      });
+    }
+    if (t.base.style === "hairpin" && L > 60) out.push({ id: "hairpin-long", area: "structure", tone: "warn", title: "Hairpin legs on a long table", text: "Two-rod hairpin legs flex sideways: past about 60 in., choose three-rod legs or add a frame under the top (a rule of thumb).", basis: "" });
+    if (t.base.style === "waterfall" && !t.shelf.on && L > 40) out.push({ id: "waterfall-rack", area: "structure", tone: "warn", title: "A waterfall this long can rack", text: `It stands on its two sides only, ${fmtIn(L)} apart: pushed from the end, the corners carry it all. A shelf let into the sides, or a rail under the top set back from the front, stiffens it (a rule of thumb).`, basis: "" });
   }
 
   // ── Safety notes that apply to the whole job

@@ -15,6 +15,7 @@ import type { ShopProfile } from "./machines";
 import type { Inventory } from "./inventory";
 import { cleanDesign, newDesign, defaultBoard, type WoodDesign } from "./design";
 import { readBrief, sizeForSeats, type Brief } from "./brief";
+import { designFromBrief, featureWords } from "./describe";
 import { freeQty } from "./inventory";
 import { refPricePerBf, speciesName, speciesOf } from "./species";
 import { money, roundTo } from "./units";
@@ -194,8 +195,17 @@ export function conceptsFor(brief: Brief, shop0: ShopProfile, inv: Inventory | n
     else if (brief.base === "pedestal" || brief.shape === "round") defs.push({ id: "pedestal", name: "Round pedestal", pitch: "A round top on one column: everyone faces everyone.", d: make((d) => { d.title = "Round pedestal table"; d.table.base.style = "pedestal"; d.table.top.shape = "round"; d.table.widthIn = d.table.lengthIn; d.table.aprons.on = false; }) });
     else defs.push({ id: "farmhouse", name: "Farmhouse, breadboard ends", pitch: "Sturdy straight legs, an H stretcher, breadboard ends.", d: make((d) => { d.title = "Farmhouse table"; d.table.legs.style = "straight"; d.table.legs.sizeIn = 3.5; d.table.stretcher.style = "h"; d.table.top.breadboard = true; d.table.top.thickIn = 1.25; d.table.top.edge = "chamfer"; }) });
   }
+  // FIRST, THE ONE THEY ASKED FOR (2026-11-24): every feature the words (or the photo) named, put in as said; the others
+  // are other ways to make the same kind of piece — the ones that look like it are left out
+  const mine = designFromBrief(brief);
+  if (!brief.species && mine.kind !== "board") mine.species = wood.id;
+  const sameAs = (x: WoodDesign) => x.kind === mine.kind && (x.kind !== "table" || (x.table.base.style === mine.table.base.style && (x.table.base.style !== "legs" || x.table.legs.style === mine.table.legs.style) && x.table.top.kind === mine.table.top.kind)) && (x.kind !== "board" || x.board.grain === mine.board.grain);
+  const others = defs.filter((x) => !sameAs(x.d));
+  defs.length = 0;
+  defs.push({ id: "yours", name: brief.est ? "Copied from your photo" : "As you described it", pitch: `${featureWords(mine).replace(/^./, (c) => c.toUpperCase())}.`, d: mine }, ...others);
   // a board top is made as thick as the shop's own stock of that wood allows, when it holds enough for one
   for (const x of defs) {
+    if (x.id === "yours" && brief.thickIn) continue;
     if (x.d.kind !== "table" || x.d.table.top.kind !== "boards") continue;
     const own = topFromStock(x.d.species, inv, shop, projectId, x.d.table.lengthIn * x.d.table.widthIn);
     if (own !== null && Math.abs(own - x.d.table.top.thickIn) > 0.01) x.d = cleanDesign({ ...x.d, table: { ...x.d.table, top: { ...x.d.table.top, thickIn: own } } });

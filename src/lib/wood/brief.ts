@@ -7,7 +7,7 @@
 // numbers are kept only when they appear in the text too. Either way the brief is shown back as chips the person
 // can change before anything is designed: the AI proposes, the engines design. Pure.
 
-import type { BoardGrain, ProjectKind, TableUse, BaseStyle, TopKind, TopShape, LegStyle } from "./design";
+import type { BoardGrain, BoardPattern, BoardUse, CurveTo, EdgeProfile, ProjectKind, StretcherStyle, TableUse, BaseStyle, TopKind, TopShape, LegStyle } from "./design";
 import { SPECIES } from "./species";
 
 export type Brief = {
@@ -32,6 +32,36 @@ export type Brief = {
   concepts: number;
   /** Words that shaped the brief, for the read-back. */
   heard: string[];
+  // ── 2026-11-24: what the studio can now also draw (the owner: "curved or radius legs or whatever")
+  /** How much a curved leg sweeps, in words, and which way. */
+  curve: "slight" | "medium" | "strong" | null;
+  curveTo: CurveTo | null;
+  /** Square legs with their corners rounded ("radius legs"). */
+  legRound: boolean;
+  /** How much the legs taper, in words. */
+  taper: "none" | "slight" | "medium" | "strong" | null;
+  shelf: boolean | null;
+  aprons: boolean | null;
+  stretcher: StretcherStyle | null;
+  edge: EdgeProfile | null;
+  /** The top's (or the board's) thickness, when it was said. */
+  thickIn: number | null;
+  /** A board: a cutting board, a butcher block, a countertop; its pattern, its strips, its extras. */
+  boardUse: BoardUse | null;
+  pattern: BoardPattern | null;
+  /** The woods in order, when more than two were named (a board's strips). */
+  woods: string[];
+  stripIn: number | null;
+  juiceGroove: boolean | null;
+  handles: boolean | null;
+  feet: boolean | null;
+  sheen: "matte" | "satin" | "gloss" | null;
+  steel: "black" | "raw" | "bronze" | null;
+  riverColor: string | null;
+  /** Read off a photo, never said: sizes the person is asked to confirm, and the legs' thickness against the height. */
+  est: { lengthIn: number; widthIn: number; heightIn: number; thickIn: number; legShare: number } | null;
+  /** What the person asked for (or the photo shows) that the studio cannot draw yet: said, never dropped quietly. */
+  cannot: string[];
 };
 
 const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fourteen: 14 };
@@ -42,6 +72,15 @@ const num = (s: string): number | null => {
   const n = Number(t.replace(/,/g, ""));
   return Number.isFinite(n) ? n : null;
 };
+
+/** A wood named in words ("black walnut", "white oak", "Maple") as the library's id, or null. */
+export function woodIdOf(name: string): string | null {
+  const t = ` ${name.toLowerCase().replace(/[^a-z\s-]/g, " ")} `;
+  const hit = woodsIn(t)[0];
+  if (hit) return hit;
+  const exact = SPECIES.find((s) => s.id === name.trim().toLowerCase());
+  return exact?.id ?? null;
+}
 
 /** Common names for the library's woods, longest first so "white oak" wins over "oak". */
 const ALIASES: Array<[RegExp, string]> = [
@@ -95,7 +134,7 @@ export function readBrief(text: string): Brief {
   const t = ` ${text.toLowerCase().replace(/[“”]/g, '"').replace(/\s+/g, " ")} `;
   const heard: string[] = [];
   let kind: ProjectKind = "table";
-  if (/cutting board|chopping board|butcher ?block|serving board|charcuterie|cheese board/.test(t)) kind = "board";
+  if (/cutting board|chopping board|chopping block|butcher ?block|serving board|charcuterie|cheese board|counter ?top|island top|worktop/.test(t)) kind = "board";
   else if (/\bbox(es)?\b|keepsake|jewel(le)?ry box|tea box|valet tray/.test(t)) kind = "box";
   let use: TableUse | null = null;
   if (kind === "table") {
@@ -147,20 +186,67 @@ export function readBrief(text: string): Brief {
   const species = woods[0] ?? null;
   const accent = woods[1] ?? null;
   if (species) heard.push(species);
-  const base: BaseStyle | null = /trestle/.test(t) ? "trestle" : /pedestal/.test(t) ? "pedestal" : /x[- ]?(?:frame|base|leg)/.test(t) ? "metal-x" : /steel|metal|iron|industrial|u[- ]?frame/.test(t) ? "metal-u" : null;
+  const base: BaseStyle | null = /waterfall/.test(t) ? "waterfall" : /hair ?pin/.test(t) ? "hairpin" : /trestle/.test(t) ? "trestle" : /pedestal/.test(t) ? "pedestal" : /x[- ]?(?:frame|base|leg)/.test(t) ? "metal-x" : /steel|metal|iron|industrial|u[- ]?frame/.test(t) ? "metal-u" : null;
   const top: TopKind | null = /river|epoxy/.test(t) ? "river" : /live[- ]edge|slab/.test(t) ? "slab" : null;
   const shape: TopShape | null = /\bround\b|circular/.test(t) ? "round" : /\boval\b/.test(t) ? "oval" : /rounded corners?/.test(t) ? "rounded" : null;
-  const legs: LegStyle | null = /tapered/.test(t) ? "tapered" : /splay|angled legs?|mid[- ]century/.test(t) ? "splayed" : /straight legs?|square legs?/.test(t) ? "straight" : null;
-  const grain: BoardGrain | null = kind === "board" ? (/end[- ]grain|checker/.test(t) ? "end" : /face[- ]grain|serving/.test(t) ? "face" : /edge[- ]grain|strips?/.test(t) ? "edge" : null) : null;
+  const legs: LegStyle | null = /curv|sabre|saber|arched legs?|bent legs?|swoop|bow(?:ed)? legs?|flared legs?/.test(t) ? "curved" : /round legs?|turned|lathe|spindle legs?|cylind/.test(t) ? "round" : /tapered/.test(t) ? "tapered" : /splay|angled legs?|mid[- ]century/.test(t) ? "splayed" : /straight legs?|square legs?/.test(t) ? "straight" : null;
+  const grain: BoardGrain | null = kind === "board" ? (/end[- ]grain|checker|brick/.test(t) ? "end" : /face[- ]grain|serving/.test(t) ? "face" : /edge[- ]grain|strips?|counter ?top|island top|worktop/.test(t) ? "edge" : null) : null;
   const finish = /rubio|hard ?wax|hardwax/.test(t) ? "rubio-2c" : /osmo/.test(t) ? "osmo-polyx" : /water[- ]based/.test(t) ? "gf-high-performance" : /poly|urethane|varnish/.test(t) ? "arm-r-seal" : /danish/.test(t) ? "watco-danish" : /mineral oil|butcher block (?:oil|conditioner)/.test(t) ? "howard-bbc" : null;
   const cm = t.match(/\b(\d|one|two|three|four|five)\s+(?:designs?|options?|concepts?|versions?|ideas?)/);
   const concepts = Math.min(4, Math.max(1, cm ? num(cm[1]) ?? 3 : 3));
   const qm = t.match(/\b(?:make|build|batch of|set of)\s+(\d{1,3}|two|three|four|five|six|ten|twelve)\b(?! (?:people|seats|person))/);
   const qty = qm ? num(qm[1]) : null;
+  // ── the 2026-11-24 words
+  const curve = legs !== "curved" ? null : /(?:slight|little|gentle|subtle|soft)(?:ly)?[- ]?(?:curv|bent|sweep|flar)|a (?:little|bit) (?:curv|flar)/.test(t) ? "slight" : /(?:strong|dramatic|big|deep|very|heav)(?:ly)?[- ]?(?:curv|bent|sweep|flar)|swoop/.test(t) ? "strong" : "medium";
+  const curveTo: CurveTo | null = legs !== "curved" ? null : /(?:to|toward|towards|at) the corners|diagonal/.test(t) ? "corners" : /(?:to|toward|towards) the ends|at the ends/.test(t) ? "ends" : /(?:to|toward|towards) the sides|sideways/.test(t) ? "sides" : null;
+  const legRound = /radius(?:ed)? (?:legs?|corners?|edges?)|rounded (?:legs?|leg corners|edges on the legs)|round(?:ed)? over legs?|soft(?:ened)? (?:leg )?corners/.test(t);
+  const taper: Brief["taper"] = /no taper|not tapered|without (?:a )?taper/.test(t) ? "none" : /(?:slight|little|gentle)(?:ly)? taper/.test(t) ? "slight" : /(?:strong|heav|deep)(?:ly)? taper/.test(t) ? "strong" : null;
+  const shelf = /no shelf|without (?:a )?shelf/.test(t) ? false : /shelf|shelves|lower deck|magazine rack/.test(t) ? true : null;
+  const aprons = /no aprons?|without aprons?|apron[- ]?less/.test(t) ? false : /\baprons?\b|skirt/.test(t) ? true : null;
+  const stretcher: StretcherStyle | null = /h[- ]stretcher|h[- ]shaped stretcher/.test(t) ? "h" : /box stretcher|stretchers? all round|stretchers? on all/.test(t) ? "box" : /no stretcher/.test(t) ? "none" : /stretcher/.test(t) ? "h" : null;
+  const edge: EdgeProfile | null = /round ?over|rounded edges?|bullnose|soft edges?/.test(t) ? "roundover" : /chamfer|bevell?ed edge/.test(t) ? "chamfer" : /under ?bevel|knife edge|thin(?:ned)? edge/.test(t) ? "underbevel" : /square edges?|sharp edges?/.test(t) ? "square" : /eased edges?/.test(t) ? "eased" : null;
+  const tm = t.match(/(\d(?:\.\d+)?|\d? ?\d\/\d)\s*(?:"|in(?:ch(?:es)?)?\.?)?\s*thick/);
+  const thickIn = tm ? fraction(tm[1]) : null;
+  const boardUse: BoardUse | null = kind !== "board" ? null : /counter ?top|island top|worktop|kitchen island|island/.test(t) ? "counter" : /butcher ?block|chopping block/.test(t) ? "block" : /cutting board|chopping board|serving board|charcuterie|cheese board/.test(t) ? "cutting" : null;
+  const pattern: BoardPattern | null = kind !== "board" ? null : /random|chaos|chaotic|mixed (?:strips|widths|woods)|scrap/.test(t) ? "random" : /checker/.test(t) ? "checker" : /brick/.test(t) ? "brick" : /stripe|strips? of|alternat/.test(t) ? "stripes" : /one wood|solid (?:maple|walnut|cherry|oak|wood)|single (?:wood|species)/.test(t) ? "solid" : null;
+  const sm2 = t.match(/(\d(?:\.\d+)?|\d\/\d)\s*(?:"|in(?:ch(?:es)?)?\.?)?\s*(?:wide )?(?:strips?|blocks?|staves?)/);
+  const stripIn = sm2 ? fraction(sm2[1]) : null;
+  const juiceGroove = /no (?:juice )?groove|without (?:a )?(?:juice )?groove/.test(t) ? false : /juice groove|groove|channel/.test(t) ? true : null;
+  const handles = /no handles?/.test(t) ? false : /handles?|finger (?:grips?|holds?|recess)|hand ?holds?/.test(t) ? true : null;
+  // "feet" as in rubber feet, never "6 feet long"
+  const feet = /no feet/.test(t) ? false : kind === "board" && /rubber feet|(?<![\d.]\s*)\bfeet\b(?! long| wide| tall| by)|on legs/.test(t) ? true : null;
+  const sheen = /matte|matt\b|flat finish/.test(t) ? "matte" : /satin/.test(t) ? "satin" : /gloss|shiny|glossy/.test(t) ? "gloss" : null;
+  const steel = /bronze|brass/.test(t) ? "bronze" : /raw steel|bare steel/.test(t) ? "raw" : /black (?:steel|metal|base|legs)/.test(t) ? "black" : null;
+  const riverColor = !/river|epoxy/.test(t) ? null : /black|smok/.test(t) ? "#20242a" : /green|emerald/.test(t) ? "#1f6b4f" : /clear/.test(t) ? "#c9d8dc" : /white|pearl/.test(t) ? "#dfe5e6" : /blue|ocean|sea/.test(t) ? "#1d6a86" : null;
+  if (legs) heard.push(legs === "curved" ? `curved legs${curve && curve !== "medium" ? ` (${curve})` : ""}` : `${legs} legs`);
+  if (legRound) heard.push("rounded leg corners");
+  if (base) heard.push(base === "waterfall" ? "waterfall" : base === "hairpin" ? "hairpin legs" : base);
+  if (shelf) heard.push("lower shelf");
+  if (boardUse) heard.push(boardUse === "counter" ? "countertop" : boardUse === "block" ? "butcher block" : "cutting board");
+  if (grain) heard.push(`${grain} grain`);
+  if (pattern) heard.push(`${pattern} pattern`);
+  if (thickIn) heard.push(`${thickIn} in. thick`);
+  const cannot: string[] = [];
+  if (/drawers?/.test(t)) cannot.push("drawers");
+  if (/carv/.test(t)) cannot.push("carving");
+  if (/glass/.test(t)) cannot.push("a glass top");
+  if (/extension|extendable|leaf|leaves/.test(t)) cannot.push("an extension leaf");
+  if (/inlay|marquetry/.test(t)) cannot.push("inlay");
+  if (/cabriole|claw/.test(t)) cannot.push("cabriole legs (drawn as curved legs)");
   return {
     kind, use, seats, lengthIn, widthIn, heightIn, species, accent, sellPrice, laborRate, qty: qty && qty > 1 && kind !== "table" ? qty : null,
     base, top, shape, legs, breadboard: /breadboard/.test(t), grain, finish, concepts, heard,
+    curve, curveTo, legRound, taper, shelf, aprons, stretcher, edge, thickIn, boardUse, pattern, woods: woods.length > 2 ? woods : [], stripIn, juiceGroove, handles, feet, sheen, steel, riverColor, est: null, cannot,
   };
+}
+
+/** "1 1/2", "3/4", "1.5" as a number. */
+function fraction(s: string): number | null {
+  const t = s.trim();
+  const m = t.match(/^(\d+)?\s*(\d+)\/(\d+)$/);
+  if (m) return (m[1] ? Number(m[1]) : 0) + Number(m[2]) / Number(m[3]);
+  const n = Number(t);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 /** The table size for a number of seats: about 24 in. of edge a person (a rule of thumb). */
