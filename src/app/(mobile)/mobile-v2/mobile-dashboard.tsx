@@ -81,6 +81,7 @@ import {
   type DashboardData,
 } from "@/components/v3/dashboard-blueprint/blueprint-data";
 import { NotificationBell } from "@/components/v3/blueprint-shell/notification-bell";
+import { CompPlanButton } from "@/components/v3/comp-welcome/comp-welcome";
 import { Who } from "@/components/v3/who/who";
 import { TourChip } from "@/components/v3/onboarding-tour/tour-chip";
 import { SmartHelpRow } from "@/components/v3/smarthelp/smarthelp-row";
@@ -914,6 +915,8 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
               <Icon id="i-plus" />
             </button>
           )}
+          {/* What's included in my plan (components/v3/comp-welcome) — the Complimentary plan's film, on that plan only. */}
+          {sample ? null : <CompPlanButton variant="phone" className={styles.tbarBtn} iconClassName={styles.ic} />}
           {sample ? (
             <span className={styles.tbarBtn} aria-hidden="true">
               <Icon id="i-bell" />

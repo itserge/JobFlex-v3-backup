@@ -289,6 +289,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The Complimentary plan's third control, "What's included in my plan" (components/v3/comp-welcome, 2026-11-24): the
+   budget above closes with two buttons, a third needs about 383px with the wordmark at 375px (the gaps grow with the
+   width). Under 390px the wordmark gives way and the mark stands alone (390px phones and up keep it). Keep in step with mobile-shell/mobile-nav.module.css. */
+@media (max-width: 389px) {
+  .tbar:has([data-comp-plan-cta]) .tbarTxt { display: none; }
+}
 .tbarRight {
   margin-left: auto;
   display: flex;

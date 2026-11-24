@@ -20,6 +20,7 @@ import { canOpen } from "./nav-map";
 import { useNavIdentity, useNavLocked } from "./nav-role";
 import { ACTIVE_ENGINE_HREFS } from "@/components/v3/estimators-blueprint/estimators-data";
 import { NotificationBell } from "./notification-bell";
+import { CompPlanButton } from "@/components/v3/comp-welcome/comp-welcome";
 
 // TUTORIALS IN THE TOP BAR (owner, 2026-11-11: "move tutorial button … on the tab when I marked … different color, to
 // attract, to watch"). The sidebar's Learn row moved here (nav-map `topbar`), as an orange button in the bar's middle.
@@ -110,6 +111,9 @@ export function Topbar() {
           {!seen && !onTutorials && <span className="tut-cta-new" aria-hidden="true" data-tut-new="" />}
         </Link>
       )}
+      {/* What's included in my plan — the Complimentary plan's welcome film, beside the tutorials (components/v3/
+          comp-welcome; drawn on that plan only). */}
+      <CompPlanButton variant="desk" />
 
       <div className="topbar-right">
         {/* The app's most prominent CTA was a bare <button> with no onClick,
