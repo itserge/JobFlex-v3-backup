@@ -31,6 +31,33 @@
 :global(.jf-blueprint .content) .limit { display: grid; gap: 4px; font-size: 12px; font-weight: 700; }
 :global(.jf-blueprint .content) .input { width: 120px; min-height: 40px; padding: 6px 10px; border: 1.5px solid var(--ink, #0a0a0a); background: var(--paper-deep, #fff); font: 15px/1.4 var(--font-mono); }
 
+/* The evidence library (2026-11-24). */
+:global(.jf-blueprint .content) .topicRow { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 16px 12px; font-size: 13px; }
+:global(.jf-blueprint .content) .topicRow b { font-weight: 700; }
+:global(.jf-blueprint .content) .source { display: grid; gap: 10px; margin: 0 16px 16px; padding: 14px; border: 1.5px solid var(--ink, #0a0a0a); background: var(--paper-deep, #fff); min-width: 0; }
+:global(.jf-blueprint .content) .source[data-status="RETIRED"] { border-style: dashed; opacity: 0.75; }
+:global(.jf-blueprint .content) .source .actions { margin: 0; }
+:global(.jf-blueprint .content) .sourceHead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; }
+:global(.jf-blueprint .content) .sourceHead > div:first-child { display: grid; gap: 2px; min-width: 0; }
+:global(.jf-blueprint .content) .sourceHead b { font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .sourceHead a { font-size: 15.5px; font-weight: 700; color: var(--ink, #0a0a0a); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .quote { margin: 0; padding: 10px 14px; border-left: 4px solid var(--ink, #0a0a0a); background: var(--paper, #f4f2ec); font-size: 15px; line-height: 1.45; }
+:global(.jf-blueprint .content) .sourceRows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin: 0; font-size: 13.5px; }
+:global(.jf-blueprint .content) .sourceRows dt { font: 700 10.5px/1.5 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .sourceRows dd { margin: 0; }
+:global(.jf-blueprint .content) .sourceNote { margin: 0; padding: 8px 12px; border: 1.5px solid var(--warn, #b7791f); background: color-mix(in srgb, var(--warn, #b7791f) 9%, #fff); font-size: 13.5px; font-weight: 600; }
+:global(.jf-blueprint .content) .checkLine { margin: 0; font-size: 13px; color: var(--muted); }
+:global(.jf-blueprint .content) .checkLine[data-ok="yes"] { color: var(--ok, #1f7a4d); font-weight: 600; }
+:global(.jf-blueprint .content) .checkLine[data-ok="no"] { color: var(--bad, #a83232); font-weight: 600; }
+:global(.jf-blueprint .content) .form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; margin: 0 16px 16px; }
+:global(.jf-blueprint .content) .source .form { margin: 0; padding-top: 10px; border-top: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); }
+:global(.jf-blueprint .content) .fField { display: grid; gap: 3px; font-size: 12px; font-weight: 700; min-width: 0; }
+:global(.jf-blueprint .content) .fField small { font-weight: 400; color: var(--muted); }
+:global(.jf-blueprint .content) .fField input, :global(.jf-blueprint .content) .fField select, :global(.jf-blueprint .content) .fField textarea { width: 100%; min-width: 0; min-height: 40px; padding: 7px 10px; border: 1.5px solid var(--ink, #0a0a0a); background: var(--paper-deep, #fff); font: 14px/1.4 var(--font-sans); }
+:global(.jf-blueprint .content) .fField textarea { min-height: 64px; resize: vertical; }
+:global(.jf-blueprint .content) .fWide { grid-column: 1 / -1; }
+:global(.jf-blueprint .content) .formActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
 /* The test bench (2026-11-24). */
 :global(.jf-blueprint .content) .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 :global(.jf-blueprint .content) .medians { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; margin: 0 16px 14px; border: 1.5px solid var(--ink, #0a0a0a); }
@@ -66,6 +93,7 @@
 @media (max-width: 860px) {
   :global(.jf-blueprint .content) .two { grid-template-columns: minmax(0, 1fr); }
   :global(.jf-blueprint .content) .three { grid-template-columns: minmax(0, 1fr); }
+  :global(.jf-blueprint .content) .sourceRows, :global(.jf-blueprint .content) .form { grid-template-columns: minmax(0, 1fr); }
   :global(.jf-blueprint .content) .answer { border-right: 0; border-bottom: 1px solid var(--ink-line, rgba(10, 10, 10, 0.12)); }
   :global(.jf-blueprint .content) .medians { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   :global(.jf-blueprint .content) .scoreRow { grid-template-columns: minmax(0, 1fr); gap: 6px; }

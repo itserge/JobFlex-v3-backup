@@ -5271,3 +5271,42 @@ model AdvisorFact {
 
   @@index([organizationId, status, key])
 }
+
+/// BUSINESS ADVISOR · THE EVIDENCE LIBRARY (2026-11-24, stage 8; the prompt's "evidence registry"). One row per
+/// outside source the Advisor may be allowed to cite: who published it, where it is, ONE short exact quotation, what
+/// that quotation supports, where it applies and where it does not, and its licence. JobFlex's own — not a company's:
+/// it has no organizationId. A row is PROPOSED until a platform admin approves it, and can be approved only after the
+/// quotation was found on the page (by code, or confirmed by hand where the site refuses automated reading). Nothing
+/// the Advisor shows may cite a row that is not APPROVED. A retired row is kept, dated, never deleted.
+model AdvisorSource {
+  id            String    @id @default(cuid())
+  key           String    @unique
+  topic         String // cash | hiring | advertising | jobCosting | profit
+  publisher     String
+  title         String
+  docType       String
+  url           String
+  publishedText String
+  quote         String
+  claim         String
+  appliesTo     String
+  limits        String
+  license       String
+  grade         String // A | B | C | D
+  status        String    @default("PROPOSED") // PROPOSED | APPROVED | RETIRED
+  note          String?
+  checkedAt     DateTime?
+  checkOk       Boolean?
+  checkHow      String? // auto | hand
+  checkNote     String?
+  checkedBy     String?
+  approvedBy    String?
+  approvedAt    DateTime?
+  retiredAt     DateTime?
+  nextReviewAt  DateTime?
+  addedBy       String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, topic])
+}

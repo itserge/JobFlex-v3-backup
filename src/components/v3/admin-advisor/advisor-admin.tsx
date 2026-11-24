@@ -220,6 +220,20 @@ export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notY
         </div>
       </section>
 
+      <section className="card rv" data-advisor-evidence-link>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">Evidence library</div>
+            <div className="card-sub">The outside sources the Advisor may cite. Each is one exact quotation from a real page, checked against that page, and cited only after you approve it.</div>
+          </div>
+        </div>
+        <div className={s.actions}>
+          <a className="btn btn-ghost" href="/admin/advisor/evidence" data-advisor-open-evidence>
+            Open the evidence library
+          </a>
+        </div>
+      </section>
+
       <section className="card rv" data-advisor-bench-link>
         <div className={cx("card-head", ui.cardHead)}>
           <div className="card-titles">
