@@ -37,6 +37,12 @@ type ReadMark = { startedAt: number; endedAt?: number; failed?: boolean; error?:
 type StoppedMark = ReadMark & { noticedAt: number };
 export type RevenueView = { kind: "report"; report: RevenueReport } | { kind: "reading" } | { kind: "failed" };
 
+/** The last saved read as it stands, or null — for a page that borrows a figure from it (Admin → User activity: what a
+ *  company pays). Never starts a read: that is the Revenue page's and the hourly timer's. */
+export async function readSavedRevenueReport(): Promise<RevenueReport | null> {
+  return readJson<RevenueReport>(SAVED);
+}
+
 async function readJson<T>(key: string): Promise<T | null> {
   const row = await db.syncState.findUnique({ where: { key } }).catch(() => null);
   if (!row) return null;

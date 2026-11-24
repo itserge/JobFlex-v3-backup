@@ -31,7 +31,7 @@ const LAYER_WORDS: Record<Layer, { name: string; note: string }> = {
   visitors: { name: "Website visitors", note: "Where JobFlex's visitors were, from the location their browser's address gives (PostHog GeoIP) — approximate." },
   customers: { name: "Customers", note: "The companies that signed up, by the state in their company address, under the ad that first brought them." },
 };
-const RANGE_WORDS: Record<string, string> = { "7": "7 days", "30": "30 days", "90": "90 days", all: "Since Sep 30" };
+const RANGE_WORDS: Record<string, string> = { "1": "Today", "7": "7 days", "30": "30 days", "90": "90 days", all: "Since Sep 30" };
 const NONE = "__none";
 const usd = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: cents >= 100_000 ? 0 : 2 }).format(cents / 100);
 const fmt = (m: Metric, v: number) => (m === "spend" ? usd(v) : v.toLocaleString("en-US"));

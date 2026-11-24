@@ -7,7 +7,7 @@
 //   NODE_PATH="" npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/wood-studio.check.ts
 import { SPECIES, speciesOf, refPricePerBf } from "../../../src/lib/wood/species";
 import { changeIn, coefficientsOf, dccFromShrinkage, emcPct, seasonalMove, climateOf } from "../../../src/lib/wood/movement";
-import { boardFeet, fmtFrac, parseLen, quarterFor } from "../../../src/lib/wood/units";
+import { boardFeet, fmtFrac, parseLen, quarterFor, roundTo } from "../../../src/lib/wood/units";
 import { cleanDesign, newDesign, templateOf, type WoodDesign } from "../../../src/lib/wood/design";
 import { buildModel, polygonArea } from "../../../src/lib/wood/geometry";
 import { chooseJoints, kregScrew, cutLengthsWithJoints } from "../../../src/lib/wood/joinery";
@@ -16,6 +16,10 @@ import { cleanInventory } from "../../../src/lib/wood/inventory";
 import { planCuts } from "../../../src/lib/wood/cutlist";
 import { planProject, conceptsFor, suggestions } from "../../../src/lib/wood/plan";
 import { readBrief } from "../../../src/lib/wood/brief";
+import { briefFromReading, describeNotes, designFromBrief, parseReading, refusedReading } from "../../../src/lib/wood/describe";
+import { addOptions, applied, dragValue, handlesFor, removeFor } from "../../../src/lib/wood/handles";
+import { GLOSSARY, guideFor, termsIn } from "../../../src/lib/wood/guide";
+import { randomStrips, sweepRings } from "../../../src/lib/wood/geometry";
 import { marginOf, priceForMargin, learnedPace } from "../../../src/lib/wood/money";
 import { MACHINE_CATALOG, machineFromCatalog, sampleShop } from "../../../src/lib/wood/machineCatalog";
 import { chooseWay } from "../../../src/lib/wood/ways";
@@ -180,6 +184,71 @@ const d2 = sug[0].patch(structuredClone(concepts[0].design));
 check("…applying the price reaches the target margin", near(planProject(d2, cShop, walnutStock, null).money.margin!, 0.3, 0.002));
 check("drawings: three views of the same parts; DXF outlines only (lines and text, no tool paths); CSV one row a part", views(dm).length === 3 && /SECTION[\s\S]*ENTITIES[\s\S]*EOF$/.test(piecesDxf(cp)) && !/G0|G1|M3/.test(piecesDxf(cp)) && cutListCsv(cp, dm).split("\r\n").length === 1 + new Set(cp.pieces.map((p) => p.partId)).size);
 check("a cleaned design never carries a value a form could not: sizes clamped, unknown ids dropped", (() => { const d = cleanDesign({ kind: "table", species: "unobtainium", table: { lengthIn: 9999, widthIn: -3, legs: { sizeIn: 2, taperToIn: 5 } } } as unknown as WoodDesign); return d.table.lengthIn === 144 && d.table.widthIn === 10 && d.species === "walnut" && d.table.legs.taperToIn <= d.table.legs.sizeIn; })());
+
+// ── 2026-11-24: curved and round legs, waterfall, hairpins, a shelf, butcher blocks; words, photos, handles, the guide ──
+// (the owner: "describe … curved or radius legs … a 3D that I can play with … move parts, bend, stretch, add … butcher
+// blocks from any wood and any configuration … upload any picture … and in building plans … easy even for a beginner")
+const curvedD = templateOf("coffee-curved")!.make();
+const curved = planProject(curvedD, confirmed, null, null);
+const cleg = curved.model.parts.find((p) => p.id === "leg")!;
+check("curved legs: a swept shape whose foot sweeps out by the curve, its blank as wide as the leg plus the sweep", cleg.shape.type === "sweep" && cleg.shape.bendY > 0 && cleg.shape.bendZ > 0 && near(cleg.w, curvedD.table.legs.sizeIn + curvedD.table.legs.curveIn / Math.SQRT2, 0.01), cleg.shape);
+const rings = sweepRings(cleg.shape as Extract<typeof cleg.shape, { type: "sweep" }>, cleg.l, [1, -1]);
+check("…plumb at the apron, swept outward to the foot (the leg's own outside faces)", rings[0].cy === 0 && rings[rings.length - 1].cy > 1 && rings[rings.length - 1].cz < -1 && near(rings[rings.length - 1].size, curvedD.table.legs.taperToIn, 1e-6));
+check("…the plan saws the curves from a template after the joints, on the band saw", (() => { const st = curved.steps.find((x) => x.id === "curve-legs"); const legJ = curved.joints.filter((j) => j.connection.kind === "leg-apron").map((j) => j.id); return !!st && legJ.every((id) => st.after.includes(id)) && /template/.test(st.detail); })());
+check("…a lower shelf on two rails between the legs, screwed from below in slotted holes, fitted after the finish", curved.model.panels.some((p) => p.id === "shelf") && curved.model.parts.some((p) => p.id === "shelf-rail" && p.qty === 2) && curved.joints.some((j) => j.connection.kind === "shelf-rail" && j.kind === "slotted-cleat") && curved.steps.some((x) => x.id === "fit-shelf" && x.phase === "final"));
+check("…the curve's grain checked: a big sweep on a thin foot is a risk", (() => { const d = cleanDesign({ ...curvedD, table: { ...curvedD.table, legs: { ...curvedD.table.legs, curveIn: 6, taperToIn: 1 } } }); return planProject(d, confirmed, null, null).checks.some((c) => c.id === "curve-grain" && c.tone === "risk"); })());
+const front = views(curved.model).find((v) => v.name === "front")!;
+check("…drawn with its curve in the front view, not as its blank's box", front.shapes.filter((x) => x.id === "leg").every((x) => x.pts.length > 20));
+const roundD = templateOf("dining-round-legs")!.make();
+const roundP = planProject(roundD, confirmed, null, null);
+check("round legs: square at the apron, turned below; the plan turns them on a lathe long enough, or by hand", (() => { const l = roundP.model.parts.find((p) => p.id === "leg")!; const st = roundP.steps.find((x) => x.id === "turn-legs"); return l.shape.type === "sweep" && l.shape.roundBelow && !!st && st.choice.results.some((r) => r.way.id === "lathe" && r.way.needs.some((n) => "field" in n && n.field === "centersIn")); })());
+check("rounded leg corners: a round-over the size asked, routed and stopped short of the joint", (() => { const d = cleanDesign({ ...dining, table: { ...dining.table, legs: { ...dining.table.legs, style: "straight", roundIn: 0.25 } } }); const p = planProject(d, confirmed, null, null); return p.model.parts.find((x) => x.id === "leg")?.radiusIn === 0.25 && p.steps.some((x) => x.id === "round-corners" && /round-over/.test(x.detail)); })());
+const wfD = templateOf("coffee-waterfall")!.make();
+const wfP = planProject(cleanDesign({ ...wfD, table: { ...wfD.table, shelf: { on: true, heightIn: 5, thickIn: 0.75 } } }), confirmed, null, null);
+check("waterfall: one long panel of boards (top + both sides + two cuts) is what the cut list cuts; the top and sides are drawn, not cut", (() => { const lp = wfP.model.parts.find((p) => p.id === "wf-panel")!; return near(lp.l, wfD.table.lengthIn + 2 * wfD.table.heightIn + 1, 1e-6) && wfP.cut.pieces.every((pc) => pc.partId !== "wf-top" && pc.partId !== "wf-fall") && wfP.cut.pieces.some((pc) => pc.partId === "wf-panel"); })());
+check("…the grain runs over the corners: each side's board is drawn with its top board's own grain", (() => { const top = wfP.model.parts.find((p) => p.id === "wf-top")!; const fall = wfP.model.parts.find((p) => p.id === "wf-fall")!; return !!top.seeds && !!fall.seeds && fall.seeds.slice(0, top.seeds.length).every((sd, i) => sd === top.seeds![i]); })());
+check("…mitred corners joined (Domino, spline, biscuit or glue), the shelf in dados; cut, dry-folded, glued — no top to fix on", ["wf-cut", "dryfit", "glue-wf"].every((id) => wfP.steps.some((x) => x.id === id)) && wfP.joints.some((j) => j.connection.kind === "waterfall-mitre") && wfP.joints.some((j) => j.connection.kind === "shelf-dado" && j.kind === "dado") && !wfP.steps.some((x) => x.id === "attach" || x.id === "glue-base" || x.id === "size-top"));
+check("…a long waterfall without a shelf is warned it can rack", planProject(cleanDesign({ ...wfD, table: { ...wfD.table, lengthIn: 60 } }), confirmed, null, null).checks.some((c) => c.id === "waterfall-rack"));
+const hpP = planProject(templateOf("coffee-hairpin")!.make(), confirmed, null, null);
+check("hairpin legs: bought steel (eight rods, four plates), screwed on through the plates, priced as an extra", hpP.model.parts.some((p) => p.id === "hairpin" && p.bought && p.placements.length === 8) && hpP.steps.some((x) => x.id === "attach" && /hairpin/i.test(x.title)) && hpP.money.lines.some((l) => /Hairpin legs/.test(l.name)) && !hpP.cut.pieces.some((pc) => pc.partId.startsWith("hairpin")));
+const rnd = planProject(templateOf("board-random")!.make(), confirmed, null, null);
+const strips = rnd.model.panels[0].strips;
+check("random strips: mixed widths filling the width exactly, never the same wood twice side by side, the same every time", near(strips.reduce((a, x) => a + (x.z1 - x.z0), 0), rnd.design.board.widthIn, 1e-6) && new Set(strips.map((x) => roundTo(x.z1 - x.z0, 3))).size > 2 && strips.every((x, i) => i === 0 || x.species !== strips[i - 1].species) && JSON.stringify(randomStrips(12, 1, ["walnut", "cherry"], 9)) === JSON.stringify(randomStrips(12, 1, ["walnut", "cherry"], 9)));
+check("…the cut list cuts each width of each wood", rnd.cut.pieces.filter((pc) => pc.partId.startsWith("strip-")).length === strips.length);
+const ctr = planProject(templateOf("countertop")!.make(), confirmed, null, null);
+check("a butcher-block countertop runs to 96 in. (a cutting board stops at 48), and the plan sets it on the cabinets so it can move", ctr.design.board.lengthIn === 96 && cleanDesign({ ...ctr.design, board: { ...ctr.design.board, lengthIn: 120 } }).board.lengthIn === 120 && cleanDesign({ ...ctr.design, board: { ...ctr.design.board, use: "cutting", lengthIn: 120 } }).board.lengthIn === 48 && ctr.steps.some((x) => x.id === "install" && /slotted/.test(x.detail)));
+check("a butcher block (a chopping block) is end grain, 2 1/2 in. thick, on feet; flattened without a planer", (() => { const b = planProject(templateOf("butcher-block")!.make(), confirmed, null, null); return b.design.board.grain === "end" && b.design.board.thickIn === 2.5 && b.design.board.feet && !b.steps.find((x) => x.id === "flatten")!.choice.results.some((r) => r.way.id === "planer"); })());
+// the words
+const said = readBrief("A walnut coffee table, 48 by 24, with slightly curved legs swept to the corners, rounded legs and a lower shelf. No aprons.");
+check("the plain-words reader hears curved legs (slightly, to the corners), rounded leg corners, a shelf, no aprons", said.legs === "curved" && said.curve === "slight" && said.curveTo === "corners" && said.legRound && said.shelf === true && said.aprons === false && said.lengthIn === 48 && said.widthIn === 24, said);
+check("…and a butcher block, a countertop, a random pattern, a thickness, without mistaking '6 feet long' for rubber feet", (() => { const a = readBrief("an end grain butcher block, maple and walnut, 2 1/2 inches thick, random pattern"); const c = readBrief("a maple countertop 8 feet long"); return a.kind === "board" && a.boardUse === "block" && a.grain === "end" && a.thickIn === 2.5 && a.pattern === "random" && c.boardUse === "counter" && c.feet === null && c.lengthIn === 96; })());
+check("…hairpin legs, a waterfall, turned legs; drawers said, not drawn", readBrief("coffee table on hairpin legs").base === "hairpin" && readBrief("a waterfall coffee table").base === "waterfall" && readBrief("dining table with turned legs").legs === "round" && readBrief("a desk with two drawers").cannot.includes("drawers"));
+const asked = designFromBrief(said);
+check("the design as described has every feature asked for, in the size asked", asked.kind === "table" && asked.table.use === "coffee" && asked.table.legs.style === "curved" && asked.table.legs.curveTo === "corners" && asked.table.legs.roundIn > 0 && asked.table.shelf.on && !asked.table.aprons.on && asked.table.lengthIn === 48 && asked.species === "walnut" && /curved/i.test(asked.title), asked.table.legs);
+check("…and it is the first of the concepts: \"As you described it\"", conceptsFor(said, confirmed, null, null).concepts[0].name === "As you described it");
+// the AI's reading: numbers only when written; a photo's sizes kept apart as estimates
+const reading = parseReading({ subject: { kind: "table", confidence: 0.9, reason: "a table" }, summary: "A walnut coffee table on curved legs.", use: "coffee", seats: 0, size: { statedLengthIn: 60, statedWidthIn: 0, statedHeightIn: 0, statedThickIn: 0, estLengthIn: 50, estWidthIn: 26, estHeightIn: 17, estThickIn: 1.5 }, top: { kind: "boards", shape: "oval", edge: "roundover", breadboard: "no" }, base: { style: "legs", legs: "curved", legsRounded: "no", curve: "strong", curveTo: "ends", taper: "medium", aprons: "yes", stretcher: "none", shelf: "yes", legThickShare: 0.12 }, woods: { main: "black walnut", accent: "", base: "", look: "dark" }, board: { grain: "unknown", pattern: "unknown", woods: [], stripIn: 0, juiceGroove: "unknown", handles: "unknown", feet: "unknown" }, finish: { kind: "hardwax", sheen: "matte" }, steel: "unknown", riverHex: "", money: { sellPrice: 0, laborRate: 0 }, cannot: ["drawers"], assumed: [], junk: 1 })!;
+const fromWords = briefFromReading(reading, "a coffee table with legs that curve out a lot", "words");
+check("the AI's reading: a number the person never wrote is dropped (60 in. was not said)", fromWords.lengthIn === null && fromWords.legs === "curved" && fromWords.curve === "strong" && fromWords.shelf === true && fromWords.species === "walnut" && fromWords.est === null && fromWords.cannot.includes("drawers"), fromWords);
+const fromPhoto = briefFromReading(reading, "", "photo");
+const copied = designFromBrief(fromPhoto);
+check("…a photo's sizes are estimates the design starts from (and says to confirm)", fromPhoto.est !== null && copied.table.lengthIn === 50 && copied.table.heightIn === 17 && copied.table.top.shape === "oval" && copied.finish === "osmo-polyx" && describeNotes(fromPhoto).some((n) => /measure/.test(n)));
+check("…nothing off the lists survives a reading: unknown words become unknown", parseReading({ subject: { kind: "spaceship" }, base: { legs: "tentacles" } })!.subject.kind === "table" && parseReading({ base: { legs: "tentacles" } })!.base.legs === "unknown" && refusedReading(parseReading({ subject: { kind: "not-furniture", reason: "a cat" } })!) !== null);
+// the handles
+const hs = handlesFor(dining, buildModel(dining, confirmed), "leg");
+const bendH = hs.find((h) => h.id === "l-bend")!;
+const bent = applied(dining, (d) => bendH.apply(d, dragValue(bendH, bendH.value, 3)));
+check("dragging a straight leg's foot outward bends it: it becomes a curved leg with that sweep", bent.table.legs.style === "curved" && bent.table.legs.curveIn === 3);
+const lenH = handlesFor(dining, dm, null).find((h) => h.id === "t-len")!;
+check("dragging the top's end 6 in. out makes it 12 in. longer (both ends move), clamped to what the form allows", applied(dining, (d) => lenH.apply(d, dragValue(lenH, lenH.value, 6))).table.lengthIn === dining.table.lengthIn + 12 && applied(dining, (d) => lenH.apply(d, dragValue(lenH, lenH.value, 500))).table.lengthIn === 144);
+check("+ Add a shelf, then take it off the picked shelf", (() => { const add = addOptions(dining).find((o) => o.id === "shelf")!; const on = applied(dining, add.toggle); const off = removeFor(on, "shelf")!; return on.table.shelf.on && !applied(on, off.apply).table.shelf.on; })());
+// the guide
+const guide = guideFor(curved);
+check("the guide: every step of the plan, in order, each with why, a tip, a level and a scene", guide.length === curved.steps.length && guide.every((g, i) => g.id === curved.steps[i].id && g.why.length > 10 && g.tip.length > 10 && g.level >= 1 && !!g.stage));
+check("…the top's boards are drawn apart before the glue-up and slide together at it; the top comes down onto the base last", (() => { const gt = guide.find((g) => g.id === "glue-top")!; const before = guide[guide.indexOf(gt) - 1]; const sand = guide.find((g) => g.id === "sand")!; const at = guide.find((g) => g.id === "attach")!; return gt.stage.split.includes("top") && gt.stage.spread === 0 && (before.stage.spread > 0 || guide.slice(0, guide.indexOf(gt)).some((g) => g.stage.spread > 0)) && (sand.stage.items.top?.lift ?? 0) > 0 && (at.stage.items.top?.lift ?? 0) === 0; })());
+const egGuide = guideFor(planProject(templateOf("board-end")!.make(), confirmed, null, null));
+check("…an end-grain board: the blank, then sliced, then turned end grain up", ["blank", "sliced", "turned"].every((ph) => egGuide.some((g) => g.stage.endGrain === ph)) && egGuide.findIndex((g) => g.stage.endGrain === "sliced") < egGuide.findIndex((g) => g.stage.endGrain === "turned"));
+check("…words a beginner may not know are explained", termsIn("Face-joint on the jointer, then cut the mortise and the tenon").includes("jointer") && termsIn("glue the mortise").includes("mortise") && !!GLOSSARY.jointer);
 
 console.log(`\n${bad ? `${bad} FAILED` : "all passed"}`);
 process.exit(bad ? 1 : 0);

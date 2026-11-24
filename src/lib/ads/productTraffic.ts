@@ -14,17 +14,26 @@ import "server-only";
 //     its MRR (the saved Revenue read, SyncState revenueReport — never a Stripe call from here). Test, hidden, deleted
 //     and our own companies are left out, as everywhere else.
 // Every figure says where it is from: Meta (their report, their attribution) or JobFlex (our own first-ad rule).
+//
+// 2026-11-23 (owner: "All traffic … every sign-up all together and the total spend … per traffic … the exact budget
+// spent and the exact count of sign-ups per campaign"; of Promotions: "only accounts that signed up for the
+// complimentary, and the money spent only for the complimentary"): which product a company, a campaign or a visitor
+// counts for is lib/ads/attribution's one rule. The giveaway's product (all its campaigns named for the Complimentary
+// giveaway) holds the giveaway's ads, the visitors of its page and the companies that claimed the plan — each once, in
+// the totals like every product. A campaign's sign-ups are the companies its product counts whose first ad it was.
 import { db } from "@/lib/db";
 import { isCompCampaignName } from "@/lib/compPlan/shared";
-import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
 import { statsHiddenIds } from "@/lib/statsHidden";
+import { readAttribution, spanSignups } from "@/lib/ads/attribution";
 import { cachedRows, POSTHOG_TTL } from "@/lib/posthog-cache";
 import { runTrafficQuery } from "@/lib/traffic-server";
 import { HOST_SQL, UA_SQL, BROWSER_TYPE_SQL, visitorRuleSql } from "@/lib/traffic-visitor";
-import { landingWordOf, parseLandingKeys, productForLandingKey } from "@/lib/ads/shared";
+import { parseLandingKeys, productForLandingKey } from "@/lib/ads/shared";
+import { COMP_LANDING_PATH } from "@/lib/compPlan/shared";
 import type { LiveScope } from "@/lib/ads/liveScope";
 
-export const RANGES = { "7": 7, "30": 30, "90": 90, all: 0 } as const;
+/** "1" = today (Pacific): what each campaign spent and brought so far today. */
+export const RANGES = { "1": 1, "7": 7, "30": 30, "90": 90, all: 0 } as const;
 export type RangeKey = keyof typeof RANGES;
 export const TRAFFIC_TZ_LABEL = "America/Los_Angeles";
 const SINCE_ALL = "2026-09-30"; // the first day of the paid ads (lib/traffic-visitor TRAFFIC_SINCE)
@@ -48,7 +57,7 @@ export function zonedMidnight(day: string, tz = TRAFFIC_TZ_LABEL): Date {
 
 export interface Money { spendCents: number; impressions: number; clicks: number; linkClicks: number; reach: number }
 export interface Funnel { visitors: number | null; visitorsFromAds: number | null; signups: number; trials: number; paying: number; newMrr: number }
-/** `apart`: the giveaway's own campaign (lib/compPlan/shared isCompCampaignName) — its figures are its row's alone, in no product's totals. */
+/** `apart`: a giveaway campaign with no giveaway product to count for (lib/ads/attribution) — its figures are its row's alone, in no product's totals. */
 export interface CampaignRow { apart?: true; id: string; externalId: string; name: string; status: string; accountExternalId: string; accountName: string; productKey: string | null; money: Money; signups: number; trials: number; paying: number; newMrr: number }
 export interface CustomerRow {
   orgId: string; name: string; signedUpAt: string; source: "first-touch" | "signup-tags" | "unknown" | "before-tracking";
@@ -60,6 +69,9 @@ export interface CustomerRow {
 export interface ProductBlock {
   key: string | null; // null = no product's ad (unknown, organic, other)
   name: string; color: string; trafficNumber: number;
+  /** The Complimentary giveaway's product: its sign-ups are the plan's claims, its "trials" the claims that started a
+   *  paid plan since (lib/ads/attribution). */
+  comp?: true;
   money: Money; funnel: Funnel;
   accounts: Array<{ id: string; externalId: string; name: string; pixelId: string | null; status: string; pixelStatus: string; lastSyncAt: string | null; capiEnabled: boolean; currency: string | null }>;
   days: Array<{ date: string; spendCents: number; clicks: number; signups: number }>;
@@ -91,12 +103,15 @@ export function buildProductVisitorsQuery(from: string, to: string): string {
   const prop = (name: string) => `ifNull(toString(properties.${name}), '')`;
   const production = visitorRuleSql({ host: "hostname", ua: "ua", browserType: "browser_type", event: "'$pageview'" }, "production");
   const param = (name: string) => `extractURLParameter(first_url, '${name}')`;
-  return `SELECT word, cid, camp, country, region, from_ad, count() AS visitors FROM (
+  // `offer`: the visit opened the Complimentary giveaway's page (the giveaway's product counts it, 2026-11-23). Last
+  // column, so an answer cached before it reads as "no".
+  return `SELECT word, cid, camp, country, region, from_ad, count() AS visitors, offer FROM (
   SELECT person,
     lower(coalesce(nullIf(${param("tool")}, ''), nullIf(${param("industry")}, ''), ${param("trade")})) AS word,
-    ${param("jf_c")} AS cid, camp, country, region, from_ad
+    ${param("jf_c")} AS cid, camp, country, region, from_ad, offer
   FROM (
-    SELECT person, argMin(url, ts) AS first_url, argMin(campaign, ts) AS camp, argMin(cc, ts) AS country, argMin(rc, ts) AS region, max(ad) AS from_ad
+    SELECT person, argMin(url, ts) AS first_url, argMin(campaign, ts) AS camp, argMin(cc, ts) AS country, argMin(rc, ts) AS region, max(ad) AS from_ad,
+      max(pathname = '${COMP_LANDING_PATH}' OR startsWith(pathname, '${COMP_LANDING_PATH}/')) AS offer
     FROM (
       SELECT toString(person_id) AS person, timestamp AS ts, ${prop("$current_url")} AS url, ${prop("utm_campaign")} AS campaign,
         ${prop("$geoip_country_code")} AS cc, ${prop("$geoip_subdivision_1_code")} AS rc,
@@ -111,18 +126,18 @@ export function buildProductVisitorsQuery(from: string, to: string): string {
     GROUP BY person
   )
 )
-GROUP BY word, cid, camp, country, region, from_ad
+GROUP BY word, cid, camp, country, region, from_ad, offer
 ORDER BY visitors DESC
 LIMIT 5000`;
 }
 
-interface VisitorRow { word: string; cid: string; camp: string; country: string; region: string; fromAd: boolean; visitors: number }
+interface VisitorRow { word: string; cid: string; camp: string; country: string; region: string; fromAd: boolean; visitors: number; offer: boolean }
 async function visitorRows(from: string, to: string): Promise<{ rows: VisitorRow[]; error: string | null }> {
   try {
     const read = await cachedRows(`product visitors|${from}|${to}`, POSTHOG_TTL.history, () => runTrafficQuery(buildProductVisitorsQuery(from, to), "product visitors"));
     const rows = read.rows.map((r) => {
       const a = Array.isArray(r) ? r : [];
-      return { word: String(a[0] ?? ""), cid: String(a[1] ?? ""), camp: String(a[2] ?? ""), country: String(a[3] ?? ""), region: String(a[4] ?? ""), fromAd: a[5] === true || a[5] === 1 || a[5] === "1", visitors: Math.max(0, Math.round(Number(a[6]) || 0)) };
+      return { word: String(a[0] ?? ""), cid: String(a[1] ?? ""), camp: String(a[2] ?? ""), country: String(a[3] ?? ""), region: String(a[4] ?? ""), fromAd: a[5] === true || a[5] === 1 || a[5] === "1", visitors: Math.max(0, Math.round(Number(a[6]) || 0)), offer: a[7] === true || a[7] === 1 || a[7] === "1" };
     });
     return { rows, error: read.stale ? `PostHog unavailable — showing data from ${new Date(read.at).toLocaleTimeString("en-US")}` : null };
   } catch (err) {
@@ -146,20 +161,20 @@ function stateOf(address: string | null | undefined): string | null {
 }
 
 /** What makes a visitor this product's, for its live panel (lib/ads/liveScope): its campaigns' Meta ids and names
- *  (a campaign's own product, else its account's primary one) and its landing words. Null when there is no such product. */
+ *  (lib/ads/attribution's rule — a giveaway campaign is the giveaway product's), its landing words, and whether it is
+ *  the giveaway's product. Null when there is no such product. */
 export async function liveScopeFor(productKey: string): Promise<LiveScope | null> {
   try {
-    const p = await db.adProduct.findUnique({ where: { key: productKey } });
+    const at = await readAttribution();
+    const p = at.products.find((x) => x.key === productKey);
     if (!p) return null;
-    const campaigns = await db.adCampaign.findMany({
-      where: { OR: [{ productId: p.id }, { productId: null, account: { products: { some: { productId: p.id, primary: true } } } }] },
-      select: { externalId: true, name: true },
-    });
+    const campaigns = at.campaigns.filter((c) => at.campaignKey.get(c.id) === p.key);
     return {
       key: p.key, name: p.name,
       campaignIds: campaigns.map((c) => c.externalId).filter((x) => /^\d{3,30}$/.test(x)),
       campaignNames: [...new Set(campaigns.map((c) => c.name).filter(Boolean))],
       words: [...new Set([p.key, ...parseLandingKeys(p.landingKeys)])],
+      ...(at.compKeys.has(p.key) ? { comp: true } : {}),
     };
   } catch {
     return null;
@@ -169,46 +184,28 @@ export async function liveScopeFor(productKey: string): Promise<LiveScope | null
 export async function productTraffic(rangeKey: string | null | undefined): Promise<ProductTraffic> {
   const range = rangeOf(rangeKey);
   const empty: ProductTraffic = { range, products: [], total: { money: zeroMoney(), funnel: { visitors: null, visitorsFromAds: null, signups: 0, trials: 0, paying: 0, newMrr: 0 } }, visitorsError: null, ready: false, visitorCells: [], company: null };
-  let products;
+  let at;
   try {
-    products = await db.adProduct.findMany({ where: { archivedAt: null }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
+    at = await readAttribution();
   } catch {
     return empty;
   }
-  const words = products.map((p) => ({ id: p.id, key: p.key, landingKeys: parseLandingKeys(p.landingKeys), archived: false }));
+  const { products, accounts, campaigns, campaignKey, findCampaign, words } = at;
   const fromDate = zonedMidnight(range.from);
   const toDate = zonedMidnight(new Date(Date.parse(`${range.to}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10));
 
-  const [accounts, campaigns, stats, hidden, visitors] = await Promise.all([
-    db.adAccount.findMany({ orderBy: { createdAt: "asc" }, include: { products: { select: { productId: true, primary: true } } } }),
-    db.adCampaign.findMany({ select: { id: true, externalId: true, name: true, status: true, effectiveStatus: true, productId: true, accountId: true } }),
+  const [stats, hidden, visitors] = await Promise.all([
     db.adDailyStat.findMany({ where: { date: { gte: range.from, lte: range.to } }, select: { campaignId: true, date: true, spendCents: true, impressions: true, clicks: true, linkClicks: true, reach: true } }),
     statsHiddenIds(),
     visitorRows(range.from, range.to),
   ]);
-  const keyById = new Map(products.map((p) => [p.id, p.key]));
-  const accountById = new Map(accounts.map((a) => [a.id, a]));
-  const primaryKeyOfAccount = (accountId: string) => {
-    const a = accountById.get(accountId);
-    const p = a?.products.find((x) => x.primary) ?? a?.products[0];
-    return p ? keyById.get(p.productId) ?? null : null;
-  };
-  const campaignKey = new Map(campaigns.map((c) => [c.id, c.productId ? keyById.get(c.productId) ?? null : primaryKeyOfAccount(c.accountId)]));
-  const campaignByExt = new Map(campaigns.map((c) => [c.externalId, c]));
-  const campaignsByName = new Map<string, typeof campaigns>();
-  for (const c of campaigns) if (c.name) campaignsByName.set(c.name, [...(campaignsByName.get(c.name) ?? []), c]);
-  const keyOfCampaignRef = (ext: string | null | undefined, name: string | null | undefined): string | null => {
-    const byId = ext ? campaignByExt.get(ext) : undefined;
-    if (byId) return campaignKey.get(byId.id) ?? null;
-    const named = name ? campaignsByName.get(name) : undefined;
-    return named && named.length === 1 ? campaignKey.get(named[0].id) ?? null : null;
-  };
 
   // ── blocks ──
   const blocks = new Map<string | null, ProductBlock>();
   products.forEach((p, i) =>
     blocks.set(p.key, {
       key: p.key, name: p.name, color: p.color, trafficNumber: i + 1, money: zeroMoney(),
+      ...(at.compKeys.has(p.key) ? { comp: true as const } : {}),
       funnel: { visitors: visitors.error && !visitors.rows.length ? null : 0, visitorsFromAds: visitors.error && !visitors.rows.length ? null : 0, signups: 0, trials: 0, paying: 0, newMrr: 0 },
       accounts: accounts.filter((a) => a.products.some((x) => x.primary && x.productId === p.id)).map((a) => ({ id: a.id, externalId: a.externalId, name: a.name, pixelId: a.pixelId, status: a.status, pixelStatus: a.pixelStatus, lastSyncAt: a.lastSyncAt?.toISOString() ?? null, capiEnabled: a.capiEnabled, currency: a.currency })),
       days: [], campaigns: [], states: [], customers: [],
@@ -227,29 +224,28 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     return s;
   };
 
-  // Meta's figures.
-  // THE GIVEAWAY'S OWN ADS ARE KEPT APART (owner, 2026-11-19; lib/compPlan/shared isCompCampaignName): a campaign that
-  // sells the complimentary plan keeps its own row and its own figures below, but no product's spend, clicks or
-  // visitors take them — its accounts are no sign-ups either, so a cost per sign-up divides like by like.
-  const giveaway = new Set(campaigns.filter((c) => isCompCampaignName(c.name)).map((c) => c.id));
+  // Meta's figures. A giveaway campaign counts for the giveaway's product (lib/ads/attribution); with none it is kept
+  // apart — its own row's figures, in no product's spend, clicks or visitors.
   const perCampaign = new Map<string, Money>();
   for (const s of stats) {
     const m = perCampaign.get(s.campaignId) ?? zeroMoney();
     addMoney(m, s);
     perCampaign.set(s.campaignId, m);
-    if (giveaway.has(s.campaignId)) continue;
+    if (at.apart.has(s.campaignId)) continue;
     const b = block(campaignKey.get(s.campaignId) ?? null);
     addMoney(b.money, s);
     const d = dayOf(b, s.date);
     d.spendCents += s.spendCents; d.clicks += s.clicks;
   }
 
-  // Visitors.
+  // Visitors: by the campaign their link named (Meta's id, or the id sent as its name), else their landing word; the
+  // giveaway's — its campaigns, a campaign named for it, or its page — for the giveaway's product.
   const visitorCells: ProductTraffic["visitorCells"] = [];
   for (const v of visitors.rows) {
-    const k = keyOfCampaignRef(v.cid || null, v.camp || null) ?? productForLandingKey(words, v.word)?.key ?? null;
-    const vc = v.cid ? campaignByExt.get(v.cid) : v.camp && campaignsByName.get(v.camp)?.length === 1 ? campaignsByName.get(v.camp)![0] : undefined;
-    if ((vc && giveaway.has(vc.id)) || isCompCampaignName(v.camp)) continue;   // the giveaway's visitors: in no product's count
+    const vc = findCampaign(v.cid || null, v.camp || null);
+    let k = (vc ? campaignKey.get(vc.id) ?? null : null) ?? productForLandingKey(words, v.word)?.key ?? null;
+    if ((vc && at.apart.has(vc.id)) || (!at.compHome && isCompCampaignName(v.camp))) continue;   // kept apart: in no product's count
+    if (at.compHome && !k && (v.offer || isCompCampaignName(v.camp))) k = at.compHome;
     visitorCells.push({ productKey: k, campaignId: vc?.id ?? null, country: v.country, state: v.country === "US" && /^[A-Z]{2}$/.test(v.region) ? v.region : null, visitors: v.visitors, fromAd: v.fromAd });
     const b = block(k);
     if (b.funnel.visitors !== null) b.funnel.visitors += v.visitors;
@@ -257,18 +253,13 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     if (v.country === "US" && /^[A-Z]{2}$/.test(v.region)) stateRow(b, v.region).visitors += v.visitors;
   }
 
-  // Companies.
-  // A complimentary company is no sign-up until it buys a plan, and then it is one of that day (lib/compPlan/stats).
-  const paidFrom = await compCountedFrom();
-  const orgRows = await db.organization.findMany({
-    where: { isInternal: false, ...signupsBetween(hidden, paidFrom, fromDate, toDate) },
-    select: {
-      id: true, name: true, createdAt: true, address: true, utmSource: true, utmCampaign: true, landingIndustry: true,
-      acquisition: { select: { productKey: true, source: true, platform: true, utmCampaign: true, campaignExternalId: true, correctedAt: true } },
-      subscription: { select: { plan: true, status: true, provider: true, trialEndsAt: true, externalCustomerId: true } },
-    },
-  });
-  const orgs = orgRows.map((o) => ({ ...o, createdAt: signupAt(paidFrom, o) }));
+  // Companies: every sign-up of the range once, under the product that brought it (lib/ads/attribution) — a
+  // complimentary claim on the day it claimed, for the giveaway's product.
+  const signups = await spanSignups(at, fromDate, toDate, hidden, { skipInternal: true });
+  const detail = signups.length
+    ? await db.organization.findMany({ where: { id: { in: signups.map((x) => x.id) } }, select: { id: true, name: true, address: true, acquisition: { select: { correctedAt: true } }, subscription: { select: { plan: true, status: true, provider: true, trialEndsAt: true, externalCustomerId: true } } } })
+    : [];
+  const detailById = new Map(detail.map((o) => [o.id, o]));
   const revenue = await db.syncState.findUnique({ where: { key: "revenueReport" } }).catch(() => null);
   const mrrByCustomer = new Map<string, { monthly: number; status: string }>();
   let company: ProductTraffic["company"] = null;
@@ -279,8 +270,8 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
   } catch {
     /* no saved read: MRR reads 0, paying reads from the subscription row */
   }
-  const usage = orgs.length
-    ? await db.pageView.findMany({ where: { organizationId: { in: orgs.map((o) => o.id) }, at: { gte: new Date(Date.now() - 30 * 86_400_000) } }, select: { organizationId: true, route: true, at: true } })
+  const usage = signups.length
+    ? await db.pageView.findMany({ where: { organizationId: { in: signups.map((o) => o.id) }, at: { gte: new Date(Date.now() - 30 * 86_400_000) } }, select: { organizationId: true, route: true, at: true } })
     : [];
   const toolsByOrg = new Map<string, Map<string, number>>();
   const lastByOrg = new Map<string, Date>();
@@ -295,46 +286,33 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     if (!last || u.at > last) lastByOrg.set(u.organizationId, u.at);
   }
   const campaignSignups = new Map<string, { signups: number; trials: number; paying: number; newMrr: number }>();
-  for (const o of orgs) {
-    const a = o.acquisition;
-    let key: string | null;
-    let source: CustomerRow["source"];
-    let campaign: string | null;
-    let platform: string | null;
-    let campaignRef: { ext: string | null; name: string | null };
-    if (a) {
-      key = a.productKey; source = (a.source as CustomerRow["source"]) ?? "unknown"; campaign = a.utmCampaign; platform = a.platform;
-      campaignRef = { ext: a.campaignExternalId, name: a.utmCampaign };
-    } else {
-      // Made before the first ad was kept: the tags its signup kept (its last ad before signup), named so.
-      key = keyOfCampaignRef(null, o.utmCampaign) ?? productForLandingKey(words, landingWordOf(o.landingIndustry))?.key ?? null;
-      source = "before-tracking"; campaign = o.utmCampaign; platform = o.utmSource;
-      campaignRef = { ext: null, name: o.utmCampaign };
-    }
-    const sub = o.subscription;
+  for (const o of signups) {
+    const d = detailById.get(o.id);
+    if (!d) continue;
+    const sub = d.subscription;
     const rev = sub?.externalCustomerId ? mrrByCustomer.get(sub.externalCustomerId) : undefined;
     const paying = rev ? /^(active|past_due)$/i.test(rev.status) && rev.monthly > 0 : !!sub && sub.provider === "STRIPE" && sub.status === "ACTIVE";
     const trial = !!sub && (!!sub.trialEndsAt || sub.status === "TRIALING");
     const mrr = paying ? rev?.monthly ?? 0 : 0;
-    const b = block(key);
+    const b = block(o.key);
     b.funnel.signups++;
     if (trial) b.funnel.trials++;
     if (paying) { b.funnel.paying++; b.funnel.newMrr += mrr; }
-    const day = new Intl.DateTimeFormat("en-CA", { timeZone: TRAFFIC_TZ_LABEL, year: "numeric", month: "2-digit", day: "2-digit" }).format(o.createdAt);
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone: TRAFFIC_TZ_LABEL, year: "numeric", month: "2-digit", day: "2-digit" }).format(o.at);
     dayOf(b, day).signups++;
-    const st = stateOf(o.address);
+    const st = stateOf(d.address);
     if (st) { const s = stateRow(b, st); s.signups++; if (paying) s.paying++; }
-    const ref = campaignRef.ext ? campaignByExt.get(campaignRef.ext) : campaignRef.name && campaignsByName.get(campaignRef.name)?.length === 1 ? campaignsByName.get(campaignRef.name)![0] : undefined;
-    if (ref) { const cs = campaignSignups.get(ref.id) ?? { signups: 0, trials: 0, paying: 0, newMrr: 0 }; cs.signups++; if (trial) cs.trials++; if (paying) { cs.paying++; cs.newMrr += mrr; } campaignSignups.set(ref.id, cs); }
+    if (o.campaignId) { const cs = campaignSignups.get(o.campaignId) ?? { signups: 0, trials: 0, paying: 0, newMrr: 0 }; cs.signups++; if (trial) cs.trials++; if (paying) { cs.paying++; cs.newMrr += mrr; } campaignSignups.set(o.campaignId, cs); }
     const tools = [...(toolsByOrg.get(o.id)?.entries() ?? [])].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([t]) => t);
     b.customers.push({
-      orgId: o.id, name: o.name, signedUpAt: o.createdAt.toISOString(), source, platform, campaign, state: st,
-      plan: sub?.plan ?? "FREE", status: sub?.status ?? "NONE", paying, mrr, tools, lastActiveAt: lastByOrg.get(o.id)?.toISOString() ?? null, corrected: !!a?.correctedAt,
-      campaignId: ref?.id ?? null,
+      orgId: o.id, name: d.name, signedUpAt: o.at.toISOString(), source: o.source, platform: o.platform, campaign: o.campaign, state: st,
+      plan: sub?.plan ?? "FREE", status: sub?.status ?? "NONE", paying, mrr, tools, lastActiveAt: lastByOrg.get(o.id)?.toISOString() ?? null, corrected: !!d.acquisition?.correctedAt,
+      campaignId: o.campaignId,
     });
   }
 
   // Campaigns: every one of the product's accounts' (and those moved to it), whatever their state or delivery.
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
   for (const c of campaigns) {
     const b = block(campaignKey.get(c.id) ?? null);
     const acc = accountById.get(c.accountId);
@@ -342,7 +320,7 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     b.campaigns.push({
       id: c.id, externalId: c.externalId, name: c.name, status: c.effectiveStatus || c.status, accountExternalId: acc?.externalId ?? "",
       accountName: acc?.name ?? "", productKey: campaignKey.get(c.id) ?? null, money: perCampaign.get(c.id) ?? zeroMoney(), signups: cs.signups, trials: cs.trials, paying: cs.paying, newMrr: cs.newMrr,
-      ...(giveaway.has(c.id) ? { apart: true as const } : {}),
+      ...(at.apart.has(c.id) ? { apart: true as const } : {}),
     });
   }
 
@@ -353,6 +331,7 @@ export async function productTraffic(rangeKey: string | null | undefined): Promi
     b.states.sort((x, y) => y.signups - x.signups || y.visitors - x.visitors);
     b.customers.sort((x, y) => (x.signedUpAt < y.signedUpAt ? 1 : -1));
   }
+  // Every product together — the giveaway's too (owner, 2026-11-23: "all together and the total spend").
   const total = { money: zeroMoney(), funnel: { visitors: visitors.error && !visitors.rows.length ? null : 0, visitorsFromAds: visitors.error && !visitors.rows.length ? null : 0, signups: 0, trials: 0, paying: 0, newMrr: 0 } as Funnel };
   for (const b of out) {
     addMoney(total.money, b.money);

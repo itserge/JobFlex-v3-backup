@@ -21,6 +21,7 @@ import { deskOverview, firstTab, pausedTo, SETUP_TABS, type DeskTab, type TabSta
 import { DeskBooking } from "./desk-booking";
 import { DeskBrief } from "./desk-brief";
 import { DeskLeadCalls } from "./desk-lead-calls";
+import { DeskCallBacks } from "./desk-call-backs";
 import { DeskMinutes } from "./desk-minutes";
 import { DeskNumbers } from "./desk-numbers";
 import { DeskVoiceAndTest } from "./desk-voice";
@@ -396,6 +397,9 @@ export function DeskSteps({
 
       {/* Call new leads (2026-10-31): the desk dials the leads nobody reached — off until the owner turns it on */}
       <DeskLeadCalls desk={desk} />
+
+      {/* Call backs (2026-11-23): a caller asks "call me back in five minutes" — the desk places that call itself */}
+      <DeskCallBacks desk={desk} />
 
       {/* Minutes, opened from the strip */}
       <section

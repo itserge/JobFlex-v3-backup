@@ -56,3 +56,27 @@ export function spendTodayFrom(i: SpendTodayInput): AdSpendToday {
 export function perAdSignupCents(cents: number | null, adSignups: number): number | null {
   return cents && cents > 0 && adSignups > 0 ? Math.round(cents / adSignups) : null;
 }
+
+/** One connected ad account's today (lib/ads/spendToday, 2026-11-23): its own day (Meta's days are the account's),
+ *  the day and time it was last read, and what its campaigns — or the product's among them — spent that day. */
+export interface AccountToday { name: string; today: string; readAt: string | null; readDay: string | null; error: string | null; cents: number }
+
+/**
+ * SPENT TODAY ACROSS THE AD ACCOUNTS (owner, 2026-11-23: "All traffic … the total spend"; "per traffic … the exact
+ * budget spent"): every account read today counts its figure (no row = nothing spent); one not read today counts
+ * nothing and is named in `error`; none read today = no figure yet (never a fake $0). `extraCents` is spend booked by
+ * hand for the other platforms (TikTok, Google…) today. "As of" is the oldest read that counts.
+ */
+export function spendFromAccounts(accounts: readonly AccountToday[], extraCents = 0): AdSpendToday {
+  const extra = Math.max(0, Math.round(extraCents));
+  if (!accounts.length) return extra ? { cents: extra, source: "manual", asOf: null, error: null } : { cents: null, source: "none", asOf: null, error: null };
+  const read = accounts.filter((a) => a.readDay === a.today);
+  const late = accounts.filter((a) => a.readDay !== a.today);
+  const lateWords = late.length ? `${late.map((a) => a.name || "an account").join(", ")} not read yet today` : null;
+  if (!read.length) return { cents: extra || null, source: extra ? "manual" : "meta", asOf: oldest(accounts), error: late.map((a) => a.error).find(Boolean) ?? lateWords };
+  return { cents: read.reduce((n, a) => n + Math.max(0, Math.round(a.cents)), 0) + extra, source: "meta", asOf: oldest(read), error: lateWords };
+}
+function oldest(accounts: readonly AccountToday[]): string | null {
+  const times = accounts.map((a) => a.readAt).filter((t): t is string => !!t && Number.isFinite(Date.parse(t)));
+  return times.length ? times.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null;
+}

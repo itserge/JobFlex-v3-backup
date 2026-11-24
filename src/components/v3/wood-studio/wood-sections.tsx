@@ -19,6 +19,7 @@ import { whenWords } from "@/lib/wood/schedule";
 import { saveWoodActuals } from "@/actions/woodStudio";
 import type { WoodProject } from "@/lib/wood/store";
 import { Wood3D } from "./wood-3d";
+import { BuildGuide } from "./wood-guide";
 import { Note, NumField, download } from "./wood-fields";
 import type { Update } from "./wood-studio";
 import s from "./wood-studio.module.css";
@@ -119,7 +120,21 @@ export function CutTab({ plan, inv, setInv, meta, invStatus }: { plan: Plan; inv
 
 // ── Build plan ───────────────────────────────────────────────────────────────────────────────────────────────
 
-export function BuildTab({ plan, shop, labels }: { plan: Plan; shop: ShopProfile; labels: Map<string, string> }) {
+export function BuildTab({ plan, shop, labels, projectId }: { plan: Plan; shop: ShopProfile; labels: Map<string, string>; projectId: string | null }) {
+  // the guide first (2026-11-24): one step at a time, animated, in a beginner's words; the full plan one tap away
+  const [view, setView] = React.useState<"guide" | "plan">("guide");
+  return (
+    <div style={{ display: "grid", gap: 16 }}>
+      <div className={s.seg} role="group" aria-label="How to show the plan" data-wood-build-view="" style={{ maxWidth: 520 }}>
+        <button type="button" aria-pressed={view === "guide"} onClick={() => setView("guide")} data-wood-view="guide">Step by step (animated)</button>
+        <button type="button" aria-pressed={view === "plan"} onClick={() => setView("plan")} data-wood-view="plan">Full plan &amp; schedule</button>
+      </div>
+      {view === "guide" ? <BuildGuide plan={plan} labels={labels} projectId={projectId} /> : <FullPlan plan={plan} shop={shop} labels={labels} />}
+    </div>
+  );
+}
+
+function FullPlan({ plan, shop, labels }: { plan: Plan; shop: ShopProfile; labels: Map<string, string> }) {
   const [explode, setExplode] = React.useState(0.6);
   const slots = new Map(plan.sched.slots.map((x) => [x.stepId, x]));
   const span = Math.max(1, plan.sched.elapsedMin);

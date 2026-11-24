@@ -6,6 +6,8 @@ import { RevenueUnavailable } from "@/components/v3/admin-revenue/revenue-unavai
 import { isStripeEnabled } from "@/lib/sdk/stripe";
 import { readSubscribersData } from "@/lib/subscribersRead";
 import { readToolPlansNumbers } from "@/lib/toolPlans/numbersServer";
+import { listPurchases } from "@/lib/roofReportShop/store";
+import { reportSales } from "@/lib/roofReportShop/shared";
 
 /** With no Stripe set up at all (a dev stand), the new plans' numbers from the platform's own record — a database
  *  read, never Stripe — beside the "unavailable" line. Wherever Stripe is set up the page is exactly as before. */
@@ -35,5 +37,12 @@ export default async function RevenuePage() {
   const fromRecord = view.kind === "failed" ? await recordNumbers() : null;
   if (fromRecord) return <RevenueUnavailable tools={fromRecord.tools} currency={fromRecord.currency} />;
   if (view.kind === "failed") return <main style={{ padding: 32 }}><h1>Revenue unavailable</h1><p>We couldn’t complete the Stripe read. No estimated totals are shown.</p><a href="/admin/revenue">Try again</a></main>;
-  return <RevenueContent data={view.report} />;
+  // INSTANT ROOF REPORTS, ON THEIR OWN (owner, 2026-11-23: "then show separately in revenue"): one-time card payments
+  // with no subscription, so none of the Stripe read's MRR, ARR or Collected holds them. Read from the platform's own
+  // record on every open — the same sales Admin → Instant roof reports lists — in the mode the figures above are in.
+  const roofReports = await listPurchases().then((rows) => reportSales(rows, view.report.live ? "live" : "test"), (error) => {
+    console.error("[revenue] roof report sales unavailable", error instanceof Error ? error.name : "UnknownError");
+    return null;
+  });
+  return <RevenueContent data={view.report} roofReports={roofReports} />;
 }

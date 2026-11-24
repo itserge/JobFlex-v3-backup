@@ -1,0 +1,309 @@
+"use server";
+
+// BUSINESS ADVISOR · THE TESTER'S SIDE (2026-11-23, stages 3, 5, 6, 7 and 9). What a person can do: choose what they want
+// help with first; tell the Advisor about the business in their own words; answer what it will not guess; untick a
+// row; and Save. Every action asks the lock first (lib/advisor/access canUseAdvisor — the same rule as the page and
+// the menu), then the role. One of them — tellAdvisor — asks a model, after the day's spending limit, and with the
+// owner's typed words alone. Nothing becomes a fact of the company until saveAdvisorProfile, and what is saved goes to
+// the Advisor's own tables: no JobFlex record is changed, nothing is billed and nothing is sent to anyone.
+
+import { revalidatePath } from "next/cache";
+import { db } from "@/lib/db";
+import { isLimitedRole, requireOrg } from "@/lib/orgContext";
+import { logServerError } from "@/lib/server-events";
+import { canUseAdvisor } from "@/lib/advisor/access";
+import { ADVISOR_HREF } from "@/lib/advisor/gate";
+import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
+import { dataState } from "@/lib/advisor/known";
+import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
+import { readNumbers } from "@/lib/advisor/numbersServer";
+import { readFocus, readKnown, readProgress, shownDecision, shownSnapshot, snapshotFacts, writeFocus, writeProgress } from "@/lib/advisor/server";
+import { doneFor, tick } from "@/lib/advisor/today";
+import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
+import { readPageFacts } from "@/lib/advisor/pageServer";
+import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
+import { addSpend, readMeter } from "@/lib/advisor/meterServer";
+import { addMessage, confirmDraft, keepAnswer, keepDecision, keepSnapshot, lastOwnerMessageId, latestSnapshot, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { adviseFrom, decideFrom } from "@/lib/advisor/advise";
+import { ASK_FIRST, DECISION_FAILED, DECISION_REFUSED, QUESTION_MAX, QUESTION_MIN, factsForCase, routeCase, type DecisionView, type KeptDecision } from "@/lib/advisor/decision";
+import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
+import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
+import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
+import { AI_OFF, readOwnerWords } from "@/lib/advisor/understandServer";
+
+export type AdvisorResult = { ok: true; focus: FocusRecord } | { ok: false; error: string };
+
+type Gate = { ok: true; org: string; userId: string; who: string | null } | { ok: false; error: string };
+
+async function gate(): Promise<Gate> {
+  try {
+    const ctx = await requireOrg();
+    // The same sentence for "off", "not a tester" and "not this company": nobody learns the Advisor exists from it.
+    if (!(await canUseAdvisor(ctx.user, ctx.organizationId))) return { ok: false, error: "Not found." };
+    if (isLimitedRole(ctx.role)) return { ok: false, error: "The Business Advisor is for the owner and managers." };
+    const who = await db.user.findUnique({ where: { id: ctx.user.id }, select: { name: true, email: true } }).catch(() => null);
+    return { ok: true, org: ctx.organizationId, userId: ctx.user.id, who: who?.name?.trim() || who?.email || null };
+  } catch {
+    return { ok: false, error: "Sign in again to use the Business Advisor." };
+  }
+}
+
+/** What the company wants help with first: one focus, and up to two more. */
+export async function saveAdvisorFocus(input: { primary: string; also?: string[] }): Promise<AdvisorResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const [focus, company] = await Promise.all([readFocus(g.org), db.organization.findFirst({ where: { id: g.org, deletedAt: null }, select: { id: true } })]);
+    if (!company) return { ok: false, error: "Not found." };
+    const next = applyFocus(focus, { primary: input?.primary, also: input?.also }, g.who, new Date().toISOString());
+    if (!next.ok) return next;
+    if (next.changed) await writeFocus(g.org, next.record);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, focus: next.record };
+  } catch (err) {
+    logServerError("advisor:focus", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not save your focus. Try again." };
+  }
+}
+
+// ── stage 5: tell me about your business → here's what I understood → save ───
+
+export type TellResult = { ok: true; draft: DraftView; understood: number; note: string | null } | { ok: false; error: string };
+export type DraftResult = { ok: true; draft: DraftView } | { ok: false; error: string };
+export type SaveResult = { ok: true; saved: number; told: SavedFact[]; draft: DraftView } | { ok: false; error: string };
+
+const NOTHING_UNDERSTOOD = "I could not pick a fact out of that. Try saying what kind of work you do, how many crews you have, and about how much you sell in a month.";
+
+/**
+ * The owner's own words — typed, or spoken and then read by them in the box (`how`; stage 6). They are kept first;
+ * then, inside today's limit, a model reads them and code checks what it read.
+ */
+export async function tellAdvisor(text: string, how: "text" | "voice" = "text"): Promise<TellResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const said = typeof text === "string" ? text.trim().slice(0, TEXT_MAX) : "";
+  if (said.length < TEXT_MIN) return { ok: false, error: "Type or say a sentence or two about your business first." };
+  const kind = how === "voice" ? "voice" : "text";
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    await addMessage(g.org, thread.id, "owner", said, null, kind);
+    const meter = await readMeter();
+    if (!meter.open) return { ok: false, error: LIMIT_REACHED };
+    const read = await readOwnerWords(said, thread.draft, kind === "voice" ? "owner_voice" : "owner_text");
+    if (read.cents > 0) await addSpend(read.cents).catch(() => {});
+    if (!read.ok) return { ok: false, error: read.error };
+    const draft = mergeDraft(thread.draft, read.fields, new Date().toISOString());
+    await writeDraft(g.org, thread.id, draft);
+    await addMessage(g.org, thread.id, "advisor", read.fields.length ? `Understood ${read.fields.length} ${read.fields.length === 1 ? "thing" : "things"} from that. Nothing is saved until you press Save.` : NOTHING_UNDERSTOOD, { model: read.model, promptTokens: read.promptTokens, completionTokens: read.completionTokens, cents: read.cents });
+    return { ok: true, draft: draftView(draft), understood: read.fields.length, note: read.fields.length ? null : NOTHING_UNDERSTOOD };
+  } catch (err) {
+    logServerError("advisor:tell", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not go through. What you typed may not be kept; try again." };
+  }
+}
+
+/** An answer to a question the Advisor will not guess (what "sales" means; whether the people are the crews). No model. */
+export async function answerAdvisor(key: string, value: string): Promise<DraftResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    const next = answer(thread.draft, key, value, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeDraft(g.org, thread.id, next.draft);
+    return { ok: true, draft: draftView(next.draft) };
+  } catch (err) {
+    logServerError("advisor:answer", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not keep that answer. Try again." };
+  }
+}
+
+/** Tick or untick a row of the draft: an unticked row is not saved. No model. */
+export async function tickAdvisorRow(id: string, on: boolean): Promise<DraftResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    const next = toggle(thread.draft, id, on, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeDraft(g.org, thread.id, next.draft);
+    return { ok: true, draft: draftView(next.draft) };
+  } catch (err) {
+    logServerError("advisor:tick", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not change that row. Try again." };
+  }
+}
+
+/** "Looks right — save": the ticked rows become the company's facts in the Advisor's notes. Nothing else is written. */
+export async function saveAdvisorProfile(): Promise<SaveResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    if (!thread.draft.fields.some((f) => f.on)) return { ok: false, error: "There is nothing ticked to save." };
+    const done = await confirmDraft(g.org, thread.id, g.userId, thread.draft, await lastOwnerMessageId(g.org, thread.id));
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, saved: done.saved, told: await savedFacts(g.org), draft: draftView({ v: 1, fields: [], answers: {}, updatedAt: null }) };
+  } catch (err) {
+    logServerError("advisor:save", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not save. Nothing was changed; try again." };
+  }
+}
+
+/** "Start over": the draft is thrown away. What was already saved stays. */
+export async function discardAdvisorDraft(): Promise<DraftResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const thread = await threadOf(g.org, g.userId);
+    await writeDraft(g.org, thread.id, null);
+    return { ok: true, draft: draftView({ v: 1, fields: [], answers: {}, updatedAt: null }) };
+  } catch (err) {
+    logServerError("advisor:discard", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not clear the draft. Try again." };
+  }
+}
+
+// ── stage 7: the first advice ────────────────────────────────────────────────
+
+export type SnapshotResult = { ok: true; snapshot: SnapshotView & { madeLabel: string } } | { ok: false; error: string };
+export type AnswerResult = { ok: true; topic: string; ask: string; text: string } | { ok: false; error: string };
+
+/**
+ * "Get my first advice". In order: the lock, the role, enough to go on; then the numbered facts are put together
+ * by code and handed to lib/advisor/advise adviseFrom — the day's limit, the model, its price, the checks, one
+ * second try — and what is left is kept beside the facts it stood on. Nothing in JobFlex is changed or sent.
+ */
+export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    const [focus, raw] = await Promise.all([readFocus(g.org), readKnown(g.org, now)]);
+    if (!raw) return { ok: false, error: "Not found." };
+    const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
+    if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
+    const facts = snapshotFacts(focus, raw, nums, told);
+    const approved = await sourcesForAdvice();
+    const advised = await adviseFrom(facts, focus.primary, approved);
+    if (!advised.ok) {
+      if (advised.error === "refused") console.warn(`[advisor] first advice refused by its own checks after ${advised.tries} ${advised.tries === 1 ? "try" : "tries"}: ${[...new Set(advised.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
+      return { ok: false, error: advised.error === "limit" ? LIMIT_REACHED_ADVICE : advised.error === "off" ? AI_OFF : advised.error === "refused" ? SNAPSHOT_REFUSED : SNAPSHOT_FAILED };
+    }
+    const kept: KeptSnapshot = { v: 1, madeAt: now.toISOString(), goal: focus.primary, facts, snapshot: advised.snapshot };
+    const thread = await threadOf(g.org, g.userId);
+    await keepSnapshot(g.org, thread.id, kept, { model: advised.model ?? "", promptTokens: advised.promptTokens, completionTokens: advised.completionTokens, cents: advised.cents, dropped: advised.dropped.length, critical: advised.critical });
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, snapshot: shownSnapshot(kept, told, raw, approved) };
+  } catch (err) {
+    logServerError("advisor:snapshot", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: SNAPSHOT_FAILED };
+  }
+}
+
+/** The owner tapped an answer to the Advisor's one question. Kept as something they told it. No model. */
+export async function answerAdvisorQuestion(topic: string, answer: string): Promise<AnswerResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  if (!isTopic(topic) || !isTopicAnswer(topic, answer)) return { ok: false, error: "Pick one of the answers shown." };
+  try {
+    await keepAnswer(g.org, g.userId, topic, answer);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, topic, ask: TOPICS[topic].ask, text: answer };
+  } catch (err) {
+    logServerError("advisor:question", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not keep that answer. Try again." };
+  }
+}
+
+// ── stage 11: Today — a tick on a priority ───────────────────────────────────
+
+export type TickResult = { ok: true; done: number[] } | { ok: false; error: string };
+
+/**
+ * The owner marks priority `n` of their newest advice done, or not done. Only the Advisor's own progress row is
+ * written (lib/advisor/today tick: ticks on an older advice move to the history first); nothing in JobFlex changes,
+ * no AI is asked and nothing is sent.
+ */
+export async function markAdvisorDone(n: number, done: boolean): Promise<TickResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const kept = await latestSnapshot(g.org);
+    if (!kept) return { ok: false, error: "There is no advice to tick yet." };
+    const next = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, n, done === true, g.userId, new Date());
+    if (!next) return { ok: false, error: "That priority is not in your newest advice. Reload the page." };
+    await writeProgress(g.org, next);
+    return { ok: true, done: doneFor(next, kept.madeAt) };
+  } catch (err) {
+    logServerError("advisor:tick", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+// ── stage 9: the owner's own question ────────────────────────────────────────
+
+export type AskResult = { ok: true; decision: DecisionView & { madeLabel: string } } | { ok: false; error: string };
+
+/**
+ * "Ask me a question". In order: the lock, the role, a real question; the question is kept first (the owner's own
+ * words, typed or spoken); code decides which case it is; the numbered facts are put together by code and handed to
+ * lib/advisor/advise decideFrom — the day's limit, the model, its price, the checks, one second try — and what is
+ * left is kept beside the question and the facts it stood on. Nothing in JobFlex is changed or sent.
+ */
+export async function askAdvisor(question: string, how: "text" | "voice" = "text", page: unknown = null): Promise<AskResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const asked = typeof question === "string" ? question.replace(/\s+/g, " ").trim().slice(0, QUESTION_MAX) : "";
+  if (asked.length < QUESTION_MIN) return { ok: false, error: ASK_FIRST };
+  try {
+    const now = new Date();
+    const [focus, raw] = await Promise.all([readFocus(g.org), readKnown(g.org, now)]);
+    if (!raw) return { ok: false, error: "Not found." };
+    // Asked from the floating button about the page it was on (stage 12): that one record, read inside this company —
+    // or, when it cannot be read, said so and nothing guessed (FLOAT-08). Read before anything is kept.
+    const on = cleanPage(page);
+    const pageFacts = on ? await readPageFacts(g.org, on, now) : [];
+    if (on && !pageFacts) return { ok: false, error: PAGE_UNREADABLE(on.kind) };
+    const thread = await threadOf(g.org, g.userId);
+    await addMessage(g.org, thread.id, "owner", asked, on ? { asked: true, page: on.kind } : { asked: true }, how === "voice" ? "voice" : "text");
+    const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
+    const def = routeCase(asked, focus.primary);
+    // A question about growing is handed code's own verdict on whether the business is ready (lib/advisor/readiness).
+    const facts = [...factsForCase(def, snapshotFacts(focus, raw, nums, told), told), ...(pageFacts ?? [])];
+    const approved = await sourcesForAdvice();
+    const decided = await decideFrom(asked, facts, focus.primary, def, approved);
+    if (!decided.ok) {
+      if (decided.error === "refused") console.warn(`[advisor] answer refused by its own checks after ${decided.tries} ${decided.tries === 1 ? "try" : "tries"} (${def.id}): ${[...new Set(decided.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
+      return { ok: false, error: decided.error === "limit" ? LIMIT_REACHED_ADVICE : decided.error === "off" ? AI_OFF : decided.error === "refused" ? DECISION_REFUSED : DECISION_FAILED };
+    }
+    const kept: KeptDecision = { v: 1, madeAt: now.toISOString(), goal: focus.primary, question: asked, facts, decision: decided.decision };
+    await keepDecision(g.org, thread.id, kept, { model: decided.model ?? "", promptTokens: decided.promptTokens, completionTokens: decided.completionTokens, cents: decided.cents, dropped: decided.dropped.length, critical: decided.critical });
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, decision: shownDecision(kept, told, raw, approved) };
+  } catch (err) {
+    logServerError("advisor:ask", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: DECISION_FAILED };
+  }
+}
+

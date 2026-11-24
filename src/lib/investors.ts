@@ -33,6 +33,8 @@ import { readSubscribersData, type SubscribersData } from "@/lib/subscribersRead
 import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
 import type { RecurringInput } from "@/lib/investorRecurring";
 import { readInvestorUsage, type InvestorUsage } from "@/lib/investorUsage";
+import { oneTimeFromReports, type OneTimeSales } from "@/lib/investorOneTime";
+import { listPurchases } from "@/lib/roofReportShop/store";
 
 export const AD_SPEND_KEY = "adSpend";
 export const INVESTOR_SETTINGS_KEY = "investorSettings";
@@ -351,6 +353,11 @@ export interface InvestorReport {
    *  nothing, and the giveaway's own ads since the start day — in NO figure above. For the admin's page; a reader of
    *  the shared link gets null (the method note says the rule, without the numbers). null also when there is nothing. */
   keptApart: { accounts: number; adSpendCents: number; adClicks: number; campaigns: string[] } | null;
+  /** ONE-TIME SALES TAKEN OFF THE COST OF A CUSTOMER (owner, 2026-11-23; lib/investorOneTime): what JobFlex kept from
+   *  the instant roof reports sold on the days the page counts — off the ad spend in every cost of a customer, and in
+   *  no other figure. For the admin's page; a reader of the shared link gets null (the method note says the rule,
+   *  without the amount). null also when nothing was sold. */
+  oneTime: { cents: number; sales: number } | null;
   /** When this was read. */
   at: string;
 }
@@ -360,7 +367,7 @@ export interface InvestorReport {
  *  which carry the no-card days' money and would ride along in the page's data. */
 export function forReaders(r: InvestorReport): InvestorReport {
   // The links stay with us (2026-11-04): a reader of one link never receives the others.
-  return { ...r, spend: { ...r.spend, entries: [] }, insights: null, keptApart: null, settings: { ...r.settings, links: [], linkToken: null, linkMadeAt: null } };
+  return { ...r, spend: { ...r.spend, entries: [] }, insights: null, keptApart: null, oneTime: null, settings: { ...r.settings, links: [], linkToken: null, linkMadeAt: null } };
 }
 
 /** Midnight of `date` in `tz`, as a timestamp (the day's offset read from Intl). */
@@ -538,13 +545,26 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const before = { paying: beforeRows.length, mrrCents: beforeRows.reduce((a, r) => a + (values.get(r.orgId)?.monthlyCents ?? 0), 0) };
 
   const spend: SpendDay[] = entries.map((e) => ({ date: e.date, cents: e.cents }));
+  // ONE-TIME SALES (owner, 2026-11-23; lib/investorOneTime): what the instant roof reports left comes off the ad spend
+  // in the cost of a customer, and is counted nowhere else. Live money only; a purchase by our own people (a platform
+  // admin, a member of an account the statistics leave out) is not a sale. A failed read takes nothing off.
+  const oneTimeRead = await (async () => {
+    const [purchases, staff] = await Promise.all([
+      listPurchases(),
+      db.user.findMany({ where: { OR: [{ isPlatformAdmin: true }, ...(hidden.length ? [{ memberships: { some: { organizationId: { in: hidden } } } }] : [])] }, select: { email: true }, take: 5000 }),
+    ]);
+    return oneTimeFromReports(purchases, { dayIn, staffEmails: staff.map((u) => u.email) });
+  })().catch((err) => {
+    console.warn("[investors] one-time sales read failed:", err instanceof Error ? err.message : err);
+    return { days: [], sales: [] } as OneTimeSales;
+  });
   // THE PAGE IS THE CARD DAYS' (owner, 2026-10-14; whole days since 2026-10-24; shown nowhere since 2026-10-25: "remove
   // the budget spent on the free trials with no card — don't show it anywhere, only what was with the card"): the
   // whole is figured once — its curve filled by the daily budget — then cut in two (lib/investorModel splitApart): the
   // days the no-card offer was up go out WHOLE, with every signup they brought; the card days are the page, and the
   // no-card trials that pay now join its paying. A first pass finds the card days' first day (the visitor count
   // starts from it) and which accounts are whose.
-  const modelInput = { since, today, spend, paying, trials, lapsed, lapsedSignups, settings, visitors: null as number | null, cohorts: cohortInput };
+  const modelInput = { since, today, spend, oneTime: oneTimeRead.days, paying, trials, lapsed, lapsedSignups, settings, visitors: null as number | null, cohorts: cohortInput };
   const whole = investorFigures(modelInput);
   const first = splitApart(modelInput, whole);
   const apartSet = new Set(first.days);
@@ -688,5 +708,8 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const keptApart = compAccounts > 0 || apartDays.length
     ? { accounts: compAccounts, adSpendCents: apartDays.reduce((a, d) => a + d.spendCents, 0), adClicks: apartDays.reduce((a, d) => a + d.clicks, 0), campaigns: (insights?.apart?.campaigns ?? []).map((c) => c.name).filter(Boolean) }
     : null;
-  return { figures, settings, startDay: since, keptApart, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
+  // The sales the page's cost took off: the card days' own, from the figures' first day.
+  const oneTimeSales = oneTimeRead.sales.filter((x) => x.date >= cardSince && x.date <= today && !apartSet.has(x.date)).length;
+  const oneTime = figures.unit.offsetCents > 0 ? { cents: figures.unit.offsetCents, sales: oneTimeSales } : null;
+  return { figures, settings, startDay: since, keptApart, oneTime, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
 }

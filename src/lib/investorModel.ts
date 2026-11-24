@@ -116,6 +116,13 @@ export interface ModelInput {
   since: string;
   today: string;
   spend: SpendDay[];
+  /** ONE-TIME SALES (owner, 2026-11-23: "the sales and earnings from roof reports … counts just cost per customer and
+   *  don't show it anywhere, just show the cost — reduce the cost per customer with any sources of earnings in
+   *  JobFlex"): what JobFlex KEPT from them, by the day it came in (lib/investorOneTime). Taken off the ad spend in
+   *  the cost of a customer — per paying customer, per customer expected, the payback, "What a customer costs" — on
+   *  the days the cost counts, and counted NOWHERE else: not in the spend, the revenue, the curve or the MRR. Nothing
+   *  is assumed ahead: a sale counts once it is made. */
+  oneTime?: SpendDay[];
   paying: PayingAccount[];
   trials: TrialAccount[];
   /** Trials that ended with no payment (ran out, canceled, a payment that failed) — with the paying, the measured rate. */
@@ -220,7 +227,8 @@ export interface InvestorFigures {
     costPerVisitorCents: number | null;
     costPerSignupCents: number | null;
     /** Spend ÷ the paying customers the period brought — counted, not expected — for the signups whose trial is over:
-     *  the spend up to `matured.through` ÷ the customers those signups became (2026-11-02). */
+     *  the spend up to `matured.through` ÷ the customers those signups became (2026-11-02). Since 2026-11-23 the
+     *  spend is first lessened by the one-time sales of those same days (`matured.offsetCents`). */
     costPerPayingCents: number | null;
     /** Spend ÷ (those customers + the running trials expected to convert at the measured rate) — EXPECTED, said so
      *  (owner, 2026-10-25: "cost per lead to make better stats" → the honest kind: per lead, and per customer once the
@@ -234,7 +242,9 @@ export interface InvestorFigures {
      *  is divided per paying customers upfront"): the last trial's worth of spend brought trials still running, so the
      *  counted cost reads the signups through `through` alone — the spend up to that day, the customers they became
      *  and those customers' monthly list price. through null = no trial of the period is over yet. */
-    matured: { through: string | null; spendCents: number; won: number; wonMrrCents: number };
+    matured: { through: string | null; spendCents: number; won: number; wonMrrCents: number; /** The one-time sales up to `through`, taken off `spendCents` in the cost. */ offsetCents: number };
+    /** Every one-time sale to date (ModelInput.oneTime), as "Per customer, expected" takes it off all the spend. */
+    offsetCents: number;
     /** Revenue to date at list price ÷ spend to date. */
     returnToDatePct: number | null;
   };
@@ -256,9 +266,18 @@ export interface InvestorFigures {
    Up to today: counted (paying today). Past today, at today's pace: the ads at the last full week's spend a day, the
    running trials and the signups still to come (the last week's pace) converting at the measured rate, each paying
    its list price from its trial's end. No churn is modelled. Week by week: each week's ads ÷ the customers its
-   signups became. ── */
+   signups became. ONE-TIME SALES (2026-11-23): what JobFlex kept from them comes off the ads first, everywhere above —
+   the sales made up to the same cut, the week's own sales in a week — and none is assumed ahead, so "a new customer at
+   today's pace" stays the ads alone. ── */
 
 /** How far past today the cost of a customer is drawn. */
+
+/** The rule as every reader is told it — the page, the shared link, the PDF and the deck say these words. */
+export const ONE_TIME_RULE = "What JobFlex keeps from its one-time sales — instant roof reports sold on their own, after the card fee and the cost of measuring the roof — comes off the ad spend before the cost of a customer is figured, on the days the money came in. It is counted in no other figure here, and no sale is assumed ahead.";
+/** The ads a cost divides, once the one-time sales are off: never under $0. */
+export const lessOneTime = (spendCents: number, offsetCents: number): number => Math.max(0, spendCents - Math.max(0, offsetCents));
+/** …and in words, where a figure spells its own division: "$1,200", or "$1,150 after one-time sales". */
+export const countedAds = (spendCents: number, offsetCents: number): string => (offsetCents > 0 ? `${dollars(lessOneTime(spendCents, offsetCents))} after one-time sales` : dollars(spendCents));
 export const COST_AHEAD_DAYS = 90;
 
 export interface CostPoint {
@@ -267,11 +286,13 @@ export interface CostPoint {
   through: string;
   /** Their ads, the customers they became (fractional past today: expected) and what those customers paid by that day. */
   spendCents: number;
+  /** The one-time sales made up to `through` (none assumed past today): taken off the ads in both figures. */
+  offsetCents: number;
   customers: number;
   paidCents: number;
-  /** Ads ÷ customers: what a customer cost to win. null = no customer yet. */
+  /** (Ads − one-time sales) ÷ customers: what a customer cost to win. null = no customer yet. */
   grossCents: number | null;
-  /** (Ads − what they paid) ÷ customers: what a customer still costs after paying. Below zero: paid back. */
+  /** (Ads − one-time sales − what they paid) ÷ customers: what a customer still costs after paying. Below zero: paid back. */
   netCents: number | null;
   projected: boolean;
 }
@@ -280,10 +301,12 @@ export interface CostWeek {
   from: string;
   to: string;
   spendCents: number;
+  /** The week's own one-time sales, taken off its ads. */
+  offsetCents: number;
   /** Paying today; and the trials of the week still running, at the measured rate. */
   paying: number;
   expected: number;
-  /** Ads ÷ (paying + expected); null = no customer (or no measured rate for a week still in trial). */
+  /** (Ads − one-time sales) ÷ (paying + expected); null = no customer (or no measured rate for a week still in trial). */
   costCents: number | null;
   /** counted = every trial of the week is over; trial = some still running (that part expected). */
   state: "counted" | "trial";
@@ -343,6 +366,8 @@ export function customerCostSeries(a: {
   trialDays: number;
   horizonDays: number;
   spendByDay: ReadonlyMap<string, number>;
+  /** What the one-time sales left, by the day it came in; absent = none. */
+  offsetByDay?: ReadonlyMap<string, number>;
   perDayProjectedCents: number;
   won: ReadonlyArray<PayingAccount>;
   /** The running trials, each with the day it pays from if it converts. */
@@ -365,17 +390,24 @@ export function customerCostSeries(a: {
     if (customersPerDay) for (let c = addDays(today, 1); c <= cut(searchTo); c = addDays(c, 1)) streams.push({ cohort: c, weight: customersPerDay, start: addDays(c, a.trialDays), monthlyCents: a.monthlyCents, counted: false });
   }
   // The ads up to each signup day: booked or budgeted to today, then the last full week's pace.
+  // The one-time sales up to each signup day: the ones made, to today — none is assumed ahead.
   const spendTo = new Map<string, number>();
+  const offsetTo = new Map<string, number>();
   let run = 0;
+  let off = 0;
   for (let d = since; d <= cut(searchTo); d = addDays(d, 1)) {
     run += d <= today ? (a.spendByDay.get(d) ?? 0) : a.perDayProjectedCents;
+    if (d <= today) off += a.offsetByDay?.get(d) ?? 0;
     spendTo.set(d, run);
+    offsetTo.set(d, off);
   }
   const r1 = (n: number) => Math.round(n * 10) / 10;
   const at = (date: string): CostPoint => {
     const c = cut(date);
     const projected = date > today;
     const spend = c < since ? 0 : (spendTo.get(c) ?? 0);
+    const offset = c < since ? 0 : (offsetTo.get(c) ?? 0);
+    const ads = lessOneTime(spend, offset);
     let customers = 0;
     let paid = 0;
     for (const s of streams) {
@@ -385,9 +417,9 @@ export function customerCostSeries(a: {
       if (days > 0) paid += (s.weight * s.monthlyCents * days) / 30;
     }
     return {
-      date, through: c, spendCents: r0(spend), customers: r1(customers), paidCents: r0(paid),
-      grossCents: customers > 0 ? r0(spend / customers) : null,
-      netCents: customers > 0 ? r0((spend - paid) / customers) : null,
+      date, through: c, spendCents: r0(spend), offsetCents: r0(offset), customers: r1(customers), paidCents: r0(paid),
+      grossCents: customers > 0 ? r0(ads / customers) : null,
+      netCents: customers > 0 ? r0((ads - paid) / customers) : null,
       projected,
     };
   };
@@ -404,14 +436,15 @@ export function customerCostSeries(a: {
   for (let from = since; from <= today; from = addDays(from, 7)) {
     const to = addDays(from, 6);
     let spend = 0;
-    for (let d = from; d <= to && d <= today; d = addDays(d, 1)) spend += a.spendByDay.get(d) ?? 0;
+    let offset = 0;
+    for (let d = from; d <= to && d <= today; d = addDays(d, 1)) { spend += a.spendByDay.get(d) ?? 0; offset += a.offsetByDay?.get(d) ?? 0; }
     const inWeek = (day: string) => day >= from && day <= to;
     const paying = a.won.filter((p) => inWeek(cohortOf(p))).length;
     const running = a.trials.filter((t) => inWeek(dayOf(t.createdAt))).length;
     const expected = share === null ? 0 : running * share;
     const state: CostWeek["state"] = to <= through && running === 0 ? "counted" : "trial";
     const n = paying + expected;
-    weeks.push({ from, to, spendCents: spend, paying, expected: r1(expected), costCents: (state === "trial" && share === null) || n <= 0 ? null : r0(spend / n), state });
+    weeks.push({ from, to, spendCents: spend, offsetCents: offset, paying, expected: r1(expected), costCents: (state === "trial" && share === null) || n <= 0 ? null : r0(lessOneTime(spend, offset) / n), state });
   }
   const paceCost = customersPerDay && a.perDayProjectedCents > 0 ? r0(a.perDayProjectedCents / customersPerDay) : null;
   return {
@@ -459,6 +492,10 @@ export function investorFigures(input: ModelInput): InvestorFigures {
   // Tomorrow on: what the last full week spent a day (the cohort cut stops a cohort no signup gets any more).
   const perDayProjected = input.forwardSpendCents !== undefined && input.forwardSpendCents !== null && Number.isFinite(input.forwardSpendCents) ? Math.max(0, r0(input.forwardSpendCents)) : perDayRecent;
   const spendDates = [...spendByDay.keys()].sort();
+  // ── one-time sales: what they left, by day — for the cost of a customer alone (ModelInput.oneTime)
+  const offsetByDay = new Map<string, number>();
+  for (const s of input.oneTime ?? []) if (s.date >= since && s.date <= today && s.cents > 0) offsetByDay.set(s.date, (offsetByDay.get(s.date) ?? 0) + s.cents);
+  const totalOffset = [...offsetByDay.values()].reduce((x, y) => x + y, 0);
 
   // ── trials and paying
   const trials = input.trials;
@@ -543,7 +580,7 @@ export function investorFigures(input: ModelInput): InvestorFigures {
     ? { date: cross.date, daysFromToday: daysBetween(today, cross.date), withinHorizon: true }
     : { date: null, daysFromToday: null, withinHorizon: false };
   const cost = customerCostSeries({
-    since, today, trialDays, horizonDays: horizon, spendByDay, perDayProjectedCents: perDayProjected, won,
+    since, today, trialDays, horizonDays: horizon, spendByDay, offsetByDay, perDayProjectedCents: perDayProjected, won,
     trials: trials.map((t) => ({ createdAt: t.createdAt, end: trialEnd(t), monthlyCents: t.monthlyCents })),
     share, signupsPerDay, monthlyCents: avgTrialMonthly > 0 ? avgTrialMonthly : won.length ? r0(wonMrr / won.length) : 0,
   });
@@ -557,6 +594,11 @@ export function investorFigures(input: ModelInput): InvestorFigures {
   const maturedSpend = matured ? [...spendByDay].filter(([d]) => d <= maturedThrough).reduce((x, [, c]) => x + c, 0) : 0;
   const maturedWon = matured ? won.filter((p) => dayOf(p.signedUpAt ?? p.startedAt) <= maturedThrough) : [];
   const maturedWonMrr = maturedWon.reduce((x, p) => x + p.monthlyCents, 0);
+  // The one-time sales of those same days come off that spend first (2026-11-23); with ads booked and a customer
+  // counted there is always a figure, $0 at the least.
+  const maturedOffset = matured ? [...offsetByDay].filter(([d]) => d <= maturedThrough).reduce((x, [, c]) => x + c, 0) : 0;
+  const maturedAds = lessOneTime(maturedSpend, maturedOffset);
+  const allAds = lessOneTime(totalSpend, totalOffset);
   const toPct = (x: number) => Math.round(x * 100);
   return {
     since,
@@ -583,12 +625,13 @@ export function investorFigures(input: ModelInput): InvestorFigures {
     unit: {
       costPerVisitorCents: input.visitors ? div(totalSpend, input.visitors) : null,
       costPerSignupCents: div(totalSpend, signups),
-      costPerPayingCents: div(maturedSpend, maturedWon.length),
-      costPerCustomerExpectedCents: share === null || totalSpend <= 0 || won.length + trials.length * share <= 0 ? null : r0(totalSpend / (won.length + trials.length * share)),
+      costPerPayingCents: maturedSpend > 0 && maturedWon.length > 0 ? r0(maturedAds / maturedWon.length) : null,
+      costPerCustomerExpectedCents: share === null || totalSpend <= 0 || won.length + trials.length * share <= 0 ? null : r0(allAds / (won.length + trials.length * share)),
       visitorToSignupPct: input.visitors ? Math.round((signups / input.visitors) * 1000) / 10 : null,
       signupsPerDay: Math.round(signupsPerDay * 100) / 100,
-      paybackMonths: maturedWonMrr > 0 && maturedSpend > 0 ? Math.round((maturedSpend / maturedWonMrr) * 10) / 10 : null,
-      matured: { through: matured ? maturedThrough : null, spendCents: maturedSpend, won: maturedWon.length, wonMrrCents: maturedWonMrr },
+      paybackMonths: maturedWonMrr > 0 && maturedSpend > 0 ? Math.round((maturedAds / maturedWonMrr) * 10) / 10 : null,
+      matured: { through: matured ? maturedThrough : null, spendCents: maturedSpend, won: maturedWon.length, wonMrrCents: maturedWonMrr, offsetCents: maturedOffset },
+      offsetCents: totalOffset,
       returnToDatePct: totalSpend > 0 ? Math.round((revenueToDate / totalSpend) * 100) : null,
     },
     breakEven,
@@ -691,6 +734,8 @@ export function splitApart(input: ModelInput, whole: InvestorFigures = investorF
       ...input,
       since: mine ? cardSince : input.since,
       spend: booked.filter((p) => apart.has(p.date) !== mine && p.spendDayCents > 0).map((p) => ({ date: p.date, cents: p.spendDayCents })),
+      // A one-time sale goes with its day, as that day's ads do.
+      oneTime: input.oneTime?.filter((x) => apart.has(x.date) !== mine),
       // An account paying from before the start day took a card and came before any of this: the card side's. One
       // that came in on the no-card offer and pays now joins the card side's paying too, marked (owner, 2026-10-25).
       paying: [
@@ -916,6 +961,8 @@ export function dollars(cents: number): string {
 
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const shortDay = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+/** "$1,200 of ads" — or, with one-time sales taken off, "$1,150 of ads after one-time sales". */
+const adsWords = (spendCents: number, offsetCents: number) => `${dollars(lessOneTime(spendCents, offsetCents))} of ads${offsetCents > 0 ? " after one-time sales" : ""}`;
 
 /** What investors read first (2026-10-24): what the ads bought, the rate measured so far, and what it says of
  *  the trials running now. Counted things only; the one prediction is the measured rate applied to them. */
@@ -956,8 +1003,8 @@ export function customerCostStory(f: InvestorFigures): { now: string; weeks: str
 
   let nowWords: string;
   if (m.through === null) nowWords = `No trial is over yet, so no customer is counted — the first are counted on ${longDate(addDays(f.since, f.trials.lengthDays + 1))}.`;
-  else if (!now || now.grossCents === null) nowWords = `The signups whose trial is over — up to ${shortDay(m.through)} — have not brought a paying customer yet; ${dollars(m.spendCents)} of ads are counted against them.`;
-  else nowWords = `Today a customer has cost ${dollars(now.grossCents)} to win (${dollars(now.spendCents)} of ads up to ${shortDay(m.through)} ÷ ${plural(m.won, "paying customer", "paying customers")})${now.netCents === null ? "." : now.netCents <= 0 ? ", and those customers have already paid it back." : `, and ${dollars(now.netCents)} after what those customers have paid since.`}`;
+  else if (!now || now.grossCents === null) nowWords = `The signups whose trial is over — up to ${shortDay(m.through)} — have not brought a paying customer yet; ${adsWords(m.spendCents, m.offsetCents)} are counted against them.`;
+  else nowWords = `Today a customer has cost ${dollars(now.grossCents)} to win (${adsWords(now.spendCents, now.offsetCents)} up to ${shortDay(m.through)} ÷ ${plural(m.won, "paying customer", "paying customers")})${now.netCents === null ? "." : now.netCents <= 0 ? ", and those customers have already paid it back." : `, and ${dollars(now.netCents)} after what those customers have paid since.`}`;
 
   const counted = c.weeks.filter((w) => w.state === "counted" && w.costCents !== null);
   const weeks = counted.length >= 2

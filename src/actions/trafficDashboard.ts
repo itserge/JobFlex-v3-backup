@@ -9,9 +9,9 @@ import { readAnalyst, type AnalystResult } from "@/lib/traffic-analyst-read";
 import { parseTrafficFilters } from "@/lib/traffic-query";
 import { TRAFFIC_SINCE_MS } from "@/lib/traffic-visitor";
 import { valueSignups } from "@/lib/trialProjectionRead";
-import { compCountedFrom, signupAt, signupsBetween } from "@/lib/compPlan/stats";
-import { COMP_ONLY_ORG } from "@/lib/compPlan/shared";
 import { setStatsHidden, statsHiddenIds } from "@/lib/statsHidden";
+import { readAttribution, spanSignups } from "@/lib/ads/attribution";
+import { accountsSpendToday } from "@/lib/ads/spendToday";
 import { qaOrgIds } from "@/lib/qaTestMode";
 import { lapseReasons } from "@/lib/lapseReason";
 import { isToolsSlug, parseToolsRecord } from "@/lib/toolPlans/shared";
@@ -19,19 +19,27 @@ import { signupTools } from "@/lib/toolPlans/numbers";
 import type { SignupAttribution, StaleNote } from "@/lib/traffic-contract";
 import { adNameKey, adTagsOf, isMapSpan, signupLedgerSummary, signupPlanLabel, signupSource, signupState, type FreshSignup, type LiveReport, type LiveVisitor, type MapHistory, type MapSpan, type SignupLedger, type SignupRecord } from "@/lib/traffic-live";
 
+/** A product key as the pages send it (lib/ads/productTraffic's page address), or null for All traffic. */
+function productOf(input: Record<string, unknown>): string | null {
+  return typeof input.product === "string" && /^[a-z0-9][a-z0-9-]{1,29}$/.test(input.product) ? input.product : null;
+}
+
 /** The organizations made in the last day (or the map's longer span), with
  *  the owner who made them — the rows a live signup is tied back to
- *  (lib/traffic-live). */
-async function freshSignups(hours = 24, take = 60): Promise<FreshSignup[]> {
+ *  (lib/traffic-live).
+ *  EVERY SIGN-UP (owner, 2026-11-23: "All traffic … combines every sign-up all together"): a complimentary claim too,
+ *  on the day it claimed; on a product's page only the companies that product brought (lib/ads/attribution). */
+async function freshSignups(hours = 24, take = 60, product: string | null = null): Promise<FreshSignup[]> {
   try {
-    // A complimentary company is no sign-up until it buys a plan, and then it is one of that moment (lib/compPlan/stats).
-    const paidFrom = await compCountedFrom();
+    const at = await readAttribution();
+    // A product's page leaves our own companies out, as its table does; All traffic lists every account, as it always has.
+    const all = await spanSignups(at, new Date(Date.now() - hours * 60 * 60 * 1000), null, await statsHiddenIds(), { skipInternal: !!product });
+    const page = (product ? all.filter((x) => x.key === product) : all).slice(0, take);
+    if (!page.length) return [];
     const found = await db.organization.findMany({
-      where: signupsBetween(await statsHiddenIds(), paidFrom, new Date(Date.now() - hours * 60 * 60 * 1000)),
-      orderBy: { createdAt: "desc" },
-      take,
+      where: { id: { in: page.map((x) => x.id) } },
       select: {
-        id: true, name: true, createdAt: true, utmSource: true, utmMedium: true, utmCampaign: true, landingIndustry: true,
+        id: true, name: true, utmSource: true, utmMedium: true, utmCampaign: true, landingIndustry: true,
         memberships: { orderBy: { createdAt: "asc" }, take: 1, select: { user: { select: { email: true, name: true } } } },
         // What they actually signed up FOR. The browser event says what the
         // page offered; this row is Stripe's truth, mirrored by the webhooks,
@@ -39,14 +47,17 @@ async function freshSignups(hours = 24, take = 60): Promise<FreshSignup[]> {
         subscription: { select: { plan: true, status: true, trialEndsAt: true } },
       },
     });
-    const rows = found.map((r) => ({ ...r, createdAt: signupAt(paidFrom, r) })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-    return rows.map((r) => ({
-      orgId: r.id, orgName: r.name, createdAt: r.createdAt.toISOString(),
-      ownerEmail: r.memberships[0]?.user.email ?? "", ownerName: r.memberships[0]?.user.name ?? "",
-      plan: r.subscription?.plan ?? "", subStatus: r.subscription?.status ?? "",
-      trialEndsAt: r.subscription?.trialEndsAt?.toISOString() ?? null,
-      utmSource: r.utmSource ?? "", utmMedium: r.utmMedium ?? "", utmCampaign: r.utmCampaign ?? "", landingIndustry: r.landingIndustry ?? "",
-    }));
+    const byId = new Map(found.map((r) => [r.id, r]));
+    return page.flatMap((x) => {
+      const r = byId.get(x.id);
+      return r ? [{
+        orgId: r.id, orgName: r.name, createdAt: x.at.toISOString(),
+        ownerEmail: r.memberships[0]?.user.email ?? "", ownerName: r.memberships[0]?.user.name ?? "",
+        plan: r.subscription?.plan ?? "", subStatus: r.subscription?.status ?? "",
+        trialEndsAt: r.subscription?.trialEndsAt?.toISOString() ?? null,
+        utmSource: r.utmSource ?? "", utmMedium: r.utmMedium ?? "", utmCampaign: r.utmCampaign ?? "", landingIndustry: r.landingIndustry ?? "",
+      }] : [];
+    });
   } catch {
     return []; // the live panel still shows the visitors
   }
@@ -56,8 +67,10 @@ async function freshSignups(hours = 24, take = 60): Promise<FreshSignup[]> {
  *  among them named (2026-09-28). `includeDevelopment` shows localhost too. */
 export async function getLiveTraffic(input: Record<string, unknown> = {}): Promise<LiveReport> {
   await requirePlatformAdmin();
+  // A product's page (owner, 2026-11-23): its own sign-ups and its own spend; the visitors are narrowed on the page.
+  const product = productOf(input);
   // 25 hours: the day the clocks go back is that long, and "today" must hold all of it.
-  const signups = await freshSignups(25);
+  const signups = await freshSignups(25, 60, product);
   const report = await liveTraffic(signups, {
     includeDevelopment: input.includeDevelopment === true,
     // "Today" is the page's one day (TRAFFIC_TZ, lib/traffic-visitor) for
@@ -69,9 +82,14 @@ export async function getLiveTraffic(input: Record<string, unknown> = {}): Promi
     // Counted from TRAFFIC_SINCE unless the admin asks for the full history.
     fullHistory: input.fullHistory === true,
   });
-  // Spent on ads today (2026-10-15): independent of PostHog, so it rides along even on a stale or failed read.
-  const [named, adSpend] = await Promise.all([withNames(report), adSpendToday().catch(() => null)]);
-  return { ...named, adSpend };
+  // Spent on ads today (2026-10-15): independent of PostHog, so it rides along even on a stale or failed read. Every
+  // connected ad account (2026-11-23, lib/ads/spendToday) — or the product's campaigns on its page; with no account
+  // connected, the investors' one account as before.
+  const [named, adSpend] = await Promise.all([
+    withNames(report),
+    accountsSpendToday(product).then((r) => r ?? (product ? null : adSpendToday())).catch(() => null),
+  ]);
+  return { ...named, adSpend, ...(product ? { scopeKey: product } : {}) };
 }
 
 /** The names the live view shows next to bare ids (owner, 2026-10-01): the
@@ -111,12 +129,13 @@ async function namesFor(tags: string[], everyone: LiveVisitor[]): Promise<{ adNa
 export async function getMapHistory(input: Record<string, unknown> = {}): Promise<MapHistory> {
   await requirePlatformAdmin();
   const minutes: MapSpan = isMapSpan(input.minutes) && Number(input.minutes) >= 60 ? (Number(input.minutes) as MapSpan) : 60;
-  const signups = await freshSignups(Math.ceil(minutes / 60), 400);
+  const product = productOf(input);
+  const signups = await freshSignups(Math.ceil(minutes / 60), 400, product);
   const h = await mapHistory(minutes, signups, { includeDevelopment: input.includeDevelopment === true, fullHistory: input.fullHistory === true });
   if (h.status !== "ok") return { ...h, adNames: {} };
   const tags = [...new Set(h.visitors.flatMap((v) => [v.campaign, v.content]).filter((t) => t && t.length <= 120))];
   const { adNames, named } = await namesFor(tags, h.visitors);
-  return { ...h, adNames, visitors: h.visitors.map(named) };
+  return { ...h, adNames, visitors: h.visitors.map(named), ...(product ? { scopeKey: product } : {}) };
 }
 
 /** Name an ad or campaign id the way the owner knows it ("Roofing · 40 s v1").
@@ -156,10 +175,11 @@ export async function getSignupAttribution(input: Record<string, unknown> = {}):
   // day, outside a range that ends "today".
   const from = zonedMidnight(f.from, f.timezone);
   const to = zonedMidnight(f.to, f.timezone, 1);
-  const rows = await db.organization.findMany({
-    where: signupsBetween(await statsHiddenIds(), await compCountedFrom(), from, to),
-    select: { landingIndustry: true, signupVariant: true, utmSource: true, utmMedium: true, utmCampaign: true, utmContent: true },
-  });
+  // Every sign-up of the range, a complimentary claim too (owner, 2026-11-23: "all together"; lib/ads/attribution).
+  const ids = (await spanSignups(await readAttribution(), from, to, await statsHiddenIds())).map((x) => x.id);
+  const rows = ids.length
+    ? await db.organization.findMany({ where: { id: { in: ids } }, select: { landingIndustry: true, signupVariant: true, utmSource: true, utmMedium: true, utmCampaign: true, utmContent: true } })
+    : [];
   const keys = ["landingIndustry", "signupVariant", "utmSource", "utmMedium", "utmCampaign", "utmContent"] as const;
   const dimensions = {} as SignupAttribution["dimensions"];
   for (const key of keys) {
@@ -187,23 +207,26 @@ export async function getSignupLedger(input: Record<string, unknown> = {}): Prom
   const days = [1, 7, 30, 90, 365].includes(Number(input.days)) ? Number(input.days) : 30;
   // Counted from TRAFFIC_SINCE (the ad launch) unless the full history is asked for.
   const since = new Date(Math.max(Date.now() - days * 24 * 60 * 60 * 1000, input.fullHistory === true ? 0 : TRAFFIC_SINCE_MS));
-  // THE COMPLIMENTARY PLAN IS KEPT APART (owner, 2026-11-19; lib/compPlan/stats): a company on it that bought nothing is
-  // not in this list (left out in the query, so the giveaway never crowds the page) — it is named under it, in no
-  // count; one that bought a plan is listed on the day it bought it.
-  const paidFrom = await compCountedFrom();
-  const found = await db.organization.findMany({
-    where: signupsBetween([], paidFrom, since),
-    orderBy: { createdAt: "desc" },
-    take: LEDGER_LIMIT + 1,
-    select: {
-      id: true, name: true, createdAt: true,
-      utmSource: true, utmMedium: true, utmCampaign: true, utmContent: true, landingIndustry: true,
-      memberships: { orderBy: { createdAt: "asc" }, take: 1, select: { user: { select: { email: true, name: true } } } },
-    },
-  });
-  const rows = found.map((r) => ({ ...r, createdAt: signupAt(paidFrom, r) })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  const truncated = rows.length > LEDGER_LIMIT;
-  const page = truncated ? rows.slice(0, LEDGER_LIMIT) : rows;
+  // EVERY SIGN-UP (owner, 2026-11-23: "All traffic … combines every sign-up all together"): a complimentary claim is
+  // listed too, on the day it claimed, its plan said on its card; on a product's page only the companies that product
+  // brought (lib/ads/attribution — the giveaway's product: the claims). Hidden ones are read and listed apart below.
+  const product = productOf(input);
+  const at = await readAttribution();
+  const spanned = (await spanSignups(at, since, null, [], { skipInternal: !!product })).filter((x) => !product || x.key === product);
+  const truncated = spanned.length > LEDGER_LIMIT;
+  const slice = truncated ? spanned.slice(0, LEDGER_LIMIT) : spanned;
+  const found = slice.length
+    ? await db.organization.findMany({
+      where: { id: { in: slice.map((x) => x.id) } },
+      select: {
+        id: true, name: true,
+        utmSource: true, utmMedium: true, utmCampaign: true, utmContent: true, landingIndustry: true,
+        memberships: { orderBy: { createdAt: "asc" }, take: 1, select: { user: { select: { email: true, name: true } } } },
+      },
+    })
+    : [];
+  const foundById = new Map(found.map((r) => [r.id, r]));
+  const page = slice.flatMap((x) => { const r = foundById.get(x.id); return r ? [{ ...r, createdAt: x.at }] : []; });
 
   // The subscriptions, separately — see the note above.
   let subs = new Map<string, { plan: string; status: string; trialEndsAt: Date | null; stripePriceId: string | null; externalSubId: string | null; provider: string; canceledAt: Date | null }>();
@@ -315,19 +338,7 @@ export async function getSignupLedger(input: Record<string, unknown> = {}): Prom
   } catch {
     projection = null;
   }
-  // The complimentary plan's accounts of the span: how many, and the newest by name. Its own try — a courtesy line.
-  let complimentary: SignupLedger["complimentary"];
-  try {
-    const where = { createdAt: { gte: since }, deletedAt: null, ...COMP_ONLY_ORG };
-    const [total, newest] = await Promise.all([
-      db.organization.count({ where }),
-      db.organization.findMany({ where, orderBy: { createdAt: "desc" }, take: 40, select: { id: true, name: true, createdAt: true, memberships: { orderBy: { createdAt: "asc" }, take: 1, select: { user: { select: { email: true } } } } } }),
-    ]);
-    if (total > 0) complimentary = { total, newest: newest.map((r) => ({ orgId: r.id, orgName: r.name, ownerEmail: r.memberships[0]?.user.email ?? "", createdAt: r.createdAt.toISOString() })) };
-  } catch {
-    complimentary = undefined;
-  }
-  return { days, records: counted, summary: signupLedgerSummary(counted), truncated, projection, hidden, ...(complimentary ? { complimentary } : {}) };
+  return { days, records: counted, summary: signupLedgerSummary(counted), truncated, projection, hidden };
 }
 
 /** Take an account out of every admin statistic, or put it back (lib/statsHidden). */

@@ -148,6 +148,9 @@ async function main() {
     await goto(p, "/dashboard/settings?tab=assistant");
     await p.locator(`${CARD} [data-operator-engine='new']`).click({ timeout: 90_000 });
     await p.locator(`${CARD} [data-operator-engine='new'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
+    // The conversation these checks are about is the one before the live voice line (operator-live-call.walk has that one).
+    await p.locator(`${CARD} [data-operator-voice='classic']`).click();
+    await p.locator(`${CARD} [data-operator-voice='classic'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
     await p.waitForTimeout(6000);
     await b.close();
   }

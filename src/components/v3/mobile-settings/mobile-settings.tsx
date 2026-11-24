@@ -6,6 +6,7 @@ import { StaxSubpane } from "@/components/v3/settings-blueprint/panes/stax-subpa
 import { FinancingSubpane } from "@/components/v3/settings-blueprint/panes/financing-subpane";
 import { MetaConnection } from "@/components/v3/settings-blueprint/meta-connection";
 import { RampConnection } from "@/components/v3/settings-blueprint/panes/ramp-connection";
+import { QuickBooksConnection } from "@/components/v3/settings-blueprint/panes/quickbooks-connection";
 
 // SETTINGS · HANDHELD — /dashboard/settings on a phone, and the standalone
 // preview at /mobile-settings-v1.
@@ -1075,12 +1076,12 @@ function IntegrationsPane({
   notice?: OAuthNotice;
   openPicker: (p: PickerSpec) => void;
 }) {
-  const { gmail, meta, ramp, stripe, square, connections } = data.integrations;
+  const { gmail, meta, ramp, quickbooks, stripe, square, connections } = data.integrations;
 
   // Payments joined Integrations on 2026-10-30 (owner): Get paid leads, then
   // Gmail — only for viewers it is switched on for, once connected, or while a
   // dropped grant is waiting to be reconnected — Meta, Ramp and the processors.
-  const tabs = [GET_PAID_TAB, ...integrationSubTabs({ gmail: !gmail.comingSoon || gmail.connected || Boolean(gmail.revokedAt) })];
+  const tabs = [GET_PAID_TAB, ...integrationSubTabs({ gmail: !gmail.comingSoon || gmail.connected || Boolean(gmail.revokedAt), quickbooks: quickbooks.visible })];
   const returnedFrom: SubTabKey = notice?.square ? "square" : notice?.stripe ? "stripe" : "getpaid";
   const [sub, setSub] = useState<SubTabKey>(isVisibleSubTab(wanted, tabs) ? (wanted as SubTabKey) : returnedFrom);
   // The page can steer the subtab (Payments → Manage, or ?sub= after OAuth):
@@ -1140,6 +1141,13 @@ function IntegrationsPane({
       <div className={sub === "ramp" ? "mst-subpane is-on" : "mst-subpane"}>
         <RampConnection data={ramp} mobile />
       </div>
+
+      {/* ── QuickBooks (JobFlex staff only while the Intuit app is on its practice side) ── */}
+      {quickbooks.visible ? (
+        <div className={sub === "quickbooks" ? "mst-subpane is-on" : "mst-subpane"}>
+          <QuickBooksConnection data={quickbooks} mobile />
+        </div>
+      ) : null}
 
       {/* ── Stripe / Square ── */}
       <div className={sub === "stripe" ? "mst-subpane is-on" : "mst-subpane"}>
@@ -1376,7 +1384,7 @@ function WebsitePaneMobile() {
 
 /* ═════════════════════════════ THE PAGE ═════════════════════════════ */
 
-const SUB_KEYS = new Set<string>(["getpaid", "gmail", "meta", "ramp", "stripe", "square", "stax"]);
+const SUB_KEYS = new Set<string>(["getpaid", "gmail", "meta", "ramp", "quickbooks", "stripe", "square", "stax"]);
 
 const RAIL_ICON: Record<RailKey, IconName> = {
   account: "i-users",

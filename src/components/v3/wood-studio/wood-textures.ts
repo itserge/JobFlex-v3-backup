@@ -177,10 +177,17 @@ function bumpOf(src: HTMLCanvasElement): THREE.CanvasTexture {
 
 export type WoodMaps = { map: THREE.CanvasTexture; bump: THREE.CanvasTexture };
 
+/** While a part is dragged in the 3D (2026-11-24), the grain is painted coarse so the piece follows the hand; the
+ *  full picture is painted again when the hand lets go. */
+let draft = false;
+export function setTextureDraft(on: boolean) {
+  draft = on;
+}
+
 /** Pixels an inch for a surface this big: sharp on a desk, lighter on a phone, never past the texture limit. */
 export function ppiFor(lengthIn: number, widthIn: number, coarse: boolean): number {
-  const cap = coarse ? 1024 : 2048;
-  const want = coarse ? 10 : 22;
+  const cap = draft ? 256 : coarse ? 1024 : 2048;
+  const want = draft ? 3 : coarse ? 10 : 22;
   return Math.max(3, Math.min(want, cap / Math.max(1, lengthIn), cap / Math.max(1, widthIn)));
 }
 

@@ -1329,6 +1329,9 @@ function fakePlaces(body: { textQuery?: string }) {
   };
 }
 
+/** The live voice line's keys: what was asked for, and whether to refuse. */
+const realtime: { refuse: number; sessions: Array<Record<string, unknown>> } = { refuse: 0, sessions: [] };
+
 http
   .createServer((req, res) => {
     let raw = "";
@@ -1385,6 +1388,31 @@ http
         const heardEnd = () => res.end(JSON.stringify({ text: heardText }));
         if (ears.delayMs) setTimeout(heardEnd, ears.delayMs);
         else heardEnd();
+        return;
+      }
+      // The Operator's live voice line (2026-11-22): a key for one conversation. The session it was asked for is kept
+      // (GET /__fake/realtime), and POST /__fake/realtime {refuse: 400 | 403 | 500, reset} makes the next ones fail.
+      if (req.url?.startsWith("/__fake/realtime")) {
+        if ((req.method ?? "GET").toUpperCase() === "POST") {
+          const set = JSON.parse(raw || "{}") as { refuse?: number; reset?: boolean };
+          if (set.reset) Object.assign(realtime, { refuse: 0, sessions: [] });
+          if (typeof set.refuse === "number") realtime.refuse = set.refuse;
+        }
+        res.end(JSON.stringify(realtime));
+        return;
+      }
+      if (req.url?.includes("/realtime/client_secrets") && (req.method ?? "GET").toUpperCase() === "POST") {
+        const asked = JSON.parse(raw || "{}") as { session?: Record<string, unknown> };
+        const session = asked.session ?? {};
+        const turn = ((session.audio as { input?: { turn_detection?: { type?: string } } } | undefined)?.input?.turn_detection?.type ?? "") as string;
+        // A 400 is "this way of listening is not taken": only the usual way is refused, the plain one goes through.
+        if (realtime.refuse && !(realtime.refuse === 400 && turn !== "semantic_vad")) {
+          res.statusCode = realtime.refuse;
+          res.end(JSON.stringify({ error: { message: "refused by the fake" } }));
+          return;
+        }
+        realtime.sessions.push(session);
+        res.end(JSON.stringify({ value: `ek_fake_${realtime.sessions.length}`, expires_at: Math.floor(Date.now() / 1000) + 600 }));
         return;
       }
       if (/\/models\/[\w.-]+$/.test(req.url ?? "") && (req.method ?? "GET").toUpperCase() === "GET") {

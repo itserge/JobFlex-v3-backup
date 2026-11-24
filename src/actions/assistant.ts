@@ -75,7 +75,7 @@ export interface AssistantPhoneView {
   /** The morning briefing and the alerts this person turned on (lib/assistant/prefs). */
   prefs: AssistantPrefs;
   /** Platform admins only, while it is tested (2026-11-13): which engine they talk to, and their own words for the ears. */
-  speed: { engine: OperatorEngine; words: string[] } | null;
+  speed: { engine: OperatorEngine; words: string[]; liveVoice: boolean } | null;
 }
 
 /** Should this person see the Assistant's rows: it is open to them, and their role has it. Never throws. */
@@ -129,17 +129,19 @@ export async function loadAssistantPhone(): Promise<AssistantPhoneView> {
   };
 }
 
-async function speedView(organizationId: string, userId: string): Promise<{ engine: OperatorEngine; words: string[] }> {
+async function speedView(organizationId: string, userId: string): Promise<{ engine: OperatorEngine; words: string[]; liveVoice: boolean }> {
   const { readPrefs } = await import("@/lib/assistant/prefs");
-  const { engineFor } = await import("@/lib/assistant/words");
+  const { engineFor, liveVoiceFor } = await import("@/lib/assistant/words");
   const prefs = await readPrefs(organizationId, userId);
-  return { engine: engineFor(true, prefs.engine), words: prefs.words };
+  const engine = engineFor(true, prefs.engine);
+  return { engine, words: prefs.words, liveVoice: liveVoiceFor(engine, prefs.voice) };
 }
 
 /** The speed test (2026-11-13, owner: "understand me better and speak back faster"): the new ears and brain or the
  *  ones before, and the person's own words the new ears are given. Platform admins only while it is tested. */
 export async function setAssistantSpeed(raw: unknown): Promise<AssistantPhoneView> {
-  const input = z.object({ engine: z.enum(["new", "classic"]), words: z.string().max(4000) }).parse(raw);
+  // `voice` (2026-11-22): the live voice line on or off; a page that does not send it keeps what was set.
+  const input = z.object({ engine: z.enum(["new", "classic"]), words: z.string().max(4000), voice: z.enum(["live", "classic"]).optional() }).parse(raw);
   const { requirePlatformAdmin } = await import("@/lib/orgContext");
   await requirePlatformAdmin();
   const actor = await actorForSession();
@@ -147,7 +149,7 @@ export async function setAssistantSpeed(raw: unknown): Promise<AssistantPhoneVie
   const { parseMyWords } = await import("@/lib/assistant/words");
   const { forgetOperatorSpeed } = await import("@/lib/assistant/speed");
   const before = await readPrefs(actor.organizationId, actor.userId);
-  await writePrefs(actor.organizationId, actor.userId, { ...before, engine: input.engine, words: parseMyWords(input.words) });
+  await writePrefs(actor.organizationId, actor.userId, { ...before, engine: input.engine, words: parseMyWords(input.words), voice: input.voice ?? before.voice });
   forgetOperatorSpeed(actor.organizationId, actor.userId);
   return loadAssistantPhone();
 }
@@ -179,6 +181,7 @@ export async function setAssistantPrefs(raw: unknown): Promise<AssistantPhoneVie
     // The speed test's switch and words have their own action (setAssistantSpeed): this form keeps them.
     engine: before.engine,
     words: before.words,
+    voice: before.voice,
   });
   if (input.briefing.on && (!before.briefing.on || before.briefing.time !== input.briefing.time)) {
     const now = new Date();

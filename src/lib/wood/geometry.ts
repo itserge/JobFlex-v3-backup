@@ -11,7 +11,7 @@
 import type { WoodDesign, TableDesign, BoardDesign, BoxDesign, EdgeProfile } from "./design";
 import { baseSpecies, metalBase } from "./design";
 import { capacity, type ShopProfile } from "./machines";
-import { clamp, roundTo } from "./units";
+import { clamp, fmtIn, roundTo, snap } from "./units";
 import type { Sawn } from "./movement";
 
 export type Vec3 = [number, number, number];
@@ -23,13 +23,66 @@ export type Shape =
   | { type: "taper"; straightIn: number; endT: number; endW: number }
   /** A plan outline extruded: `plane` "xz" = outline in local (x, z), extruded along local y (a slab lying flat); "xy" = outline in local (x, y), extruded along local z (a mitred box side). */
   | { type: "outline"; plane: "xz" | "xy"; pts: Pt[] }
-  | { type: "cylinder" };
+  | { type: "cylinder" }
+  /**
+   * A leg drawn ring by ring down its length (2026-11-24): square (its corners rounded by `radiusIn`) for `straightIn`
+   * from the top, then tapering to `endSize` at the foot; its foot swept sideways by `bendY` / `bendZ` along a curve
+   * (a sabre leg — the sweep grows with the square of the distance down the curve, plumb where it leaves the apron);
+   * `roundBelow`: round in section below the square top block (a turned leg). The sweep's direction per placement is
+   * its `align` (the leg's outside faces), so one shape serves all four legs.
+   */
+  | { type: "sweep"; straightIn: number; size: number; endSize: number; bendY: number; bendZ: number; radiusIn: number; roundBelow: boolean }
+  /** A round steel rod along local X (a hairpin leg's rods). */
+  | { type: "rod" };
+
+export type SweepShape = Extract<Shape, { type: "sweep" }>;
+export type Ring = { x: number; size: number; cy: number; cz: number; r: number };
+
+/** A swept leg's rings, top (+X) to foot (−X): where each section sits, its size and its corner radius. */
+export function sweepRings(sh: SweepShape, l: number, align: [number, number] = [0, 0], steps = 22): Ring[] {
+  const top = l / 2;
+  const knee = top - clamp(sh.straightIn, 0, l - 0.5);
+  const crisp = Math.max(0.0625, Math.min(sh.radiusIn, sh.size / 2));
+  const rings: Ring[] = [{ x: top, size: sh.size, cy: 0, cz: 0, r: crisp }];
+  if (knee < top - 1e-6) rings.push({ x: knee, size: sh.size, cy: 0, cz: 0, r: crisp });
+  const bends = Math.abs(sh.bendY) + Math.abs(sh.bendZ) > 1e-6;
+  const n = bends || sh.roundBelow ? steps : 1;
+  for (let i = 0; i <= n; i++) {
+    const s = i / n;
+    // a turned leg's top block meets its round part in a shoulder (a "pommel"): two rings a hair apart
+    if (i === 0 && !sh.roundBelow) continue;
+    const x = knee - s * (knee + l / 2) - (i === 0 ? 0.02 : 0);
+    const size = sh.size + (sh.endSize - sh.size) * s;
+    // a taper keeps the outside faces plumb (as the plain taper does); a turned leg tapers about its axis
+    const taper = sh.roundBelow ? 0 : (sh.size - size) / 2;
+    const f = s * s;
+    rings.push({ x, size, cy: align[0] * (taper + sh.bendY * f), cz: align[1] * (taper + sh.bendZ * f), r: sh.roundBelow ? size / 2 : Math.min(crisp, size / 2) });
+  }
+  return rings;
+}
+
+/** The points a part's outline is drawn from, in its own frame: its box corners, or each ring's corners for a swept leg. */
+export function partCorners(part: Pick<Part, "shape" | "t" | "w" | "l" | "drawL">, align?: [number, number]): Vec3[] {
+  const out: Vec3[] = [];
+  if (part.shape.type === "sweep") {
+    for (const r of sweepRings(part.shape, part.l, align ?? [0, 0], 10)) for (const y of [-1, 1]) for (const z of [-1, 1]) out.push([r.x, r.cy + (y * r.size) / 2, r.cz + (z * r.size) / 2]);
+    return out;
+  }
+  if (part.shape.type === "outline" && part.shape.plane === "xy") {
+    for (const [x, y] of part.shape.pts) for (const z of [-part.w / 2, part.w / 2]) out.push([x, y, z]);
+    return out;
+  }
+  const L = (part.drawL ?? part.l) / 2;
+  for (const x of [-L, L]) for (const y of [-part.t / 2, part.t / 2]) for (const z of [-part.w / 2, part.w / 2]) out.push([x, y, z]);
+  return out;
+}
 
 export type Placement = { c: Vec3; u: Vec3; v: Vec3; align?: [number, number] };
 
 export type PartRole =
   | "top-board" | "breadboard" | "slab" | "leg" | "apron" | "stretcher" | "foot" | "post" | "arm" | "beam" | "column" | "cleat"
-  | "strip" | "box-side" | "box-end" | "box-bottom" | "lid" | "divider" | "spline" | "steel" | "foot-pad";
+  | "strip" | "box-side" | "box-end" | "box-bottom" | "lid" | "divider" | "spline" | "steel" | "foot-pad"
+  | "fall" | "shelf" | "shelf-rail" | "plate";
 
 export type Material = "wood" | "plywood" | "steel" | "rubber";
 
@@ -60,6 +113,13 @@ export type Part = {
   /** Drawn longer than its shoulder-to-shoulder length: a through-tenon that shows past the post. */
   drawL?: number;
   note?: string;
+  /** Drawn, not cut: a piece the cut list makes from another part (a waterfall's top and sides, cut from one long
+   *  panel). The 3D and the drawings show it; the cut list, the finish area and the weight count its source. */
+  drawOnly?: boolean;
+  /** A square part's long corners rounded to this radius (a straight leg with radiused corners). */
+  radiusIn?: number;
+  /** Each placement's own grain (one board of a glued panel drawn as its own piece): the seed of its picture. */
+  seeds?: number[];
 };
 
 /** A glued surface drawn as one mesh: a table top, a cutting board, a slab, a river. Its strips (across local Z)
@@ -103,7 +163,8 @@ export type GlueUp = {
 export type ConnectionKind =
   | "leg-apron" | "leg-stretcher" | "stretcher-stretcher" | "top-base" | "panel-edge" | "breadboard"
   | "post-foot" | "post-arm" | "trestle-beam" | "column-foot" | "column-cleat" | "feet-lap"
-  | "box-corner" | "box-bottom" | "box-lid" | "box-divider" | "splayed-leg" | "steel-top";
+  | "box-corner" | "box-bottom" | "box-lid" | "box-divider" | "splayed-leg" | "steel-top"
+  | "shelf-rail" | "shelf-dado" | "waterfall-mitre";
 
 export type Connection = {
   id: string;
@@ -331,8 +392,77 @@ function lamOf(t: number): Part["lam"] | undefined {
   return { layers, layerT: roundTo(t / layers, 4) };
 }
 
+/** A lower shelf: boards glued into a panel, drawn as one (like the top), resting on (or let into) what `on` names. */
+function shelfPanel(parts: Part[], panels: Panel[], glueUps: GlueUp[], connections: Connection[], shop: ShopProfile | null, o: { wood: string; l: number; w: number; t: number; y: number; on: string; seed: number; dado?: boolean }) {
+  const tb = topBoardsFor(o.w, shop, 0);
+  const strips: Panel["strips"] = [];
+  for (let i = 0; i < tb.count; i++) strips.push({ species: o.wood, z0: -o.w / 2 + i * tb.widthIn, z1: -o.w / 2 + (i + 1) * tb.widthIn, seed: o.seed * 17 + i * 5 + 3 });
+  parts.push({ id: "shelf", name: "Shelf board", role: "shelf", species: o.wood, material: "wood", t: o.t, w: roundTo(tb.widthIn, 4), l: o.l, qty: tb.count, shape: { type: "box" }, placements: strips.map((s) => flatX([0, o.y, (s.z0 + s.z1) / 2])), grain: "long", sawn: "flat", panel: "shelf" });
+  panels.push({ id: "shelf", name: "Shelf", c: [0, o.y, 0], outline: rectOutline(o.l, o.w), thick: o.t, material: "wood", edge: "eased", edgeIn: 0.0625, look: "long", strips, grainAlong: "x", sawn: "flat" });
+  if (tb.count > 1) glueUps.push({ id: "g-shelf", name: "Shelf", kind: "panel", partIds: ["shelf"], lines: tb.count - 1, lineIn: o.l, depthIn: o.t, acrossIn: o.w, alongIn: o.l });
+  connections.push({ id: "c-shelf", kind: o.dado ? "shelf-dado" : "shelf-rail", a: "shelf", b: o.on, count: 2, memberT: o.t, memberW: o.w, runIn: o.l });
+}
+
+/**
+ * THE WATERFALL (2026-11-24). The top folds down both ends: the boards are glued into ONE long panel (the top's length
+ * and both sides' heights), flattened, then cut into three at 45° and folded up — so each board's grain runs on over
+ * both corners. Drawn as each board's three pieces (the top and the two sides, mitred), the cut list cuts the long
+ * boards they come from.
+ */
+function waterfallModel(d: WoodDesign, shop: ShopProfile | null): Model {
+  const t = d.table;
+  const L = t.lengthIn;
+  const W = t.widthIn;
+  const H = t.heightIn;
+  const T = t.top.thickIn;
+  const wood = d.species;
+  const tb = topBoardsFor(W, shop, t.top.boards);
+  const parts: Part[] = [];
+  const panels: Panel[] = [];
+  const glueUps: GlueUp[] = [];
+  const connections: Connection[] = [];
+  const notes: string[] = [];
+  const zs: number[] = [];
+  for (let i = 0; i < tb.count; i++) zs.push(-W / 2 + (i + 0.5) * tb.widthIn);
+  const seeds = zs.map((_, i) => d.table.top.slabSeed * 31 + i * 7);
+  // the long panel: the top, both sides, and 1/2 in. for each of the two 45° cuts
+  const longL = roundTo(L + 2 * H + 1, 4);
+  parts.push({ id: "wf-panel", name: "Waterfall board", role: "top-board", species: wood, material: "wood", t: T, w: roundTo(tb.widthIn, 4), l: longL, qty: tb.count, shape: { type: "box" }, placements: [], grain: "long", sawn: t.top.sawn, note: "Glued into one long panel; the top and both sides are cut from it, so the grain runs on round both corners." });
+  parts.push({ id: "wf-top", name: "Top", role: "top-board", species: wood, material: "wood", t: T, w: roundTo(tb.widthIn, 4), l: L, qty: tb.count, shape: { type: "outline", plane: "xy", pts: [[-L / 2 + T, -T / 2], [L / 2 - T, -T / 2], [L / 2, T / 2], [-L / 2, T / 2]] }, placements: zs.map((z) => flatX([0, H - T / 2, z])), grain: "long", sawn: t.top.sawn, drawOnly: true, seeds });
+  const falls: Placement[] = [];
+  const fallSeeds: number[] = [];
+  for (const sx of [-1, 1]) zs.forEach((z, i) => {
+    falls.push({ c: [sx * (L / 2 - T / 2), H / 2, z], u: Y, v: [sx, 0, 0] });
+    fallSeeds.push(seeds[i]);
+  });
+  parts.push({ id: "wf-fall", name: "Waterfall side", role: "fall", species: wood, material: "wood", t: T, w: roundTo(tb.widthIn, 4), l: H, qty: 2 * tb.count, shape: { type: "outline", plane: "xy", pts: [[-H / 2, -T / 2], [H / 2 - T, -T / 2], [H / 2, T / 2], [-H / 2, T / 2]] }, placements: falls, grain: "long", sawn: t.top.sawn, drawOnly: true, seeds: fallSeeds });
+  if (tb.count > 1) {
+    glueUps.push({ id: "g-top", name: "Long panel (top and both sides)", kind: "panel", partIds: ["wf-panel"], lines: tb.count - 1, lineIn: longL, depthIn: T, acrossIn: W, alongIn: longL });
+    connections.push({ id: "c-panel", kind: "panel-edge", a: "wf-panel", b: "wf-panel", count: tb.count - 1, memberT: T, memberW: T, runIn: longL });
+  }
+  connections.push({ id: "c-wf", kind: "waterfall-mitre", a: "wf-top", b: "wf-fall", count: 2, memberT: T, memberW: W, runIn: W });
+  glueUps.push({ id: "g-wf", name: "The mitred corners", kind: "frame", partIds: ["wf-top", "wf-fall"], lines: 2, lineIn: W, depthIn: roundTo(T * Math.SQRT2, 4), acrossIn: L + 2, alongIn: H });
+  if (t.shelf.on) {
+    // let into a dado in each side, a third of the side's thickness deep
+    const dado = roundTo(T / 3, 4);
+    shelfPanel(parts, panels, glueUps, connections, shop, { wood, l: roundTo(L - 2 * T + 2 * dado, 4), w: roundTo(W - 1, 4), t: t.shelf.thickIn, y: t.shelf.heightIn - t.shelf.thickIn / 2, on: "wf-fall", seed: d.table.top.slabSeed, dado: true });
+  } else if (L > 40) notes.push("A waterfall stands on its two sides only: past about 40 in. long it can rack sideways — a shelf let into the sides, or a recessed rail under the top, stiffens it (a rule of thumb).");
+  notes.push("The top and both sides are cut from one long glued panel and folded at 45°: the grain runs on unbroken over the corners.");
+  const area = L * W + 2 * H * W;
+  const finish = (2 * area + 2 * (L + 2 * H) * T) / 144 + (t.shelf.on ? (2 * (L - 2 * T) * (W - 1)) / 144 : 0);
+  return {
+    parts, panels, glueUps, connections,
+    size: { l: L, w: W, h: H },
+    finishSqFt: roundTo(finish, 2),
+    topSqFt: roundTo((L * W) / 144, 2),
+    topBoards: { ...tb, why: `${tb.why} Glued as one long panel, ${fmtIn(longL)}, then cut into the top and both sides.` },
+    river: null, notes,
+  };
+}
+
 function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
   const t = d.table;
+  if (t.base.style === "waterfall") return waterfallModel(d, shop);
   const L = t.lengthIn;
   const W = t.widthIn;
   const H = t.heightIn;
@@ -414,7 +544,20 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
   const legTop = underY;
   if (style === "legs") {
     const s = t.legs.sizeIn;
-    const inset = t.legs.insetIn;
+    // under an oval or a round top the legs are set in until their outside corners stand under it (2026-11-24): at
+    // the form's own set-in they would stand out past the curve
+    let inset = t.legs.insetIn;
+    if (t.top.kind === "boards" && (t.top.shape === "oval" || t.top.shape === "round")) {
+      const a = L / 2;
+      const b = W / 2;
+      const under = (i: number) => ((a - i) / a) ** 2 + ((b - i) / b) ** 2 <= 1;
+      let need = 0;
+      while (!under(need) && need < Math.min(a, b) - s) need += 0.25;
+      if (need + 0.75 > inset) {
+        inset = roundTo(need + 0.75, 2);
+        notes.push(`Under the ${t.top.shape} top the legs are set in ${fmtIn(inset)} so they stand under it.`);
+      }
+    }
     const splay = t.legs.style === "splayed" ? (t.legs.splayDeg * Math.PI) / 180 : 0;
     const legL = roundTo(legTop / Math.cos(splay), 4);
     const xC = L / 2 - inset - s / 2;
@@ -422,8 +565,21 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
     const apronOn = t.aprons.on;
     const aH = t.aprons.heightIn;
     const aT = t.aprons.thickIn;
-    const straightIn = t.legs.style === "tapered" && apronOn ? Math.min(legL - 1, aH + 1) : 0;
-    const shape: Shape = t.legs.style === "tapered" ? { type: "taper", straightIn, endT: t.legs.taperToIn, endW: t.legs.taperToIn } : { type: "box" };
+    const ls = t.legs.style;
+    const shapedBelow = ls === "tapered" || ls === "curved" || ls === "round";
+    // the leg stays square where the apron meets it (the joint wants flat faces); a curve or a turning starts below
+    const straightIn = shapedBelow && apronOn ? Math.min(legL - 1, aH + 1) : ls === "curved" ? Math.min(legL * 0.2, 3) : 0;
+    const r = t.legs.roundIn;
+    const curve = t.legs.curveIn;
+    const bendY = ls === "curved" ? (t.legs.curveTo === "sides" ? 0 : t.legs.curveTo === "corners" ? curve / Math.SQRT2 : curve) : 0;
+    const bendZ = ls === "curved" ? (t.legs.curveTo === "ends" ? 0 : t.legs.curveTo === "corners" ? curve / Math.SQRT2 : curve) : 0;
+    const swept = ls === "curved" || ls === "round" || (ls === "tapered" && r > 0);
+    const shape: Shape = swept
+      ? { type: "sweep", straightIn, size: s, endSize: t.legs.taperToIn, bendY, bendZ, radiusIn: r, roundBelow: ls === "round" }
+      : ls === "tapered" ? { type: "taper", straightIn, endT: t.legs.taperToIn, endW: t.legs.taperToIn } : { type: "box" };
+    // a curved leg is sawn from a blank as wide as the leg plus its sweep (in each direction it sweeps)
+    const blankT = roundTo(s + bendY, 4);
+    const blankW = roundTo(s + bendZ, 4);
     const legPl: Placement[] = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       if (splay > 0) {
@@ -438,9 +594,17 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
         legPl.push(upright([sx * xC, legL / 2, sz * zC], [sx, -sz]));
       }
     }
-    parts.push({ id: "leg", name: "Leg", role: "leg", species: baseWood, material: "wood", t: s, w: s, l: legL, qty: 4, shape, placements: legPl, grain: "long", sawn: "rift", lam: lamOf(s) });
-    if (lamOf(s)) glueUps.push({ id: "g-leg", name: "Leg blanks", kind: "lamination", partIds: ["leg"], lines: (lamOf(s)!.layers - 1) * 4, lineIn: legL, depthIn: s, acrossIn: s, alongIn: legL });
+    const legT = Math.min(blankT, blankW);
+    const legW = Math.max(blankT, blankW);
+    parts.push({
+      id: "leg", name: "Leg", role: "leg", species: baseWood, material: "wood", t: legT, w: legW, l: legL, qty: 4, shape, placements: legPl, grain: "long", sawn: "rift", lam: lamOf(legT),
+      ...(r > 0 && ls !== "round" && !swept ? { radiusIn: r } : {}),
+      ...(ls === "curved" ? { note: `Sawn from a ${fmtIn(legT)} × ${fmtIn(legW)} blank: the curve sweeps the foot ${fmtIn(curve)} out${t.legs.curveTo === "corners" ? " toward the corner (two curves, one on each outside face)" : t.legs.curveTo === "ends" ? " toward the ends" : " toward the sides"}.` } : ls === "round" ? { note: `Turned round below a ${fmtIn(straightIn)} square block, tapering to ${fmtIn(t.legs.taperToIn)} at the foot.` } : {}),
+    });
+    if (lamOf(legT)) glueUps.push({ id: "g-leg", name: "Leg blanks", kind: "lamination", partIds: ["leg"], lines: (lamOf(legT)!.layers - 1) * 4, lineIn: legL, depthIn: legW, acrossIn: legT, alongIn: legL });
     if (splay > 0) notes.push("Splayed legs meet the aprons at a compound angle: the most exacting joint in this design.");
+    if (ls === "curved") notes.push("Curved legs are sawn on the band saw from a template, the joints cut first while the blank is still square.");
+    if (ls === "round") notes.push("Round legs are turned on a lathe below a square top block that takes the apron joint.");
     if (apronOn) {
       const longL = roundTo(2 * xC - s, 4);
       const shortL = roundTo(2 * zC - s, 4);
@@ -458,7 +622,17 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
       connections.push({ id: "c-top", kind: "top-base", a: "top", b: "leg", count: 4, memberT: s, memberW: s, runIn: 0 });
       notes.push("Without aprons the legs hold only by their joint into the top: keep them short or add a stretcher.");
     }
-    if (t.stretcher.style !== "none") {
+    if (t.shelf.on) {
+      // the shelf rides on two rails between the legs, its top face at the shelf height; the rails are the stretchers
+      const rT = Math.max(0.875, t.stretcher.thickIn);
+      const rW = Math.max(1.75, t.stretcher.widthIn);
+      const shT = t.shelf.thickIn;
+      const railY = t.shelf.heightIn - shT - rW / 2;
+      const railL = roundTo(2 * xC - s, 4);
+      parts.push({ id: "shelf-rail", name: "Shelf rail", role: "shelf-rail", species: baseWood, material: "wood", t: rT, w: rW, l: railL, qty: 2, shape: { type: "box" }, placements: [edgeX([0, railY, -zC]), edgeX([0, railY, zC])], grain: "long", sawn: "flat" });
+      connections.push({ id: "c-leg-rail", kind: "leg-stretcher", a: "leg", b: "shelf-rail", count: 4, memberT: rT, memberW: rW });
+      shelfPanel(parts, panels, glueUps, connections, shop, { wood: baseWood, l: roundTo(2 * xC - s - 0.125, 4), w: roundTo(2 * zC + rT, 4), t: shT, y: t.shelf.heightIn - shT / 2, on: "shelf-rail", seed: d.table.top.slabSeed });
+    } else if (t.stretcher.style !== "none") {
       const sT = t.stretcher.thickIn;
       const sW = t.stretcher.widthIn;
       const y = t.stretcher.heightIn;
@@ -508,6 +682,33 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
     connections.push({ id: "c-col-cleat", kind: "column-cleat", a: "column", b: "cleat", count: 1, memberT: p.columnIn, memberW: p.columnIn });
     connections.push({ id: "c-top", kind: "top-base", a: "top", b: "cleat", count: 0, memberT: 1.75, memberW: 2, runIn: cleatL });
     if (span > 54) notes.push("A single pedestal under a top this big tips easily: past about 54 in. use two pedestals or a trestle (a rule of thumb).");
+  } else if (style === "hairpin") {
+    // four bought hairpin legs: two 1/2 in. steel rods each, from a plate under the top to a bend at the floor
+    const m = t.metal;
+    const rod = 0.5;
+    const plate = 4;
+    const xP = L / 2 - m.insetIn - plate / 2;
+    const zP = W / 2 - m.insetIn - plate / 2;
+    const rods: Placement[] = [];
+    const plates: Placement[] = [];
+    let rodL = 0;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      plates.push(flatX([sx * xP, legTop - 0.125, sz * zP]));
+      // the foot leans out a little past the plate: hairpin legs splay
+      const foot: Vec3 = [sx * (xP + 1.25), rod / 2, sz * (zP + 1.25)];
+      for (const k of [-1, 1]) {
+        const top: Vec3 = [sx * xP + k * 1.5, legTop - 0.25, sz * zP];
+        const dir: Vec3 = [top[0] - foot[0], top[1] - foot[1], top[2] - foot[2]];
+        rodL = Math.hypot(dir[0], dir[1], dir[2]);
+        const u = norm(dir);
+        rods.push({ c: [(top[0] + foot[0]) / 2, (top[1] + foot[1]) / 2, (top[2] + foot[2]) / 2], u, v: norm(cross(u, Z)) });
+      }
+    }
+    parts.push({ id: "hairpin", name: "Hairpin leg", role: "steel", species: m.color, material: "steel", t: rod, w: rod, l: roundTo(rodL, 2), qty: 4, shape: { type: "rod" }, placements: rods, grain: "long", sawn: "flat", bought: true, note: `Bought: two-rod hairpin legs ${fmtIn(roundTo(legTop, 0))} tall, 1/2 in. rod.` });
+    parts.push({ id: "hairpin-plate", name: "Hairpin leg plate", role: "plate", species: m.color, material: "steel", t: 0.25, w: plate, l: plate, qty: 4, shape: { type: "box" }, placements: plates, grain: "long", sawn: "flat", bought: true });
+    connections.push({ id: "c-top", kind: "steel-top", a: "top", b: "hairpin-plate", count: 16, memberT: 0.25, memberW: plate, runIn: W - 2 * m.insetIn, note: "hairpin" });
+    notes.push("The hairpin legs are bought ready-made (add their price under Extras): four screws through each leg's plate.");
+    if (L > 60) notes.push("Hairpin legs flex: past about 60 in. long, use three-rod legs or a frame under the top (a rule of thumb).");
   } else {
     const m = t.metal;
     const xE = L / 2 - m.insetIn - m.tubeIn / 2;
@@ -548,8 +749,10 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
   // ── What is finished
   const topArea = polygonArea(outline.length > 2 && t.top.kind !== "river" ? outline : rectOutline(L, W));
   let finish = (2 * topArea + perimeter(outline) * T) / 144;
+  const shelf = panels.find((p) => p.id === "shelf");
+  if (shelf) finish += (2 * polygonArea(shelf.outline) + perimeter(shelf.outline) * shelf.thick) / 144;
   for (const p of parts) {
-    if (p.panel || p.material !== "wood") continue;
+    if (p.panel || p.material !== "wood" || p.drawOnly) continue;
     finish += (p.qty * (2 * (p.t + p.w) * p.l)) / 144;
   }
   return {
@@ -562,6 +765,27 @@ function tableModel(d: WoodDesign, shop: ShopProfile | null): Model {
 }
 
 // ── The cutting board ────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A random pattern's strips across the width: mixed widths (about half to one and a half times the strip width, to
+ *  the 1/8 in.) and woods, never the same wood twice side by side. The same seed draws the same board every time. */
+export function randomStrips(W: number, stripIn: number, woods: readonly string[], seed: number): Array<{ species: string; w: number }> {
+  const r = rng(seed);
+  const out: Array<{ species: string; w: number }> = [];
+  const min = Math.max(0.375, stripIn * 0.45);
+  const list = woods.length ? woods : ["hard-maple"];
+  let acc = 0;
+  let prev = "";
+  while (W - acc > 1e-6 && out.length < 200) {
+    let w = Math.max(min, snap(stripIn * (0.5 + r() * 1.1), 1 / 8));
+    if (W - acc - w < min) w = W - acc;
+    const choices = list.length > 1 ? list.filter((x) => x !== prev) : list;
+    const sp = choices[Math.floor(r() * choices.length) % choices.length];
+    out.push({ species: sp, w: roundTo(w, 4) });
+    prev = sp;
+    acc += w;
+  }
+  return out;
+}
 
 function boardModel(d: WoodDesign): Model {
   const b: BoardDesign = d.board;
@@ -580,8 +804,37 @@ function boardModel(d: WoodDesign): Model {
   const cols = Math.max(1, Math.round(W / b.stripIn));
   const colW = W / cols;
   const woodAt = (i: number) => woods[i % woods.length];
+  const random = b.pattern === "random" && b.grain !== "face";
+  const mix = random ? randomStrips(W, b.stripIn, woods, b.seed) : null;
 
-  if (b.grain === "end") {
+  if (b.grain === "end" && mix) {
+    // random end grain: a blank of mixed strips, sliced, every other slice turned end for end — no two rows alike
+    const rows = Math.max(2, Math.round(L / b.stripIn));
+    const rowL = L / rows;
+    const blocks: NonNullable<Panel["blocks"]> = [];
+    for (let r = 0; r < rows; r++) {
+      let z = -W / 2;
+      const order = r % 2 ? [...mix].reverse() : mix;
+      order.forEach((s, c) => {
+        blocks.push({ species: s.species, x0: -L / 2 + r * rowL, x1: -L / 2 + (r + 1) * rowL, z0: z, z1: z + s.w, seed: r * 101 + c * 7 + 3 });
+        z += s.w;
+      });
+    }
+    const sliceT = T + 0.125;
+    const blankL = roundTo(rows * (sliceT + 0.125) + 1, 4);
+    const by = new Map<string, { species: string; w: number; qty: number }>();
+    for (const s of mix) {
+      const k = `${s.species}|${roundTo(s.w, 4)}`;
+      by.set(k, { species: s.species, w: roundTo(s.w, 4), qty: (by.get(k)?.qty ?? 0) + 1 });
+    }
+    let n = 0;
+    for (const v of by.values()) parts.push({ id: `strip-${v.species}-${n++}`, name: "Strip for the blank", role: "strip", species: v.species, material: "wood", t: v.w, w: roundTo(rowL, 4), l: blankL, qty: v.qty, shape: { type: "box" }, placements: [], grain: "long", sawn: "flat", panel: "board", note: `Glued into one blank, then sliced into ${rows} rows ${roundTo(sliceT, 3)} in. thick; every other row turned end for end.` });
+    glueUps.push({ id: "g-blank", name: "Strip blank", kind: "blank", partIds: parts.map((p) => p.id), lines: mix.length - 1, lineIn: blankL, depthIn: rowL, acrossIn: W, alongIn: blankL });
+    glueUps.push({ id: "g-blocks", name: "End-grain rows", kind: "blocks", partIds: parts.map((p) => p.id), lines: rows - 1, lineIn: W, depthIn: T, acrossIn: L, alongIn: W });
+    connections.push({ id: "c-panel", kind: "panel-edge", a: parts[0]?.id ?? "strip", b: parts[0]?.id ?? "strip", count: mix.length - 1 + rows - 1, memberT: b.stripIn, memberW: T, runIn: W });
+    panels.push({ id: "board", name: "Board", c: [0, y, 0], outline, thick: T, material: "wood", edge: b.edge, edgeIn, look: "end", strips: [], blocks, grainAlong: "x", sawn: "flat", ...(b.juiceGroove ? { groove: { insetIn: 0.75, widthIn: 0.5 } } : {}) });
+    notes.push("End grain is kind to knives and hides cuts, but it soaks up water: oil it often.");
+  } else if (b.grain === "end") {
     const rows = Math.max(2, Math.round(L / b.stripIn));
     const rowL = L / rows;
     const brick = b.pattern === "brick";
@@ -620,16 +873,29 @@ function boardModel(d: WoodDesign): Model {
   } else {
     const strips: Panel["strips"] = [];
     const counts = new Map<string, number>();
-    const n = b.grain === "face" ? Math.max(1, Math.ceil(W / Math.max(b.stripIn, 3) - 1e-9)) : cols;
+    const n = mix ? mix.length : b.grain === "face" ? Math.max(1, Math.ceil(W / Math.max(b.stripIn, 3) - 1e-9)) : cols;
     const sw = W / n;
-    for (let i = 0; i < n; i++) {
-      const sp = b.pattern === "solid" ? woods[0] : woodAt(i);
-      strips.push({ species: sp, z0: -W / 2 + i * sw, z1: -W / 2 + (i + 1) * sw, seed: i * 13 + 5 });
-      counts.set(sp, (counts.get(sp) ?? 0) + 1);
-    }
-    for (const [sp, qty] of counts) {
-      const edge = b.grain === "edge";
-      parts.push({ id: `strip-${sp}`, name: edge ? "Strip" : "Board", role: "strip", species: sp, material: "wood", t: edge ? roundTo(sw, 4) : T, w: edge ? T : roundTo(sw, 4), l: L, qty, shape: { type: "box" }, placements: [], grain: "long", sawn: edge ? "quarter" : "flat", panel: "board" });
+    if (mix) {
+      let z = -W / 2;
+      const by = new Map<string, { species: string; w: number; qty: number }>();
+      mix.forEach((s, i) => {
+        strips.push({ species: s.species, z0: z, z1: z + s.w, seed: i * 13 + 5 + b.seed });
+        z += s.w;
+        const k = `${s.species}|${roundTo(s.w, 4)}`;
+        by.set(k, { species: s.species, w: roundTo(s.w, 4), qty: (by.get(k)?.qty ?? 0) + 1 });
+      });
+      let k = 0;
+      for (const v of by.values()) parts.push({ id: `strip-${v.species}-${k++}`, name: "Strip", role: "strip", species: v.species, material: "wood", t: v.w, w: T, l: L, qty: v.qty, shape: { type: "box" }, placements: [], grain: "long", sawn: "quarter", panel: "board" });
+    } else {
+      for (let i = 0; i < n; i++) {
+        const sp = b.pattern === "solid" ? woods[0] : woodAt(i);
+        strips.push({ species: sp, z0: -W / 2 + i * sw, z1: -W / 2 + (i + 1) * sw, seed: i * 13 + 5 });
+        counts.set(sp, (counts.get(sp) ?? 0) + 1);
+      }
+      for (const [sp, qty] of counts) {
+        const edge = b.grain === "edge";
+        parts.push({ id: `strip-${sp}`, name: edge ? "Strip" : "Board", role: "strip", species: sp, material: "wood", t: edge ? roundTo(sw, 4) : T, w: edge ? T : roundTo(sw, 4), l: L, qty, shape: { type: "box" }, placements: [], grain: "long", sawn: edge ? "quarter" : "flat", panel: "board" });
+      }
     }
     if (n > 1) {
       glueUps.push({ id: "g-board", name: "Board", kind: "panel", partIds: parts.map((p) => p.id), lines: n - 1, lineIn: L, depthIn: T, acrossIn: W, alongIn: L });

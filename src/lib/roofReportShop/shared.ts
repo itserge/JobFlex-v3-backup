@@ -100,6 +100,9 @@ export const MIN_CENTS_A_REPORT = 300;
 export const MAX_PACK_CENTS = 200_000;
 /** What is left of one report's price after the roof and the card's fee (2.9% + 30¢ a payment), cents. */
 export const keptPerReport = (p: ReportPack): number => Math.round((p.cents - (p.cents * 0.029 + 30)) / p.reports - ROOF_COST_CENTS);
+/** What one payment leaves once the card's fee is paid and every report in it is measured, cents — never under $0.
+ *  The investor figures take this off the ad spend in the cost of a customer (lib/investorOneTime). */
+export const keptFromSale = (cents: number, reports: number): number => (Number.isFinite(cents) && Number.isFinite(reports) && cents > 0 && reports > 0 ? Math.max(0, Math.round(cents - (cents * 0.029 + 30) - reports * ROOF_COST_CENTS)) : 0);
 
 export interface ReportPriceSetting {
   /** the price of each pack, cents */
@@ -395,6 +398,36 @@ export interface ShopNumbers {
   failedTries: number;
   buyers: number;
   byPack: Array<{ pack: ReportPack["id"]; name: string; count: number; reports: number; cents: number }>;
+}
+
+/** ROOF REPORT SALES ON ADMIN → REVENUE (owner, 2026-11-23: "then show separately in revenue"). A pack is a one-time
+ *  card payment with no subscription behind it, so it is in none of MRR, ARR or Collected there; the page shows it on
+ *  its own. What buyers paid at checkout, before Stripe's fee — the same money Admin → Instant roof reports counts. */
+export interface ReportSales {
+  cents: number;
+  sales: number;
+  reports: number;
+  buyers: number;
+  last30: { cents: number; sales: number };
+  last7: { cents: number; sales: number };
+  /** When the newest sale was paid; null with none. */
+  lastAt: string | null;
+}
+export function reportSales(purchases: readonly ReportPurchase[], mode: "live" | "test", now: number = Date.now()): ReportSales {
+  const buys = purchases.filter((p) => p.mode === mode && Number.isFinite(p.cents) && p.cents > 0 && !Number.isNaN(Date.parse(p.at)));
+  const within = (days: number) => {
+    const of = buys.filter((p) => { const at = Date.parse(p.at); return at <= now && now - at < days * 86_400_000; });
+    return { cents: of.reduce((a, p) => a + p.cents, 0), sales: of.length };
+  };
+  return {
+    cents: buys.reduce((a, p) => a + p.cents, 0),
+    sales: buys.length,
+    reports: buys.reduce((a, p) => a + (p.reports > 0 ? p.reports : 0), 0),
+    buyers: new Set(buys.map((p) => (p.email ?? "").trim().toLowerCase())).size,
+    last30: within(30),
+    last7: within(7),
+    lastAt: buys.length ? buys.map((p) => p.at).sort().at(-1) ?? null : null,
+  };
 }
 
 /** The admin page's figures from the rows. `mode`: count only live money, or only the test mode's. */

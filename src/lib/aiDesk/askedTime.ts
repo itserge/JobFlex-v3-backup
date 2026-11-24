@@ -3,7 +3,7 @@
 // only read out the first two open times of each day, so a caller who named their own time was told what the list had
 // and nothing about what they asked. Pure: the day and the hour out of the caller's words, and the pick from the
 // calendar's open times — lib/aiDesk/liveCall checkTime reads the calendar and calls this.
-import { zonedParts } from "@/lib/booking";
+import { zonedParts } from "../booking";
 
 export type AskedSlot = { startsAt: Date; endsAt: Date; userId?: string | null };
 export type AskedDay = { day: string; weekday: string; slots: AskedSlot[] };

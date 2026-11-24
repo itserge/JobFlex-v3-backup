@@ -8,7 +8,7 @@
 
 import * as React from "react";
 import { produce } from "immer";
-import { cleanDesign, designSummary, TEMPLATES, templateOf, USE_SIZES, type WoodDesign, type TableUse, type Extra } from "@/lib/wood/design";
+import { BOARD_USE_LABEL, cleanDesign, defaultBoard, designSummary, LEG_LABEL, TEMPLATES, templateOf, USE_SIZES, type BoardUse, type WoodDesign, type TableUse, type Extra } from "@/lib/wood/design";
 import type { ShopProfile } from "@/lib/wood/machines";
 import type { Inventory } from "@/lib/wood/inventory";
 import { planProject, conceptsFor, type Concept } from "@/lib/wood/plan";
@@ -19,7 +19,11 @@ import { stabilityWord } from "@/lib/wood/movement";
 import { JOINT_LABEL } from "@/lib/wood/joinery";
 import { fmtIn, money, pctWords, roundTo } from "@/lib/wood/units";
 import type { ProjectRow, WoodProject } from "@/lib/wood/store";
-import { deleteWoodProject, readWoodBrief, saveWoodInventory, saveWoodProject, saveWoodShop } from "@/actions/woodStudio";
+import { deleteWoodProject, readWoodRequest, saveWoodInventory, saveWoodProject, saveWoodShop } from "@/actions/woodStudio";
+import { addOptions, applied, dragValue, handlesFor, removeFor, type Handle } from "@/lib/wood/handles";
+import { describeNotes } from "@/lib/wood/describe";
+import { refusedPick } from "@/lib/deck/photoDeckRead";
+import { useDictation } from "@/hooks/useDictation";
 import { sampleShop } from "@/lib/wood/machineCatalog";
 import { Wood3D, type Backdrop, type Wood3DHandle } from "./wood-3d";
 import { Check, LenField, Note, NumField, Pick, Seg, WoodPick, download } from "./wood-fields";
@@ -91,7 +95,66 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
     for (const p of plan.cut.pieces) if (!m.has(p.partId)) m.set(p.partId, p.label.replace(/\d+$/, ""));
     return m;
   }, [plan]);
-  const update: Update = React.useCallback((fn) => setDesign((d) => cleanDesign(produce(d, fn))), []);
+  // UNDO / REDO (2026-11-24): every change is remembered — a field typed in a burst, a drag in the 3D, a concept picked —
+  // so playing with the piece is never a risk
+  const designRef = React.useRef(design);
+  React.useEffect(() => {
+    designRef.current = design;
+  }, [design]);
+  const past = React.useRef<WoodDesign[]>([]);
+  const future = React.useRef<WoodDesign[]>([]);
+  const lastPush = React.useRef(0);
+  // how many steps back and forward there are: what the Undo and Redo buttons show
+  const [steps, setSteps] = React.useState({ back: 0, forward: 0 });
+  const bump = React.useCallback(() => setSteps({ back: past.current.length, forward: future.current.length }), []);
+  const remember = React.useCallback((prev: WoodDesign, coalesce = false) => {
+    const now = Date.now();
+    if (!(coalesce && now - lastPush.current < 700 && past.current.length)) {
+      past.current.push(prev);
+      if (past.current.length > 80) past.current.shift();
+    }
+    lastPush.current = now;
+    future.current = [];
+    bump();
+  }, [bump]);
+  const update: Update = React.useCallback((fn) => {
+    const d = designRef.current;
+    const next = cleanDesign(produce(d, fn));
+    if (JSON.stringify(next) === JSON.stringify(d)) return;
+    remember(d, true);
+    setDesign(next);
+  }, [remember]);
+  const setDesignKept = React.useCallback((next: WoodDesign) => {
+    remember(designRef.current);
+    setDesign(next);
+  }, [remember]);
+  const undo = React.useCallback(() => {
+    const prev = past.current.pop();
+    if (!prev) return;
+    future.current.push(designRef.current);
+    setDesign(prev);
+    bump();
+  }, [bump]);
+  const redo = React.useCallback(() => {
+    const next = future.current.pop();
+    if (!next) return;
+    past.current.push(designRef.current);
+    setDesign(next);
+    bump();
+  }, [bump]);
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if ((k === "z" && e.shiftKey) || k === "y") { e.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
+  const history = React.useMemo(() => ({ undo, redo, canUndo: steps.back > 0, canRedo: steps.forward > 0, remember, setRaw: setDesign }), [undo, redo, steps, remember]);
   const dirty = JSON.stringify(plan.design) !== savedJson;
   // bring back unsaved work after the page was rebuilt (read once, after the first paint, so the server's markup matches)
   const restored = React.useRef(false);
@@ -136,7 +199,7 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
     const t = templateOf(id);
     if (!t) return;
     if (dirty && !window.confirm("Start a new design? The changes to this one are not saved.")) return;
-    setDesign(t.make());
+    setDesignKept(t.make());
     setMeta({ id: null, title: "", rev: 0, revisions: [], actuals: null, estLaborHours: null });
     setSavedJson("");
     try {
@@ -182,7 +245,7 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
       {msg ? <Note tone={msg.tone} title={msg.text} /> : null}
       {showProjects ? <ProjectsCard projects={projects} meta={meta} setProjects={setProjects} onOpen={(id) => (window.location.href = `/dashboard/wood-studio?p=${id}`)} restore={(n) => {
         const r = meta.revisions.find((x) => x.n === n);
-        if (r) setDesign(cleanDesign(r.design));
+        if (r) setDesignKept(cleanDesign(r.design));
       }} /> : null}
 
       <nav className={s.tabs} role="tablist" aria-label="Wood Studio sections" data-wood-tabs="">
@@ -195,9 +258,9 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
         ))}
       </nav>
 
-      {tab === "design" ? <DesignTab design={design} update={update} plan={plan} labels={labels} shop={shop} setShop={setShop} inv={inv} meta={meta} setMeta={setMeta} setDesign={setDesign} goShop={() => setTab("shop")} /> : null}
+      {tab === "design" ? <DesignTab design={design} update={update} plan={plan} labels={labels} shop={shop} setShop={setShop} inv={inv} meta={meta} setMeta={setMeta} setDesign={setDesignKept} goShop={() => setTab("shop")} history={history} goBuild={() => setTab("build")} /> : null}
       {tab === "cut" ? <CutTab plan={plan} inv={inv} setInv={setInv} meta={meta} invStatus={invStatus} /> : null}
-      {tab === "build" ? <BuildTab plan={plan} shop={shop} labels={labels} /> : null}
+      {tab === "build" ? <BuildTab plan={plan} shop={shop} labels={labels} projectId={meta.id} /> : null}
       {tab === "profit" ? <ProfitTab plan={plan} shop={shop} setShop={setShop} inv={inv} update={update} meta={meta} setMeta={setMeta} shopStatus={shopStatus} /> : null}
       {tab === "shop" ? <ShopTab shop={shop} setShop={setShop} status={shopStatus} plan={plan} /> : null}
       {tab === "inventory" ? <InventoryTab inv={inv} setInv={setInv} status={invStatus} plan={plan} meta={meta} /> : null}
@@ -294,23 +357,56 @@ export function revisionDiff(a: WoodDesign, b: WoodDesign): string {
 
 // ── Design ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-type DesignProps = { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject>; labels: Map<string, string>; shop: ShopProfile; setShop: (s: ShopProfile) => void; inv: Inventory; meta: Meta; setMeta: React.Dispatch<React.SetStateAction<Meta>>; setDesign: (d: WoodDesign) => void; goShop: () => void };
+type History = { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean; remember: (d: WoodDesign, coalesce?: boolean) => void; setRaw: (d: WoodDesign) => void };
+type DesignProps = { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject>; labels: Map<string, string>; shop: ShopProfile; setShop: (s: ShopProfile) => void; inv: Inventory; meta: Meta; setMeta: React.Dispatch<React.SetStateAction<Meta>>; setDesign: (d: WoodDesign) => void; goShop: () => void; history: History; goBuild: () => void };
+
+/** The photo a design was copied from, shown beside the 3D to compare (an object URL in this tab only). */
+type Ref = { url: string; name: string } | null;
 
 function DesignTab(p: DesignProps) {
-  const { design, update, plan, labels } = p;
+  const { design, update, plan, labels, history } = p;
   const view = React.useRef<Wood3DHandle>(null);
   const [explode, setExplode] = React.useState(0);
   const [photo, setPhoto] = React.useState(false);
   const [backdrop, setBackdrop] = React.useState<Backdrop>("studio");
   const [picked, setPicked] = React.useState<string | null>(null);
+  const [handlesOn, setHandlesOn] = React.useState(true);
+  const [addOpen, setAddOpen] = React.useState(false);
+  const [ref, setRef] = React.useState<Ref>(null);
+  const [refBig, setRefBig] = React.useState(false);
   const m = plan.money;
   const own = plan.cut.boards.filter((b) => b.source === "stock").length;
   const size = design.kind === "table" ? `${design.table.top.shape === "round" ? `${fmtIn(design.table.lengthIn)} round` : `${roundTo(design.table.lengthIn, 2)} × ${roundTo(design.table.widthIn, 2)}`} × ${roundTo(design.table.heightIn, 2)} in.` : design.kind === "board" ? `${design.board.lengthIn} × ${design.board.widthIn} × ${design.board.thickIn} in.` : `${design.box.lengthIn} × ${design.box.widthIn} × ${design.box.heightIn} in.`;
   const risks = plan.checks.filter((c) => c.tone === "risk" || c.tone === "warn").slice(0, 3);
-  const pickedPart = picked ? plan.model.parts.find((x) => x.id === picked || x.panel === picked) : null;
+  const pickedPart = picked ? plan.model.parts.find((x) => x.id === picked || x.panel === picked) ?? (picked.startsWith("bb") ? plan.model.parts.find((x) => x.id === "breadboard") : undefined) : null;
+  // ── handles: the picked part's (or the piece's size), dragged in the 3D or typed in the picked card
+  const handles = React.useMemo(() => (handlesOn ? handlesFor(plan.design, plan.model, picked) : []), [handlesOn, plan.design, plan.model, picked]);
+  const drag = React.useRef<{ h: Handle; base: WoodDesign } | null>(null);
+  const [live, setLive] = React.useState<{ label: string; value: number } | null>(null);
+  const onHandle = React.useCallback((id: string, inches: number, phase: "start" | "move" | "end") => {
+    if (phase === "start") {
+      const h = handles.find((x) => x.id === id);
+      if (!h) return;
+      drag.current = { h, base: plan.design };
+      history.remember(plan.design);
+      setLive({ label: h.label, value: h.value });
+      return;
+    }
+    const d0 = drag.current;
+    if (!d0) return;
+    const v = dragValue(d0.h, d0.h.value, inches);
+    history.setRaw(applied(d0.base, (x) => d0.h.apply(x, v)));
+    setLive(phase === "end" ? null : { label: d0.h.label, value: v });
+    if (phase === "end") drag.current = null;
+  }, [handles, plan.design, history]);
+  const setHandle = (h: Handle, v: number) => update((d) => { h.apply(d, Math.min(h.max, Math.max(h.min, v))); });
+  const removal = removeFor(design, picked);
+  const options = React.useMemo(() => addOptions(design), [design]);
+  const pickedName = pickedPart ? `${labels.get(pickedPart.id) ? `${labels.get(pickedPart.id)} · ` : ""}${pickedPart.name}` : picked === "river" ? "Epoxy river" : picked ? "The top" : null;
   return (
     <div className={s.studio}>
       <div className={s.form}>
+        <BriefCard {...p} onPhoto={setRef} />
         {!p.shop.machines.length ? (
           <section className={s.card} data-wood-empty-shop="">
             <div className={s.cardHead}><h2>Your woodshop is empty</h2></div>
@@ -321,7 +417,6 @@ function DesignTab(p: DesignProps) {
             </div>
           </section>
         ) : null}
-        <BriefCard {...p} />
         <PieceCard design={design} update={update} />
         {design.kind === "table" ? <TableCards design={design} update={update} plan={plan} /> : null}
         {design.kind === "board" ? <BoardCard design={design} update={update} /> : null}
@@ -332,7 +427,36 @@ function DesignTab(p: DesignProps) {
       </div>
       <div className={s.viewer}>
         <div style={{ position: "relative" }}>
-          <Wood3D ref={view} model={plan.model} design={plan.design} labels={labels} explode={explode} backdrop={backdrop} quality={photo ? "photo" : "work"} onPick={setPicked} ariaLabel={`${design.title} in 3D`} />
+          <Wood3D ref={view} model={plan.model} design={plan.design} labels={labels} explode={explode} backdrop={backdrop} quality={photo ? "photo" : "work"} onPick={(id) => { setPicked(id); setAddOpen(false); }} ariaLabel={`${design.title} in 3D`} selected={picked} handles={photo ? [] : handles} onHandle={onHandle} draft={live !== null} />
+          {ref ? (
+            <button type="button" className={`${s.refPhoto} ${refBig ? s.refBig : ""}`} onClick={() => setRefBig((v) => !v)} aria-label={refBig ? "Make your photo small" : "Make your photo bigger"} data-wood-ref-photo="">
+              {/* the person's own picture, from this browser tab: never sent anywhere from here */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={ref.url} alt="Your photo" />
+              <span>Your photo</span>
+            </button>
+          ) : null}
+          {live ? <div className={s.liveChip} data-wood-live="">{live.label}: <b>{fmtIn(live.value)}</b></div> : null}
+          {addOpen ? (
+            <div className={s.addMenu} data-wood-add-menu="" role="menu">
+              {[...new Set(options.map((o) => o.group))].map((g) => (
+                <div key={g} className={s.addGroup}>
+                  <span className={s.label}>{g}</span>
+                  {options.filter((o) => o.group === g).map((o) => (
+                    <button key={o.id} type="button" role="menuitemcheckbox" aria-checked={o.on} className={s.addItem} data-wood-add={o.id} onClick={() => update(o.toggle)}>
+                      <i aria-hidden="true">{o.on ? "✓" : "+"}</i>{o.label}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <div className={s.stageTop}>
+            <button type="button" className={s.stageBtn} aria-pressed={addOpen} data-wood-add-open="" onClick={() => setAddOpen((v) => !v)}>+ Add</button>
+            <button type="button" className={s.stageBtn} disabled={!history.canUndo} onClick={history.undo} data-wood-undo="" aria-label="Undo">↶ Undo</button>
+            <button type="button" className={s.stageBtn} disabled={!history.canRedo} onClick={history.redo} data-wood-redo="" aria-label="Redo">↷ Redo</button>
+            <button type="button" className={s.stageBtn} aria-pressed={handlesOn} onClick={() => setHandlesOn((v) => !v)} data-wood-handles="">Handles</button>
+          </div>
           <div className={s.stageBar}>
             <button type="button" className={s.stageBtn} aria-pressed={explode > 0} data-wood-explode="" onClick={() => setExplode((v) => (v > 0 ? 0 : 1))}>{explode > 0 ? "Put together" : "Pull apart"}</button>
             <button type="button" className={s.stageBtn} aria-pressed={photo} data-wood-photo-mode="" onClick={() => setPhoto((v) => !v)}>Photo mode</button>
@@ -342,19 +466,35 @@ function DesignTab(p: DesignProps) {
               const url = view.current?.photo(photo ? 3 : 2);
               if (url) download(`${(design.title || "wood-studio").replace(/[^\w-]+/g, "-").toLowerCase()}.png`, url);
             }}>Save picture</button>
+            <button type="button" className={`${s.stageBtn} ${s.stageGo}`} onClick={p.goBuild} data-wood-go-build="">Show me how to build it →</button>
           </div>
         </div>
+        <p className={s.hint} data-wood-3d-help="">{handlesOn ? `Click any part, then drag its coloured handles: blue stretches, purple moves, orange bends, green rounds, red makes it thicker. ${picked ? "Click empty space to let go of the part." : ""}` : "Handles are off: turn them on to stretch, move and bend the parts."}</p>
         <div className={s.facts} data-wood-facts="">
           <div className={s.fact}><span>Size</span><b>{size}</b></div>
           <div className={s.fact}><span>Wood</span><b>{roundTo(plan.cut.chargedBf, 1)} bd ft</b><span>{[own ? `${own} of your boards` : plan.cut.boards.length ? "all to buy" : "", plan.cut.unplaced.some((u) => u.piece.fromSlab) ? `${plan.cut.unplaced.filter((u) => u.piece.fromSlab).length} slab${plan.cut.unplaced.filter((u) => u.piece.fromSlab).length === 1 ? "" : "s"} to buy` : ""].filter(Boolean).join(" · ")}</span></div>
           <div className={s.fact}><span>Labor · elapsed</span><b>{roundTo(m.laborHours, 1)} h</b><span>{plan.sched.days} days</span></div>
           <div className={s.fact}><span>Cost · margin</span><b data-wood-cost="">{money(m.totalCost)}</b><span className={m.profit !== null && m.profit < 0 ? s.tRisk : undefined}>{m.margin !== null ? `margin ${pctWords(m.margin)}` : "no price yet"}{m.complete ? "" : " · incomplete"}</span></div>
         </div>
-        {pickedPart ? (
-          <div className={s.card} style={{ gap: 6 }} data-wood-picked="">
-            <div className={s.cardHead}><h3>{labels.get(pickedPart.id) ? `${labels.get(pickedPart.id)} · ` : ""}{pickedPart.name}</h3><button type="button" className={s.quiet} onClick={() => setPicked(null)}>Close</button></div>
-            <p className={s.soft}>{pickedPart.qty} × {fmtIn(pickedPart.t)} × {fmtIn(pickedPart.w)} × {fmtIn(pickedPart.l)} · {pickedPart.material === "steel" ? "steel (bought)" : speciesName(pickedPart.species)}{pickedPart.lam ? ` · glued up from ${pickedPart.lam.layers} layers of ${fmtIn(pickedPart.lam.layerT)}` : ""}</p>
-            {pickedPart.note ? <p className={s.hint}>{pickedPart.note}</p> : null}
+        {picked ? (
+          <div className={s.card} style={{ gap: 8 }} data-wood-picked="">
+            <div className={s.cardHead}><h3>{pickedName}</h3><button type="button" className={s.quiet} onClick={() => setPicked(null)}>Done</button></div>
+            {pickedPart ? <p className={s.soft}>{pickedPart.qty} × {fmtIn(pickedPart.t)} × {fmtIn(pickedPart.w)} × {fmtIn(pickedPart.l)} · {pickedPart.material === "steel" ? "steel (bought)" : speciesName(pickedPart.species)}{pickedPart.lam ? ` · glued up from ${pickedPart.lam.layers} layers of ${fmtIn(pickedPart.lam.layerT)}` : ""}</p> : null}
+            {pickedPart?.note ? <p className={s.hint}>{pickedPart.note}</p> : null}
+            {handles.length ? (
+              <div className={s.handleRows} data-wood-handle-rows="">
+                {handles.map((h) => (
+                  <div key={h.id} className={s.handleRow}>
+                    <i className={s.handleDot} data-kind={h.kind} aria-hidden="true" />
+                    <span>{h.label}</span>
+                    <button type="button" className={`${s.btn} ${s.small}`} aria-label={`${h.label}: less`} onClick={() => setHandle(h, h.value - Math.max(h.step, h.id.endsWith("len") || h.id.endsWith("wid") ? 1 : h.step * 2))}>−</button>
+                    <b className={s.tab}>{fmtIn(h.value)}</b>
+                    <button type="button" className={`${s.btn} ${s.small}`} aria-label={`${h.label}: more`} onClick={() => setHandle(h, h.value + Math.max(h.step, h.id.endsWith("len") || h.id.endsWith("wid") ? 1 : h.step * 2))}>+</button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {removal ? <div><button type="button" className={`${s.btn} ${s.small} ${s.danger}`} data-wood-remove="" onClick={() => { update(removal.apply); setPicked(null); }}>{removal.label}</button></div> : null}
           </div>
         ) : null}
         {plan.model.notes.map((n) => <p key={n} className={s.hint}>{n}</p>)}
@@ -365,44 +505,167 @@ function DesignTab(p: DesignProps) {
   );
 }
 
-function BriefCard({ shop, setShop, inv, meta, setDesign, design }: DesignProps) {
+const IDEAS: ReadonlyArray<{ label: string; words: string }> = [
+  { label: "Curved-leg coffee table", words: "A walnut coffee table, 48 by 24, with curved legs swept out to the corners, rounded corners and a lower shelf." },
+  { label: "Round oak dining table", words: "A round white oak dining table for six on a pedestal, with a round-over edge." },
+  { label: "End-grain butcher block", words: "An end-grain butcher block in maple and walnut, 20 by 16, 2 1/2 inches thick, with finger grips and rubber feet." },
+  { label: "Waterfall coffee table", words: "A waterfall coffee table in black walnut with a lower shelf." },
+  { label: "Random-strip cutting board", words: "A random strip cutting board from walnut, maple, cherry and purpleheart with a juice groove." },
+  { label: "Butcher-block countertop", words: "A maple butcher block countertop, 96 by 25 1/2, 1 1/2 inches thick." },
+];
+
+const READING_WORDS: ReadonlyArray<[number, string]> = [[0, "Reading…"], [4, "Working out the legs and the top…"], [10, "Matching the woods…"], [18, "Still reading — a photo takes a little longer…"], [40, "Nearly there…"]];
+
+/** The picture as it is sent: re-drawn at most 1600 px, a JPEG on white — the camera's own data is not in it. */
+async function prepPhoto(file: File): Promise<{ file: File; w: number; h: number }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("That picture could not be opened — it may be damaged. Try another JPG, PNG or WEBP."));
+      el.src = url;
+    });
+    if (Math.min(img.naturalWidth, img.naturalHeight) < 200) throw new Error("That picture is too small to read. Use a larger photo.");
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(64, Math.round(img.naturalWidth * scale));
+    const h = Math.max(64, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const g = canvas.getContext("2d");
+    if (!g) throw new Error("This browser could not prepare the picture. Try another browser.");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, w, h);
+    g.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    if (!blob) throw new Error("This browser could not prepare the picture. Try another browser.");
+    return { file: new File([blob], "wood-reference.jpg", { type: "image/jpeg" }), w, h };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function BriefCard({ shop, setShop, inv, meta, setDesign, design, onPhoto }: DesignProps & { onPhoto: (r: Ref) => void }) {
   const [text, setText] = React.useState("");
-  const [busy, setBusy] = React.useState(false);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
   const [brief, setBrief] = React.useState<Brief | null>(null);
-  const [by, setBy] = React.useState<"rules" | "rules+ai">("rules");
+  const [by, setBy] = React.useState<string>("rules");
+  const [summary, setSummary] = React.useState("");
+  const [note, setNote] = React.useState<string | null>(null);
   const [concepts, setConcepts] = React.useState<Concept[] | null>(null);
   const [chosen, setChosen] = React.useState<string | null>(null);
+  const [pic, setPic] = React.useState<{ file: File; w: number; h: number; url: string } | null>(null);
+  const fileRef = React.useRef<HTMLInputElement>(null);
+  const mic = useDictation(text, setText);
+  const run = React.useRef(0);
+  React.useEffect(() => () => { if (pic) URL.revokeObjectURL(pic.url); }, [pic]);
+  const pick = async (file: File | null | undefined) => {
+    if (!file) return;
+    setError(null);
+    const refused = refusedPick(file);
+    if (refused) return setError(refused.replace(/of the deck/g, "of the piece"));
+    try {
+      const p = await prepPhoto(file);
+      setPic({ ...p, url: URL.createObjectURL(p.file) });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "That picture could not be opened.");
+    }
+  };
   const read = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
-    const r = await readWoodBrief(text).catch(() => null);
-    setBusy(false);
-    if (!r || !r.ok) return;
-    setBrief(r.brief);
-    setBy(r.by);
-    setConcepts(conceptsFor(r.brief, shop, inv, meta.id).concepts);
-    setChosen(null);
+    if (busy || (!text.trim() && !pic)) return;
+    if (mic.listening) mic.stop();
+    const my = ++run.current;
+    setError(null);
+    const started = Date.now();
+    setBusy(pic ? "Looking at the photo…" : READING_WORDS[0][1]);
+    const tick = setInterval(() => {
+      if (run.current !== my) return;
+      const sec = (Date.now() - started) / 1000;
+      setBusy([...READING_WORDS].reverse().find(([at]) => sec >= at)?.[1] ?? READING_WORDS[0][1]);
+    }, 1000);
+    try {
+      const form = new FormData();
+      form.set("words", text.slice(0, 2000));
+      if (pic) {
+        form.set("file", pic.file);
+        form.set("w", String(pic.w));
+        form.set("h", String(pic.h));
+      }
+      const r = await readWoodRequest(form);
+      if (run.current !== my) return;
+      if (!r.ok) return setError(r.error);
+      setBrief(r.brief);
+      setBy(r.by);
+      setSummary(r.summary);
+      setNote(r.note);
+      const list = conceptsFor(r.brief, shop, inv, meta.id).concepts;
+      setConcepts(list);
+      // the one they asked for goes straight into the 3D
+      if (list[0]) {
+        setDesign(list[0].design);
+        setChosen(list[0].id);
+      }
+      onPhoto(r.fromPhoto && pic ? { url: pic.url, name: pic.file.name } : null);
+    } catch {
+      if (run.current === my) setError("It could not be sent. Check the connection and try again.");
+    } finally {
+      clearInterval(tick);
+      if (run.current === my) setBusy(null);
+    }
   };
   const rateMissing = brief?.laborRate !== null && brief?.laborRate !== undefined && shop.workers.some((w) => w.rate === null);
+  const reader = by === "rules" ? "plain-words reader" : /^claude/i.test(by) ? `read by Claude · ${by}` : `read by ${by}`;
+  const notes = brief ? describeNotes(brief) : [];
   return (
-    <section className={s.card} data-wood-brief="">
+    <section className={`${s.card} ${s.startCard}`} data-wood-brief="">
       <div className={s.cardHead}>
-        <h2><span className={s.num}>AI</span>Describe it</h2>
-        <span className={s.label}>{by === "rules+ai" ? "read with AI" : "plain-words reader"}</span>
+        <h2><span className={s.num}>AI</span>What do you want to make?</h2>
+        <span className={s.label}>{brief ? reader : "say it · type it · show a photo"}</span>
       </div>
+      <p className={s.soft}>Describe it the way you would to a woodworker — <i>“a walnut coffee table with curved legs and a shelf”</i>, <i>“an end-grain butcher block, maple and walnut”</i> — or show a photo of one you like. The studio draws it, then plans every cut and every step.</p>
       <label className={s.field}>
-        <span>What do you want to make?</span>
-        <textarea className={s.textarea} value={text} data-wood-brief-text="" placeholder="A walnut dining table for six. Three designs using my materials and tools. I want to sell it for $1,000; my labor costs $40 an hour." onChange={(e) => setText(e.target.value)} />
+        <span>In your words</span>
+        <textarea className={s.textarea} value={text} data-wood-brief-text="" placeholder="A walnut dining table for six with curved legs swept to the corners and breadboard ends. I want to sell it for $2,400; my labor costs $45 an hour." onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) read(); }} />
       </label>
-      <div className={s.headActions}>
-        <button type="button" className={`${s.btn} ${s.primary}`} disabled={busy || !text.trim()} onClick={read} data-wood-brief-go="">{busy ? "Reading…" : "Design it"}</button>
-        <span className={s.hint}>The AI only reads your words; every design, size and price is worked out by the studio’s own engines from your shop and your wood.</span>
+      <div className={s.startActions}>
+        {mic.supported ? (
+          <button type="button" className={`${s.btn} ${mic.listening ? s.listening : ""}`} aria-pressed={mic.listening} onClick={mic.toggle} data-wood-mic="">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" /></svg>
+            {mic.listening ? "Listening… tap to stop" : "Say it"}
+          </button>
+        ) : null}
+        <button type="button" className={s.btn} onClick={() => fileRef.current?.click()} data-wood-photo-pick="">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="2" /><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M8 6l1.5-2h5L16 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+          {pic ? "Another photo" : "Add a photo"}
+        </button>
+        <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} data-wood-photo-input="" />
+        <button type="button" className={`${s.btn} ${s.primary}`} disabled={!!busy || (!text.trim() && !pic)} onClick={read} data-wood-brief-go="">{busy ?? (pic ? "Copy it from the photo" : "Design it")}</button>
       </div>
+      {mic.error ? <p className={s.tRisk} style={{ fontSize: 12.5 }}>{mic.error}</p> : null}
+      {pic ? (
+        <div className={s.picRow} data-wood-photo-picked="">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={pic.url} alt="The photo to copy" />
+          <span className={s.hint}>The AI copies the piece in the photo — its legs, its top, its woods — and judges the sizes from its proportions; you confirm them. Add a note above to change anything (“make it 60 in. long”).</span>
+          <button type="button" className={s.quiet} onClick={() => { setPic(null); onPhoto(null); }}>Remove</button>
+        </div>
+      ) : null}
+      {!brief && !pic ? (
+        <div className={s.chips} data-wood-ideas="">
+          {IDEAS.map((x) => <button key={x.label} type="button" className={s.idea} onClick={() => setText(x.words)}>{x.label}</button>)}
+        </div>
+      ) : null}
+      {error ? <Note tone="risk" title={error} /> : null}
+      {summary ? <p className={s.heardLine} data-wood-heard-summary="">“{summary}”</p> : null}
       {brief ? (
         <div className={s.chips} data-wood-brief-heard="">
           {brief.heard.length ? brief.heard.map((h) => <span key={h} className={s.chip}>{h.replace(/^[a-z-]+$/, (x) => speciesOf(x)?.name ?? (USE_SIZES[x as TableUse]?.label ?? x))}</span>) : <span className={s.hint}>Nothing specific heard — starting from the usual sizes.</span>}
         </div>
       ) : null}
+      {notes.map((n) => <p key={n} className={s.hint}>{n}</p>)}
+      {note ? <p className={s.hint} data-wood-reader-note="">{note}</p> : null}
       {rateMissing ? (
         <div className={s.headActions}>
           <button type="button" className={`${s.btn} ${s.small}`} onClick={() => setShop({ ...shop, workers: shop.workers.map((w) => (w.rate === null ? { ...w, rate: brief!.laborRate } : w)) })}>Keep ${brief!.laborRate} an hour as your labor cost</button>
@@ -427,13 +690,13 @@ function BriefCard({ shop, setShop, inv, meta, setDesign, design }: DesignProps)
                 </span>
                 {c.uses.length ? <ul>{c.uses.slice(0, 3).map((u) => <li key={u}>{u}</li>)}</ul> : null}
                 {c.challenges.length ? <ul>{c.challenges.slice(0, 2).map((u) => <li key={u} className={s.tRisk}>{u}</li>)}</ul> : null}
-                <span className={s.label}>{chosen === c.id ? "In the editor" : "Use this design"}</span>
+                <span className={s.label}>{chosen === c.id ? "In the 3D now" : "Use this design"}</span>
               </button>
             );
           })}
         </div>
       ) : null}
-      {concepts && chosen && design ? <p className={s.hint}>Everything below now edits this design; the 3D, the cut list, the plan and the price follow every change.</p> : null}
+      {concepts && chosen && design ? <p className={s.hint}>Now play with it: click a part in the 3D and drag its handles, or change anything below — the cut list, the plan and the price follow every change.</p> : null}
     </section>
   );
 }
@@ -442,7 +705,7 @@ function PieceCard({ design, update }: { design: WoodDesign; update: Update }) {
   return (
     <section className={s.card}>
       <div className={s.cardHead}><h2><span className={s.num}>1</span>The piece</h2></div>
-      <Seg label="What it is" name="kind" value={design.kind} options={[{ id: "table", label: "Table" }, { id: "board", label: "Cutting board" }, { id: "box", label: "Box" }]} onChange={(v) => update((d) => { d.kind = v; d.title = v === "table" ? USE_SIZES[d.table.use].label : v === "board" ? "Cutting board" : "Keepsake box"; if (v === "board") { d.finish = "howard-bbc"; d.glue = "titebond-3"; } })} />
+      <Seg label="What it is" name="kind" value={design.kind} options={[{ id: "table", label: "Table" }, { id: "board", label: "Board · butcher block" }, { id: "box", label: "Box" }]} onChange={(v) => update((d) => { d.kind = v; d.title = v === "table" ? USE_SIZES[d.table.use].label : v === "board" ? "Cutting board" : "Keepsake box"; if (v === "board") { d.finish = "howard-bbc"; d.glue = "titebond-3"; } })} />
       <label className={s.field}>
         <span>Name</span>
         <input className={s.input} value={design.title} data-wood-title="" onChange={(e) => update((d) => { d.title = e.target.value; })} />
@@ -506,16 +769,27 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
       </section>
       <section className={s.card} data-wood-card="base">
         <div className={s.cardHead}><h2><span className={s.num}>3</span>Base</h2></div>
-        <Seg label="Base" name="base" value={t.base.style} options={[{ id: "legs", label: "Legs" }, { id: "trestle", label: "Trestle" }, { id: "pedestal", label: "Pedestal" }, { id: "metal-u", label: "Steel U" }, { id: "metal-x", label: "Steel X" }]} onChange={(v) => update((d) => { d.table.base.style = v; if (v === "pedestal") d.table.aprons.on = false; if (v === "legs" && !d.table.aprons.on) d.table.aprons.on = true; })} />
+        <Seg label="Base" name="base" value={t.base.style} options={[{ id: "legs", label: "Legs" }, { id: "waterfall", label: "Waterfall" }, { id: "trestle", label: "Trestle" }, { id: "pedestal", label: "Pedestal" }, { id: "hairpin", label: "Hairpin" }, { id: "metal-u", label: "Steel U" }, { id: "metal-x", label: "Steel X" }]} onChange={(v) => update((d) => { d.table.base.style = v; if (v === "pedestal" || v === "waterfall" || v === "hairpin") d.table.aprons.on = false; if (v === "legs" && !d.table.aprons.on) d.table.aprons.on = true; if (v === "waterfall") { d.table.top.kind = "boards"; d.table.top.shape = "rect"; } })} />
+        {t.base.style === "waterfall" ? <p className={s.hint}>The top folds down both ends: one long panel of boards is glued, then cut in three at 45° and folded up, so the grain runs on unbroken over each corner.</p> : null}
         {leg ? (
           <>
-            <Seg label="Legs" name="legs" value={t.legs.style} options={[{ id: "straight", label: "Straight" }, { id: "tapered", label: "Tapered" }, { id: "splayed", label: "Angled (splayed)" }]} onChange={(v) => update((d) => { d.table.legs.style = v; })} />
+            <Seg label="Legs" name="legs" value={t.legs.style} options={(["straight", "tapered", "splayed", "curved", "round"] as const).map((id) => ({ id, label: LEG_LABEL[id] }))} onChange={(v) => update((d) => { d.table.legs.style = v; })} />
             <div className={s.row3}>
               <LenField label="Leg size" name="leg-size" value={t.legs.sizeIn} min={1} max={6} onChange={(v) => update((d) => { d.table.legs.sizeIn = v; })} />
-              {t.legs.style === "tapered" ? <LenField label="Tapers to" value={t.legs.taperToIn} min={0.5} max={6} onChange={(v) => update((d) => { d.table.legs.taperToIn = v; })} /> : null}
+              {t.legs.style === "tapered" || t.legs.style === "curved" || t.legs.style === "round" ? <LenField label="At the foot" name="leg-foot" value={t.legs.taperToIn} min={0.5} max={6} onChange={(v) => update((d) => { d.table.legs.taperToIn = v; })} /> : null}
               {t.legs.style === "splayed" ? <NumField label="Splay" value={t.legs.splayDeg} min={0} max={20} step={0.5} suffix="°" onChange={(v) => update((d) => { d.table.legs.splayDeg = v ?? 0; })} /> : null}
               <LenField label="Set in from the edge" value={t.legs.insetIn} min={0} max={18} onChange={(v) => update((d) => { d.table.legs.insetIn = v; })} />
             </div>
+            {t.legs.style === "curved" ? (
+              <>
+                <div className={s.row2}>
+                  <LenField label="Curve (how far the foot sweeps)" name="leg-curve" value={t.legs.curveIn} min={0.5} max={8} onChange={(v) => update((d) => { d.table.legs.curveIn = v; })} />
+                  <Pick label="Sweeps toward" name="leg-curve-to" value={t.legs.curveTo} options={[{ id: "corners", label: "The corners" }, { id: "ends", label: "The ends" }, { id: "sides", label: "The sides" }]} onChange={(v) => update((d) => { d.table.legs.curveTo = v; })} />
+                </div>
+                <p className={s.hint}>Tip: in the 3D, click a leg and drag its orange handle at the foot to bend it.</p>
+              </>
+            ) : null}
+            {t.legs.style !== "round" && t.legs.style !== "splayed" ? <LenField label="Round the leg corners (radius)" name="leg-round" value={t.legs.roundIn} min={0} max={1.5} hint={t.legs.roundIn ? "Routed with a round-over bit, stopped at the apron joint." : "0 = crisp corners."} onChange={(v) => update((d) => { d.table.legs.roundIn = v; })} /> : null}
             <Check label="Aprons" checked={t.aprons.on} onChange={(v) => update((d) => { d.table.aprons.on = v; })} />
             {t.aprons.on ? (
               <div className={s.row3}>
@@ -524,8 +798,20 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
                 <LenField label="Set back from the leg" value={t.aprons.setbackIn} min={0} max={1} onChange={(v) => update((d) => { d.table.aprons.setbackIn = v; })} />
               </div>
             ) : null}
-            <Seg label="Low stretchers" value={t.stretcher.style} options={[{ id: "none", label: "None" }, { id: "h", label: "H stretcher" }, { id: "box", label: "Box" }]} onChange={(v) => update((d) => { d.table.stretcher.style = v; })} />
-            {t.stretcher.style !== "none" ? <LenField label="Stretcher height" value={t.stretcher.heightIn} min={2} max={20} onChange={(v) => update((d) => { d.table.stretcher.heightIn = v; })} /> : null}
+            {!t.shelf.on ? <Seg label="Low stretchers" value={t.stretcher.style} options={[{ id: "none", label: "None" }, { id: "h", label: "H stretcher" }, { id: "box", label: "Box" }]} onChange={(v) => update((d) => { d.table.stretcher.style = v; })} /> : null}
+            {t.stretcher.style !== "none" && !t.shelf.on ? <LenField label="Stretcher height" value={t.stretcher.heightIn} min={2} max={20} onChange={(v) => update((d) => { d.table.stretcher.heightIn = v; })} /> : null}
+          </>
+        ) : null}
+        {leg || t.base.style === "waterfall" ? (
+          <>
+            <Check label="Lower shelf" name="shelf" checked={t.shelf.on} onChange={(v) => update((d) => { d.table.shelf.on = v; if (v) d.table.shelf.heightIn = Math.max(4, Math.round(d.table.heightIn * 0.3 * 2) / 2); })} />
+            {t.shelf.on ? (
+              <div className={s.row2}>
+                <LenField label="Shelf height (to its top)" name="shelf-h" value={t.shelf.heightIn} min={2} max={30} onChange={(v) => update((d) => { d.table.shelf.heightIn = v; })} />
+                <LenField label="Shelf thickness" value={t.shelf.thickIn} min={0.5} max={1.5} onChange={(v) => update((d) => { d.table.shelf.thickIn = v; })} />
+              </div>
+            ) : null}
+            {t.shelf.on ? <p className={s.hint}>{leg ? "The shelf rides on two rails between the legs (they replace the low stretchers), screwed from below so it can move." : "The shelf is let into a dado in each side and glued: it also stiffens the waterfall."}</p> : null}
           </>
         ) : null}
         {t.base.style === "trestle" ? (
@@ -539,10 +825,10 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
           </>
         ) : null}
         {t.base.style === "pedestal" ? <div className={s.row2}><LenField label="Column" value={t.pedestal.columnIn} min={2.5} max={12} onChange={(v) => update((d) => { d.table.pedestal.columnIn = v; })} /><LenField label="Foot height" value={t.pedestal.footHIn} min={1.5} max={6} onChange={(v) => update((d) => { d.table.pedestal.footHIn = v; })} /></div> : null}
-        {t.base.style === "metal-u" || t.base.style === "metal-x" ? (
+        {t.base.style === "metal-u" || t.base.style === "metal-x" || t.base.style === "hairpin" ? (
           <div className={s.row3}>
             <Pick label="Steel" value={t.metal.color} options={[{ id: "black", label: "Black" }, { id: "raw", label: "Raw steel" }, { id: "bronze", label: "Bronze" }]} onChange={(v) => update((d) => { d.table.metal.color = v; })} />
-            <LenField label="Tube" value={t.metal.tubeIn} min={1} max={4} onChange={(v) => update((d) => { d.table.metal.tubeIn = v; })} />
+            {t.base.style !== "hairpin" ? <LenField label="Tube" value={t.metal.tubeIn} min={1} max={4} onChange={(v) => update((d) => { d.table.metal.tubeIn = v; })} /> : <span />}
             <LenField label="In from the ends" value={t.metal.insetIn} min={0} max={24} onChange={(v) => update((d) => { d.table.metal.insetIn = v; })} />
           </div>
         ) : null}
@@ -556,14 +842,16 @@ function BoardCard({ design, update }: { design: WoodDesign; update: Update }) {
   const b = design.board;
   return (
     <section className={s.card} data-wood-card="board">
-      <div className={s.cardHead}><h2><span className={s.num}>2</span>The board</h2></div>
+      <div className={s.cardHead}><h2><span className={s.num}>2</span>{BOARD_USE_LABEL[b.use]}</h2></div>
+      <Seg label="Kind" name="board-use" value={b.use} options={(["cutting", "block", "counter"] as BoardUse[]).map((id) => ({ id, label: id === "cutting" ? "Cutting board" : id === "block" ? "Butcher block" : "Countertop / island" }))} onChange={(v) => update((d) => { const woods = d.board.woods; d.board = { ...defaultBoard(v === "block" ? "end" : d.board.grain === "face" ? "edge" : d.board.grain, v), woods }; d.title = BOARD_USE_LABEL[v]; })} />
       <Seg label="Grain" name="grain" value={b.grain} options={[{ id: "edge", label: "Edge grain" }, { id: "end", label: "End grain" }, { id: "face", label: "Face grain" }]} onChange={(v) => update((d) => { d.board.grain = v; if (v === "end") { d.board.pattern = "checker"; d.board.stripIn = 1.5; d.board.thickIn = Math.max(1.5, d.board.thickIn); } if (v === "face") { d.board.stripIn = 5; d.board.thickIn = 1; } })} />
       <div className={s.row3}>
-        <LenField label="Length" name="b-length" value={b.lengthIn} min={6} max={40} onChange={(v) => update((d) => { d.board.lengthIn = v; })} />
-        <LenField label="Width" name="b-width" value={b.widthIn} min={4} max={30} onChange={(v) => update((d) => { d.board.widthIn = v; })} />
-        <LenField label="Thickness" value={b.thickIn} min={0.5} max={4} onChange={(v) => update((d) => { d.board.thickIn = v; })} />
+        <LenField label="Length" name="b-length" value={b.lengthIn} min={6} max={b.use === "counter" ? 144 : 48} onChange={(v) => update((d) => { d.board.lengthIn = v; })} />
+        <LenField label="Width" name="b-width" value={b.widthIn} min={4} max={b.use === "counter" ? 48 : 30} onChange={(v) => update((d) => { d.board.widthIn = v; })} />
+        <LenField label="Thickness" name="b-thick" value={b.thickIn} min={0.5} max={6} onChange={(v) => update((d) => { d.board.thickIn = v; })} />
       </div>
-      <Seg label="Pattern" value={b.pattern} options={(b.grain === "end" ? [{ id: "checker", label: "Checkerboard" }, { id: "brick", label: "Brick" }, { id: "stripes", label: "Stripes" }, { id: "solid", label: "One wood" }] : [{ id: "stripes", label: "Stripes" }, { id: "solid", label: "One wood" }]) as Array<{ id: typeof b.pattern; label: string }>} onChange={(v) => update((d) => { d.board.pattern = v; })} />
+      <Seg label="Pattern" name="pattern" value={b.pattern} options={(b.grain === "end" ? [{ id: "checker", label: "Checkerboard" }, { id: "brick", label: "Brick" }, { id: "stripes", label: "Stripes" }, { id: "random", label: "Random" }, { id: "solid", label: "One wood" }] : b.grain === "edge" ? [{ id: "stripes", label: "Stripes" }, { id: "random", label: "Random strips" }, { id: "solid", label: "One wood" }] : [{ id: "stripes", label: "Stripes" }, { id: "solid", label: "One wood" }]) as Array<{ id: typeof b.pattern; label: string }>} onChange={(v) => update((d) => { d.board.pattern = v; if (v === "random" && d.board.woods.length < 3) d.board.woods = [...d.board.woods, "cherry", "white-oak"].slice(0, 4); })} />
+      {b.pattern === "random" ? <div className={s.headActions}><button type="button" className={`${s.btn} ${s.small}`} data-wood-shuffle="" onClick={() => update((d) => { d.board.seed = (d.board.seed * 7 + 13) % 9973; })}>Shuffle the strips</button><span className={s.hint}>Mixed widths from about half to one and a half times the strip width, never the same wood twice side by side.</span></div> : null}
       <div className={s.field}>
         <span>Woods across it, in order</span>
         <div className={s.chips}>

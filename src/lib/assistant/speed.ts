@@ -6,11 +6,11 @@ import "server-only";
 // are kept a few minutes, so a conversation's turns don't each ask the database for them again.
 import { db } from "@/lib/db";
 import { readPrefs } from "@/lib/assistant/prefs";
-import { engineFor, keywordsFrom, type OperatorEngine, type WordSources } from "@/lib/assistant/words";
+import { engineFor, keywordsFrom, liveVoiceFor, type OperatorEngine, type WordSources } from "@/lib/assistant/words";
 
 const MINE_MS = 5_000;
 const RECORDS_MS = 5 * 60_000;
-type Mine = { at: number; engine: OperatorEngine; words: string[] };
+type Mine = { at: number; engine: OperatorEngine; words: string[]; live: boolean };
 type Records = { at: number; src: Omit<WordSources, "mine"> };
 const mine = new Map<string, Mine>();
 const records = new Map<string, Records>();
@@ -23,7 +23,8 @@ async function readMine(organizationId: string, userId: string): Promise<Mine> {
   const hit = mine.get(key);
   if (hit && Date.now() - hit.at < MINE_MS) return hit;
   const [user, prefs] = await Promise.all([db.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } }), readPrefs(organizationId, userId)]);
-  const fresh: Mine = { at: Date.now(), engine: engineFor(Boolean(user?.isPlatformAdmin), prefs.engine), words: prefs.words };
+  const engine = engineFor(Boolean(user?.isPlatformAdmin), prefs.engine);
+  const fresh: Mine = { at: Date.now(), engine, words: prefs.words, live: liveVoiceFor(engine, prefs.voice) };
   mine.set(key, fresh);
   trim(mine);
   return fresh;
@@ -35,6 +36,15 @@ export async function operatorEngine(organizationId: string, userId: string): Pr
     return (await readMine(organizationId, userId)).engine;
   } catch {
     return "classic";
+  }
+}
+
+/** Whether this person's live conversations run on the realtime voice line (lib/assistant/liveCall). Never throws. */
+export async function operatorLiveVoice(organizationId: string, userId: string): Promise<boolean> {
+  try {
+    return (await readMine(organizationId, userId)).live;
+  } catch {
+    return false;
   }
 }
 

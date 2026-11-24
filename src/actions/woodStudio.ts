@@ -18,6 +18,8 @@ import { cleanSpeciesId } from "@/lib/wood/design";
 import { enforceRateLimit, HOUR } from "@/lib/rateLimit";
 import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { logServerError } from "@/lib/server-events";
+import { readWoodWithAi, woodPicture, woodProviders } from "@/lib/wood/aiServer";
+import { briefFromReading } from "@/lib/wood/describe";
 
 type Gate = { ok: true; org: string; userId: string; who: string | null } | { ok: false; error: string };
 
@@ -192,6 +194,43 @@ export async function readWoodBrief(text: string): Promise<Res<{ brief: Brief; b
     console.warn(`[wood-studio] brief read failed: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: true, brief: rules, by: "rules" };
   }
+}
+
+// ── Describe it, say it, or show a photo (2026-11-24) ───────────────────────────────────────────────────────────
+
+export type WoodRequestResult =
+  | { ok: true; brief: Brief; by: string; summary: string; assumed: string[]; note: string | null; fromPhoto: boolean }
+  | { ok: false; error: string; retry: boolean };
+
+/**
+ * WHAT THEY WANT, READ (the owner: "describe what kind of a coffee table … say or write the design … upload any
+ * picture … and you would copy it"). The form: `words` (typed, or said and typed by the browser), and optionally a
+ * photo (`file`, shrunk by the browser, with its pixels `w`, `h`). Back: a brief — the plain-words reader's, with the
+ * AI's reading under it — that the studio turns into "As you described it" / "Copied from your photo".
+ */
+export async function readWoodRequest(form: FormData): Promise<WoodRequestResult> {
+  const g = await gate();
+  if (!g.ok) return { ok: false, error: g.error, retry: false };
+  const words = String(form.get("words") ?? "").slice(0, 2000);
+  const picked = await woodPicture(form);
+  if (!picked.ok) return { ok: false, error: picked.error, retry: false };
+  const pic = picked.pic;
+  if (!words.trim() && !pic) return { ok: false, error: "Say or type what you want to make, or add a photo.", retry: false };
+  const rules = readBrief(words);
+  const rulesOnly = (note: string | null): WoodRequestResult => ({ ok: true, brief: rules, by: "rules", summary: "", assumed: [], note, fromPhoto: false });
+  if (!woodProviders().length) return pic ? { ok: false, error: "Reading a photo needs the AI key on the server.", retry: false } : rulesOnly(null);
+  try {
+    await enforceRateLimit(`wood-read:${g.userId}`, 40, HOUR, "reads");
+  } catch {
+    return pic ? { ok: false, error: "That is a lot of reads this hour — try again a little later.", retry: false } : rulesOnly("The AI is resting for this hour: the plain-words reader read it.");
+  }
+  const res = await readWoodWithAi(words, pic, { organizationId: g.org });
+  if (!res.ok) {
+    if (!pic && res.reason !== "not-wood") return rulesOnly(`${res.error} The plain-words reader read it instead.`);
+    return { ok: false, error: res.error, retry: res.reason === "busy" || res.reason === "unreadable" };
+  }
+  const brief = briefFromReading(res.reading, words, pic ? "photo" : "words");
+  return { ok: true, brief, by: res.by, summary: res.reading.summary, assumed: res.reading.assumed, note: res.fallback, fromPhoto: !!pic };
 }
 
 export async function woodStudioState(): Promise<Res<{ shop: ShopProfile; inventory: Inventory; projects: ProjectRow[] }>> {

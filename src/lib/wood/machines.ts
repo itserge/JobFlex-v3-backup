@@ -71,6 +71,7 @@ export const HAND_PLANES: ReadonlyArray<{ id: string; label: string }> = [
   { id: "jointer", label: "Jointer plane (No. 7)" },
   { id: "shoulder", label: "Shoulder plane" },
   { id: "router-plane", label: "Router plane" },
+  { id: "spokeshave", label: "Spokeshave (for curves)" },
 ];
 
 export const HAND_SAWS: ReadonlyArray<{ id: string; label: string }> = [

@@ -102,7 +102,7 @@ export function piecesOf(model: Model, joints: readonly Joint[], shop: ShopProfi
   const out: Piece[] = [];
   let letter = 0;
   for (const p of model.parts) {
-    if (p.bought || (p.material !== "wood" && p.material !== "plywood")) continue;
+    if (p.bought || p.drawOnly || (p.material !== "wood" && p.material !== "plywood")) continue;
     const L = lens.get(p.id) ?? p.l;
     const label = LETTERS[letter % 26] + (letter >= 26 ? String(Math.floor(letter / 26)) : "");
     letter++;

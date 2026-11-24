@@ -45,6 +45,8 @@ import { workspaceOf } from "@/lib/editionAccess";
 import { unlockedByEdition } from "@/lib/editions";
 import { canUseDesignStudio } from "@/lib/design/access";
 import { canUseWoodStudio, WOOD_HREF } from "@/lib/wood/access";
+import { canUseAdvisor } from "@/lib/advisor/access";
+import { ADVISOR_HREF } from "@/lib/advisor/gate";
 import type { NavView } from "@/components/v3/blueprint-shell/nav-role";
 import { UpgradeGate } from "@/components/v3/upgrade-gate/upgrade-gate";
 import { isCustomBlockedPath, PLAN_ENDED_MARK, TOOLS_MARK } from "@/lib/customPlan";
@@ -74,6 +76,7 @@ import { TrialRibbon } from "@/components/v3/trial-card/trial-card";
 import { PaymentRibbon } from "@/components/v3/payment-ribbon/payment-ribbon";
 import { tourView, type TourView } from "@/lib/onboarding/progress";
 import { OnboardingTour } from "@/components/v3/onboarding-tour/onboarding-tour";
+import { AdvisorLauncher } from "@/components/v3/advisor/advisor-launcher";
 import { phoneSetupView, type PhoneSetupView } from "@/lib/phoneSetup";
 import { PhoneSetupSheet } from "@/components/company-setup/phone-setup-sheet";
 
@@ -157,6 +160,9 @@ export default async function DashboardBlueprintLayout({
   let tour: TourView | null = null;
   // A sign-up by text owes "Finish setting up your company" (lib/phoneSetup) — the owner's, until it is saved.
   let phoneSetup: PhoneSetupView | null = null;
+  // The Business Advisor's floating button (stage 12): for the same people its menu row is drawn for, less a limited
+  // seat (the Advisor is the owner's and the managers'). The button's own action asks the lock again on the server.
+  let advisorButton = false;
   try {
     const ctx = await requireOrg();
     role = ctx.role;
@@ -195,11 +201,14 @@ export default async function DashboardBlueprintLayout({
     // The Home Design Studio (lib/design/access): its sidebar row is drawn only for the accounts it opens to.
     // Yard and Lawn Works (lib/lawn/access — on sale since 2026-11-20): its row is drawn for whoever holds it — the
     // tool on a new plan, a preview account — and for nobody else (the menu shows only what the shop has).
-    const [ws, designPreview, woodPreview] = await Promise.all([
+    const [ws, designPreview, woodPreview, advisorOpen] = await Promise.all([
       workspaceOf(ctx.organizationId).catch(() => null),
       isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseDesignStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
       // Wood Studio (lib/wood/access, an admin test since 2026-11-20): its row is drawn only for the accounts it opens to.
       isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseWoodStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
+      // Business Advisor (lib/advisor/access, an internal test since 2026-11-23): its row is drawn only for a tester named
+      // in Admin → Business Advisor, in the company they were added in, while the switch there is on.
+      canUseAdvisor(ctx.user, ctx.organizationId).catch(() => false),
     ]);
     // Read off the blocked list already in hand (no second trip to the database): a live new-plan shop's list carries
     // the new plans' mark and every address it does not hold — the lawn's is open when it is not among them. A
@@ -213,8 +222,9 @@ export default async function DashboardBlueprintLayout({
     // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
     // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
     if (ws) navView = { workspace: ws.workspace, unlocked: ws.deckLevel !== "none" ? [...unlockedByEdition("deck")] : [], switchable: ws.switchable };
-    const listed = [...(designPreview ? ["/dashboard/design-studio"] : []), ...(woodPreview ? [WOOD_HREF] : []), ...(lawnOpen ? [LAWN_HREF] : [])];
+    const listed = [...(designPreview ? ["/dashboard/design-studio"] : []), ...(woodPreview ? [WOOD_HREF] : []), ...(lawnOpen ? [LAWN_HREF] : []), ...(advisorOpen ? [ADVISOR_HREF] : [])];
     if (listed.length) navView = { ...navView, tools: listed };
+    advisorButton = advisorOpen && !isLimitedRole(ctx.role);
     announcements = await db.announcement
       .findMany({
         where: {
@@ -325,6 +335,8 @@ export default async function DashboardBlueprintLayout({
       {/* Outside the shell for the same reason: the desk and the handheld trees both carry the tour. */}
       {tour ? <OnboardingTour view={tour} /> : null}
       {phoneSetup ? <PhoneSetupSheet view={phoneSetup} /> : null}
+      {/* Outside the shell too: the Advisor's button is on the handheld pages as well. Keyed by person and company, so a switch clears it. */}
+      {advisorButton && organizationId && userId ? <AdvisorLauncher key={`${organizationId}:${userId}`} scope={`${organizationId}:${userId}`} /> : null}
       <ResponsiveDashboardShell
         sidebarFolded={sidebarFolded}
         user={user}

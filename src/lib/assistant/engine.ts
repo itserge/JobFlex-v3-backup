@@ -17,7 +17,7 @@ import type { z } from "zod";
 import { db } from "@/lib/db";
 import { ensureModel, getOpenAI, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { operatorEngine } from "@/lib/assistant/speed";
-import { NEW_BRAIN_MODEL, brainOptions, type OperatorEngine, type TurnSpeed } from "@/lib/assistant/words";
+import { NEW_BRAIN_MODEL, brainOptions, liveVoiceFor, type OperatorEngine, type TurnSpeed } from "@/lib/assistant/words";
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { isUnlimited } from "@/lib/planLimits";
@@ -46,6 +46,10 @@ export interface TurnInput {
   externalId?: string | null;
   /** Said aloud in the app and read back aloud (2026-11-06): the reply is kept to a sentence. */
   spoken?: boolean;
+  /** On the live voice line (2026-11-22, lib/assistant/liveCall): `text` is the request as the voice model heard and
+   *  worded it; this is what a speech-to-text model wrote for the same words, numbers as figures. Two listeners that
+   *  mishear numbers differently — the model is given both, and the conversation keeps only `text`. */
+  heard?: string | null;
   /** The turn told as it happens (2026-11-22, lib/assistant/stream): each look-up as it starts and ends, the answer's
    *  words as the model writes them, a read-back the moment it is planned. With it the model's rounds are streamed;
    *  without it (a text message, the panel's own action) a turn runs as it always has. */
@@ -397,6 +401,7 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   const { actor } = input;
   const now = new Date();
   const text = input.text.trim().slice(0, 1200);
+  const heard = input.heard?.replace(/\s+/g, " ").trim().slice(0, 600) || null;
   if (!text) return { reply: "Say or type what you need.", proposed: null };
 
   // The same Twilio message twice (a retried webhook) is one turn: answer what was answered.
@@ -536,6 +541,7 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
     { role: "system", content: systemPrompt(actor, now, awaiting?.readback ?? null, built, live, records, input.spoken === true, fast ? { words: prefs?.words ?? [] } : null) },
     ...history.reverse().map((m): ChatCompletionMessageParam => (m.direction === "IN" ? { role: "user", content: m.body } : { role: "assistant", content: m.body })),
     { role: "user", content: ask },
+    ...(heard ? [{ role: "system" as const, content: `NOTE-TAKER — this request came by voice, worded by a voice model from what it heard. A second listener wrote the same words down as: "${heard}". The two mishear numbers and names differently: where they differ on a number, an address or a name, do not pick one silently — use the one the records support, or ask which it is.` }] : []),
   ];
 
   const ctx: ToolContext = { actor, now };
@@ -834,5 +840,6 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
     usage: { used: status?.used ?? 0, limit: status && !isUnlimited(status.limit) ? status.limit : null },
     lang: prefs?.lang ?? DEFAULT_SPEECH_LANG,
     fast: engine === "new",
+    liveVoice: liveVoiceFor(engine, prefs?.voice),
   };
 }
