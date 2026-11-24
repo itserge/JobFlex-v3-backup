@@ -99,7 +99,7 @@ function main() {
     ok(TOPIC_IDS.every((t) => ids.includes(`u.${t}`)), "each thing the Advisor may ask about starts out unknown");
     const answered = assemble({ ...INPUT, told: [...TOLD, { key: "q.terms", text: "Everything at the end", value: null }, { key: "q.nonsense", text: "x", value: null }] });
     ok(answered.some((f) => f.id === "t.q.terms" && f.label === "told" && f.name === TOPICS.terms.ask && f.text === "Everything at the end") && !answered.some((f) => f.id === "u.terms") && !answered.some((f) => f.id.includes("nonsense")), "an answered question becomes 'told' and stops being unknown; an answer to no known question is ignored");
-    eq(coverage(FACTS), { told: 11, recorded: 6, calculated: 4, unknown: 13 }, "how many facts of each kind it stands on");
+    eq(coverage(FACTS), { told: 11, recorded: 6, calculated: 4, unknown: 15 }, "how many facts of each kind it stands on");
     ok(FACTS.every((f) => f.label in FACT_WORD), "every fact has one of the four labels");
   }
 
@@ -324,7 +324,7 @@ function main() {
 
   // ── the questions it may ask ─────────────────────────────────────────────────
   {
-    eq(TOPIC_IDS.length, 10, "ten questions it may ask, one at a time");
+    eq(TOPIC_IDS.length, 12, "twelve questions it may ask, one at a time");
     ok(TOPIC_IDS.every((t) => TOPICS[t].ask.endsWith("?") && TOPICS[t].options.length >= 3 && TOPICS[t].unknown.length > 8), "each has its wording, at least three answers, and a name while unknown");
     ok(TOPIC_IDS.every((t) => topicOptions(t).includes(NOT_SURE) && isTopicAnswer(t, NOT_SURE)), "'I'm not sure' is a valid answer to every one");
     ok(isTopicAnswer("terms", "Everything at the end") && !isTopicAnswer("terms", "They pay me in gold") && !isTopicAnswer("terms", TOPICS.cash.options[0]) && !isTopicAnswer("terms", 3), "only an answer shown for that question is taken");

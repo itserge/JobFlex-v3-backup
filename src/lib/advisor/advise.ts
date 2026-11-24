@@ -73,7 +73,7 @@ export async function decideFrom(question: string, facts: SnapFact[], goal: Goal
   const res = await twoTries(
     (fix) => writeDecision(question, facts, def, fix, sources),
     (raw) => {
-      const c = checkDecision(raw, facts, goal, def, sources);
+      const c = checkDecision(raw, facts, goal, def, sources, question);
       return { value: c.decision, dropped: c.dropped, critical: c.critical };
     },
   );

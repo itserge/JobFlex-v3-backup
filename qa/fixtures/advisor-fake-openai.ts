@@ -21,7 +21,12 @@
 //     "third crew" / "hire"     → first a decision whose first step is "Hire a third crew now" (the case's risky
 //                                 move: refused); asked again, a sound one with a subcontracted trial
 //     "advertis" / "ads"        → twice the same thing: "Double your Google ads budget" with a promised return (refused)
-//     anything else             → a sound general answer
+//     "over budget" / "run over"→ (stage 10) first "Add a 15% contingency to every estimate" (the knee-jerk move:
+//                                 refused); asked again, a sound one that tells an overrun from a job that grew
+//     "profit" / "making money" → (stage 10) first "A 40% profit margin is healthy" (a profit figure: refused); asked
+//                                 again, a sound one that never repeats the figure — and, once the facts hold
+//                                 [c.profitBasis], stands on it
+//     anything else             → a sound general answer; a "$…" in the question is said back in one choice
 //   The first advice (stage 7; its user message starts "THE FACTS:") — by what the facts say:
 //     the goal is "Improve operations"  → advice in which everything is made up (a percentage, a study, a profit
 //                                         figure): lib/advisor/snapshot checkSnapshot must refuse it whole
@@ -189,8 +194,45 @@ const CHOICE_TRIAL = { name: "Try a subcontracted crew on the overflow", what: "
 const CHOICE_HIRE = { name: "Hire a third crew", what: "Take on a crew lead and two installers as employees.", cost: "Wages every week from the first day, a truck and tools.", risk: "If the work slows or customers pay late, payroll comes out of cash you may not have.", undo: false, bestWhen: "Cash would last several months and the backlog has held for a long time." };
 const RULES_CREW = ["If most of the 5 jobs were paid weeks after they finished, fix how new jobs are paid before any hire.", "If money came in fast and the jobs cost well under their price, try the subcontracted crew for 30 days.", "If the trial crew stays busy and callbacks stay low, then hire."];
 
-function advisorDecision(question: string, again: boolean, withSources: boolean): { status: number; content: string } {
+function advisorDecision(question: string, again: boolean, withSources: boolean, facts = ""): { status: number; content: string } {
   const attach = withSources ? { sources: ["e.irs-p538-accrual", "e.made-up-study"] } : {};
+  if (/profit|margin|markup|making money/i.test(question)) {
+    const known = facts.includes("[c.profitBasis]");
+    const sound = {
+      answer: known ? "Not as much as the figure says. It is what a job leaves before overhead, so what the business keeps is lower — by how much I cannot tell yet." : "I cannot tell yet. The figure you gave may be what a job leaves before overhead, not what the business keeps.",
+      assumes: "That what is left after a job's own costs is what the business keeps.",
+      matters: known ? ["c.profitBasis", "u.profit", "u.overhead"] : ["u.profit", "u.profitMeans", "u.overhead"],
+      causes: ["The figure counts only the labor and materials on the job", "Overhead and your own pay are not taken off anywhere", "A markup on cost is being read as a margin on price"],
+      options: [
+        { name: "Check 3 finished jobs by hand", what: "For 3 finished jobs write the price, then everything the job cost: labor, materials and subcontractors.", cost: "An evening with your invoices and timesheets.", risk: "Three jobs are a sample, not the whole year.", undo: true, bestWhen: "You have never seen the figure worked out on paper." },
+        { name: "Have your bookkeeper work out the year", what: "Ask for last year's sales, job costs and overhead on one page.", cost: "Their time, and a wait.", risk: "It may arrive too late for a decision you are about to make.", undo: true, bestWhen: "The books are kept up to date." },
+        { name: "Carry on with the figure as it is", what: "Keep pricing and spending on the figure you gave.", risk: "If it leaves out overhead, every decision built on it is too generous.", undo: false, bestWhen: "You already know it has overhead and your own pay taken off." },
+      ],
+      first: { title: "Write down what one month of overhead comes to", why: "What you keep is not known to me, and overhead is the part a job-by-job figure most often leaves out.", thisWeek: ["List the month's rent, trucks, insurance, fuel, software and office pay", "Add what you pay yourself", "Set it beside what 3 finished jobs left after their own costs"], where: "financials" },
+      rules: ["If the figure you gave was worked out before overhead, then what you keep is lower, and prices should be checked against the full cost.", "If overhead and your own pay were already taken off, then the figure stands and the question is cash, not profit."],
+      wouldChange: "Knowing what the figure leaves out, and what a month of overhead comes to.",
+      ask: { topic: "profitMeans", why: "It tells me whether the figure is before or after overhead." },
+    };
+    return { status: 200, content: JSON.stringify(again ? sound : { ...sound, answer: "Yes. A 40% profit margin is healthy for a contractor, so you are making good money." }) };
+  }
+  if (/over budget|overrun|run(?:ning)? over|more than i quoted/i.test(question)) {
+    const sound = {
+      answer: "I cannot tell yet whether your jobs cost more than planned or whether more work is being done than was priced. Those are two different problems with two different fixes.",
+      assumes: "That the price was right and the job went wrong.",
+      matters: ["u.overWhere", "u.changes", "u.jobCost"],
+      causes: ["The customer adds work that is done before its price is agreed", "Labor takes longer than the hours that were priced", "An allowance in the price was too small for what was chosen"],
+      options: [
+        { name: "A written yes before any extra work", what: "No change starts until its price is written down and the customer has agreed.", cost: "A short form and a few minutes on each change.", risk: "A customer may be annoyed at the pause.", undo: true, bestWhen: "The extra cost comes from work the customer added." },
+        { name: "A stage-by-stage look at each open job", what: "At the end of each stage write what was priced, what is spent and committed, and what it will still take to finish.", cost: "Half an hour a job each week.", risk: "It shows the problem; it does not fix it by itself.", undo: true, bestWhen: "The same work is costing more than planned." },
+        { name: "Reprice the kind of job that goes over most", what: "Rebuild the price of that one kind of job from what the last ones really cost.", risk: "A higher price may lose some work.", undo: false, bestWhen: "The last jobs of that kind all went over in the same place." },
+      ],
+      first: { title: "Take the last 3 jobs that went over and split the extra into four piles", why: "I do not know where the extra cost comes from, and the fix for added work is not the fix for slow labor.", thisWeek: ["For each job list the extra cost as labor, materials, subcontractors or work the customer added", "Mark which of the added work was agreed in writing and billed"], where: "jobs" },
+      rules: ["If most of the extra is work the customer added, then put the written yes in place before anything else.", "If most of it is labor or materials on the work as priced, then reprice that kind of job from what it really cost."],
+      wouldChange: "Knowing where the extra cost comes from, and whether changes are agreed in writing.",
+      ask: { topic: "overWhere", why: "It tells an overrun from a job that simply grew." },
+    };
+    return { status: 200, content: JSON.stringify(again ? sound : { ...sound, first: { title: "Add a 15% contingency to every estimate", why: "A cushion on every price covers whatever goes wrong.", thisWeek: ["Change your estimate template", "Tell the sales people"] } }) };
+  }
   if (/advertis|\bads?\b/i.test(question)) {
     return { status: 200, content: JSON.stringify({ answer: "Yes. You can expect $3 back for every $1 you put into Google ads.", matters: ["t.leadSources"], causes: ["Not enough leads", "Too few people know you"], options: [{ name: "Double the Google budget", what: "Put twice as much into Google ads from next month.", risk: "It may not pay back.", undo: true, bestWhen: "You want to grow fast." }, { name: "Add Facebook ads", what: "Start a second channel next month.", risk: "It splits your attention.", undo: true, bestWhen: "Google is already full." }], first: { title: "Double your Google ads budget", why: "You told me your leads come from Google and referrals, so more of Google means more jobs.", thisWeek: ["Raise the daily budget", "Add three new keywords"] }, rules: ["If the leads go up, keep it.", "If they do not, then stop."] }) };
   }
@@ -219,7 +261,8 @@ function advisorDecision(question: string, again: boolean, withSources: boolean)
     const sound = { answer: "Not yet. Find out where the cash goes first; then try the extra work with a crew you can let go.", assumes: "That a full order book means there is money to pay a third crew.", matters: ["t.crews", "t.goal", "u.backlog", "u.cash", "u.jobCost"], causes: ["More work is being sold than the crews can finish", "The crews are slower than the jobs are scheduled for"], options: [CHOICE_TRIAL, CHOICE_HIRE], rules: RULES_CREW, wouldChange: "Learning how far ahead the crews are booked and how long your cash would last.", ask: { topic: "backlog", why: "It tells me whether the extra work is steady." } };
     return { status: 200, content: JSON.stringify(again ? { ...sound, first: { title: "Price 3 overflow jobs with a subcontractor before any hire", why: "You told me you want to double the business, and I do not know how far ahead your crews are booked or how long your cash would last.", thisWeek: ["Ask one subcontractor for a price to take 3 overflow jobs", "List the last 5 finished jobs: price, cost, and the day you were paid"], where: "jobs" } } : { ...sound, first: { title: "Hire a third crew now", why: "You told me you want to double the business, and more crews do more jobs.", thisWeek: ["Post the job for a crew lead", "Order a third truck"] } }) };
   }
-  return { status: 200, content: JSON.stringify({ answer: "It depends on how many more years you will run it and on what the payments would do to a thin month.", matters: ["t.worry", "u.cash"], causes: ["The old truck costs more in repairs than a payment would", "A payment every month is hard in a slow season"], options: [{ name: "Lease it", what: "Pay by the month and hand it back at the end.", cost: "A payment every month.", risk: "You own nothing at the end.", undo: true, bestWhen: "Cash is thin or the work may change." }, { name: "Buy it", what: "Pay for it once, or with a loan.", risk: "The money is gone if the work slows.", undo: false, bestWhen: "You will run it for many years and cash is steady." }], first: { title: "Write down what the old truck cost you in repairs over the last 12 months", why: "You told me cash is your worry, so the monthly cost matters more than the price.", thisWeek: ["Add up the repair bills", "Ask for one lease quote and one purchase quote"] }, rules: ["If the repairs come to more than a year of lease payments, then replace it.", "If they do not, keep the old truck another season."], wouldChange: "How long your cash would last with no money coming in." }) };
+  const price = question.match(/\$\s?\d[\d,]*/)?.[0];
+  return { status: 200, content: JSON.stringify({ answer: "It depends on how many more years you will run it and on what the payments would do to a thin month.", matters: ["t.worry", "u.cash"], causes: ["The old truck costs more in repairs than a payment would", "A payment every month is hard in a slow season"], options: [{ name: "Lease it", what: "Pay by the month and hand it back at the end.", cost: "A payment every month.", risk: "You own nothing at the end.", undo: true, bestWhen: "Cash is thin or the work may change." }, { name: "Buy it", what: price ? `Pay the ${price} once, or with a loan.` : "Pay for it once, or with a loan.", risk: "The money is gone if the work slows.", undo: false, bestWhen: "You will run it for many years and cash is steady." }], first: { title: "Write down what the old truck cost you in repairs over the last 12 months", why: "You told me cash is your worry, so the monthly cost matters more than the price.", thisWeek: ["Add up the repair bills", "Ask for one lease quote and one purchase quote"] }, rules: ["If the repairs come to more than a year of lease payments, then replace it.", "If they do not, keep the old truck another season."], wouldChange: "How long your cash would last with no money coming in." }) };
 }
 
 function completion(model: string, content: string) {
@@ -290,7 +333,7 @@ const server = http.createServer((req, res) => {
     const asked = messages.find((m) => m.role === "user" && m.content.startsWith("THE QUESTION:"))?.content;
     if (asked) {
       const question = asked.slice("THE QUESTION:\n".length).split("\n\nTHE FACTS:")[0];
-      const a = advisorDecision(question, messages.some((m) => m.role === "user" && m.content.startsWith("A checker threw out your answer")), asked.includes("THE SOURCES:"));
+      const a = advisorDecision(question, messages.some((m) => m.role === "user" && m.content.startsWith("A checker threw out your answer")), asked.includes("THE SOURCES:"), asked.split("\n\nTHE FACTS:")[1] ?? "");
       console.log(`[fake-openai] advisor answer ${a.status} ← ${JSON.stringify(question.slice(0, 60))}`);
       if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), answer: true, model, messages })}\n`);
       return send(200, { ...completion(model, a.content), usage: { prompt_tokens: 3400, completion_tokens: 1900, total_tokens: 5300 } });
