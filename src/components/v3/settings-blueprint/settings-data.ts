@@ -24,6 +24,7 @@
 /** Every sprite symbol id used by the settings page. */
 import type { PaymentConnectionStatusView } from '@/lib/payments/connections';
 import type { OrgFinancing, ReadinessItem } from '@/lib/financing/state';
+import type { QboView } from '@/lib/quickbooks/shared';
 import type { NotificationPrefs, PrefKey } from '@/lib/notificationPrefsShared';
 import type { SmsRegistrationView } from '@/lib/sms/registrationShared';
 import type { CompanyFacts, DeskProfile } from '@/lib/aiDesk/profile';
@@ -605,7 +606,7 @@ export const BILLING_CONTACT_LABELS = { billingEmail: 'Billing email' } as const
 /* ------------------------------------------------------------------ */
 
 /** `getpaid` is the phone's Get paid tab (processor summary, bank transfer, defaults); the desktop has no such tab. */
-export type SubTabKey = 'getpaid' | 'gmail' | 'meta' | 'ramp' | 'stripe' | 'square' | 'stax' | 'financing';
+export type SubTabKey = 'getpaid' | 'gmail' | 'meta' | 'ramp' | 'quickbooks' | 'stripe' | 'square' | 'stax' | 'financing';
 
 export interface SubTab {
   readonly key: SubTabKey;
@@ -635,12 +636,15 @@ export const INTEGRATION_SUBTABS: readonly SubTab[] = [
   { key: 'stax', label: 'Stax' },
 ];
 
-/** Add Gmail for viewers who can use or reconnect it, and Financing (Wisetack, 2026-10-28) once JobFlex lets the account in. */
-export function integrationSubTabs(show: { gmail: boolean; financing?: boolean }): readonly SubTab[] {
+/** Add Gmail for viewers who can use or reconnect it, QuickBooks (2026-11-24) for viewers it is open to — JobFlex
+ *  staff only while the Intuit app is on its practice side — after Ramp, and Financing (Wisetack, 2026-10-28) once
+ *  JobFlex lets the account in. */
+export function integrationSubTabs(show: { gmail: boolean; financing?: boolean; quickbooks?: boolean }): readonly SubTab[] {
   const lead: SubTab[] = [];
   if (show.gmail) lead.push({ key: 'gmail', label: 'Gmail' });
+  const middle: SubTab[] = INTEGRATION_SUBTABS.flatMap((t) => (t.key === 'ramp' && show.quickbooks ? [t, { key: 'quickbooks', label: 'QuickBooks' }] : [t]));
   const tail: SubTab[] = show.financing ? [{ key: 'financing', label: 'Financing' }] : [];
-  return [...lead, ...INTEGRATION_SUBTABS, ...tail];
+  return [...lead, ...middle, ...tail];
 }
 
 export function isVisibleSubTab(key: SubTabKey | undefined, tabs: readonly SubTab[] = INTEGRATION_SUBTABS): boolean {
@@ -1595,10 +1599,14 @@ export interface RampData {
   canManage: boolean;
 }
 
+/** QuickBooks Online (2026-11-24, QuickBooks plan part 1): the shop's QuickBooks company and the setup answers. */
+export type QuickBooksData = QboView & { canManage: boolean };
+
 export interface IntegrationsData {
   gmail: GmailData;
   meta: MetaData;
   ramp: RampData;
+  quickbooks: QuickBooksData;
   stripe: ProcessorIntegrationData;
   square: ProcessorIntegrationData;
   connections: PaymentConnectionStatusView;

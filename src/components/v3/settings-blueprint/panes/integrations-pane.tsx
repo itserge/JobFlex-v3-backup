@@ -16,6 +16,7 @@ import { useState } from "react";
 import { MetaConnection } from "../meta-connection";
 import { GmailConnection } from "./gmail-connection";
 import { RampConnection } from "./ramp-connection";
+import { QuickBooksConnection } from "./quickbooks-connection";
 import { ProcessorSubpane } from "./processor-subpane";
 import { StaxSubpane } from "./stax-subpane";
 import { FinancingSubpane } from "./financing-subpane";
@@ -25,11 +26,12 @@ import {
 } from "../settings-data";
 
 export function IntegrationsPane({ data, sub: wanted, notice }: PaneProps) {
-  const { gmail, meta, ramp, stripe, square, connections } = data.integrations;
+  const { gmail, meta, ramp, quickbooks, stripe, square, connections } = data.integrations;
   const financing = data.payments.financing;
   const tabs = integrationSubTabs({
     gmail: !gmail.comingSoon || gmail.connected || Boolean(gmail.revokedAt),
     financing: financing !== null,
+    quickbooks: quickbooks.visible,
   });
   const returnedFrom: SubTabKey | undefined = notice?.square ? "square" : notice?.stripe ? "stripe" : notice?.financing && financing ? "financing" : notice?.gmail ? "gmail" : undefined;
   const [sub, setSub] = useState<SubTabKey>(
@@ -48,11 +50,11 @@ export function IntegrationsPane({ data, sub: wanted, notice }: PaneProps) {
       ? { name: "Square", ...PROCESSOR_OAUTH_NOTICE[notice.square] }
       : null;
   const soon: Partial<Record<SubTabKey, boolean>> = {
-    gmail: gmail.comingSoon, meta: meta.comingSoon, ramp: !ramp.enabled && !ramp.connected,
+    gmail: gmail.comingSoon, meta: meta.comingSoon, ramp: !ramp.enabled && !ramp.connected, quickbooks: !quickbooks.enabled && !quickbooks.connected,
     stripe: stripe.comingSoon, square: square.comingSoon, stax: false,
   };
   const names: Partial<Record<SubTabKey, string>> = {
-    gmail: "Gmail sending", meta: "Meta business", ramp: "Ramp cards", stripe: "Stripe", square: "Square", stax: "Stax",
+    gmail: "Gmail sending", meta: "Meta business", ramp: "Ramp cards", quickbooks: "QuickBooks", stripe: "Stripe", square: "Square", stax: "Stax",
   };
 
   return <>
@@ -73,6 +75,7 @@ export function IntegrationsPane({ data, sub: wanted, notice }: PaneProps) {
     <div className={sub === "gmail" ? "subpane on" : "subpane"}><GmailConnection data={gmail} notice={notice?.gmail} /></div>
     <div className={sub === "meta" ? "subpane on" : "subpane"}><MetaConnection data={meta} /></div>
     <div className={sub === "ramp" ? "subpane on" : "subpane"}><RampConnection data={ramp} /></div>
+    {quickbooks.visible ? <div className={sub === "quickbooks" ? "subpane on" : "subpane"}><QuickBooksConnection data={quickbooks} /></div> : null}
     <div className={sub === "stripe" ? "subpane on" : "subpane"}><ProcessorSubpane d={stripe} conns={connections} /></div>
     <div className={sub === "square" ? "subpane on" : "subpane"}><ProcessorSubpane d={square} conns={connections} /></div>
     <div className={sub === "stax" ? "subpane on" : "subpane"}><StaxSubpane conns={connections} /></div>

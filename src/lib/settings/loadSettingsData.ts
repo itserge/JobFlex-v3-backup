@@ -48,6 +48,7 @@ import { isSecretBoxConfigured } from "@/lib/crypto/secretBox";
 import { metaAllowed } from "@/lib/meta/graph";
 import { metaConnectionView } from "@/lib/meta/connections";
 import { rampConnectionView } from "@/lib/ramp/connection";
+import { qboConnectionView } from "@/lib/quickbooks/connection";
 import { getPaymentConnectionStatus } from "@/lib/payments/connections";
 import { parseNotificationPrefs } from "@/lib/notificationPrefsShared";
 import { financingReadiness, orgFinancingView } from "@/lib/financing/service";
@@ -180,6 +181,7 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
   const gmail = parseGmailSettings(org.gmailSettingsJson);
   const meta = await metaConnectionView(organizationId, user.id);
   const ramp = await rampConnectionView(organizationId);
+  const quickbooks = await qboConnectionView(organizationId, user.id);
   const gmailConnected = Boolean(org.gmailTokensJson);
 
   const isOwner = isOwnerRole(role);
@@ -269,6 +271,7 @@ export async function loadSettingsData(ctx: SettingsOrgContext, opts: { billingL
         autoImport: meta.connected && parseMetaSettings(org.metaSettingsJson).autoCreate,
       },
       ramp: { ...ramp, canManage: isOwnerOrManager(role) },
+      quickbooks: { ...quickbooks, canManage: isOwnerOrManager(role) },
       stripe: {
         key: "stripe",
         // Usable by OAuth (Connect configured) or by a pasted key (secret box).
