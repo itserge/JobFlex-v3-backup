@@ -79,6 +79,8 @@ import { OnboardingTour } from "@/components/v3/onboarding-tour/onboarding-tour"
 import { AdvisorLauncher } from "@/components/v3/advisor/advisor-launcher";
 import { phoneSetupView, type PhoneSetupView } from "@/lib/phoneSetup";
 import { PhoneSetupSheet } from "@/components/company-setup/phone-setup-sheet";
+import { compWelcomeSeen } from "@/lib/compPlan/welcome";
+import { CompWelcome } from "@/components/v3/comp-welcome/comp-welcome";
 
 /** Membership.role is a raw enum-ish string ("OWNER", "INSTALLER"). The
  *  sidebar shows it to a human, so title-case it. */
@@ -163,6 +165,9 @@ export default async function DashboardBlueprintLayout({
   // The Business Advisor's floating button (stage 12): for the same people its menu row is drawn for, less a limited
   // seat (the Advisor is the owner's and the managers'). The button's own action asks the lock again on the server.
   let advisorButton = false;
+  // The Complimentary plan's welcome film (components/v3/comp-welcome): mounted for a company on the plan (the top bars'
+  // "What's included in my plan" opens it); `auto` = it opens by itself — never yet for this person (lib/compPlan/welcome).
+  let compWelcome: { auto: boolean } | null = null;
   try {
     const ctx = await requireOrg();
     role = ctx.role;
@@ -218,6 +223,8 @@ export default async function DashboardBlueprintLayout({
     const marks = lockedPages ?? [];
     const onNewPlans = marks.includes(TOOLS_MARK);
     const classicLive = !onNewPlans && !marks.includes(PLAN_ENDED_MARK) && !marks.includes(COMP_MARK);
+    // One thing at a time: the company screen first, then the film (the first-estimate tour waits for both, below).
+    if (marks.includes(COMP_MARK)) compWelcome = { auto: !phoneSetup && !(await compWelcomeSeen(ctx.organizationId, ctx.user.id)) };
     const lawnOpen = !isLimitedRole(ctx.role) && (designPreview || (onNewPlans ? !isCustomBlockedPath(lockedPages, LAWN_HREF) : classicLive));
     // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
     // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
@@ -271,8 +278,8 @@ export default async function DashboardBlueprintLayout({
         }
       });
     }
-    // The tour waits for the company screen: one thing at a time.
-    tour = phoneSetup ? null : await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);
+    // The tour waits for the company screen and for the welcome film: one thing at a time.
+    tour = phoneSetup || compWelcome?.auto ? null : await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);
   } catch {
     // Signed out, or no membership yet. The page decides what happens next.
   }
@@ -335,6 +342,8 @@ export default async function DashboardBlueprintLayout({
       {/* Outside the shell for the same reason: the desk and the handheld trees both carry the tour. */}
       {tour ? <OnboardingTour view={tour} /> : null}
       {phoneSetup ? <PhoneSetupSheet view={phoneSetup} /> : null}
+      {/* Outside the shell too: both trees' top bars open it. Keyed by company, so a switch starts it afresh. */}
+      {compWelcome && organizationId ? <CompWelcome key={organizationId} auto={compWelcome.auto} /> : null}
       {/* Outside the shell too: the Advisor's button is on the handheld pages as well. Keyed by person and company, so a switch clears it. */}
       {advisorButton && organizationId && userId ? <AdvisorLauncher key={`${organizationId}:${userId}`} scope={`${organizationId}:${userId}`} /> : null}
       <ResponsiveDashboardShell

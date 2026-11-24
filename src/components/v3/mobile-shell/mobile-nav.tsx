@@ -54,6 +54,7 @@ import {
   type NavLimit,
 } from "@/components/v3/blueprint-shell/nav-role";
 import { NotificationBell } from "@/components/v3/blueprint-shell/notification-bell";
+import { CompPlanButton } from "@/components/v3/comp-welcome/comp-welcome";
 import { SignOutButton } from "@/components/v3/blueprint-shell/sign-out";
 import { EstimatorPicker } from "@/components/v3/estimators-blueprint/estimator-picker";
 import { RepairSheet } from "@/components/v3/repairs/repair-sheet";
@@ -424,6 +425,9 @@ export function MobileNav() {
               desktop topbar mounts, wearing this shell's chrome classes; the
               dot now appears only when something is genuinely newer than the
               last time this person opened it. */}
+          {/* What's included in my plan — the Complimentary plan's film (components/v3/comp-welcome), on that plan
+              only: a third control, so under 390px the wordmark gives way (mobile-nav.module.css). */}
+          <CompPlanButton variant="phone" className={styles.tbarBtn} iconClassName={styles.ic} />
           <NotificationBell buttonClassName={styles.tbarBtn} iconClassName={styles.ic} />
         </div>
       </header>

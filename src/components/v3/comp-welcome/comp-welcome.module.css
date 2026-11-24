@@ -1,0 +1,115 @@
+/* What's included in my plan (comp-welcome.tsx) — the Complimentary plan's welcome film. Mounted outside the dashboard
+   shell, so it carries its own frame and reads the global Blueprint tokens; the geometry of the in-house dialogs
+   (company-setup/phone-setup-sheet): a bottom sheet at ≤768px on the --msheet-* table, a framed panel above it. Two
+   classes on every rule that sets a margin or padding, so the shell's reset never outranks it in a production build. */
+
+.layer { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1000; display: grid; align-items: end; justify-items: center; font-family: var(--font-sans); overscroll-behavior: contain; }
+.layer .scrim { position: absolute; inset: 0; background: var(--msheet-scrim); opacity: 0; transition: opacity 0.2s var(--ease-out); touch-action: none; }
+.layer .box {
+  position: relative; box-sizing: border-box; width: 100%; max-height: var(--msheet-max-h);
+  display: flex; flex-direction: column; margin: 0; padding: 0;
+  background: var(--paper-deep); border-top: 2px solid var(--ink); color: var(--ink);
+  transform: translateY(100%); transition: transform 0.26s var(--ease-out);
+}
+.on .scrim { opacity: 1; }
+.on .box { transform: none; }
+.layer .grab { position: absolute; top: var(--msheet-grab-top); left: 50%; width: var(--msheet-grab-w); height: var(--msheet-grab-h); margin-left: calc(var(--msheet-grab-w) / -2); background: var(--ink-line); }
+
+.layer .head { display: flex; align-items: flex-start; gap: 12px; margin: 0; padding: 22px var(--msheet-pad-x) 12px; flex: none; }
+.layer .titles { min-width: 0; flex: 1; }
+.layer .kick { margin: 0; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+.layer .h { margin: 6px 0 0; font-size: 20px; font-weight: 900; line-height: 1.1; letter-spacing: -0.02em; text-transform: uppercase; overflow-wrap: anywhere; }
+.layer .x {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px; margin: -4px -6px 0 0; padding: 0;
+  border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); cursor: pointer;
+}
+.layer .x:hover { background: var(--paper); }
+.layer .x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The body is the sheet's one scroller; the head and the foot keep their height. */
+.layer .body { min-height: 0; overflow: auto; overscroll-behavior: contain; margin: 0; padding: 0 var(--msheet-pad-x); }
+.layer .frame { position: relative; margin: 0; padding: 0; border: 2px solid var(--ink); background: var(--paper); }
+.layer .framePhone { aspect-ratio: 4 / 5; }
+.layer .frameDesk { aspect-ratio: 16 / 9; }
+.layer .video { display: block; width: 100%; height: 100%; object-fit: contain; background: var(--paper); }
+.layer .sound {
+  position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; margin: 0; padding: 0 14px;
+  border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink);
+  box-shadow: 3px 3px 0 var(--ink); font: inherit; font-size: 14px; font-weight: 800; cursor: pointer;
+}
+.layer .sound:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.layer .sound:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.layer .foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: none;
+  margin: 0; padding: var(--msheet-foot-pad-y) var(--msheet-pad-x) calc(var(--msheet-foot-pad-y) + var(--msheet-safe-b));
+}
+.layer .go {
+  display: inline-flex; align-items: center; justify-content: center; flex: 1; min-height: 48px; margin: 0; padding: 0 18px;
+  border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--accent); color: var(--paper-deep);
+  font-size: 13px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; text-decoration: none; text-align: center;
+  box-shadow: 3px 3px 0 var(--ink); transition: background 0.14s var(--ease-out), transform 0.1s var(--ease-out), box-shadow 0.1s var(--ease-out);
+}
+.layer .go:hover { background: var(--accent-ink); }
+.layer .go:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
+.layer .go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.layer .quiet {
+  min-height: 48px; margin: 0; padding: 0 6px; border: 0; background: transparent; color: var(--ink); cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 700;
+  text-decoration: underline; text-decoration-color: var(--ink-line); text-decoration-thickness: 1.5px; text-underline-offset: 4px;
+}
+.layer .quiet:hover { text-decoration-color: var(--ink); }
+.layer .quiet:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The desk: a framed panel in the middle, as wide as the window lets the 16:9 film be without a scroll. */
+@media (min-width: 769px) {
+  .layer { align-items: center; }
+  .layer .box {
+    width: min(980px, calc(100vw - 48px), calc((100dvh - 236px) * 16 / 9 + 52px)); max-height: calc(100% - 48px);
+    border: 2px solid var(--ink); border-radius: var(--r-sm); box-shadow: 6px 6px 0 var(--ink);
+    transform: translateY(12px); opacity: 0; transition: transform 0.2s var(--ease-out), opacity 0.2s var(--ease-out);
+  }
+  .on .box { transform: none; opacity: 1; }
+  .layer .grab { display: none; }
+  .layer .head { padding: 20px 24px 14px; }
+  .layer .h { font-size: 24px; }
+  .layer .body { padding: 0 24px; }
+  .layer .foot { padding: 16px 24px 20px; }
+  .layer .go { flex: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .layer .scrim, .layer .box { transition: none; }
+}
+
+/* THE DESK TOP BAR'S BUTTON — beside Watch tutorials (blueprint-shell/topbar), the same 40px plate on the 2px ink border
+   and hard offset shadow, white so the orange Tutorials button stays the one orange thing in the bar. "My plan" under
+   1000px, the gift alone on a phone-width bar (the bar's own steps, dashboard-blueprint/blueprint.module.css). */
+.cta.ctaDesk {
+  display: inline-flex; align-items: center; gap: 10px; flex: none;
+  height: 40px; margin: 0 0 0 12px; padding: 0 16px 0 5px;
+  border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink);
+  box-shadow: 3px 3px 0 var(--ink); cursor: pointer;
+  font-family: var(--font-sans); font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap;
+  transition: transform 0.12s var(--ease-out), box-shadow 0.12s var(--ease-out), background 0.12s;
+}
+.cta.ctaDesk:hover { background: var(--paper); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
+.cta.ctaDesk:active { transform: translate(3px, 3px); box-shadow: none; }
+.cta.ctaDesk:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.cta.ctaIc { display: grid; place-items: center; width: 26px; height: 26px; margin: 0; padding: 0; background: var(--accent); color: var(--paper-deep); flex: none; }
+.cta.ctaIc svg { width: 17px; height: 17px; }
+.cta.ctaShort { display: none; }
+@media (max-width: 1000px) {
+  .cta.ctaLong { display: none; }
+  .cta.ctaShort { display: inline; }
+}
+@media (max-width: 860px) {
+  .cta.ctaDesk { height: 36px; margin: 0 0 0 8px; padding: 0 12px 0 4px; gap: 8px; font-size: 11px; box-shadow: 2px 2px 0 var(--ink); }
+  .cta.ctaIc { width: 24px; height: 24px; }
+}
+@media (max-width: 560px) {
+  .cta.ctaDesk { width: 40px; height: 40px; padding: 0; justify-content: center; }
+  .cta.ctaShort { display: none; }
+  .cta.ctaIc { background: transparent; color: var(--ink); }
+  .cta.ctaIc svg { width: 19px; height: 19px; }
+}
