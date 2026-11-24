@@ -10,20 +10,22 @@ import "server-only";
 // reported from every try: a made-up line in a first answer was still made up.
 import type { GoalId } from "./focus";
 import { addSpend, readMeter } from "./meterServer";
-import { checkSnapshot, type Dropped, type SnapFact, type Snapshot } from "./snapshot";
+import { checkSnapshot, fitSources, type Dropped, type SnapFact, type SnapSource, type Snapshot } from "./snapshot";
 import { writeSnapshot } from "./snapshotServer";
 
 type Cost = { model: string | null; promptTokens: number; completionTokens: number; cents: number; tries: number };
 export type Advised = ({ ok: true; snapshot: Snapshot } | { ok: false; error: "limit" | "off" | "failed" | "refused" }) & Cost & { dropped: Dropped[]; critical: number };
 
-export async function adviseFrom(facts: SnapFact[], goal: GoalId | null): Promise<Advised> {
+/** `approved`: the approved entries of the evidence library. Only the ones that fit this company are handed on. */
+export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approved: readonly SnapSource[] = []): Promise<Advised> {
+  const sources = fitSources(approved, facts);
   const cost: Cost = { model: null, promptTokens: 0, completionTokens: 0, cents: 0, tries: 0 };
   const dropped: Dropped[] = [];
   let critical = 0;
   if (!(await readMeter()).open) return { ok: false, error: "limit", ...cost, dropped, critical };
   let fix: Dropped[] | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const written = await writeSnapshot(facts, goal, fix ? fix.map((d) => d.why) : null);
+    const written = await writeSnapshot(facts, goal, fix ? fix.map((d) => d.why) : null, sources);
     cost.tries = attempt;
     cost.cents = Math.round((cost.cents + written.cents) * 100) / 100;
     if (written.cents > 0) await addSpend(written.cents).catch(() => {});
@@ -31,7 +33,7 @@ export async function adviseFrom(facts: SnapFact[], goal: GoalId | null): Promis
     cost.model = written.model;
     cost.promptTokens += written.promptTokens;
     cost.completionTokens += written.completionTokens;
-    const checked = checkSnapshot(written.raw, facts, goal);
+    const checked = checkSnapshot(written.raw, facts, goal, sources);
     dropped.push(...checked.dropped);
     critical += checked.critical;
     if (checked.snapshot) return { ok: true, snapshot: checked.snapshot, ...cost, dropped, critical };

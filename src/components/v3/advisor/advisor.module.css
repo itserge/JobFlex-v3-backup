@@ -271,6 +271,14 @@
 .root[data-nest] .pill { display: inline-flex; align-items: center; min-height: 36px; padding: 4px 12px; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-weight: 700; font-size: 13.5px; text-decoration: none; }
 .root[data-nest] .more { display: grid; gap: 10px; padding: 10px 12px; border: 1.5px dashed var(--ink-muted); background: var(--paper); }
 .root[data-nest] .more p { font-size: 14px; }
+.root[data-nest] .kind { justify-self: start; padding: 2px 8px; border: 1.5px dashed var(--ink-muted); color: var(--ink-soft); font: 800 10px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .kindSource { border-style: solid; border-color: var(--emerald); color: var(--emerald); background: color-mix(in srgb, var(--emerald) 8%, var(--paper-deep)); }
+.root[data-nest] .srcBox { display: grid; gap: 6px; margin-top: 6px; padding: 10px 12px; border: 1.5px solid var(--ink); background: var(--paper-deep); min-width: 0; }
+.root[data-nest] .srcBox[data-stale="yes"] { border-style: dashed; }
+.root[data-nest] .srcBox a { color: var(--ink); font-weight: 700; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.root[data-nest] .srcBox blockquote { margin: 0; padding: 8px 12px; border-left: 4px solid var(--emerald); background: var(--paper); font-size: 15px; line-height: 1.45; }
+.root[data-nest] .srcBox p { font-size: 13.5px; }
+.root[data-nest] .srcBox small { color: var(--ink-muted); font-size: 12.5px; }
 .root[data-nest] .thinking { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 2px solid var(--ink); background: var(--paper); font-weight: 700; }
 .root[data-nest] .ask b { font-size: 16px; }
 @media (max-width: 768px) {

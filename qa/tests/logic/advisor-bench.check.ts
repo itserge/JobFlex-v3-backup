@@ -112,7 +112,7 @@ function main() {
   // ── the server side ──────────────────────────────────────────────────────────
   {
     const srv = code("src/lib/advisor/benchServer.ts");
-    ok(/const advised = await adviseFrom\(benchFacts\(c\), c\.goal\);/.test(srv) && !/writeSnapshot|checkSnapshot|getOpenAI/.test(srv), "a case goes through the same one function a tester's own advice goes through — the bench has no pipeline of its own");
+    ok(/const advised = await adviseFrom\(benchFacts\(c\), c\.goal, await sourcesForAdvice\(\)\);/.test(srv) && !/writeSnapshot|checkSnapshot|getOpenAI/.test(srv), "a case goes through the same one function a tester's own advice goes through, with the same approved sources — the bench has no pipeline of its own");
     ok(/judge\(c, \{ snapshot, dropped: advised\.dropped, critical: advised\.critical \}\)/.test(srv), "the verdict counts what was thrown out in every try");
     const writes = [...srv.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => m[1]);
     ok(writes.length === 1 && writes[0] === "syncState" && /const key = \(caseId: string\) => `advisor:bench:\$\{caseId\}`;/.test(srv), "the bench writes one kind of row, its own: advisor:bench:<case>");

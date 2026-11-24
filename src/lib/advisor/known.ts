@@ -59,6 +59,19 @@ export function asOfLabel(raw: Pick<KnownRaw, "asOf" | "company">): string {
   }
 }
 
+/** A day written out on the company's clock ("Nov 24, 2026"), made on the server; empty for no date. */
+export function dayLabel(iso: string | null, timezone: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const fmt = (timeZone: string) => d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone });
+  try {
+    return fmt(timezone || "UTC");
+  } catch {
+    return fmt("UTC");
+  }
+}
+
 /** What JobFlex has no field for. The Advisor asks; it never guesses these from the counts above. */
 export const ASK_YOU: readonly string[] = ["How many crews you run", "What a typical job is worth", "Where your leads mostly come from, in your own words", "What holds you back right now"];
 

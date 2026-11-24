@@ -7,11 +7,12 @@ import "server-only";
 import { db } from "@/lib/db";
 import { parseTradeTypes } from "@/lib/tradeTypes";
 import { cleanFocus, goalName, type FocusRecord } from "./focus";
-import { asOfLabel, dataState, knownFacts, knownTiles, placeOf, ASK_YOU, type DataState, type KnownFact, type KnownRaw } from "./known";
+import { asOfLabel, dataState, dayLabel, knownFacts, knownTiles, placeOf, ASK_YOU, type DataState, type KnownFact, type KnownRaw } from "./known";
 import { WINDOW_LABEL, aging, metrics, money, type Aging, type Metric, type NumbersRaw, type WindowDays } from "./numbers";
 import { readNumbers } from "./numbersServer";
+import { sourcesForAdvice } from "./evidenceServer";
 import { latestSnapshot, readDraft, savedFacts, toldFacts, type SavedFact } from "./profile";
-import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapshotView, type ToldFact } from "./snapshot";
+import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
 
 const focusKey = (org: string) => `advisor:focus:${org}`;
@@ -108,18 +109,24 @@ export function snapshotFacts(focus: FocusRecord, raw: KnownRaw, nums: NumbersRa
   });
 }
 
-/** A kept advice as the page shows it: the question already answered since is not asked again. */
-export function shownSnapshot(kept: KeptSnapshot, told: ToldFact[], raw: Pick<KnownRaw, "company">): SnapshotView & { madeLabel: string } {
+/**
+ * A kept advice as the page shows it: the question already answered since is not asked again, and a source it
+ * attached that is no longer approved word for word in the library (`approved`: today's) is marked as stale.
+ */
+export function shownSnapshot(kept: KeptSnapshot, told: ToldFact[], raw: Pick<KnownRaw, "company">, approved: readonly SnapSource[] | null = null): SnapshotView & { madeLabel: string } {
   const answered = told.filter((t) => t.key.startsWith("q.")).map((t) => t.key.slice(2));
-  return { ...snapshotView(kept, answered), madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }) };
+  const view = snapshotView(kept, answered, approved ? new Map(approved.map((x) => [x.key, x.quote])) : null);
+  // Dates are written out here, on the company's clock: the page formats none itself.
+  const advice = view.advice.map((a) => ({ ...a, sources: a.sources.map((x) => ({ ...x, checkedLabel: dayLabel(x.checkedAt, raw.company.timezone) })) }));
+  return { ...view, advice, madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }) };
 }
 
-export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null): AdvisorView {
+export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null): AdvisorView {
   const answers = all.flatMap((t) => {
     const topic = t.key.startsWith("q.") ? t.key.slice(2) : "";
     return isTopic(topic) ? [{ topic, ask: TOPICS[topic].ask, text: t.text }] : [];
   });
-  return { answers, snapshot: kept ? shownSnapshot(kept, all, raw) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
+  return { answers, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */
@@ -128,5 +135,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   const [focus, raw] = await Promise.all([readFocus(org), readKnown(org, now)]);
   if (!raw) return null;
   const [nums, told, draft, all, kept] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org)]);
-  return viewOf(focus, raw, nums, told, draft, all, kept);
+  // Today's approved sources are looked up only when the advice on screen attached one.
+  const approved = kept?.snapshot.sources.length ? await sourcesForAdvice() : null;
+  return viewOf(focus, raw, nums, told, draft, all, kept, approved);
 }

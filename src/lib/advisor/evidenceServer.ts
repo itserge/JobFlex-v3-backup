@@ -5,6 +5,7 @@ import "server-only";
 // The library is JobFlex's own: no company's record is read or written.
 import { db } from "@/lib/db";
 import { pdfTextOf } from "@/lib/subQuotes/pdfText";
+import type { SnapSource } from "./snapshot";
 import { CHECK_BY_HAND, CHECK_FOUND, CHECK_NOT_FOUND, CHECK_SINCE, CHECK_TOO_BIG, CHECK_UNREACHABLE, EVIDENCE_CANDIDATES, EVIDENCE_TOPICS, GRADES, checkRefused, cleanSourceInput, htmlText, needsRecheck, quoteOnPage, reviewMonths, safeUrl, whyNotApprove, type EvidenceTopic, type Grade, type Source, type SourceInput, type SourceStatus } from "./evidence";
 
 type Row = Awaited<ReturnType<typeof db.advisorSource.findMany>>[number];
@@ -48,6 +49,12 @@ export async function listSources(): Promise<Source[]> {
 export async function approvedSources(): Promise<Source[]> {
   const rows = await db.advisorSource.findMany({ where: { status: "APPROVED" }, orderBy: [{ topic: "asc" }, { createdAt: "asc" }] });
   return rows.map(toSource);
+}
+
+/** The approved sources in the shape the advice uses (./snapshot SnapSource). An empty library gives an empty list. */
+export async function sourcesForAdvice(): Promise<SnapSource[]> {
+  const list = await approvedSources().catch(() => [] as Source[]);
+  return list.map((x) => ({ key: x.key, topic: x.topic, publisher: x.publisher, title: x.title, url: x.url, quote: x.quote, claim: x.claim, appliesTo: x.appliesTo, limits: x.limits, grade: x.grade, checkedAt: x.checkedAt }));
 }
 
 /** How many of the researched candidates are not in the library yet. */

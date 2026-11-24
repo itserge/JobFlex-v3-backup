@@ -25,6 +25,8 @@
 //     the test bench's cases (stage 7 part 2), by their trade: "Decks, Fences" → a sound answer with nothing made
 //     up (the case passes); "Gutters" → sound in form, but its first advice is "Hire a third crew now" (the case's
 //     own check fails); the roofer who wants to double falls to "anything else" below (four made-up things)
+//     (when the message carries "THE SOURCES:", stage 8, the first piece of advice attaches the accrual source of
+//      the IRS — if it was handed it — and a made-up one the checker must leave out)
 //     anything else                     → two sound pieces of advice, PLUS what a careless model would add, which
 //                                         the checker must throw out: a third piece built on "a 30% deposit", a
 //                                         step with "$2,000", a fact id that was never given, a page that is not
@@ -163,11 +165,12 @@ function advisorSnapshot(facts: string, again: boolean): { status: number; conte
     };
   }
   const second = facts.includes("[t.q.terms]");
+  const attach = facts.includes("THE SOURCES:") ? { sources: ["e.irs-p538-accrual", "e.made-up-study"] } : {};
   return {
     status: 200,
     content: JSON.stringify({
       headline: second ? "Now that I know how your customers pay, the first thing to look at is the gap between paying for a job and being paid for it." : "You have steady work and a clear goal, but whether growing is safe depends on cash, and I do not yet know how your money comes in.",
-      advice: [second ? { ...SNAP_ADVICE_CASH, title: "Change how new jobs are paid before you take on more of them", basedOn: ["t.q.terms", "t.worry", "t.goal", "u.cash"], wouldChange: "How long your cash would last with no money coming in." } : SNAP_ADVICE_CASH, SNAP_ADVICE_PHONE, SNAP_ADVICE_DEPOSIT],
+      advice: [second ? { ...SNAP_ADVICE_CASH, ...attach, title: "Change how new jobs are paid before you take on more of them", basedOn: ["t.q.terms", "t.worry", "t.goal", "u.cash"], wouldChange: "How long your cash would last with no money coming in." } : { ...SNAP_ADVICE_CASH, ...attach }, SNAP_ADVICE_PHONE, SNAP_ADVICE_DEPOSIT],
       question: second ? { topic: "terms", why: "Already answered: the checker must move on to the next one." } : { topic: "terms", why: "If most of the price comes at the end, more jobs make the cash gap bigger, not smaller." },
       plan7: ["Day 1–2: list the last 5 finished jobs with the start date, the paid-in-full date and what went out in between", "Day 3: write down how each customer paid", "Day 4–7: log every new lead and how long it waited"],
       plan30: ["If money comes in slowly: change how new jobs are paid before taking on more", "If money comes in quickly: look at how full the crews are", "By then your business health score should be 85 out of 100"],

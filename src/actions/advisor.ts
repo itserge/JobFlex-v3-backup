@@ -22,6 +22,7 @@ import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
 import { addMessage, confirmDraft, keepAnswer, keepSnapshot, lastOwnerMessageId, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
 import { adviseFrom } from "@/lib/advisor/advise";
+import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
 import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
 import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
 import { AI_OFF, readOwnerWords } from "@/lib/advisor/understandServer";
@@ -187,7 +188,8 @@ export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
     const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
     if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
     const facts = snapshotFacts(focus, raw, nums, told);
-    const advised = await adviseFrom(facts, focus.primary);
+    const approved = await sourcesForAdvice();
+    const advised = await adviseFrom(facts, focus.primary, approved);
     if (!advised.ok) {
       if (advised.error === "refused") console.warn(`[advisor] first advice refused by its own checks after ${advised.tries} ${advised.tries === 1 ? "try" : "tries"}: ${[...new Set(advised.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
       return { ok: false, error: advised.error === "limit" ? LIMIT_REACHED_ADVICE : advised.error === "off" ? AI_OFF : advised.error === "refused" ? SNAPSHOT_REFUSED : SNAPSHOT_FAILED };
@@ -200,7 +202,7 @@ export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
     } catch {
       /* outside a request: nothing to refresh */
     }
-    return { ok: true, snapshot: shownSnapshot(kept, told, raw) };
+    return { ok: true, snapshot: shownSnapshot(kept, told, raw, approved) };
   } catch (err) {
     logServerError("advisor:snapshot", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: SNAPSHOT_FAILED };
