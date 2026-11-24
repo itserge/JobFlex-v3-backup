@@ -201,7 +201,6 @@
 .root .guideStage .stage { height: min(64vh, 600px); }
 .root .guideCaption { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 2px solid var(--ink); background: rgba(255, 255, 255, 0.95); pointer-events: none; }
 .root .guideCaption b { display: grid; place-items: center; flex: none; width: 30px; height: 30px; background: var(--tool-wood); color: #fff; font: 900 13px/1 var(--font-sans); }
-.root .guideCaption span { font-weight: 800; font-size: 14px; }
 .root .stepCard { display: grid; gap: 12px; align-content: start; min-width: 0; padding: var(--wd-pad); border: 2px solid var(--ink); background: var(--paper-deep); }
 .root .stepMeta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .root .phaseChip { padding: 2px 8px; background: var(--tool-wood); color: #fff; font: 800 10.5px/1.5 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
@@ -243,6 +242,51 @@
 @keyframes wdFall { to { transform: translateY(620px) rotate(540deg); opacity: 0.2; } }
 @keyframes wdPop { from { transform: scale(0.6); opacity: 0; } }
 
+/* ── the guide in pictures: stages under the view, the tool's name on it ─────────────────────────────── */
+.root .guideLeft { display: grid; gap: 10px; min-width: 0; align-content: start; }
+.root .guideCaption { align-items: flex-start; }
+.root .guideCaption > div { display: grid; gap: 2px; min-width: 0; }
+.root .guideCaption strong { font-size: 15px; font-weight: 850; line-height: 1.25; }
+.root .guideCaption > div > span { color: var(--ink-soft); font-size: 13px; font-weight: 500; line-height: 1.45; }
+.root .guideCaption .term { pointer-events: auto; }
+.root .toolChip { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; max-width: calc(100% - 20px); padding: 6px 10px; border: 2px solid var(--ink); background: rgba(255, 255, 255, 0.95); font: 700 12.5px/1.3 var(--font-sans); pointer-events: none; }
+.root .toolChip span { color: var(--ink-muted); font: 700 10px/1.3 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
+.root .stageStrip { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.root .stageStrip li { flex: 1 1 150px; min-width: 0; }
+.root .stageStrip li:last-child { flex: 0 0 auto; }
+.root .stageStrip button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 6px 10px; border: 1.5px solid var(--ink); background: var(--paper-deep); color: var(--ink); font: 700 12.5px/1.25 var(--font-sans); text-align: left; }
+.root .stageStrip button b { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border: 2px solid currentColor; font: 900 12px/1 var(--font-sans); }
+.root .stageStrip button[aria-current="step"] { background: var(--tool-wood); border-color: var(--ink); color: #fff; }
+.root .stageStrip button[data-past] { background: color-mix(in srgb, var(--emerald) 10%, var(--paper-deep)); }
+.root .stageStrip .stageReplay { justify-content: center; width: 48px; font-size: 18px; }
+.root .patternPic { padding: 8px; border: 1.5px solid var(--ink); background: var(--paper); }
+.root .patternPic svg { display: block; width: 100%; height: auto; }
+
+/* ── choosing by eye: the connections, the finish ────────────────────────────────────────────────────── */
+.root .dots { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; font-weight: 700; color: var(--ink-soft); }
+.root .dots em { margin-right: 4px; font-style: normal; }
+.root .dots i { width: 9px; height: 9px; border: 1.5px solid var(--ink); }
+.root .dots i[data-on] { background: var(--ink); }
+.root .jointChooser, .root .finishChooser { display: grid; gap: 14px; min-width: 0; }
+.root .jointSlot { display: grid; gap: 8px; }
+.root .jointGrid, .root .finishGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); gap: 8px; }
+.root .jointOpt, .root .finishOpt { display: grid; gap: 5px; align-content: start; min-width: 0; padding: 10px; border: 1.5px solid var(--ink); background: var(--paper-deep); color: var(--ink); text-align: left; }
+.root .jointOpt[data-focus] { box-shadow: 0 0 0 2px var(--tool-wood); }
+.root .jointOpt[aria-pressed="true"], .root .finishOpt[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.root .jointOpt b, .root .finishOpt b { font-size: 13.5px; font-weight: 850; line-height: 1.2; }
+.root .jointPic { display: block; aspect-ratio: 4 / 3; border: 1px solid var(--ink-line); background: var(--paper); overflow: hidden; }
+.root .jointPic svg { display: block; width: 100%; height: 100%; }
+.root .jointFacts { color: var(--ink-muted); font-size: 12px; }
+.root .jointPick { margin-top: 2px; color: var(--accent); font: 800 10.5px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root .jointPreview { display: grid; gap: 10px; padding: 10px; border: 2px solid var(--ink); background: var(--paper); }
+.root .jointView .stage { height: 260px; min-height: 0; }
+.root .jointWords { display: grid; gap: 4px; }
+.root .jointWords p { font-size: 13.5px; }
+.root .finishSwatch { display: block; height: 44px; border: 1px solid var(--ink); }
+.root .finishHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.root .finishBars { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.root .finishOpt[data-fit="avoid"] { opacity: 0.72; }
+
 @media (max-width: 1180px) { .root[data-nest] { --wd-form: 400px; } }
 @media (max-width: 960px) {
   .root .guideGrid { grid-template-columns: minmax(0, 1fr); }
@@ -269,6 +313,8 @@
 }
 @media (max-width: 768px) {
   .root .guideStage .stage { height: 340px; }
+  /* on a phone the words go under the picture, never over it */
+  .root .guideCaption { position: static; margin-top: 8px; background: var(--paper); }
   .root .refPhoto { width: 110px; bottom: 10px; }
   .root .stageTop { top: 8px; right: 8px; left: 8px; gap: 4px; }
   .root .stageTop .stageBtn { flex: 1 1 auto; padding: 4px 6px; font-size: 10.5px; letter-spacing: 0.02em; }

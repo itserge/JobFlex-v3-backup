@@ -71,7 +71,7 @@ function paintBoard(img: ImageData, r: Region, ppi: number, look: WoodLook, pain
   const g2 = new Grid(seed * 13 + 5);
   const early = hexRgb(look.early);
   const late = hexRgb(look.late);
-  const k = 1 + tone * look.vary * 0.22;
+  const k = 1 + tone * look.vary * 0.3;
   // each board leans a little warmer or cooler, as real boards from different logs do
   const hue = (rand() - 0.5) * look.vary * 0.12;
   const kr = 1 + hue;
@@ -160,7 +160,7 @@ function canvas(w: number, h: number): { c: HTMLCanvasElement; g: CanvasRenderin
 function toTexture(c: HTMLCanvasElement, color = true): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(c);
   if (color) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   t.wrapS = THREE.ClampToEdgeWrapping;
   t.wrapT = THREE.ClampToEdgeWrapping;
   t.needsUpdate = true;

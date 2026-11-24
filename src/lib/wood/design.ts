@@ -18,7 +18,9 @@ export type TopKind = "boards" | "slab" | "river";
 export type TopShape = "rect" | "rounded" | "oval" | "round";
 export type EdgeProfile = "square" | "eased" | "roundover" | "chamfer" | "underbevel";
 /** "waterfall": the top folds down both ends in one run of grain (mitred corners); "hairpin": bought steel hairpin legs. */
-export type BaseStyle = "legs" | "trestle" | "pedestal" | "metal-u" | "metal-x" | "hairpin" | "waterfall";
+/** "metal-spider": bought box-section legs crossing in the middle; "metal-hourglass": a bought pedestal of thin rods
+ *  pinched at a waist (2026-11-24, from the owner's pictures of shop tables on ready-made steel bases). */
+export type BaseStyle = "legs" | "trestle" | "pedestal" | "metal-u" | "metal-x" | "metal-spider" | "metal-hourglass" | "hairpin" | "waterfall";
 /** "curved": a sabre leg, its foot swept outward along a curve sawn from a wider blank; "round": turned round below
  *  a square top block (the apron joint), tapering to the foot. (2026-11-24, the owner: "curved or radius legs".) */
 export type LegStyle = "straight" | "tapered" | "splayed" | "curved" | "round";
@@ -32,6 +34,8 @@ export type LegJoint = "auto" | "mortise-tenon" | "domino" | "dowel" | "pocket-s
 export type TopAttach = "auto" | "buttons" | "figure8" | "z-clips" | "slotted-cleat";
 /** How the boards of a top or panel are joined edge to edge. Glue alone is the strongest; the others only align. */
 export type PanelJoint = "auto" | "glue" | "domino" | "biscuit" | "dowel";
+/** How a waterfall's mitred corners are reinforced. */
+export type MitreJoint = "auto" | "domino" | "miter-spline" | "biscuit" | "miter";
 export type BoxCorner = "auto" | "miter-spline" | "miter" | "box-joint" | "dovetail" | "rabbet" | "butt";
 
 export type RiverTop = {
@@ -82,7 +86,7 @@ export type TableDesign = {
   trestle: { insetIn: number; footHIn: number; postWIn: number; thickIn: number; stretcherHIn: number; stretcherThickIn: number; knockDown: boolean };
   pedestal: { columnIn: number; footHIn: number; thickIn: number };
   metal: { color: "black" | "raw" | "bronze"; tubeIn: number; insetIn: number };
-  joints: { leg: LegJoint; top: TopAttach; panel: PanelJoint };
+  joints: { leg: LegJoint; top: TopAttach; panel: PanelJoint; mitre: MitreJoint };
 };
 
 export type BoardGrain = "edge" | "face" | "end";
@@ -183,7 +187,7 @@ export function defaultTable(use: TableUse = "dining"): TableDesign {
     trestle: { insetIn: 12, footHIn: 3, postWIn: 5, thickIn: 2.75, stretcherHIn: 5, stretcherThickIn: 1.75, knockDown: false },
     pedestal: { columnIn: 5, footHIn: 3, thickIn: 2.75 },
     metal: { color: "black", tubeIn: 2, insetIn: 4 },
-    joints: { leg: "auto", top: "auto", panel: "auto" },
+    joints: { leg: "auto", top: "auto", panel: "auto", mitre: "auto" },
   };
 }
 
@@ -244,6 +248,9 @@ export const TEMPLATES: readonly Template[] = [
   { id: "console", label: "Console table", note: "Long and shallow, splayed legs.", make: withTable("console", "Console table", (t) => { t.legs.style = "splayed"; }) },
   { id: "coffee-curved", label: "Coffee table — curved legs and a shelf", note: "Sabre legs swept out to the corners, a lower shelf.", make: withTable("coffee", "Curved-leg coffee table", (t) => { t.legs.style = "curved"; t.legs.sizeIn = 2.25; t.legs.taperToIn = 1.25; t.legs.curveIn = 2.5; t.legs.insetIn = 3; t.top.shape = "rounded"; t.top.cornerIn = 3; t.top.edge = "roundover"; t.shelf.on = true; t.shelf.heightIn = 6; }) },
   { id: "coffee-waterfall", label: "Waterfall coffee table", note: "The top folds down both ends; the grain runs over the corners.", make: withTable("coffee", "Waterfall coffee table", (t) => { t.base.style = "waterfall"; t.aprons.on = false; t.top.thickIn = 1.5; t.top.edge = "eased"; t.lengthIn = 48; t.widthIn = 24; t.heightIn = 16; }) },
+  { id: "dining-spider", label: "Dining table — steel spider base", note: "A solid top, bevelled under its edge, on a bought base of crossed steel legs.", make: withTable("dining", "Dining table on a spider base", (t) => { t.base.style = "metal-spider"; t.aprons.on = false; t.top.thickIn = 1.5; t.top.edge = "underbevel"; t.metal.tubeIn = 3.5; }) },
+  { id: "round-spider", label: "Round dining table — steel spider base", note: "A round top on a bought base of crossed steel legs.", make: withTable("dining", "Round table on a spider base", (t) => { t.top.shape = "round"; t.lengthIn = 54; t.widthIn = 54; t.base.style = "metal-spider"; t.aprons.on = false; t.top.thickIn = 1.5; t.top.edge = "underbevel"; t.metal.tubeIn = 3; }) },
+  { id: "round-hourglass", label: "Round dining table — steel hourglass base", note: "A round top on a bought pedestal of thin steel rods, pinched at the waist.", make: withTable("dining", "Round table on an hourglass base", (t) => { t.top.shape = "round"; t.lengthIn = 54; t.widthIn = 54; t.base.style = "metal-hourglass"; t.aprons.on = false; t.top.thickIn = 1.5; t.top.edge = "underbevel"; }) },
   { id: "coffee-hairpin", label: "Coffee table — hairpin legs", note: "A solid top on bought steel hairpin legs.", make: withTable("coffee", "Hairpin coffee table", (t) => { t.base.style = "hairpin"; t.aprons.on = false; t.top.thickIn = 1.5; t.top.shape = "rounded"; t.top.cornerIn = 2; t.metal.insetIn = 3; }) },
   { id: "dining-round-legs", label: "Dining table — round turned legs", note: "Legs square at the top, turned round and tapered below.", make: withTable("dining", "Dining table, round legs", (t) => { t.legs.style = "round"; t.legs.sizeIn = 3; t.legs.taperToIn = 1.75; t.top.shape = "rounded"; t.top.cornerIn = 3; t.top.edge = "roundover"; }) },
   { id: "board-edge", label: "Edge-grain cutting board", note: "Strips of maple, walnut and cherry, with a juice groove.", make: () => newDesign("board") },
@@ -305,7 +312,7 @@ function cleanTable(raw: unknown): TableDesign {
   const minIn = num(river.minIn, 0.5, 30, d.top.river.minIn);
   const legSize = num(legs.sizeIn, 1, 6, d.legs.sizeIn);
   const sh = (o.shelf ?? {}) as Partial<TableDesign["shelf"]>;
-  const baseStyle = pick(base.style, ["legs", "trestle", "pedestal", "metal-u", "metal-x", "hairpin", "waterfall"] as const, d.base.style);
+  const baseStyle = pick(base.style, ["legs", "trestle", "pedestal", "metal-u", "metal-x", "metal-spider", "metal-hourglass", "hairpin", "waterfall"] as const, d.base.style);
   return {
     use,
     lengthIn,
@@ -364,6 +371,7 @@ function cleanTable(raw: unknown): TableDesign {
       leg: pick(jo.leg, ["auto", "mortise-tenon", "domino", "dowel", "pocket-screw"] as const, "auto"),
       top: pick(jo.top, ["auto", "buttons", "figure8", "z-clips", "slotted-cleat"] as const, "auto"),
       panel: pick(jo.panel, ["auto", "glue", "domino", "biscuit", "dowel"] as const, "auto"),
+      mitre: pick(jo.mitre, ["auto", "domino", "miter-spline", "biscuit", "miter"] as const, "auto"),
     },
   };
 }
@@ -457,7 +465,7 @@ export function baseSpecies(d: WoodDesign): string {
 
 /** A metal base is bought, not built (a steel frame, or hairpin legs). */
 export function metalBase(t: TableDesign): boolean {
-  return t.base.style === "metal-u" || t.base.style === "metal-x" || t.base.style === "hairpin";
+  return t.base.style === "metal-u" || t.base.style === "metal-x" || t.base.style === "metal-spider" || t.base.style === "metal-hourglass" || t.base.style === "hairpin";
 }
 
 /** A table on its own four wooden legs (straight, tapered, splayed, curved or round). */
@@ -466,7 +474,7 @@ export function onLegs(t: TableDesign): boolean {
 }
 
 export const LEG_LABEL: Record<LegStyle, string> = { straight: "Straight", tapered: "Tapered", splayed: "Angled (splayed)", curved: "Curved (sabre)", round: "Round (turned)" };
-export const BASE_LABEL: Record<BaseStyle, string> = { legs: "Legs", trestle: "Trestle", pedestal: "Pedestal", "metal-u": "Steel U", "metal-x": "Steel X", hairpin: "Hairpin legs", waterfall: "Waterfall" };
+export const BASE_LABEL: Record<BaseStyle, string> = { legs: "Legs", trestle: "Trestle", pedestal: "Pedestal", "metal-u": "Steel U", "metal-x": "Steel X", "metal-spider": "Steel spider", "metal-hourglass": "Steel hourglass", hairpin: "Hairpin legs", waterfall: "Waterfall" };
 
 /** In words, for lists and the AI's read-back: "Dining table · 72 × 38 × 30 in. · Black walnut". */
 export function designSummary(d: WoodDesign): string {

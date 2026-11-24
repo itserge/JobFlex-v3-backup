@@ -23,7 +23,7 @@ export const WR_USES = ["dining", "kitchen", "coffee", "desk", "console", "side"
 export const WR_TOPS = ["boards", "slab", "river", "unknown"] as const;
 export const WR_SHAPES = ["rect", "rounded", "oval", "round", "unknown"] as const;
 export const WR_EDGES = ["square", "eased", "roundover", "chamfer", "underbevel", "unknown"] as const;
-export const WR_BASES = ["legs", "trestle", "pedestal", "metal-u", "metal-x", "hairpin", "waterfall", "unknown"] as const;
+export const WR_BASES = ["legs", "trestle", "pedestal", "metal-u", "metal-x", "metal-spider", "metal-hourglass", "hairpin", "waterfall", "unknown"] as const;
 export const WR_LEGS = ["straight", "tapered", "splayed", "curved", "round", "unknown"] as const;
 export const WR_AMOUNT = ["none", "slight", "medium", "strong", "unknown"] as const;
 export const WR_CURVE_TO = ["ends", "sides", "corners", "unknown"] as const;
@@ -185,7 +185,7 @@ export function briefFromReading(r: WoodReading, words: string, from: "words" | 
   // the read-back chips: what the reading added
   if (!rules.use && out.use) add(out.use);
   if (!rules.legs && out.legs) add(out.legs === "curved" ? "curved legs" : `${out.legs} legs`);
-  if (!rules.base && out.base && out.base !== "legs") add(out.base === "hairpin" ? "hairpin legs" : out.base);
+  if (!rules.base && out.base && out.base !== "legs") add(out.base === "hairpin" ? "hairpin legs" : out.base === "metal-spider" ? "a steel spider base (crossed legs)" : out.base === "metal-hourglass" ? "a steel hourglass pedestal" : out.base);
   if (rules.shelf === null && out.shelf) add("lower shelf");
   if (!rules.species && out.species) add(out.species);
   if (!rules.boardUse && out.boardUse) add(out.boardUse === "counter" ? "countertop" : out.boardUse === "block" ? "butcher block" : "cutting board");
@@ -283,7 +283,7 @@ export function designFromBrief(b: Brief): WoodDesign {
   if (b.riverColor) t.top.river.color = b.riverColor;
   // the base
   if (b.base) t.base.style = b.base;
-  if (b.base === "pedestal" || b.base === "waterfall" || b.base === "hairpin") t.aprons.on = false;
+  if (b.base === "pedestal" || b.base === "waterfall" || b.base === "hairpin" || b.base?.startsWith("metal")) t.aprons.on = false;
   if (b.base === "waterfall") t.top.thickIn = Math.max(t.top.thickIn, 1.25);
   if (b.base === "hairpin" || b.base?.startsWith("metal")) t.top.thickIn = Math.max(t.top.thickIn, b.thickIn ?? 1.5);
   if (b.legs) {
@@ -354,7 +354,7 @@ export function featureWords(d: WoodDesign): string {
     out.push(l.style === "curved" ? `curved legs swept ${l.curveIn} in. to the ${l.curveTo}` : l.style === "round" ? "round turned legs" : `${l.style} legs`);
     if (l.roundIn > 0 && l.style !== "round") out.push(`leg corners rounded ${l.roundIn} in.`);
     if (!t.aprons.on) out.push("no aprons");
-  } else out.push(t.base.style === "waterfall" ? "waterfall sides" : t.base.style === "hairpin" ? "hairpin legs" : `${t.base.style} base`);
+  } else out.push(t.base.style === "waterfall" ? "waterfall sides" : t.base.style === "hairpin" ? "hairpin legs" : t.base.style === "metal-spider" ? "a bought steel spider base" : t.base.style === "metal-hourglass" ? "a bought steel hourglass pedestal" : `${t.base.style} base`);
   if (t.shelf.on) out.push("a lower shelf");
   if (t.top.kind !== "boards") out.push(t.top.kind === "river" ? "epoxy river" : "live-edge slab");
   if (t.top.shape !== "rect") out.push(`${t.top.shape} top`);

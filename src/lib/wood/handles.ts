@@ -159,6 +159,7 @@ export function handlesFor(d: WoodDesign, model: Model, picked: string | null): 
     return out;
   }
   if (g === "steel") {
+    if (t.base.style === "metal-hourglass") return out;
     out.push({ id: "m-move", label: "Move the base in or out", kind: "move", at: [L / 2 - t.metal.insetIn, H * 0.45, W / 2 - Math.max(3, t.metal.insetIn) + 0.6], axis: X, value: t.metal.insetIn, per: -1, min: 0, max: 24, step: 0.25, apply: (x, v) => { x.table.metal.insetIn = v; } });
     return out;
   }
@@ -212,6 +213,8 @@ export function addOptions(d: WoodDesign): AddOption[] {
   base("trestle", "Trestle");
   base("pedestal", "Pedestal");
   base("metal-u", "Steel U base");
+  base("metal-spider", "Steel spider base (crossed legs)");
+  base("metal-hourglass", "Steel hourglass pedestal");
   return out;
 }
 

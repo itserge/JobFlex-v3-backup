@@ -28,6 +28,7 @@ import { sampleShop } from "@/lib/wood/machineCatalog";
 import { Wood3D, type Backdrop, type Wood3DHandle } from "./wood-3d";
 import { Check, LenField, Note, NumField, Pick, Seg, WoodPick, download } from "./wood-fields";
 import { BuildTab, CutTab, ProfitTab } from "./wood-sections";
+import { FinishChooser, JointChooser } from "./wood-choices";
 import { InventoryTab, LibraryTab, ShopTab } from "./wood-shop";
 import s from "./wood-studio.module.css";
 
@@ -421,7 +422,7 @@ function DesignTab(p: DesignProps) {
         {design.kind === "table" ? <TableCards design={design} update={update} plan={plan} /> : null}
         {design.kind === "board" ? <BoardCard design={design} update={update} /> : null}
         {design.kind === "box" ? <BoxCard design={design} update={update} /> : null}
-        <JointCard plan={plan} design={design} update={update} />
+        <JointCard plan={plan} design={design} update={update} shop={p.shop} />
         <WoodCard design={design} update={update} plan={plan} />
         <PriceCard design={design} update={update} plan={plan} />
       </div>
@@ -459,8 +460,8 @@ function DesignTab(p: DesignProps) {
           </div>
           <div className={s.stageBar}>
             <button type="button" className={s.stageBtn} aria-pressed={explode > 0} data-wood-explode="" onClick={() => setExplode((v) => (v > 0 ? 0 : 1))}>{explode > 0 ? "Put together" : "Pull apart"}</button>
-            <button type="button" className={s.stageBtn} aria-pressed={photo} data-wood-photo-mode="" onClick={() => setPhoto((v) => !v)}>Photo mode</button>
-            {photo ? (["studio", "warm", "dark"] as Backdrop[]).map((b) => <button key={b} type="button" className={s.stageBtn} aria-pressed={backdrop === b} onClick={() => setBackdrop(b)}>{b}</button>) : null}
+            <button type="button" className={s.stageBtn} aria-pressed={photo} data-wood-photo-mode="" onClick={() => { setBackdrop(photo ? "studio" : "white"); setPhoto((v) => !v); }}>Photo mode</button>
+            {photo ? (["white", "studio", "warm", "dark"] as Backdrop[]).map((b) => <button key={b} type="button" className={s.stageBtn} aria-pressed={backdrop === b} onClick={() => setBackdrop(b)}>{b}</button>) : null}
             <button type="button" className={s.stageBtn} onClick={() => view.current?.reset()}>Reset view</button>
             <button type="button" className={s.stageBtn} data-wood-snap="" onClick={() => {
               const url = view.current?.photo(photo ? 3 : 2);
@@ -769,7 +770,7 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
       </section>
       <section className={s.card} data-wood-card="base">
         <div className={s.cardHead}><h2><span className={s.num}>3</span>Base</h2></div>
-        <Seg label="Base" name="base" value={t.base.style} options={[{ id: "legs", label: "Legs" }, { id: "waterfall", label: "Waterfall" }, { id: "trestle", label: "Trestle" }, { id: "pedestal", label: "Pedestal" }, { id: "hairpin", label: "Hairpin" }, { id: "metal-u", label: "Steel U" }, { id: "metal-x", label: "Steel X" }]} onChange={(v) => update((d) => { d.table.base.style = v; if (v === "pedestal" || v === "waterfall" || v === "hairpin") d.table.aprons.on = false; if (v === "legs" && !d.table.aprons.on) d.table.aprons.on = true; if (v === "waterfall") { d.table.top.kind = "boards"; d.table.top.shape = "rect"; } })} />
+        <Seg label="Base" name="base" value={t.base.style} options={[{ id: "legs", label: "Legs" }, { id: "waterfall", label: "Waterfall" }, { id: "trestle", label: "Trestle" }, { id: "pedestal", label: "Pedestal" }, { id: "hairpin", label: "Hairpin" }, { id: "metal-u", label: "Steel U" }, { id: "metal-x", label: "Steel X" }, { id: "metal-spider", label: "Steel spider" }, { id: "metal-hourglass", label: "Steel hourglass" }]} onChange={(v) => update((d) => { d.table.base.style = v; if (v === "pedestal" || v === "waterfall" || v === "hairpin" || v.startsWith("metal")) d.table.aprons.on = false; if (v === "legs" && !d.table.aprons.on) d.table.aprons.on = true; if (v === "waterfall") { d.table.top.kind = "boards"; d.table.top.shape = "rect"; } })} />
         {t.base.style === "waterfall" ? <p className={s.hint}>The top folds down both ends: one long panel of boards is glued, then cut in three at 45° and folded up, so the grain runs on unbroken over each corner.</p> : null}
         {leg ? (
           <>
@@ -825,11 +826,12 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
           </>
         ) : null}
         {t.base.style === "pedestal" ? <div className={s.row2}><LenField label="Column" value={t.pedestal.columnIn} min={2.5} max={12} onChange={(v) => update((d) => { d.table.pedestal.columnIn = v; })} /><LenField label="Foot height" value={t.pedestal.footHIn} min={1.5} max={6} onChange={(v) => update((d) => { d.table.pedestal.footHIn = v; })} /></div> : null}
-        {t.base.style === "metal-u" || t.base.style === "metal-x" || t.base.style === "hairpin" ? (
+        {t.base.style.startsWith("metal") || t.base.style === "hairpin" ? <p className={s.hint} data-wood-bought-base="">This base is bought ready-made in steel — the shop builds the top and screws it on. Add the base’s price under Extras; the plan lists the screws and where they go.</p> : null}
+        {t.base.style.startsWith("metal") || t.base.style === "hairpin" ? (
           <div className={s.row3}>
             <Pick label="Steel" value={t.metal.color} options={[{ id: "black", label: "Black" }, { id: "raw", label: "Raw steel" }, { id: "bronze", label: "Bronze" }]} onChange={(v) => update((d) => { d.table.metal.color = v; })} />
-            {t.base.style !== "hairpin" ? <LenField label="Tube" value={t.metal.tubeIn} min={1} max={4} onChange={(v) => update((d) => { d.table.metal.tubeIn = v; })} /> : <span />}
-            <LenField label="In from the ends" value={t.metal.insetIn} min={0} max={24} onChange={(v) => update((d) => { d.table.metal.insetIn = v; })} />
+            {t.base.style !== "hairpin" && t.base.style !== "metal-hourglass" ? <LenField label="Tube" value={t.metal.tubeIn} min={1} max={4} onChange={(v) => update((d) => { d.table.metal.tubeIn = v; })} /> : <span />}
+            {t.base.style !== "metal-hourglass" ? <LenField label="In from the ends" value={t.metal.insetIn} min={0} max={24} onChange={(v) => update((d) => { d.table.metal.insetIn = v; })} /> : <span />}
           </div>
         ) : null}
         <WoodPick label="Base wood (if not the top's)" value={t.base.species} allowNone onChange={(v) => update((d) => { d.table.base.species = v; })} />
@@ -899,29 +901,26 @@ function BoxCard({ design, update }: { design: WoodDesign; update: Update }) {
   );
 }
 
-function JointCard({ plan, design, update }: { plan: ReturnType<typeof planProject>; design: WoodDesign; update: Update }) {
+function JointCard({ plan, design, update, shop }: { plan: ReturnType<typeof planProject>; design: WoodDesign; update: Update; shop: ShopProfile }) {
   return (
     <section className={s.card} data-wood-card="joints">
-      <div className={s.cardHead}><h2><span className={s.num}>4</span>Joinery</h2><span className={s.label}>chosen for your tools</span></div>
-      {design.kind === "table" ? (
-        <div className={s.row2}>
-          <Pick label="Legs to aprons" name="leg-joint" value={design.table.joints.leg} options={[{ id: "auto", label: "Best for my shop" }, { id: "mortise-tenon", label: "Mortise and tenon" }, { id: "domino", label: "Domino" }, { id: "dowel", label: "Dowels" }, { id: "pocket-screw", label: "Pocket screws" }]} onChange={(v) => update((d) => { d.table.joints.leg = v; })} />
-          <Pick label="Top to base" value={design.table.joints.top} options={[{ id: "auto", label: "Best for my shop" }, { id: "buttons", label: "Wood buttons" }, { id: "figure8", label: "Figure-8s" }, { id: "z-clips", label: "Z-clips" }, { id: "slotted-cleat", label: "Slotted screws" }]} onChange={(v) => update((d) => { d.table.joints.top = v; })} />
-          <Pick label="Boards edge to edge" value={design.table.joints.panel} options={[{ id: "auto", label: "Glue only" }, { id: "domino", label: "Glue + Dominos to align" }, { id: "biscuit", label: "Glue + biscuits to align" }]} onChange={(v) => update((d) => { d.table.joints.panel = v; })} />
-        </div>
-      ) : null}
+      <div className={s.cardHead}><h2><span className={s.num}>4</span>Connections</h2><span className={s.label}>see each joint · choose yours</span></div>
+      <JointChooser plan={plan} design={design} update={update} shop={shop} />
       {plan.joints.length ? (
-        <div style={{ display: "grid", gap: 10 }}>
-          {plan.joints.map((j) => (
-            <div key={j.id} style={{ display: "grid", gap: 3 }} data-wood-joint={j.kind}>
-              <b>{j.label}{j.count > 1 ? ` · ${j.count}` : ""}</b>
-              <span className={s.soft} style={{ fontSize: 13 }}>{j.size}</span>
-              <span className={j.choice.state === "ok" ? s.tOk : j.choice.state === "confirm" ? s.tWarn : s.tRisk} style={{ fontSize: 12.5, fontWeight: 700 }}>{j.choice.state === "blocked" ? j.choice.words : `How: ${j.choice.way?.label}`}{j.choice.aboveSkill ? " — asks for more experience than your level" : ""}</span>
-              <span className={s.hint}>{j.why}{j.rule ? ` ${j.rule}` : ""}</span>
-              {j.passed.length ? <details><summary className={s.hint}>Why not a stronger joint?</summary><ul className={s.hint}>{j.passed.map((x) => <li key={x.kind}>{JOINT_LABEL[x.kind]}: {x.why}</li>)}</ul></details> : null}
-            </div>
-          ))}
-        </div>
+        <details data-wood-joint-list="">
+          <summary className={s.hint} style={{ cursor: "pointer" }}>Every joint in this piece, with its sizes ({plan.joints.length})</summary>
+          <div style={{ display: "grid", gap: 10, paddingTop: 10 }}>
+            {plan.joints.map((j) => (
+              <div key={j.id} style={{ display: "grid", gap: 3 }} data-wood-joint={j.kind}>
+                <b>{j.label}{j.count > 1 ? ` · ${j.count}` : ""}</b>
+                <span className={s.soft} style={{ fontSize: 13 }}>{j.size}</span>
+                <span className={j.choice.state === "ok" ? s.tOk : j.choice.state === "confirm" ? s.tWarn : s.tRisk} style={{ fontSize: 12.5, fontWeight: 700 }}>{j.choice.state === "blocked" ? j.choice.words : `How: ${j.choice.way?.label}`}{j.choice.aboveSkill ? " — asks for more experience than your level" : ""}</span>
+                <span className={s.hint}>{j.why}{j.rule ? ` ${j.rule}` : ""}</span>
+                {j.passed.length ? <details><summary className={s.hint}>Why not a stronger joint?</summary><ul className={s.hint}>{j.passed.map((x) => <li key={x.kind}>{JOINT_LABEL[x.kind]}: {x.why}</li>)}</ul></details> : null}
+              </div>
+            ))}
+          </div>
+        </details>
       ) : <p className={s.hint}>Glue only.</p>}
     </section>
   );
@@ -944,11 +943,14 @@ function WoodCard({ design, update, plan }: { design: WoodDesign; update: Update
         </p>
       ) : <p className={s.hint}>Not in the wood library: its movement and strength are not known, so the checks say so instead of guessing.</p>}
       {move ? <p className={s.hint}>{move.title}.</p> : null}
+      <div className={s.rule} />
+      <h3>The finish: which one, and why</h3>
+      <FinishChooser design={design} update={update} />
       <div className={s.row2}>
         <Pick label="Finish" name="finish" value={design.finish} options={FINISHES.map((x) => ({ id: x.id, label: x.name }))} onChange={(v) => update((d) => { d.finish = v; const fx = FINISHES.find((x) => x.id === v); if (fx && !fx.sheens.includes(d.sheen)) d.sheen = fx.sheens[0]; })} />
         <Pick label="Sheen" value={design.sheen} options={f.sheens.map((x) => ({ id: x, label: x }))} onChange={(v) => update((d) => { d.sheen = v; })} />
       </div>
-      {f.food ? <p className={s.hint}>Food contact, the maker’s words: “{f.food}”</p> : design.kind === "board" ? <Note tone="warn" title="This finish makes no food-contact claim">For a cutting board, pick a finish whose maker says it is food-safe (mineral oil and wax, for one).</Note> : null}
+      {!f.food && design.kind === "board" ? <Note tone="warn" title="This finish makes no food-contact claim">For a cutting board, pick a finish whose maker says it is food-safe (mineral oil and wax, for one).</Note> : null}
       <Pick label="Glue" value={design.glue} options={GLUES.map((g) => ({ id: g.id, label: `${g.name}${g.openMin ? ` — open ${g.openMin[0]}–${g.openMin[1]} min` : ""}` }))} onChange={(v) => update((d) => { d.glue = v; })} />
     </section>
   );

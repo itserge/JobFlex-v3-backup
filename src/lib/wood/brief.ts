@@ -186,7 +186,7 @@ export function readBrief(text: string): Brief {
   const species = woods[0] ?? null;
   const accent = woods[1] ?? null;
   if (species) heard.push(species);
-  const base: BaseStyle | null = /waterfall/.test(t) ? "waterfall" : /hair ?pin/.test(t) ? "hairpin" : /trestle/.test(t) ? "trestle" : /pedestal/.test(t) ? "pedestal" : /x[- ]?(?:frame|base|leg)/.test(t) ? "metal-x" : /steel|metal|iron|industrial|u[- ]?frame/.test(t) ? "metal-u" : null;
+  const base: BaseStyle | null = /waterfall/.test(t) ? "waterfall" : /hair ?pin/.test(t) ? "hairpin" : /trestle/.test(t) ? "trestle" : /hour ?glass|wire (?:base|pedestal)|rod (?:base|pedestal)/.test(t) ? "metal-hourglass" : /spider|cross(?:ed)? (?:steel |metal )?(?:legs?|bars?|base)|star base/.test(t) ? "metal-spider" : /pedestal/.test(t) ? "pedestal" : /x[- ]?(?:frame|base|leg)/.test(t) ? "metal-x" : /steel|metal|iron|industrial|u[- ]?frame/.test(t) ? "metal-u" : null;
   const top: TopKind | null = /river|epoxy/.test(t) ? "river" : /live[- ]edge|slab/.test(t) ? "slab" : null;
   const shape: TopShape | null = /\bround\b|circular/.test(t) ? "round" : /\boval\b/.test(t) ? "oval" : /rounded corners?/.test(t) ? "rounded" : null;
   const legs: LegStyle | null = /curv|sabre|saber|arched legs?|bent legs?|swoop|bow(?:ed)? legs?|flared legs?/.test(t) ? "curved" : /round legs?|turned|lathe|spindle legs?|cylind/.test(t) ? "round" : /tapered/.test(t) ? "tapered" : /splay|angled legs?|mid[- ]century/.test(t) ? "splayed" : /straight legs?|square legs?/.test(t) ? "straight" : null;
@@ -220,7 +220,7 @@ export function readBrief(text: string): Brief {
   const riverColor = !/river|epoxy/.test(t) ? null : /black|smok/.test(t) ? "#20242a" : /green|emerald/.test(t) ? "#1f6b4f" : /clear/.test(t) ? "#c9d8dc" : /white|pearl/.test(t) ? "#dfe5e6" : /blue|ocean|sea/.test(t) ? "#1d6a86" : null;
   if (legs) heard.push(legs === "curved" ? `curved legs${curve && curve !== "medium" ? ` (${curve})` : ""}` : `${legs} legs`);
   if (legRound) heard.push("rounded leg corners");
-  if (base) heard.push(base === "waterfall" ? "waterfall" : base === "hairpin" ? "hairpin legs" : base);
+  if (base) heard.push(base === "waterfall" ? "waterfall" : base === "hairpin" ? "hairpin legs" : base === "metal-spider" ? "steel spider base" : base === "metal-hourglass" ? "steel hourglass pedestal" : base);
   if (shelf) heard.push("lower shelf");
   if (boardUse) heard.push(boardUse === "counter" ? "countertop" : boardUse === "block" ? "butcher block" : "cutting board");
   if (grain) heard.push(`${grain} grain`);
