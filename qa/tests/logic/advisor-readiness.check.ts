@@ -190,7 +190,7 @@ function main() {
     ok(/answerAdvisorQuestion\(topic, option\)/.test(card) && /topicOptions\(next\)/.test(card) && /data-ready-question=\{next\}/.test(card), "the next question is one tap, with the fixed choices and “I'm not sure”");
     ok(/not by AI/.test(card) && /gives no score/.test(card) && /not at your JobFlex records yet/.test(card), "it says it is plain code, gives no score, and reads only the answers");
     const page = code("src/components/v3/advisor/advisor-page.tsx");
-    ok(/focus\.primary === "scale" \|\| focus\.also\.includes\("scale"\) \? \(\s*<AdvisorReady answers=\{answers\} pace=\{view\.pace\}/.test(page), "shown only when growing is one of the company's goals, from the same answers the rest of the page holds");
+    ok(/focus\.primary === "scale" \|\| focus\.also\.includes\("scale"\) \? \(\s*<div className=\{s\.tabPart\} hidden=\{tab !== "business"\}>\s*<AdvisorReady answers=\{answers\} pace=\{view\.pace\}/.test(page), "shown only when growing is one of the company's goals, from the same answers the rest of the page holds");
     ok(/router\.refresh\(\)/.test(page), "after a Save the server's pace is read again");
     ok(/pace: paceOf\(all\)/.test(code("src/lib/advisor/server.ts")), "the server hands the page the owner's two figures");
     ok(/const facts = factsForCase\(def, snapshotFacts\(focus, raw, nums, told\), told\);/.test(code("src/actions/advisor.ts")), "askAdvisor adds the verdict before the one shared path");

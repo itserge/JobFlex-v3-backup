@@ -400,11 +400,11 @@ function main() {
     ok(/never your company&apos;s name, a client or a record/.test(page), "the page says what the AI is sent to write it, and what it never is");
     ok(/data-advice-make/.test(page) && /"Update my advice" : "Get my first advice"/.test(page), "one button asks for it, and later updates it");
     ok(/data-advice-answer=\{o\}/.test(page) && /answerQuestion\(snapshot\.question!\.topic, o\)/.test(page), "the question's answers are tapped, not typed");
-    ok(/href="#advisor-tell"/.test(page) && /id="advisor-tell"/.test(page) && /\{NOT_READY\}/.test(page), "with too little to go on it points at 'Tell me about your business'");
+    ok(/onClick=\{\(\) => go\("talk", "advisor-tell"\)\} data-advice-tell/.test(page) && /id="advisor-tell"/.test(page) && /\{NOT_READY\}/.test(page), "with too little to go on it points at 'Tell me about your business'");
     ok(page.indexOf("data-advisor-advice") < page.indexOf("data-advisor-numbers"), "the advice sits right under the company's card");
     ok(ADVISOR_STAGE.now >= 7 && ADVISOR_STAGE.of === 25, "stage 7 or later, of 25");
     ok(ADVISOR_TODAY.some((l) => /a first advice: up to three things/.test(l)) && ADVISOR_TODAY.some((l) => /no number that is not in your facts/.test(l)), "what works today says: a first advice, and its rules");
-    ok(ADVISOR_NOT_YET.some((l) => /does not follow up on the plan yet/.test(l)), "what is not there yet says: no follow-up on the plan");
+    ok(ADVISOR_NOT_YET.some((l) => /sends no reminders/.test(l)), "what is not there yet says: no reminders, it waits for the owner");
   }
 
   console.log(fails ? `advisor-snapshot: ${fails} of ${n} FAILED` : `advisor-snapshot: ${n} checks ok`);

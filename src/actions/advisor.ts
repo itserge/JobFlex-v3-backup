@@ -17,10 +17,11 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { readFocus, readKnown, shownDecision, shownSnapshot, snapshotFacts, writeFocus } from "@/lib/advisor/server";
+import { readFocus, readKnown, readProgress, shownDecision, shownSnapshot, snapshotFacts, writeFocus, writeProgress } from "@/lib/advisor/server";
+import { doneFor, tick } from "@/lib/advisor/today";
 import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
-import { addMessage, confirmDraft, keepAnswer, keepDecision, keepSnapshot, lastOwnerMessageId, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { addMessage, confirmDraft, keepAnswer, keepDecision, keepSnapshot, lastOwnerMessageId, latestSnapshot, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
 import { adviseFrom, decideFrom } from "@/lib/advisor/advise";
 import { ASK_FIRST, DECISION_FAILED, DECISION_REFUSED, QUESTION_MAX, QUESTION_MIN, factsForCase, routeCase, type DecisionView, type KeptDecision } from "@/lib/advisor/decision";
 import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
@@ -226,6 +227,31 @@ export async function answerAdvisorQuestion(topic: string, answer: string): Prom
   } catch (err) {
     logServerError("advisor:question", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not keep that answer. Try again." };
+  }
+}
+
+// ── stage 11: Today — a tick on a priority ───────────────────────────────────
+
+export type TickResult = { ok: true; done: number[] } | { ok: false; error: string };
+
+/**
+ * The owner marks priority `n` of their newest advice done, or not done. Only the Advisor's own progress row is
+ * written (lib/advisor/today tick: ticks on an older advice move to the history first); nothing in JobFlex changes,
+ * no AI is asked and nothing is sent.
+ */
+export async function markAdvisorDone(n: number, done: boolean): Promise<TickResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const kept = await latestSnapshot(g.org);
+    if (!kept) return { ok: false, error: "There is no advice to tick yet." };
+    const next = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, n, done === true, g.userId, new Date());
+    if (!next) return { ok: false, error: "That priority is not in your newest advice. Reload the page." };
+    await writeProgress(g.org, next);
+    return { ok: true, done: doneFor(next, kept.madeAt) };
+  } catch (err) {
+    logServerError("advisor:tick", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
   }
 }
 
