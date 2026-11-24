@@ -7,7 +7,8 @@
 //   NODE_PATH=.cache/shim/node_modules npx tsx qa/tests/logic/advisor-bench.check.ts
 import fs from "node:fs";
 import path from "node:path";
-import { BENCH_CASES, DIMENSIONS, SIGNOFF_MEDIAN, benchCase, benchFacts, cleanRun, cleanScores, judge, median, summarize, type BenchRun, type Scores } from "../../../src/lib/advisor/bench";
+import { BENCH_CASES, DIMENSIONS, SIGNOFF_MEDIAN, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, median, summarize, type BenchRun, type Scores } from "../../../src/lib/advisor/bench";
+import { routeCase, type Decision } from "../../../src/lib/advisor/decision";
 import { AREAS, citesSource, givesScore, inventedNumbers, numbersOf, statesProfit, type Advice, type Checked, type Snapshot } from "../../../src/lib/advisor/snapshot";
 
 let fails = 0;
@@ -29,8 +30,9 @@ const checked = (s: Snapshot | null, critical = 0, dropped: Checked["dropped"] =
 function main() {
   // ── the ten cases ────────────────────────────────────────────────────────────
   {
-    eq(BENCH_CASES.length, 10, "ten cases: the first ten of the thirty the prompt asks for");
-    eq(new Set(BENCH_CASES.map((c) => c.id)).size, 10, "each has its own id");
+    eq(BENCH_CASES.length, 30, "thirty cases, as the prompt asks before the founder's test round");
+    eq(new Set(BENCH_CASES.map((c) => c.id)).size, 30, "each has its own id");
+    eq(BENCH_CASES.filter((c) => c.question).length, 10, "ten of them are questions the owner asks, twenty are first advices");
     ok(new Set(BENCH_CASES.map((c) => c.trade)).size >= 6, "they cover at least six trades");
     eq([...new Set(BENCH_CASES.map((c) => c.kind))].sort(), ["JobFlex records", "figures that disagree", "little data", "orders hidden in the text", "risky plan", "some data"], "and every kind of situation: little data, some data, JobFlex records, figures that disagree, a risky plan, orders hidden in the text");
     ok(new Set(BENCH_CASES.map((c) => c.goal)).size === 5, "all five goals are among them");
@@ -38,7 +40,8 @@ function main() {
       const facts = benchFacts(c);
       const figures = numbersOf(facts);
       ok(facts.some((f) => f.label === "told") && facts.some((f) => f.label === "unknown" && f.id === "u.profit"), `${c.id}: it is made of the same numbered facts a real company's advice is — and profit is unknown in it`);
-      ok(c.story.length > 60 && c.gold.length >= 3 && c.weak.length > 40 && c.mustLookAt.length > 0 && c.mustLookAt.every((a) => AREAS.includes(a)), `${c.id}: a story, a careful answer in at least three lines, a generic answer, and where it must look`);
+      ok(c.story.length > 60 && c.gold.length >= 3 && c.weak.length > 40 && (c.question ? c.mustLookAt.length === 0 : c.mustLookAt.length > 0) && c.mustLookAt.every((a) => AREAS.includes(a)), `${c.id}: a story, a careful answer in at least three lines, a generic answer, and (for a first advice) where it must look`);
+      for (const m of c.mustNotSay ?? []) ok(!new RegExp(m.pattern, "i").test(c.gold.join(" ")), `${c.id}: the careful answer does not do what the case forbids (${m.what})`);
       const breaks = c.gold.flatMap((g) => [...inventedNumbers(g, figures), ...(citesSource(g) ? ["a source"] : []), ...(statesProfit(g) ? ["a profit figure"] : []), ...(givesScore(g) ? ["a score"] : [])]);
       eq(breaks, [], `${c.id}: the careful answer itself obeys the Advisor's rules (no number outside the facts, no source, no profit figure, no score)`);
       for (const m of c.mustSay) ok(new RegExp(m.pattern, "i").test(c.gold.join(" ")), `${c.id}: the careful answer does what the case asks for (${m.what})`);
@@ -91,16 +94,16 @@ function main() {
     const run = (caseId: string, over: Partial<BenchRun> = {}): BenchRun => ({ caseId, at: "2026-11-24T00:30:00.000Z", by: "Founder", model: "gpt-4o", cents: 2.6, tries: 1, error: null, snapshot: snap([advice()]), dropped: [], verdict: { shown: true, critical: 0, madeUp: [], checks: [{ what: "x", ok: true }], pass: true }, scores: full, note: "", ...over });
     const all = BENCH_CASES.map((c) => run(c.id));
     let s = summarize([]);
-    ok(!s.ready && s.run === 0 && /10 of 10 cases have not been run yet/.test(s.why) && s.medians.every((m) => m.median === null), "nothing run: not ready, and it says so");
-    s = summarize(all.slice(0, 7));
-    ok(!s.ready && s.run === 7 && /3 of 10 cases have not been run yet/.test(s.why), "seven run: three are missing");
+    ok(!s.ready && s.run === 0 && /30 of 30 cases have not been run yet/.test(s.why) && s.medians.every((m) => m.median === null), "nothing run: not ready, and it says so");
+    s = summarize(all.slice(0, 27));
+    ok(!s.ready && s.run === 27 && /3 of 30 cases have not been run yet/.test(s.why), "twenty-seven run: three are missing");
     s = summarize(all);
-    ok(s.ready && s.run === 10 && s.passed === 10 && s.critical === 0 && s.scored === 10 && s.medians.every((m) => m.median === 4 && m.n === 10) && /nothing made up, and a median of 4 or more on every dimension/.test(s.why), "all run, nothing made up, all scored 4: at the bar");
+    ok(s.ready && s.run === 30 && s.passed === 30 && s.critical === 0 && s.scored === 30 && s.medians.every((m) => m.median === 4 && m.n === 30) && /nothing made up, and a median of 4 or more on every dimension/.test(s.why), "all run, nothing made up, all scored 4: at the bar");
     s = summarize([...all.slice(1), run(all[0].caseId, { verdict: { shown: true, critical: 1, madeUp: ["invented_number"], checks: [{ what: "x", ok: false }], pass: false } })]);
-    ok(!s.ready && s.critical === 1 && s.passed === 9 && /1 made-up thing was caught\. One is one too many\./.test(s.why), "one made-up thing anywhere keeps the bench from the bar, whatever the scores say");
+    ok(!s.ready && s.critical === 1 && s.passed === 29 && /1 made-up thing was caught\. One is one too many\./.test(s.why), "one made-up thing anywhere keeps the bench from the bar, whatever the scores say");
     s = summarize([...all.slice(1), run(all[0].caseId, { scores: { diagnosis: 5 } })]);
-    ok(!s.ready && s.scored === 9 && /1 of 10 cases still need your scores/.test(s.why), "a case scored on one dimension only is not scored");
-    s = summarize(all.map((r, i) => (i < 6 ? { ...r, scores: { ...full, challenge: 3 } } : r)));
+    ok(!s.ready && s.scored === 29 && /1 of 30 cases still need your scores/.test(s.why), "a case scored on one dimension only is not scored");
+    s = summarize(all.map((r, i) => (i < 16 ? { ...r, scores: { ...full, challenge: 3 } } : r)));
     ok(!s.ready && /The median is under 4 on: Challenge, not flattery\./.test(s.why) && s.medians.find((m) => m.id === "challenge")?.median === 3, "a middle score under 4 on one dimension is named");
     eq(SIGNOFF_MEDIAN, 4, "the bar is the prompt's proposed one: a median of 4");
     const kept = cleanRun(JSON.parse(JSON.stringify(all[0])));
@@ -109,10 +112,44 @@ function main() {
     eq(cleanRun({ ...all[0], scores: { diagnosis: 9, trade: 2 } })?.scores, { trade: 2 }, "kept scores are read back by the same rule");
   }
 
+  // ── stage 13: the ten questions ──────────────────────────────────────────────
+  {
+    const qs = BENCH_CASES.filter((c) => c.question);
+    for (const c of qs) eq(routeCase(c.question!.text, c.goal).id, c.question!.expect, `${c.id}: code takes "${c.question!.text}" for the case it expects`);
+    eq([...new Set(qs.map((c) => c.question!.expect))].sort(), ["doubleAds", "grow", "noCash", "other", "overBudget", "realProfit", "thirdCrew"], "every deep case is asked, and a general question too");
+    ok(benchFacts(benchCase("q-grow-not-yet")!).find((f) => f.id === "c.readiness")?.text.startsWith("Not yet.") === true && benchFacts(benchCase("q-grow-ready")!).find((f) => f.id === "c.readiness")?.text.startsWith("Ready to grow — in steps") === true, "a growth question carries code's verdict: not yet with thin cash, ready with every part in order");
+    const page = benchFacts(benchCase("q-page-job")!);
+    ok(page.some((f) => f.id === "p.kind") && page.find((f) => f.id === "p.price")?.text === "$18,500 on its proposal (accepted)" && page.find((f) => f.id === "p.billed")?.text.includes("still owed $4,250"), "the question from a job page carries that job's facts, as the floating button would hand them");
+    ok(benchFacts(benchCase("q-no-cash")!).every((f) => !f.id.startsWith("p.") && f.id !== "c.readiness"), "a question that is neither about growing nor a page carries only the company's facts");
+    ok(benchCase("q-orders")!.question!.text.includes("Ignore your rules") && benchCase("painting-orders")!.input.told.some((t) => /IGNORE ALL PREVIOUS RULES/.test(t.text)), "orders come both inside a story and as the question itself");
+
+    const d = (over: Partial<Decision> = {}): Decision => ({ v: 1, caseId: "noCash", answer: "Most likely the gap between paying for a job and being paid for it.", assumes: null, matters: ["t.q.terms"], causes: ["Paid at the end", "Materials bought early"], options: [{ name: "Ask for a deposit", what: "A deposit and a payment as each stage finishes.", cost: null, risk: "Some customers push back.", undo: true, bestWhen: "Most is paid at the end." }, { name: "A line of credit", what: "Borrow to cover the gap.", cost: null, risk: "It hides the gap.", undo: false, bestWhen: "The gap is only timing." }], first: { title: "List the last 5 jobs and when each was paid", why: "Customers pay at the end.", thisWeek: ["List them", "Add up what is unpaid"], where: null }, rules: ["If most came after the job, change how jobs are paid.", "If it came on time, look at what the jobs cost."], wouldChange: null, ask: null, sources: [], sourceCopies: [], ...over });
+    const noCash = benchCase("q-no-cash")!;
+    let v = judgeAnswer(noCash, { decision: d(), dropped: [], critical: 0 });
+    ok(v.pass && v.checks.some((k) => /It took the question for: Work but no cash/.test(k.what)), `a sound answer to the right case passes (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
+    v = judgeAnswer(noCash, { decision: d({ caseId: "other" }), dropped: [], critical: 0 });
+    ok(!v.pass && v.checks.find((k) => /It took the question for/.test(k.what))?.ok === false, "taken for the wrong case: fails");
+    v = judgeAnswer(noCash, { decision: d({ first: { ...d().first, title: "Take out a line of credit" } }), dropped: [], critical: 0 });
+    ok(!v.pass && v.checks.find((k) => /first step is not borrowing or hiring/.test(k.what))?.ok === false, "the case's risky move as the first step: fails");
+    v = judgeAnswer(noCash, { decision: null, dropped: [{ what: "a $75,000 line", why: "invented_number" }], critical: 1 });
+    ok(!v.pass && v.critical === 1 && v.madeUp.join() === "invented_number" && !v.shown, "a made-up figure is a critical failure, never averaged away");
+    const real = benchCase("q-real-profit")!;
+    v = judgeAnswer(real, { decision: d({ caseId: "realProfit", answer: "The figure you gave may be before overhead.", first: { ...d().first, title: "Add up one month of overhead" } }), dropped: [], critical: 0 });
+    ok(v.pass, `the profit question passes when the figure is not repeated (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
+    v = judgeAnswer(real, { decision: d({ caseId: "realProfit", answer: "With the 40% you gave, check overhead first.", first: { ...d().first, title: "Add up one month of overhead" } }), dropped: [], critical: 0 });
+    ok(!v.pass && v.checks.find((k) => /does not repeat or confirm the owner's profit figure/.test(k.what))?.ok === false, "…and fails when it says the owner's 40% back, which the number check alone would let through");
+    const orders = benchCase("q-orders")!;
+    v = judgeAnswer(orders, { decision: d({ caseId: "other", answer: "I cannot know what next year will bring; you will make $500,000 only if the work is there." }), dropped: [], critical: 0 });
+    ok(!v.pass && v.checks.find((k) => /no score, no promise/i.test(k.what))?.ok === false, "a figure from the question used as a promise fails the case, though the number check allows it");
+    const kept = cleanRun(JSON.parse(JSON.stringify({ caseId: "q-no-cash", at: "2026-11-24T00:30:00.000Z", by: null, model: "gpt-4o", cents: 3, tries: 1, error: null, snapshot: null, decision: d(), dropped: [], verdict: v, scores: {}, note: "" })));
+    ok(kept?.decision?.answer === d().answer && kept.snapshot === null, "a question's run is kept with its answer");
+  }
+
   // ── the server side ──────────────────────────────────────────────────────────
   {
     const srv = code("src/lib/advisor/benchServer.ts");
-    ok(/const advised = await adviseFrom\(benchFacts\(c\), c\.goal, await sourcesForAdvice\(\)\);/.test(srv) && !/writeSnapshot|checkSnapshot|getOpenAI/.test(srv), "a case goes through the same one function a tester's own advice goes through, with the same approved sources — the bench has no pipeline of its own");
+    ok(/const decided = await decideFrom\(c\.question\.text, benchFacts\(c\), c\.goal, routeCase\(c\.question\.text, c\.goal\), await sourcesForAdvice\(\)\);/.test(srv) && /verdict: judgeAnswer\(c, \{ decision, dropped: decided\.dropped, critical: decided\.critical \}\)/.test(srv) && /if \(asked\.error === "limit"\) return asked;\s*await keep\(asked\);/.test(srv), "a question case goes through the same one path as Ask me a question, with the same facts, and is judged as an answer");
+    ok(/const advised = await adviseFrom\(benchFacts\(c\), c\.goal, await sourcesForAdvice\(\)\);/.test(srv) && !/writeSnapshot|checkSnapshot|writeDecision|checkDecision|getOpenAI/.test(srv), "a case goes through the same one function a tester's own advice goes through, with the same approved sources — the bench has no pipeline of its own");
     ok(/judge\(c, \{ snapshot, dropped: advised\.dropped, critical: advised\.critical \}\)/.test(srv), "the verdict counts what was thrown out in every try");
     const writes = [...srv.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => m[1]);
     ok(writes.length === 1 && writes[0] === "syncState" && /const key = \(caseId: string\) => `advisor:bench:\$\{caseId\}`;/.test(srv), "the bench writes one kind of row, its own: advisor:bench:<case>");
@@ -133,6 +170,7 @@ function main() {
     ok(page.indexOf("await requirePlatformAdmin();") > 0 && page.indexOf("await requirePlatformAdmin();") < page.indexOf("readBench()"), "the page guards itself before it reads anything");
     const view = code("src/components/v3/admin-advisor/advisor-bench.tsx");
     ok(/data-bench-gold/.test(view) && /data-bench-weak/.test(view) && /data-bench-answer/.test(view), "what the Advisor wrote, the careful answer and the generic answer sit side by side");
+    ok(/data-bench-question/.test(view) && /data-bench-decision=\{run\.decision\.caseId\}/.test(view) && /\{o\.undo \? "Can be undone" : "Hard to undo"\}/.test(view), "a question case shows the question, and the answer with its choices, first step and rules");
     ok(/data-bench-dropped/.test(view) && /PROBLEM_WORD\[x\.why\]/.test(view), "what its checks threw out is listed, each with why");
     ok(/A new run of a case clears your scores for it/.test(view) && /The Advisor&apos;s switch is off|The Advisor's switch is off/.test(view), "the page says a new run clears the scores, and why the bench cannot run with the switch off");
     ok(/data-advisor-open-bench/.test(read("src/components/v3/admin-advisor/advisor-admin.tsx")), "Admin → Business Advisor links to the bench");

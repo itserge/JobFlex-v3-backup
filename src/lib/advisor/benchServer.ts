@@ -5,9 +5,10 @@ import "server-only";
 // wrote, what its checks threw out, the automatic verdict, what it cost, and the founder's scores. No company's
 // record is read (the cases are made up) and nothing but those rows is written.
 import { db } from "@/lib/db";
-import { adviseFrom } from "./advise";
+import { adviseFrom, decideFrom } from "./advise";
+import { routeCase } from "./decision";
 import { sourcesForAdvice } from "./evidenceServer";
-import { BENCH_CASES, benchCase, benchFacts, cleanRun, cleanScores, judge, type BenchRun, type Scores } from "./bench";
+import { BENCH_CASES, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, type BenchRun, type Scores } from "./bench";
 
 const key = (caseId: string) => `advisor:bench:${caseId}`;
 
@@ -36,6 +37,16 @@ async function keep(run: BenchRun): Promise<void> {
 export async function runBench(caseId: string, by: string | null): Promise<BenchRun | null> {
   const c = benchCase(caseId);
   if (!c) return null;
+  // A question case goes through the same one path as "Ask me a question" (stage 13): the case code takes it for,
+  // and the same facts that question would be given.
+  if (c.question) {
+    const decided = await decideFrom(c.question.text, benchFacts(c), c.goal, routeCase(c.question.text, c.goal), await sourcesForAdvice());
+    const decision = decided.ok ? decided.decision : null;
+    const asked: BenchRun = { caseId: c.id, at: new Date().toISOString(), by, model: decided.model, cents: decided.cents, tries: decided.tries, error: decided.ok ? null : decided.error, snapshot: null, decision, dropped: decided.dropped.slice(0, 60), verdict: judgeAnswer(c, { decision, dropped: decided.dropped, critical: decided.critical }), scores: {}, note: "" };
+    if (asked.error === "limit") return asked;
+    await keep(asked);
+    return asked;
+  }
   const advised = await adviseFrom(benchFacts(c), c.goal, await sourcesForAdvice());
   const snapshot = advised.ok ? advised.snapshot : null;
   const run: BenchRun = { caseId: c.id, at: new Date().toISOString(), by, model: advised.model, cents: advised.cents, tries: advised.tries, error: advised.ok ? null : advised.error, snapshot, dropped: advised.dropped.slice(0, 60), verdict: judge(c, { snapshot, dropped: advised.dropped, critical: advised.critical }), scores: {}, note: "" };
