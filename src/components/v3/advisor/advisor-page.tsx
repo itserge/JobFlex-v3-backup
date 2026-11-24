@@ -105,7 +105,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "plan", label: "My plan" },
 ];
 
-export function AdvisorPage({ initial, stage, today, notYet }: { initial: AdvisorView; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[] }) {
+export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null }: { initial: AdvisorView; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; tab?: Tab | null }) {
   // Everything but the focus is the server's: a new period in the address re-reads it and hands it down again.
   const view = initial;
   const router = useRouter();
@@ -128,7 +128,7 @@ export function AdvisorPage({ initial, stage, today, notYet }: { initial: Adviso
   // Today (stage 11): which part of the home screen is open, and the priorities ticked on the newest advice.
   // Everything stays mounted — a tab only hides the others — so nothing typed or shown is lost on switching.
   const returning = Boolean(initial.snapshot || initial.told.length || initial.answers.length || initial.decision);
-  const [tab, setTab] = useState<Tab>(returning ? "today" : "talk");
+  const [tab, setTab] = useState<Tab>(openOn ?? (returning ? "today" : "talk"));
   const [done, setDone] = useState<number[]>(initial.today.done);
   const [ticking, startTicking] = useTransition();
   const [todayError, setTodayError] = useState<string | null>(null);
