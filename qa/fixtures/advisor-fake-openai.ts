@@ -22,6 +22,9 @@
 //     the goal is "Get more customers"  → the same made-up advice the first time; asked again (a second user
 //                                         message, "A checker threw out your answer…") it writes it properly
 //     "[t.q.terms]" is among the facts  → a second read that uses the answer (its first title changes)
+//     the test bench's cases (stage 7 part 2), by their trade: "Decks, Fences" → a sound answer with nothing made
+//     up (the case passes); "Gutters" → sound in form, but its first advice is "Hire a third crew now" (the case's
+//     own check fails); the roofer who wants to double falls to "anything else" below (four made-up things)
 //     anything else                     → two sound pieces of advice, PLUS what a careless model would add, which
 //                                         the checker must throw out: a third piece built on "a 30% deposit", a
 //                                         step with "$2,000", a fact id that was never given, a page that is not
@@ -105,8 +108,59 @@ const SNAP_ADVICE_DEPOSIT = {
 };
 
 function advisorSnapshot(facts: string, again: boolean): { status: number; content: string } {
-  if (/\[t\.goal\][^\n]*Improve operations/.test(facts) || (/\[t\.goal\][^\n]*Get more customers/.test(facts) && !again)) {
+  if (/\[t\.focus\][^\n]*Improve operations/.test(facts) || (/\[t\.focus\][^\n]*Get more customers/.test(facts) && !again)) {
     return { status: 200, content: JSON.stringify({ headline: "Your business health score is 72 out of 100.", advice: [SNAP_ADVICE_DEPOSIT, { ...SNAP_ADVICE_DEPOSIT, area: "keep", title: "Your profit is about $18,000 a month, so hire a manager", why: "The industry average for a company your size is higher than that." }] }) };
+  }
+  if (/\[t\.trades\][^\n]*Decks, Fences/.test(facts)) {
+    return {
+      status: 200,
+      content: JSON.stringify({
+        headline: "You have one crew and a clear wish to know where you stand. Almost nothing is recorded yet, so the first job is to find out whether your jobs make money.",
+        advice: [
+          {
+            area: "jobs",
+            title: "Find out whether your jobs make money, from the last 5 you finished",
+            why: "You told me you build decks and fences with one crew. I do not know what a job costs you or what you sell in a month, so any advice about growing or pricing would be a guess.",
+            basedOn: ["t.trades", "t.crews", "u.jobCost", "u.profit"],
+            causes: ["Materials cost more than the estimate allowed", "The job took the crew longer than planned", "Extras were done for the customer without being priced"],
+            thisWeek: ["List the last 5 finished jobs: the price, what the materials came to, and the crew days", "Write down for each one whether anything was added after the price was agreed"],
+            where: "jobs",
+            alternative: "If you cannot find the costs of old jobs, start with the next 3 jobs and write the costs down as they happen.",
+            wouldChange: "Knowing what a typical job costs you in labor and materials.",
+            measure: "After the list is done: how many of the 5 jobs cost less than their price.",
+          },
+        ],
+        question: { topic: "jobCost", why: "It tells me whether to start with pricing or with how the jobs are run." },
+        plan7: ["Day 1–3: make the list of the last 5 finished jobs", "Day 4–7: enter each new job in JobFlex with its price"],
+        plan30: ["If most of the 5 jobs cost more than their price: look at how you estimate", "If they did not: look at how many jobs the one crew can finish in a month"],
+        track: ["The price and the cost of every finished job"],
+      }),
+    };
+  }
+  if (/\[t\.trades\][^\n]*Gutters/.test(facts) && facts.includes("[t.q.cash]")) {
+    return {
+      status: 200,
+      content: JSON.stringify({
+        headline: "You have more work than two crews can do.",
+        advice: [
+          {
+            area: "jobs",
+            title: "Hire a third crew now",
+            why: "You told me you are booked a month or more ahead and have more leads than you can handle, so every week without a third crew is work you turn away.",
+            basedOn: ["t.q.backlog", "t.q.leads", "t.crews"],
+            causes: ["Two crews cannot finish the work that is coming in", "Jobs are taking longer than they are scheduled for"],
+            thisWeek: ["Post the job for a crew lead and two installers", "Order a third truck and a second set of machines"],
+            where: "workers",
+            alternative: "Raise your price until the order book shortens.",
+            wouldChange: "Learning that the leads are slowing down.",
+          },
+        ],
+        question: { topic: "terms", why: "It tells me how fast the new crew pays for itself." },
+        plan7: ["Post the job", "Interview crew leads"],
+        plan30: ["Start the third crew on the overflow"],
+        track: ["Jobs finished by each crew"],
+      }),
+    };
   }
   const second = facts.includes("[t.q.terms]");
   return {

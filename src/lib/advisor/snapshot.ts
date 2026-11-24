@@ -168,7 +168,8 @@ export type AssembleInput = {
 /** The numbered facts a snapshot is made from — and the only things its advice may stand on or take a number from. */
 export function assemble(input: AssembleInput): SnapFact[] {
   const facts: SnapFact[] = [];
-  if (input.goal) facts.push({ id: "t.goal", label: "told", name: "What you want help with first", text: input.also.length ? `${input.goalName} (also: ${input.also.join(", ")})` : input.goalName });
+  // "t.focus", not "t.goal": the owner may also have told it a goal in their own words (the profile's Goal field).
+  if (input.goal) facts.push({ id: "t.focus", label: "told", name: "What you want help with first", text: input.also.length ? `${input.goalName} (also: ${input.also.join(", ")})` : input.goalName });
   const answered = new Set<string>();
   for (const t of input.told) {
     if (t.key.startsWith("q.")) {
@@ -354,8 +355,8 @@ export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId 
   const ids = new Set(facts.map((f) => f.id));
   const dropped: Dropped[] = [];
   let critical = 0;
-  /** Why a line cannot be shown, or null when it can. */
-  const wrong = (text: string): Problem | null => (inventedNumbers(text, allowed).length ? "invented_number" : citesSource(text) ? "source" : statesProfit(text) ? "profit_figure" : givesScore(text) ? "score" : null);
+  /** Why a line cannot be shown, or null when it can. The most telling reason first: a made-up profit is a profit figure, not just "a number". */
+  const wrong = (text: string): Problem | null => (citesSource(text) ? "source" : statesProfit(text) ? "profit_figure" : givesScore(text) ? "score" : inventedNumbers(text, allowed).length ? "invented_number" : null);
   const drop = (what: string, why: Problem) => {
     dropped.push({ what: what.slice(0, 160), why });
     if (CRITICAL.includes(why)) critical++;

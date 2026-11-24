@@ -21,8 +21,8 @@ import { readFocus, readKnown, shownSnapshot, snapshotFacts, writeFocus } from "
 import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
 import { addMessage, confirmDraft, keepAnswer, keepSnapshot, lastOwnerMessageId, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
-import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, checkSnapshot, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
-import { writeSnapshot } from "@/lib/advisor/snapshotServer";
+import { adviseFrom } from "@/lib/advisor/advise";
+import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
 import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
 import { AI_OFF, readOwnerWords } from "@/lib/advisor/understandServer";
 
@@ -173,9 +173,9 @@ export type SnapshotResult = { ok: true; snapshot: SnapshotView & { madeLabel: s
 export type AnswerResult = { ok: true; topic: string; ask: string; text: string } | { ok: false; error: string };
 
 /**
- * "Get my first advice". In order: the lock, the role, enough to go on, the day's limit; then the numbered facts
- * are put together by code, a model writes from them, code throws out what the facts do not carry, the price is
- * added, and what is left is kept beside the facts it stood on. Nothing in JobFlex is changed and nothing is sent.
+ * "Get my first advice". In order: the lock, the role, enough to go on; then the numbered facts are put together
+ * by code and handed to lib/advisor/advise adviseFrom — the day's limit, the model, its price, the checks, one
+ * second try — and what is left is kept beside the facts it stood on. Nothing in JobFlex is changed or sent.
  */
 export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
   const g = await gate();
@@ -186,33 +186,15 @@ export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
     if (!raw) return { ok: false, error: "Not found." };
     const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
     if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
-    const meter = await readMeter();
-    if (!meter.open) return { ok: false, error: LIMIT_REACHED_ADVICE };
     const facts = snapshotFacts(focus, raw, nums, told);
-    let written = await writeSnapshot(facts, focus.primary);
-    if (written.cents > 0) await addSpend(written.cents).catch(() => {});
-    if (!written.ok) return { ok: false, error: written.error === "off" ? AI_OFF : SNAPSHOT_FAILED };
-    let checked = checkSnapshot(written.raw, facts, focus.primary);
-    // Nothing survived the checks: it is asked ONCE more, told what kind of thing was thrown out — and only if the
-    // day's limit still allows a call. A second answer that fails the same checks is refused like the first.
-    if (!checked.snapshot && (await readMeter()).open) {
-      const again = await writeSnapshot(facts, focus.primary, checked.dropped.map((d) => d.why));
-      if (again.cents > 0) await addSpend(again.cents).catch(() => {});
-      if (again.ok) {
-        const rechecked = checkSnapshot(again.raw, facts, focus.primary);
-        if (rechecked.snapshot) {
-          written = again;
-          checked = rechecked;
-        }
-      }
+    const advised = await adviseFrom(facts, focus.primary);
+    if (!advised.ok) {
+      if (advised.error === "refused") console.warn(`[advisor] first advice refused by its own checks after ${advised.tries} ${advised.tries === 1 ? "try" : "tries"}: ${[...new Set(advised.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
+      return { ok: false, error: advised.error === "limit" ? LIMIT_REACHED_ADVICE : advised.error === "off" ? AI_OFF : advised.error === "refused" ? SNAPSHOT_REFUSED : SNAPSHOT_FAILED };
     }
-    if (!checked.snapshot) {
-      console.warn(`[advisor] first advice refused by its own checks: ${checked.dropped.map((d) => d.why).join(", ") || "nothing usable"}`);
-      return { ok: false, error: SNAPSHOT_REFUSED };
-    }
-    const kept: KeptSnapshot = { v: 1, madeAt: now.toISOString(), goal: focus.primary, facts, snapshot: checked.snapshot };
+    const kept: KeptSnapshot = { v: 1, madeAt: now.toISOString(), goal: focus.primary, facts, snapshot: advised.snapshot };
     const thread = await threadOf(g.org, g.userId);
-    await keepSnapshot(g.org, thread.id, kept, { model: written.model, promptTokens: written.promptTokens, completionTokens: written.completionTokens, cents: written.cents, dropped: checked.dropped.length, critical: checked.critical });
+    await keepSnapshot(g.org, thread.id, kept, { model: advised.model ?? "", promptTokens: advised.promptTokens, completionTokens: advised.completionTokens, cents: advised.cents, dropped: advised.dropped.length, critical: advised.critical });
     try {
       revalidatePath(ADVISOR_HREF);
     } catch {

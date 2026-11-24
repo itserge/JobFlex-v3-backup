@@ -220,6 +220,20 @@ export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notY
         </div>
       </section>
 
+      <section className="card rv" data-advisor-bench-link>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">Test bench</div>
+            <div className="card-sub">Ten made-up contractors, the same every time, put through the Advisor. Code checks that nothing was made up; you score the rest.</div>
+          </div>
+        </div>
+        <div className={s.actions}>
+          <a className="btn btn-ghost" href="/admin/advisor/bench" data-advisor-open-bench>
+            Open the test bench
+          </a>
+        </div>
+      </section>
+
       <section className="card rv" data-advisor-checklist>
         <div className={cx("card-head", ui.cardHead)}>
           <div className="card-titles">
