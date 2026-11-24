@@ -14,6 +14,7 @@ import { canUseAdvisor } from "@/lib/advisor/access";
 import { ADVISOR_HREF, ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "@/lib/advisor/gate";
 import { cleanWindow } from "@/lib/advisor/numbers";
 import { loadAdvisor } from "@/lib/advisor/server";
+import { cleanTab } from "@/lib/advisor/launcher";
 import { AdvisorPage } from "@/components/v3/advisor/advisor-page";
 
 export const dynamic = "force-dynamic";
@@ -43,8 +44,9 @@ export default async function BusinessAdvisorPage({ searchParams }: { searchPara
   if (!open) notFound();
   // A tester in a limited seat (crew, sales, estimator): the Advisor is the owner's and the managers'.
   if (limited) redirect("/dashboard?error=forbidden");
-  const { w } = await searchParams;
+  const { w, tab } = await searchParams;
   const view = await loadAdvisor(org, userId, cleanWindow(Array.isArray(w) ? w[0] : w));
   if (!view) notFound();
-  return <AdvisorPage initial={view} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} />;
+  // ?tab=talk: the floating button's "Open full Advisor" lands where the same conversation is.
+  return <AdvisorPage initial={view} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} tab={cleanTab(Array.isArray(tab) ? tab[0] : tab)} />;
 }

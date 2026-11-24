@@ -76,6 +76,7 @@ import { TrialRibbon } from "@/components/v3/trial-card/trial-card";
 import { PaymentRibbon } from "@/components/v3/payment-ribbon/payment-ribbon";
 import { tourView, type TourView } from "@/lib/onboarding/progress";
 import { OnboardingTour } from "@/components/v3/onboarding-tour/onboarding-tour";
+import { AdvisorLauncher } from "@/components/v3/advisor/advisor-launcher";
 import { phoneSetupView, type PhoneSetupView } from "@/lib/phoneSetup";
 import { PhoneSetupSheet } from "@/components/company-setup/phone-setup-sheet";
 
@@ -159,6 +160,9 @@ export default async function DashboardBlueprintLayout({
   let tour: TourView | null = null;
   // A sign-up by text owes "Finish setting up your company" (lib/phoneSetup) — the owner's, until it is saved.
   let phoneSetup: PhoneSetupView | null = null;
+  // The Business Advisor's floating button (stage 12): for the same people its menu row is drawn for, less a limited
+  // seat (the Advisor is the owner's and the managers'). The button's own action asks the lock again on the server.
+  let advisorButton = false;
   try {
     const ctx = await requireOrg();
     role = ctx.role;
@@ -220,6 +224,7 @@ export default async function DashboardBlueprintLayout({
     if (ws) navView = { workspace: ws.workspace, unlocked: ws.deckLevel !== "none" ? [...unlockedByEdition("deck")] : [], switchable: ws.switchable };
     const listed = [...(designPreview ? ["/dashboard/design-studio"] : []), ...(woodPreview ? [WOOD_HREF] : []), ...(lawnOpen ? [LAWN_HREF] : []), ...(advisorOpen ? [ADVISOR_HREF] : [])];
     if (listed.length) navView = { ...navView, tools: listed };
+    advisorButton = advisorOpen && !isLimitedRole(ctx.role);
     announcements = await db.announcement
       .findMany({
         where: {
@@ -330,6 +335,8 @@ export default async function DashboardBlueprintLayout({
       {/* Outside the shell for the same reason: the desk and the handheld trees both carry the tour. */}
       {tour ? <OnboardingTour view={tour} /> : null}
       {phoneSetup ? <PhoneSetupSheet view={phoneSetup} /> : null}
+      {/* Outside the shell too: the Advisor's button is on the handheld pages as well. Keyed by person and company, so a switch clears it. */}
+      {advisorButton && organizationId && userId ? <AdvisorLauncher key={`${organizationId}:${userId}`} scope={`${organizationId}:${userId}`} /> : null}
       <ResponsiveDashboardShell
         sidebarFolded={sidebarFolded}
         user={user}
