@@ -20,14 +20,14 @@ export type JointKind =
   | "edge-glue" | "half-lap" | "through-tenon" | "bed-bolt" | "breadboard-tenon"
   | "buttons" | "figure8" | "z-clips" | "slotted-cleat" | "slotted-steel"
   | "miter-spline" | "miter" | "box-joint" | "dovetail" | "rabbet" | "butt"
-  | "groove" | "hinges" | "lift-off" | "slide";
+  | "groove" | "hinges" | "lift-off" | "slide" | "dado";
 
 export const JOINT_LABEL: Record<JointKind, string> = {
   "mortise-tenon": "Mortise and tenon", domino: "Domino (floating tenon)", dowel: "Dowels", "pocket-screw": "Pocket screws", biscuit: "Biscuits",
   "edge-glue": "Edge glue", "half-lap": "Half lap", "through-tenon": "Wedged through-tenon", "bed-bolt": "Bed bolts (knock-down)", "breadboard-tenon": "Breadboard tenon with pegs",
   buttons: "Wood buttons in a groove", figure8: "Figure-8 fasteners", "z-clips": "Z-clips", "slotted-cleat": "Screws in slotted holes", "slotted-steel": "Screws through the steel's slotted holes",
   "miter-spline": "Mitre with splines", miter: "Mitre", "box-joint": "Box joints", dovetail: "Dovetails", rabbet: "Rabbet", butt: "Butt joint, glued and pinned",
-  groove: "Groove", hinges: "Hinges", "lift-off": "Lift-off lid", slide: "Sliding lid in grooves",
+  groove: "Groove", hinges: "Hinges", "lift-off": "Lift-off lid", slide: "Sliding lid in grooves", dado: "Dado (housing)",
 };
 
 export type Hardware = { name: string; qty: number; note?: string };
@@ -209,8 +209,8 @@ function topAttachCands(d: WoodDesign, shop: ShopProfile, model: Model, c: Conne
   const slotWords = slot !== null ? `leave ${fmtIn(slot)} each way for the top to move` : "leave room for the top to move (its wood is not in the library: allow at least 1/4 in. each way)";
   const longL = c.runIn ?? 0;
   const shortL = Number(c.note ?? "0") || 0;
-  const count = c.kind === "steel-top" ? 8 : longL ? 2 * Math.max(3, Math.ceil(longL / 8)) + (shortL ? 2 * Math.max(2, Math.ceil(shortL / 8)) : 0) : 6;
-  if (c.kind === "steel-top") return [{ kind: "slotted-steel", ways: [{ id: "drill", label: "Drill and driver", needs: [{ has: "drill" }], time: 1, skill: "beginner" }], size: `${count} screws with washers through the base's slotted holes; ${slotWords}`, addEach: 0, hardware: [{ name: "Wood screw with washer", qty: count }], rule: null, minutesEach: 2, minSkill: "beginner" }];
+  const count = c.kind === "steel-top" ? (c.note === "hairpin" ? 16 : 8) : longL ? 2 * Math.max(3, Math.ceil(longL / 8)) + (shortL ? 2 * Math.max(2, Math.ceil(shortL / 8)) : 0) : 6;
+  if (c.kind === "steel-top") return [{ kind: "slotted-steel", ways: [{ id: "drill", label: "Drill and driver", needs: [{ has: "drill" }], time: 1, skill: "beginner" }], size: c.note === "hairpin" ? `${count} screws, four through each leg's plate; on the outer holes across the grain, file the plate's holes long or use washers so the top can ${slotWords.replace(/^leave /, "still move: ")}` : `${count} screws with washers through the base's slotted holes; ${slotWords}`, addEach: 0, hardware: [{ name: "Wood screw with washer", qty: count }], rule: null, minutesEach: 2, minSkill: "beginner" }];
   if (c.b === "arm" || c.b === "cleat") return [{ kind: "slotted-cleat", ways: [{ id: "press", label: "Drill press to bore and elongate the holes", needs: [{ has: "drill_press" }], time: 1, skill: "beginner" }, { id: "drill", label: "Drill, then elongate the holes with a round file", needs: [{ has: "drill" }], time: 1.5, skill: "beginner" }], size: `${count} screws: the middle ones in round holes, the outer ones in slotted holes; ${slotWords}`, addEach: 0, hardware: [{ name: "Wood screw with washer", qty: count }], rule: null, minutesEach: 3, minSkill: "beginner" }];
   return [
     { kind: "buttons", ways: grooveWays, size: `${count} wood buttons (from offcuts) in a 1/4 in. groove 1/2 in. below the aprons' top edge; on the long aprons ${slotWords} at the bottom of the groove`, addEach: 0, hardware: [{ name: "Wood screw for the buttons", qty: count }], rule: "A button every 6–8 in. (a rule of thumb).", minutesEach: 4, minSkill: "beginner", why: "Buttons hold the top tight and let it slide in the groove as it moves." },
@@ -309,6 +309,35 @@ export function chooseJoints(d: WoodDesign, model: Model, shop: ShopProfile): Jo
       case "box-divider":
         cands = [{ kind: "groove", ways: grooveWays, size: "Dividers in shallow dados across the sides", addEach: 0, hardware: [], rule: null, minutesEach: 6, minSkill: "beginner" }];
         break;
+      case "shelf-rail": {
+        // the shelf moves across its width like the top: screws from below, the outer ones in slotted holes
+        const n = 2 * Math.max(3, Math.ceil((c.runIn ?? 24) / 10));
+        cands = [{ kind: "slotted-cleat", ways: [{ id: "press", label: "Drill press to bore and elongate the holes in the rails", needs: [{ has: "drill_press" }], time: 1, skill: "beginner" }, { id: "drill", label: "Drill, then elongate the holes with a round file", needs: [{ has: "drill" }], time: 1.4, skill: "beginner" }], size: `${n} screws up through the rails into the shelf: the middle ones in round holes, the outer ones in slotted holes so the shelf can move`, addEach: 0, hardware: [{ name: "Wood screw with washer", qty: n }], rule: null, minutesEach: 3, minSkill: "beginner" }];
+        break;
+      }
+      case "shelf-dado": {
+        const depth = roundTo(c.memberT / 2, 4);
+        cands = [{ kind: "dado", ways: [
+          { id: "router", label: "Router with a straight bit against a clamped straightedge, two passes", needs: [{ has: "router", item: "straight-1/2", list: "bits" }], time: 1, skill: "beginner" },
+          { id: "ts-dado", label: "Table saw with a dado stack and a sled", needs: [{ has: "table_saw", flag: "dado" }, { has: "table_saw", flag: "sled" }], time: 1, skill: "intermediate" },
+          { id: "hand", label: "Saw the walls with a guide block, clear between with chisels", needs: [{ has: "hand_saw" }, { has: "chisels" }], time: 2.6, skill: "intermediate" },
+        ], size: `A dado across each side, ${fmtIn(c.memberT)} wide and ${fmtIn(depth)} deep, the shelf glued in (its width moves with the sides', so glue holds)`, addEach: 0, hardware: [], rule: "A dado about a third to a half of the side's thickness deep (a rule of thumb).", minutesEach: 20, minSkill: "beginner" }];
+        break;
+      }
+      case "waterfall-mitre": {
+        const dom = dominoFor(shop, c.memberT);
+        const per = Math.max(3, Math.round(c.memberW / 6));
+        const mitre: Way[] = [
+          { id: "track", label: "Track saw tilted to 45°", needs: [{ has: "track_saw" }], time: 1, skill: "intermediate" },
+          { id: "circ", label: "Circular saw tilted to 45° along a clamped straightedge", needs: [{ has: "circular_saw" }], time: 1.4, skill: "intermediate" },
+        ];
+        cands = [];
+        if (dom) cands.push({ kind: "domino", ways: dominoWays(dom.cutter, dom.len / 2), size: `45° mitres; ${per} Dominos ${dom.cutter} × ${dom.len} mm across each corner to line it up and hold it`, addEach: 0, hardware: [{ name: `Domino ${dom.cutter} × ${dom.len} mm`, qty: per * 2 }], rule: "A Domino every 6 in. across the mitre (a rule of thumb).", minutesEach: 25, minSkill: "intermediate", why: "Dominos line the mitre up and add the strength glue alone does not give a mitre." });
+        cands.push({ kind: "miter-spline", ways: [{ id: "ts", label: "Table saw, a kerf along each mitre face", needs: [{ has: "table_saw" }], time: 1, skill: "intermediate" }, { id: "router", label: "Router with a slot cutter along each mitre face", needs: [{ has: "router", item: "slot-1/4", list: "bits" }], time: 1.2, skill: "intermediate" }], size: "45° mitres with a hidden spline: a groove along each mitre face, a plywood spline glued in", addEach: 0, hardware: [], rule: null, minutesEach: 30, minSkill: "intermediate" });
+        cands.push({ kind: "biscuit", ways: [{ id: "biscuit", label: "Biscuit joiner set to 45°", needs: [{ has: "biscuit_joiner" }], time: 1, skill: "beginner" }], size: `45° mitres; ${per} #20 biscuits across each corner`, addEach: 0, hardware: [{ name: "Biscuit #20", qty: per * 2 }], rule: null, minutesEach: 18, minSkill: "beginner" });
+        cands.push({ kind: "miter", ways: mitre, size: "45° mitres glued, taped on the outside, clamped with angled cauls", addEach: 0, hardware: [], rule: null, minutesEach: 15, minSkill: "intermediate", why: "Glue alone on a mitre is the weakest corner: keep it for small, light tables." });
+        break;
+      }
     }
     if (!cands.length) continue;
     const { cand, choice, passed, why } = pickBest(shop, skill, wanted, cands);
