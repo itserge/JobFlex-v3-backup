@@ -11,7 +11,7 @@ import { pageKindIn } from "./page";
 import { factsForModel, secondTry, sourcesForModel, type Problem, type SnapFact, type SnapSource } from "./snapshot";
 import { jsonOf } from "./understandServer";
 
-export type WrittenDecision = { ok: true; raw: RawDecision; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed"; cents: number };
+export type WrittenDecision = { ok: true; raw: RawDecision; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number };
 
 /** `fix`: the kinds of thing the checks threw out of a first answer — set only for the one second try. */
 export async function writeDecision(question: string, facts: SnapFact[], def: CaseDef, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = []): Promise<WrittenDecision> {
@@ -34,7 +34,8 @@ export async function writeDecision(question: string, facts: SnapFact[], def: Ca
     const completionTokens = completion.usage?.completion_tokens ?? 0;
     cents = openAiChatCents(model, promptTokens, completionTokens);
     const parsed = decisionSchema.safeParse(jsonOf(completion.choices[0]?.message?.content ?? ""));
-    if (!parsed.success) return { ok: false, error: "failed", cents };
+    // A reply in the wrong shape gets the one second try, like any other (./advise twoTries).
+    if (!parsed.success) return { ok: false, error: "shape", cents };
     return { ok: true, raw: parsed.data, model, promptTokens, completionTokens, cents };
   } catch (err) {
     console.warn(`[advisor] answer failed: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);

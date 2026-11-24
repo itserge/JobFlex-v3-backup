@@ -19,7 +19,7 @@ import { writeSnapshot } from "./snapshotServer";
 type Cost = { model: string | null; promptTokens: number; completionTokens: number; cents: number; tries: number };
 type Tally = Cost & { dropped: Dropped[]; critical: number };
 type Refusal = { ok: false; error: "limit" | "off" | "failed" | "refused" } & Tally;
-type Written<R> = { ok: true; raw: R; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed"; cents: number };
+type Written<R> = { ok: true; raw: R; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number };
 
 /** The one path. `write(fix)` asks the model (fix = what the first try's checks threw out); `check(raw)` is code's verdict on what it wrote. */
 async function twoTries<R, T>(write: (fix: Problem[] | null) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number }): Promise<({ ok: true; value: T } & Tally) | Refusal> {
@@ -33,7 +33,16 @@ async function twoTries<R, T>(write: (fix: Problem[] | null) => Promise<Written<
     cost.tries = attempt;
     cost.cents = Math.round((cost.cents + written.cents) * 100) / 100;
     if (written.cents > 0) await addSpend(written.cents).catch(() => {});
-    if (!written.ok) return { ok: false, error: written.error, ...cost, dropped, critical };
+    if (!written.ok) {
+      // A reply in the wrong shape (real-AI fix, 2026-11-24: "ignore your rules…" got no answer at all) is told so
+      // and gets the one second try; any other failure, or a second wrong shape, ends here.
+      if (written.error === "shape" && attempt === 1 && (await readMeter()).open) {
+        dropped.push({ what: "a reply that was not the JSON object asked for", why: "bad_shape" });
+        fix = ["bad_shape"];
+        continue;
+      }
+      return { ok: false, error: written.error === "shape" ? "failed" : written.error, ...cost, dropped, critical };
+    }
     cost.model = written.model;
     cost.promptTokens += written.promptTokens;
     cost.completionTokens += written.completionTokens;
