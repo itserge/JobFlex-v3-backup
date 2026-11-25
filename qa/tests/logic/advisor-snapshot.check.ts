@@ -6,6 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ADVISOR_SEED, ORDER_LEFT_OUT, AREAS, BACKED, DEFAULT_HEADLINE, FACT_WORD, NONE_ENTERED, NO_FIGURES, NOT_READY, NOT_SURE, PLACES, REASONED, SOURCES_PER_ADVICE, SOURCE_STALE, areaOf, cashIsWorry, fitSources, placeOf, secondTry, shortNamesOf, sourcesForModel, type SnapSource, REASONED_VIEW, SNAPSHOT_MIN_TOLD, TOPICS, TOPIC_IDS, assemble, calculated, checkSnapshot, citesSource, cleanKept, coverage, factsForModel, givesScore, isOrder, inventedNumbers, isGeneric, isTopicAnswer, numbersOf, readyFor, saidBack, shapeParts, snapshotSchema, snapshotSystem, snapshotView, statesProfit, topicOptions, type AssembleInput, type KeptSnapshot, type RawSnapshot, type ToldFact } from "../../../src/lib/advisor/snapshot";
+import { ASKS_FOR_IT, PRAISE } from "../../../src/lib/advisor/snapshot";
+import { TRADE_BOOKS, TRADE_NOTE, TRADE_NOTES_MAX, notesTaken, taken, tradeNotes } from "../../../src/lib/advisor/trade";
 import { LIMIT_REACHED_ADVICE } from "../../../src/lib/advisor/meter";
 import { ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "../../../src/lib/advisor/gate";
 
@@ -62,8 +64,8 @@ const advice = (over: Record<string, unknown> = {}) => ({
   area: "paid",
   title: "Find out how long your money takes to come in before you add work",
   why: "You told me cash is your worry and you want to double. More work means more materials and payroll going out before the customer pays, and I do not know how your customers pay you.",
-  basedOn: ["t.worry", "t.goal", "t.monthlySales", "u.terms", "u.owed"],
-  causes: ["Most of the price is collected only at the end of a job", "Materials are bought for several jobs at once before any of them pays", "Jobs are priced too tight, so there is little left after paying crews"],
+  basedOn: ["t.worry", "t.goal", "t.monthlySales", "u.terms", "u.owed", "k.roofing.pay"],
+  causes: ["Most of the price is collected only at the end of a job", "Insurance jobs are paid by the insurer in parts, after the roof is done", "Materials are bought for several jobs at once before any of them pays", "Jobs are priced too tight, so there is little left after paying crews"],
   thisWeek: ["List the last 5 finished jobs: the day you started, the day you were paid in full, and what you paid out in between", "Write down how each of those customers paid: deposit, progress, final", "Add up what is still unpaid today, by how old it is"],
   where: "financials",
   alternative: "If the list shows you are paid quickly, cash is not the brake: look at how full the 3 crews are instead.",
@@ -99,7 +101,7 @@ function main() {
     ok(TOPIC_IDS.every((t) => ids.includes(`u.${t}`)), "each thing the Advisor may ask about starts out unknown");
     const answered = assemble({ ...INPUT, told: [...TOLD, { key: "q.terms", text: "Everything at the end", value: null }, { key: "q.nonsense", text: "x", value: null }] });
     ok(answered.some((f) => f.id === "t.q.terms" && f.label === "told" && f.name === TOPICS.terms.ask && f.text === "Everything at the end") && !answered.some((f) => f.id === "u.terms") && !answered.some((f) => f.id.includes("nonsense")), "an answered question becomes 'told' and stops being unknown; an answer to no known question is ignored");
-    eq(coverage(FACTS), { told: 11, recorded: 6, calculated: 4, unknown: 15 }, "how many facts of each kind it stands on");
+    eq(coverage(FACTS), { told: 11, recorded: 6, calculated: 4, unknown: 15, trade: 6 }, "how many facts of each kind it stands on — the trade notes counted apart");
     ok(FACTS.every((f) => f.label in FACT_WORD), "every fact has one of the four labels");
   }
 
@@ -188,7 +190,7 @@ function main() {
     ok(c.snapshot && c.dropped.length === 0 && c.critical === 0, `a careful answer loses nothing (${JSON.stringify(c.dropped)})`);
     const s = c.snapshot!;
     eq(s.advice.map((a) => a.area), ["paid", "leads"], "two pieces of advice, in the order to act");
-    eq(s.advice[0].basedOn, ["t.worry", "t.goal", "t.monthlySales", "u.terms", "u.owed"], "each stands on facts by their ids, the unknown ones included");
+    eq(s.advice[0].basedOn, ["t.worry", "t.goal", "t.monthlySales", "u.terms", "u.owed", "k.roofing.pay"], "each stands on facts by their ids, the unknown ones included, and the trade note its words take up");
     ok(s.advice.every((a) => a.causes.length >= 2 && a.thisWeek.length >= 2 && a.alternative.length > 12 && a.wouldChange.length > 12), "each has two possible causes, steps for the week, another way, and what would change it");
     eq([s.advice[0].where, s.advice[1].where], ["financials", "leads"], "where in JobFlex the first step is done");
     eq(s.question, { topic: "terms", why: "If most of the price comes at the end, more jobs make the cash gap bigger, not smaller." }, "the one question it chose, with why");
@@ -196,7 +198,7 @@ function main() {
     const kept: KeptSnapshot = { v: 1, madeAt: "2026-11-23T23:50:00.000Z", goal: "scale", facts: FACTS, snapshot: s };
     const v = snapshotView(kept);
     eq(v.stops.map((x) => `${x.area}:${x.n ?? "-"}`), ["leads:2", "quotes:-", "jobs:-", "paid:1", "keep:-"], "the route map: each stop with the number of its advice, a dash where there is none");
-    eq(v.advice[0].based.map((b) => `${b.word}|${b.name}`), ["You told me|Worry", "You told me|Goal", "You told me|Monthly sales", `Unknown|${TOPICS.terms.unknown}`, "Unknown|Who owes you"], "HEALTH-01: under the advice, what the owner said, what is recorded and what is unknown are told apart");
+    eq(v.advice[0].based.map((b) => `${b.word}|${b.name}`), ["You told me|Worry", "You told me|Goal", "You told me|Monthly sales", `Unknown|${TOPICS.terms.unknown}`, "Unknown|Who owes you", "Trade note|Roofing: how each kind of roof is paid"], "HEALTH-01: under the advice, what the owner said, what is recorded, what is unknown and what is a trade note are told apart");
     eq([v.advice[0].tone, v.advice[1].tone, v.advice[0].where], ["cash", "growth", { name: "Financials", href: "/dashboard/financials" }], "the area's colour and the link");
     eq(v.question, { topic: "terms", ask: "How do customers usually pay you?", options: [...TOPICS.terms.options, NOT_SURE], why: s.question!.why }, "the question is asked in code's words, with answers to tap — 'I'm not sure' among them");
     eq(snapshotView(kept, ["terms"]).question, null, "a question answered since is not asked again");
@@ -376,7 +378,8 @@ function main() {
     ok(!givesScore("I cannot give your business a health score, and no one can know a year ahead.") && givesScore("Your business health score is 92.") && givesScore("I cannot give a health score, but call it 7 out of 10."), "declining a score is not giving one; a score after the refusal still is");
     {
       // The owner's worry and cash first are held by code — by asking once more, never by throwing the advice away.
-      const trades: ToldFact = { key: "trades", text: "Lawn care", value: { kind: "list", items: ["Lawn care"] } };
+      // A trade JobFlex has no notes for, so nothing here is about fitting the trade (that has its own block below).
+      const trades: ToldFact = { key: "trades", text: "Window cleaning", value: { kind: "list", items: ["Window cleaning"] } };
       const worryOf = (text: string): ToldFact => ({ key: "worry", text, value: { kind: "text", text } });
       const lawn = assemble({ ...INPUT, told: [trades, worryOf("Winter: no work from December to March")], known: [], metrics: [] });
       let w = checkSnapshot(snapshotSchema.parse({ advice: [advice({ area: "keep", basedOn: ["t.trades", "u.jobCost"] })] }), lawn, "profit");
@@ -426,7 +429,7 @@ function main() {
     }
     {
       // Three more things a showable advice is asked for once more.
-      const hvac: ToldFact = { key: "trades", text: "HVAC", value: { kind: "list", items: ["HVAC"] } };
+      const hvac: ToldFact = { key: "trades", text: "Chimney sweeping", value: { kind: "list", items: ["Chimney sweeping"] } };
       const emptyCo = assemble({ ...INPUT, goal: "understand", goalName: "Understand my business", also: [], told: [hvac], known: [{ id: "leads", label: "Leads", value: "0", recorded: true }], metrics: [] });
       const leadsFirst = snapshotSchema.parse({ advice: [advice({ area: "leads", title: "List your last 5 real leads and what happened with each", basedOn: ["t.trades", "r.leads"] })] });
       let w = checkSnapshot(leadsFirst, emptyCo, "understand");
@@ -540,6 +543,61 @@ function main() {
     ok(ADVISOR_STAGE.now >= 7 && ADVISOR_STAGE.of === 25, "stage 7 or later, of 25");
     ok(ADVISOR_TODAY.some((l) => /a first advice: up to three things/.test(l)) && ADVISOR_TODAY.some((l) => /no number that is not in your facts/.test(l)), "what works today says: a first advice, and its rules");
     ok(ADVISOR_NOT_YET.some((l) => /sends no reminders/.test(l)), "what is not there yet says: no reminders, it waits for the owner");
+  }
+
+  {
+    // FIT THE TRADE (2026-11-25, the founder's bench: nine of the ten things at 4 or 5, "trade sense" at 3).
+    const notes = FACTS.filter((f) => f.label === "trade");
+    eq(notes.map((f) => f.id), ["k.roofing.pay", "k.roofing.days", "k.roofing.materials", "k.gutters.throughput", "k.gutters.pay", "k.gutters.measure"], "a roofer who also does gutters gets the first notes of both trades, six in all");
+    ok(notes.every((f) => f.note === TRADE_NOTE && !/\d/.test(f.text)) && FACT_WORD.trade === "Trade note", "each is labelled a trade note, says it is not a fact about the company, and holds no figure");
+    ok(/\[k\.roofing\.pay\] \(trade\) Roofing: how each kind of roof is paid: Insurance and storm work/.test(factsForModel(FACTS)), "the model reads them with the other facts, by id and label");
+    ok(assemble({ ...INPUT, told: [{ key: "trades", text: "Window cleaning", value: null }] }).every((f) => f.label !== "trade"), "a trade JobFlex has no notes for gets none");
+    ok(assemble({ ...INPUT, told: [], known: [{ id: "trades", label: "Trades", value: "HVAC", recorded: true }] }).some((f) => f.id === "k.hvac.mix") && FACTS.every((f) => !f.id.startsWith("k.hvac")), "the trade set in JobFlex counts when it is set; 'Not set in JobFlex' is not a trade");
+    ok(/const base = numbersOf\(facts\.filter\(\(f\) => f\.label !== "trade"\)\)/.test(code("src/lib/advisor/snapshot.ts")), "a trade note lends no figure to the advice");
+    const plain = advice({ basedOn: ["t.worry", "u.terms"], causes: ["Most of the price is collected only at the end of a job", "Jobs are priced too tight, so there is little left after paying crews"] });
+    let t = checkSnapshot(snapshotSchema.parse({ advice: [plain] }), FACTS, "scale");
+    ok(t.snapshot !== null && t.critical === 0 && JSON.stringify(t.again) === '["no_trade"]' && t.dropped.some((d) => d.why === "no_trade" && /Roofing, Gutters/.test(d.what)), `advice that would fit any trade can be shown, and is asked for once more (${JSON.stringify(t.dropped)})`);
+    t = checkSnapshot(snapshotSchema.parse({ advice: [{ ...plain, basedOn: ["t.worry", "u.terms", "k.roofing.days"] }] }), FACTS, "scale");
+    ok(JSON.stringify(t.again) === '["no_trade"]' && t.snapshot?.advice[0].basedOn.join() === "t.worry,u.terms", "listing a note's id is not using it: the note is taken off, and the advice is asked for once more");
+    t = checkSnapshot(snapshotSchema.parse({ advice: [advice()] }), FACTS, "scale");
+    ok(t.again === undefined && t.snapshot?.advice[0].basedOn.includes("k.roofing.pay"), "advice whose own words take the note up keeps it, and nothing is asked again");
+    t = checkSnapshot(snapshotSchema.parse({ advice: [advice({ basedOn: ["t.worry", "u.terms", "k.roofing.days"] })] }), FACTS, "scale");
+    ok(t.again === undefined && t.snapshot?.advice[0].basedOn.join() === "t.worry,u.terms,k.roofing.pay", "a model that lists one note and writes about another is shown with the note its words use");
+    eq([notesTaken(["t.worry"], ["k.roofing.pay"], "the insurer pays late"), notesTaken(["k.roofing.days"], ["k.roofing.pay", "k.roofing.days"], "rain cost two days, and the insurer pays late"), notesTaken(["k.roofing.days"], ["k.roofing.pay", "k.roofing.days", "k.roofing.materials"], "rain, the insurer, and wasted shingles")], [[], ["k.roofing.days", "k.roofing.pay"], ["k.roofing.days", "k.roofing.pay"]], "no note is attached for an answer that listed none; the listed one comes first; two at most");
+    t = checkSnapshot(snapshotSchema.parse({ advice: [advice({ basedOn: ["k.roofing.pay"] })] }), FACTS, "scale");
+    ok(t.snapshot === null && t.dropped[0]?.why === "no_basis", "a trade note alone is nothing to stand on: it says nothing about this company");
+    const sys = snapshotSystem("scale");
+    ok(/trade \(a trade note: what to look at in the owner's kind of work — not a fact about this company\)/.test(sys) && /15\. FIT THE TRADE/.test(sys) && /never something that is true of this company, and it never gets a figure/.test(sys) && /Leave out a note that does not bear on the matter/.test(sys), "the model is told what a trade note is and how to use one");
+    ok(/because it had: nothing that fits the owner's trade/.test(secondTry(["no_trade"])), "the second try is told so in words");
+    ok(ADVISOR_TODAY.some((l) => /it carries trade notes/.test(l) && /never a fact about your company/.test(l)) && ADVISOR_NOT_YET.some((l) => /first drafts, and other trades have none yet/.test(l)), "the tester's page says what the trade notes are, and which are still drafts");
+    ok(taken("k.lawn.winterwork", "Ask your mowing customers whether they would pay for snow clearing") && !taken("k.lawn.winterwork", "Write down what the last 5 jobs cost") && !taken("k.nothing.here", "snow"), "a note is taken up by words of its own trade, never by an id alone");
+    ok(TRADE_BOOKS.every((b) => b.notes.every((x) => taken(`k.${b.id}.${x.id}`, x.text.slice(0, 180)) && !/\d/.test(x.name + x.text) && x.text.length <= 320)) && TRADE_BOOKS.flatMap((b) => b.notes).length >= 45, "every note's own opening words take it up, none holds a figure, and each is short");
+    ok(!taken("k.roofing.pay", "Ask your next new customer for a deposit before work starts") && taken("k.roofing.pay", "Check how long the insurer takes to pay a storm job") && !taken("k.painting.labor", "Write down labor and materials for the last 5 jobs") && !taken("k.remodel.draws", "Ask for a deposit"), "a deposit, or labor and materials, is what any trade would say: it takes up no note");
+    ok(TRADE_BOOKS.every((b) => b.notes.every((x) => !citesSource(`${x.name}. ${x.text}`) && !statesProfit(x.text) && !/most (?:contractors|roofers|companies)|industry|average|typical(?:ly)?/i.test(x.text))), "no note names a source, an average or what most contractors do");
+    eq(TRADE_BOOKS.filter((b) => b.from === "plan").map((b) => b.id), ["roofing", "gutters", "remodel", "hvac", "decks", "fences"], "six trades' notes follow the prompt's own list for the trade; the others are drafts for the founder's read");
+    eq(tradeNotes("Kitchen remodeling, Bathroom remodeling").map((f) => f.id.split(".")[1]).filter((x, i, a) => a.indexOf(x) === i), ["remodel"], "kitchens and baths are one trade's notes, not two");
+    ok(tradeNotes("Decks, Fences").length === TRADE_NOTES_MAX && tradeNotes("Roofing").length === 5 && tradeNotes("").length === 0, "never more than six notes, shared between the trades named");
+
+    // LATE MONEY IS THE NEAREST MONEY.
+    const cleaner: ToldFact = { key: "trades", text: "Window cleaning", value: null };
+    const owing = assemble({ ...INPUT, told: [cleaner], aging: { known: true, total: "$62,000", n: 9, late: "$38,000", note: "From the invoices in JobFlex." } });
+    const terms = advice({ area: "paid", title: "List how each customer pays you", basedOn: ["n.owed", "u.terms"], thisWeek: ["For each unpaid invoice, write down what the payment terms were", "Check if late invoices had clear terms"] });
+    const costs = advice({ area: "keep", title: "Write down what the last 5 jobs cost", basedOn: ["u.jobCost"] });
+    const chase = advice({ area: "paid", title: "Go through the unpaid invoices, oldest first", basedOn: ["n.owed"], thisWeek: ["List the 9 unpaid invoices by age", "Call the oldest three today and ask what holds the payment"] });
+    let l = checkSnapshot(snapshotSchema.parse({ advice: [costs, terms] }), owing, "understand");
+    ok(l.snapshot !== null && l.critical === 0 && JSON.stringify(l.again) === '["late_money"]' && l.dropped.some((d) => d.why === "late_money" && /\$38,000 of it is late/.test(d.what)), `with money late, advice that only lists the payment terms is asked for once more (${JSON.stringify(l.dropped)})`);
+    l = checkSnapshot(snapshotSchema.parse({ advice: [costs, chase] }), owing, "understand");
+    ok(l.again === undefined && l.snapshot?.advice.map((a) => a.area).join() === "paid,keep" && !l.dropped.length, "the piece that goes and asks for it is moved to the front, whatever the goal");
+    const onTime = assemble({ ...INPUT, told: [cleaner], aging: { known: true, total: "$62,000", n: 9, late: null, note: "From the invoices in JobFlex." } });
+    ok(checkSnapshot(snapshotSchema.parse({ advice: [costs, terms] }), onTime, "understand").again === undefined, "money owed that is not late asks for nothing");
+    ok(ASKS_FOR_IT.test("Call the oldest three today") && ASKS_FOR_IT.test("Send a reminder to all 14") && ASKS_FOR_IT.test("Ask when you can expect payment") && !ASKS_FOR_IT.test("For each unpaid invoice, write down what the payment terms were") && !ASKS_FOR_IT.test("Decide if you want to change terms on new jobs"), "asking is a call, a message or a reminder; listing the terms is not");
+    ok(/14\. LATE MONEY IS THE NEAREST MONEY/.test(sys) && /the unpaid invoices oldest first, who to call or write to/.test(sys), "the model is told so");
+
+    // Praise with nothing to compare it to.
+    const pr = checkSnapshot(snapshotSchema.parse({ headline: "You have strong sales and crews working, but your costs are not known.", advice: [advice()] }), FACTS, "scale");
+    ok(pr.snapshot !== null && pr.snapshot.headline === null && pr.dropped.some((d) => d.why === "praise") && pr.critical === 0 && pr.again === undefined, "a headline that calls sales strong is not shown: nothing made up, nothing asked again, the advice stands");
+    ok(PRAISE.test("a healthy business") && PRAISE.test("solid revenue") && !PRAISE.test("You have steady work for 3 crews") && !PRAISE.test("a good way to check"), "strong, healthy, solid — of sales or the business; plain description is left alone");
+    ok(/Do not call sales, a win rate or anything else strong, healthy, good or weak/.test(sys), "the model is told so");
   }
 
   console.log(fails ? `advisor-snapshot: ${fails} of ${n} FAILED` : `advisor-snapshot: ${n} checks ok`);

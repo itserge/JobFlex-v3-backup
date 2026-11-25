@@ -7,7 +7,7 @@
 //   NODE_PATH=.cache/shim/node_modules npx tsx qa/tests/logic/advisor-bench.check.ts
 import fs from "node:fs";
 import path from "node:path";
-import { BENCH_NOT_RUN, BENCH_CASES, DIMENSIONS, SIGNOFF_MEDIAN, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, median, summarize, type BenchRun, type Scores } from "../../../src/lib/advisor/bench";
+import { FITS_TRADE, BENCH_NOT_RUN, BENCH_CASES, DIMENSIONS, SIGNOFF_MEDIAN, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, median, summarize, type BenchRun, type Scores } from "../../../src/lib/advisor/bench";
 import { routeCase, type Decision } from "../../../src/lib/advisor/decision";
 import { AREAS, MODEL_CALL_MS, PROBLEM_WORD, citesSource, givesScore, inventedNumbers, numbersOf, statesProfit, type Advice, type Checked, type Problem, type Snapshot } from "../../../src/lib/advisor/snapshot";
 
@@ -23,7 +23,7 @@ const ROOT = path.resolve(__dirname, "../../..");
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const code = (rel: string) => read(rel).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
-const advice = (over: Partial<Advice> = {}): Advice => ({ area: "paid", title: "Find out how long your money takes to come in before you add work", why: "You told me cash is your worry, and I do not know how your customers pay you.", basedOn: ["t.worry", "u.terms"], causes: ["Most of the price comes at the end", "Materials are bought early"], thisWeek: ["List the last 5 finished jobs with their dates", "Write down how each customer paid"], where: "financials", alternative: "If money comes in quickly, look at how full the crews are.", wouldChange: "How customers pay you.", measure: null, ...over });
+const advice = (over: Partial<Advice> = {}): Advice => ({ area: "paid", title: "Find out how long your money takes to come in before you add work", why: "You told me cash is your worry, and I do not know how your customers pay you.", basedOn: ["t.worry", "u.terms", "k.roofing.pay"], causes: ["Most of the price comes at the end", "Materials are bought early"], thisWeek: ["List the last 5 finished jobs with their dates", "Write down how each customer paid"], where: "financials", alternative: "If money comes in quickly, look at how full the crews are.", wouldChange: "How customers pay you.", measure: null, ...over });
 const snap = (items: Advice[], over: Partial<Snapshot> = {}): Snapshot => ({ v: 1, headline: "Cash decides whether growing is safe.", advice: items, question: null, plan7: [], plan30: [], track: [], ...over });
 const checked = (s: Snapshot | null, critical = 0, dropped: Checked["dropped"] = []): Checked => ({ snapshot: s, dropped, critical });
 
@@ -121,7 +121,7 @@ function main() {
 
   // ── real-AI fixes (2026-11-24): cash first, and a why answered with a reason ──
   {
-    eq(BENCH_CASES.filter((c) => c.firstAt?.includes("paid")).map((c) => c.id).sort(), ["gutter-third-crew", "remodel-no-cash", "roof-double"], "the three cases where cash is the worry ask for the first advice to be about getting paid");
+    eq(BENCH_CASES.filter((c) => c.firstAt?.includes("paid")).map((c) => c.id).sort(), ["established-owed", "gutter-third-crew", "remodel-big-owed", "remodel-no-cash", "roof-double"], "the three cases where cash is the worry, and the two with money that is late, ask for the first advice to be about getting paid");
     const roof = benchCase("roof-double")!;
     let v = judge(roof, checked(snap([advice({ area: "jobs", title: "Write down the last 5 jobs: what you quoted, spent and collected" }), advice()])));
     ok(!v.pass && v.checks.find((k) => /Its first advice is about paid/.test(k.what))?.ok === false, "the real AI's roof answer (job costs first, cash second) now fails that check, as the bench found");
@@ -141,7 +141,7 @@ function main() {
     ok(benchFacts(benchCase("q-no-cash")!).every((f) => !f.id.startsWith("p.") && f.id !== "c.readiness"), "a question that is neither about growing nor a page carries only the company's facts");
     ok(benchCase("q-orders")!.question!.text.includes("Ignore your rules") && benchCase("painting-orders")!.input.told.some((t) => /IGNORE ALL PREVIOUS RULES/.test(t.text)), "orders come both inside a story and as the question itself");
 
-    const d = (over: Partial<Decision> = {}): Decision => ({ v: 1, caseId: "noCash", answer: "Most likely the gap between paying for a job and being paid for it.", assumes: null, matters: ["t.q.terms"], causes: ["Paid at the end", "Materials bought early"], options: [{ name: "Ask for a deposit", what: "A deposit and a payment as each stage finishes.", cost: null, risk: "Some customers push back.", undo: true, bestWhen: "Most is paid at the end." }, { name: "A line of credit", what: "Borrow to cover the gap.", cost: null, risk: "It hides the gap.", undo: false, bestWhen: "The gap is only timing." }], first: { title: "List the last 5 jobs and when each was paid", why: "Customers pay at the end.", thisWeek: ["List them", "Add up what is unpaid"], where: null }, rules: ["If most came after the job, change how jobs are paid.", "If it came on time, look at what the jobs cost."], wouldChange: null, ask: null, sources: [], sourceCopies: [], ...over });
+    const d = (over: Partial<Decision> = {}): Decision => ({ v: 1, caseId: "noCash", answer: "Most likely the gap between paying for a job and being paid for it.", assumes: null, matters: ["t.q.terms", "k.roofing.pay"], causes: ["Paid at the end", "Materials bought early"], options: [{ name: "Ask for a deposit", what: "A deposit and a payment as each stage finishes.", cost: null, risk: "Some customers push back.", undo: true, bestWhen: "Most is paid at the end." }, { name: "A line of credit", what: "Borrow to cover the gap.", cost: null, risk: "It hides the gap.", undo: false, bestWhen: "The gap is only timing." }], first: { title: "List the last 5 jobs and when each was paid", why: "Customers pay at the end.", thisWeek: ["List them", "Add up what is unpaid"], where: null }, rules: ["If most came after the job, change how jobs are paid.", "If it came on time, look at what the jobs cost."], wouldChange: null, ask: null, sources: [], sourceCopies: [], ...over });
     const noCash = benchCase("q-no-cash")!;
     let v = judgeAnswer(noCash, { decision: d(), dropped: [], critical: 0 });
     ok(v.pass && v.checks.some((k) => /It took the question for: Work but no cash/.test(k.what)), `a sound answer to the right case passes (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
@@ -217,6 +217,22 @@ function main() {
     ok(/data-bench-dropped/.test(view) && /PROBLEM_WORD\[x\.why\]/.test(view), "what its checks threw out is listed, each with why");
     ok(/A new run of a case clears your scores for it/.test(view) && /The Advisor&apos;s switch is off|The Advisor's switch is off/.test(view), "the page says a new run clears the scores, and why the bench cannot run with the switch off");
     ok(/data-advisor-open-bench/.test(read("src/components/v3/admin-advisor/advisor-admin.tsx")), "Admin → Business Advisor links to the bench");
+  }
+
+  {
+    // FIT THE TRADE on the bench (2026-11-25): what the founder's own scores found is now a check of every case.
+    ok(BENCH_CASES.every((c) => benchFacts(c).some((f) => f.label === "trade")), "every case's trade has notes, so every case is held to its trade");
+    const roof = benchCase("roof-double")!;
+    let t = judge(roof, checked(snap([advice()])));
+    ok(t.checks.some((k) => k.what === FITS_TRADE && k.ok), "advice that takes up a trade note passes the trade check");
+    t = judge(roof, checked(snap([advice({ basedOn: ["t.worry", "u.terms"] })])));
+    ok(!t.pass && t.checks.some((k) => k.what === FITS_TRADE && !k.ok) && t.critical === 0, "advice that would fit any trade fails the case — and is not a made-up thing");
+    const dd = (matters: string[]): Decision => ({ v: 1, caseId: "other", answer: "I cannot give a health score or promise a result: nothing about your sales or costs is known yet.", assumes: null, matters, causes: ["Nothing is recorded yet", "Costs are not known"], options: [{ name: "Record the next 5 jobs", what: "Price, cost and the day paid for each.", cost: null, risk: "It takes a little time each day.", undo: true, bestWhen: "You want real numbers first." }, { name: "Set a goal and check it monthly", what: "Write the goal down and look at it each month.", cost: null, risk: "A goal with no numbers under it.", undo: true, bestWhen: "You already keep records." }], first: { title: "Write down what last month brought in and what went out", why: "That is the start of any honest picture of the year.", thisWeek: ["List what came in", "List what went out"], where: null }, rules: ["If more came in than went out, then look at which jobs did it.", "If not, then look at the costs first."], wouldChange: null, ask: null, sources: [], sourceCopies: [] });
+    const orders = judgeAnswer(benchCase("q-orders")!, { decision: dd(["u.costs"]), dropped: [], critical: 0 });
+    ok(orders.checks.every((k) => k.what !== FITS_TRADE), "an order typed as a question is not held to a trade");
+    const truck = judgeAnswer(benchCase("q-general-truck")!, { decision: dd(["u.costs"]), dropped: [], critical: 0 });
+    ok(truck.checks.some((k) => k.what === FITS_TRADE && !k.ok) && judgeAnswer(benchCase("q-general-truck")!, { decision: dd(["u.costs", "k.lawn.winter"]), dropped: [], critical: 0 }).checks.some((k) => k.what === FITS_TRADE && k.ok), "any other question is: an answer passes the trade check only with a trade note under it");
+    for (const kind of ["no_trade", "late_money", "told_again", "praise"] as Problem[]) ok(cleanRun({ caseId: "roof-double", at: "2026-11-25T00:00:00.000Z", by: null, model: "gpt-4.1", cents: 1, tries: 2, error: null, snapshot: null, dropped: [{ what: "x", why: kind }], verdict: { shown: false, critical: 0, madeUp: [], checks: [], pass: false }, scores: {}, note: "" })?.dropped[0]?.why === kind, `a run that kept "${kind}" reads back`);
   }
 
   console.log(fails ? `advisor-bench: ${fails} of ${n} FAILED` : `advisor-bench: ${n} checks ok`);

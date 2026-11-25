@@ -378,6 +378,7 @@ export const KNOWN_LIMITS: readonly string[] = [
   "The floating button reads only a job or a proposal; JobFlex has no invoice page of its own to read. It is on the /dashboard pages, not yet on the older classic pages or the standalone phone pages.",
   "“Ready to grow?” reads only your tapped answers, not JobFlex's records.",
   "The evidence library is small; nothing is approved until you approve it.",
+  "Trade notes: roofing, gutters, remodeling, HVAC, decks and fences follow your prompt's own list; lawn care and landscaping, painting, concrete and plumbing are first drafts waiting for your read; other trades have none.",
   "Not tried on a real phone, in Safari, or with a real microphone.",
   "No price, billing or activation: by design until release (ENTRY-01, stage 19).",
   "No real contractor has used it yet (UX-01, before any rollout).",

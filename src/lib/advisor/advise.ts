@@ -106,10 +106,10 @@ export type Decided = (({ ok: true; decision: Decision } & Tally) | Refusal);
 export async function decideFrom(question: string, facts: SnapFact[], goal: GoalId | null, def: CaseDef, approved: readonly SnapSource[] = []): Promise<Decided> {
   const sources = fitSources(approved, facts);
   const res = await twoTries(
-    (fix, parts) => writeDecision(question, facts, def, fix, sources, parts),
+    (fix, parts, previous) => writeDecision(question, facts, def, fix, sources, parts, previous),
     (raw) => {
       const c = checkDecision(raw, facts, goal, def, sources, question);
-      return { value: c.decision, dropped: c.dropped, critical: c.critical };
+      return { value: c.decision, dropped: c.dropped, critical: c.critical, again: c.again };
     },
   );
   if (!res.ok) return res;

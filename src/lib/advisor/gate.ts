@@ -98,6 +98,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "You tell it about your business in your own words, by talking or typing. It shows what it understood, and you save what is right.",
   "It gives a first advice: up to three things, the most important first, each with why, the steps for this week, another way, and what would change it.",
   "Under each piece of advice it shows what it stands on: what you told it, what JobFlex recorded, what it calculated, and what it does not know.",
+  "It fits its advice to your trade. For roofing, gutters, remodeling, HVAC, decks, fences, lawn care and landscaping, painting, concrete and plumbing it carries trade notes — what to look at in that kind of work — and shows the one it used under the advice as a “Trade note”. A note is never a fact about your company.",
   "You can ask it your own question, by typing or talking. It goes deep on six: work but no cash, hiring another crew, spending more on advertising, jobs that cost more than their price, what you really keep, and whether you are ready to grow.",
   "If growing is one of your goals, a “Ready to grow?” card says ready, ready once one thing is fixed, not yet, or that it cannot tell yet — worked out by plain code from your answers, with no score — and what would break first if the work doubled.",
   "A profit figure you give it stays yours: it explains what such a figure can and cannot mean and asks what it leaves out. It never confirms one, and never states one of its own.",
@@ -115,6 +116,7 @@ export const ADVISOR_TODAY: readonly string[] = [
 
 export const ADVISOR_NOT_YET: readonly string[] = [
   "Most advice still shows no outside source: the library is small, and where nothing in it fits a point, the advice says it is a reasoned view.",
+  "The trade notes for lawn care and landscaping, painting, concrete and plumbing are first drafts, and other trades have none yet: their advice is written without them.",
   "“Ready to grow?” reads only your answers, not your JobFlex records yet, and it is not the full Scaling Readiness Report (that comes in Phase 2). A question outside the six gets a general answer, by the same rules.",
   "It sends no reminders: it waits for you to come back. A weekly review comes in Phase 2.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",

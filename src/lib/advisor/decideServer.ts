@@ -16,8 +16,12 @@ const CALL_LIMITS = { timeout: MODEL_CALL_MS, maxRetries: 0 } as const;
 
 export type WrittenDecision = { ok: true; raw: RawDecision; model: string; promptTokens: number; completionTokens: number; cents: number } | { ok: false; error: "off" | "failed" | "shape"; cents: number; parts?: string[] };
 
-/** `fix`: the kinds of thing the checks threw out of a first answer — set only for the one second try. `parts`: the parts a wrong-shape reply had missing. */
-export async function writeDecision(question: string, facts: SnapFact[], def: CaseDef, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = [], parts: readonly string[] = []): Promise<WrittenDecision> {
+/**
+ * `fix`: the kinds of thing the checks threw out of a first answer — set only for the one second try. `parts`: the
+ * parts a wrong-shape reply had missing. `previous`: a first answer that could be shown and is only missing
+ * something — handed back, so the second try amends it and does not start from nothing (as ./snapshotServer does).
+ */
+export async function writeDecision(question: string, facts: SnapFact[], def: CaseDef, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = [], parts: readonly string[] = [], previous: string | null = null): Promise<WrittenDecision> {
   if (!isOpenAIEnabled()) return { ok: false, error: "off", cents: 0 };
   let cents = 0;
   try {
@@ -29,7 +33,8 @@ export async function writeDecision(question: string, facts: SnapFact[], def: Ca
       messages: [
         { role: "system", content: decisionSystem(def, sources.length > 0, pageKindIn(facts)) },
         { role: "user", content: `THE QUESTION:\n${question}\n\nTHE FACTS:\n${factsForModel(facts)}${sources.length ? `\n\nTHE SOURCES:\n${sourcesForModel(sources)}` : ""}` },
-        ...(fix ? [{ role: "user" as const, content: secondTry(fix, parts) }] : []),
+        ...(fix && previous ? [{ role: "assistant" as const, content: previous }] : []),
+        ...(fix ? [{ role: "user" as const, content: secondTry(fix, parts, previous !== null) }] : []),
       ],
       response_format: { type: "json_object" },
     }, CALL_LIMITS);
