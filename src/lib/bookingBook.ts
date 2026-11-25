@@ -17,6 +17,7 @@ import { afterResponse } from "@/lib/server-events";
 import { textAppointmentBooked, textAppointmentCancelled, textAppointmentMoved as textVisitMoved, visitFacts } from "@/lib/sms/schedule";
 import { parseTradeTypes } from "@/lib/tradeTypes";
 import { toE164 } from "@/lib/phone";
+import { markLeadContacted } from "@/lib/leads/contacted";
 import { aptSourceKey, bookingNoteHead, type AptSource } from "@/lib/calendar/visitVia";
 import { deskHoursKey, parseDeskHours, reservedSlots, type DeskDaySlots, type DeskHours } from "@/lib/deskHours";
 import { availableSlots, bookingScope, parseBookingSettings, slotLabel, type BookingService, type BookingSettings, type Busy, type DaySlots } from "@/lib/booking";
@@ -55,7 +56,7 @@ async function clientByEmail(organizationId: string, email: string): Promise<{ i
 }
 
 /** A client the shop knows by this number (the AI desk's caller has a number, rarely an email). */
-async function clientByPhone(organizationId: string, phone: string): Promise<{ id: string; name: string } | null> {
+export async function clientByPhone(organizationId: string, phone: string): Promise<{ id: string; name: string } | null> {
   const e164 = toE164(phone);
   if (!e164) return null;
   const same = await db.client.findMany({ where: { organizationId, deletedAt: null, phone: { contains: e164.slice(-4) } }, select: { id: true, name: true, phone: true }, take: 25 });
@@ -63,8 +64,9 @@ async function clientByPhone(organizationId: string, phone: string): Promise<{ i
   return hit ? { id: hit.id, name: hit.name } : null;
 }
 
-/** An open lead with this number — the caller who left a message yesterday and calls back to book. */
-async function openLeadByPhone(organizationId: string, phone: string): Promise<{ id: string } | null> {
+/** An open lead with this number — the caller who left a message yesterday and calls back to book (or to leave
+ *  another message: lib/aiDesk/liveCall takeMessage, 2026-11-25). */
+export async function openLeadByPhone(organizationId: string, phone: string): Promise<{ id: string } | null> {
   const e164 = toE164(phone);
   if (!e164) return null;
   const same = await db.lead.findMany({ where: { organizationId, status: { notIn: ["WON", "LOST", "ARCHIVED"] }, phone: { contains: e164.slice(-4) } }, orderBy: { createdAt: "desc" }, select: { id: true, phone: true }, take: 25 });
@@ -230,6 +232,7 @@ export async function createBooking(org: OrgRow, input: NewBooking, now = new Da
   const priceText = member && service.memberPriceText ? service.memberPriceText : service.priceText;
   let manageToken = "";
   let bookedAppointmentId: string | null = null;
+  let bookedLeadId: string | null = null;
   await db.$transaction(async (tx) => {
     let leadId: string | null = knownLead?.id ?? ownLead?.id ?? null;
     // A caller with an open lead: what the desk learned on this call joins what the lead already says.
@@ -267,6 +270,7 @@ export async function createBooking(org: OrgRow, input: NewBooking, now = new Da
     });
     manageToken = booking.manageToken;
     bookedAppointmentId = appt.id;
+    bookedLeadId = leadId;
     // How it was booked, beside the appointment (no schema change) — the
     // calendar reads it to tag the visit (lib/calendar/visitVia).
     const marker: AptSource = { channel, callSid: desk ? input.callSid?.trim().slice(0, 64) || null : null, at: now.toISOString() };
@@ -275,6 +279,10 @@ export async function createBooking(org: OrgRow, input: NewBooking, now = new Da
     const summary = desk ? `The AI desk booked ${input.name} for ${service.label.toLowerCase()} on a call — ${when}${tail}` : smart ? `SmartBook booked ${input.name} for ${service.label.toLowerCase()} — ${when}` : `${input.name} booked ${service.label.toLowerCase()} — ${when}${tail}`;
     await tx.activityEvent.create({ data: { organizationId: org.id, kind: "BOOKING_NEW", clientId: client?.id ?? null, leadId, summary, meta: JSON.stringify({ href: "/dashboard/booking", appointmentId: appt.id, channel }) } });
   });
+  // The desk talked with them and booked the visit: the lead is reached (2026-11-25). It used to stay NEW with no
+  // contact on it, so an hour later CRM Today listed a caller with a visit on the calendar under "not called back —
+  // nobody has reached them yet". (SmartBook marks its own; a booking from the page is nobody's conversation.)
+  if (desk && bookedLeadId) await markLeadContacted(org.id, bookedLeadId, { status: true }).catch(() => null);
   // The office hears about it by text (2026-09-29): "Booked: … · online."
   // A desk booking says so: "Booked: … · by the AI desk."
   if (bookedAppointmentId) {
