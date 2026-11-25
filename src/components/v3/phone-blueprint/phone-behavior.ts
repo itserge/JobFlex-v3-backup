@@ -436,19 +436,50 @@ export function initPhoneContent(
       (c.desk ? '<span class="pstatus desk-flag">AI desk · ' + esc(c.desk.label) + "</span>" : "")
     );
   }
-  /** What the AI desk did on the call, and the visit it booked — a link onto the calendar. */
+  /** THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who does it, by when — and
+   *  whether that step is still open. One row each; a row with nothing to say is not drawn. */
+  function resultHtml(c: Call) {
+    const r = c.desk?.result;
+    if (!r) return "";
+    const row = (key: string, label: string, value: string | null) =>
+      value ? '<div class="sh-cap-row sh-res-row" data-result-row="' + key + '"><dt>' + label + "</dt><dd>" + esc(value) + "</dd></div>" : "";
+    return (
+      '<div class="sh-res" data-result="' +
+      esc(r.kind) +
+      '" data-result-state="' +
+      esc(r.state) +
+      '"><div class="sh-res-head"><span class="sh-res-title">' +
+      esc(r.title) +
+      "</span>" +
+      (r.stateWords ? '<span class="pstatus res--' + esc(r.state) + '">' + esc(r.stateWords) + "</span>" : "") +
+      '</div><dl class="sh-cap">' +
+      row("why", "Why", r.why) +
+      row("next", "Next step", r.next) +
+      row("who", "Who", r.who) +
+      row("by", "By when", r.by) +
+      "</dl></div>"
+    );
+  }
+  /** What the AI desk did on the call: its result card, and the visit it booked — a link onto the calendar. */
   function deskHtml(c: Call) {
     if (!c.desk) return "";
     const a = c.desk.appointment;
+    const card = resultHtml(c);
     return (
-      '<div class="sh-sec" data-sheet-desk><div class="kpi-lbl">The AI desk</div><div class="sh-desk">' +
+      '<div class="sh-sec" data-sheet-desk><div class="kpi-lbl">The AI desk' +
+      (card ? " · result" : "") +
+      "</div>" +
+      card +
+      '<div class="sh-desk">' +
       (c.desk.word === "failed"
-        ? "<div>The desk couldn't take this call" +
-          (c.desk.error ? ": " + esc(c.desk.error) : "") +
-          " — the caller was asked to leave a message.</div>"
+        ? card
+          ? ""
+          : "<div>The desk couldn't take this call" +
+            (c.desk.error ? ": " + esc(c.desk.error) : "") +
+            " — the caller was asked to leave a message.</div>"
         : "<div>The desk " +
-          esc(c.desk.label) +
-          " and was on the line " +
+          (card ? "" : esc(c.desk.label) + " and ") +
+          "was on the line " +
           fmtDur(c.desk.seconds) +
           ".</div>") +
       (a

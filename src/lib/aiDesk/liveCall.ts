@@ -13,11 +13,16 @@
 //   A call back the desk places itself (2026-11-23, lib/aiDesk/callBack): the brief brings call_back when the company
 //               can dial, and says what to do when it cannot; a caller who rings in before their call back is told so
 //   A caller SmartBook is scheduling (lib/smartbook/phone): the brief says so and brings tools that act on their lead
-//   finishCall  the transcript and outcome on the Phone page; the summary as before
+//   finishCall  the transcript and outcome on the Phone page; the summary as before — and what the call's result card
+//               is worked out from (2026-11-25, lib/aiDesk/callResult): what it asked the calendar, a promise nobody
+//               wrote down, the desk's own call back. A caller who asked about a visit and has none is on a lead, with
+//               the team told to set a time
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
 import { clientByPhone, createBooking, deskAvailabilityFor, openLeadByPhone, settingsOf } from "@/lib/bookingBook";
-import { calledAgain, messageOnLead, messageToInbox } from "./onFile";
+import { calledAgain, deskPromise, messageOnLead, messageToInbox } from "./onFile";
+import { askedForVisit, wantedNote, type CallAsks } from "./callResult";
+import { takeCallAsks } from "./callAsks";
 import { slotLabel, type BookingService } from "@/lib/booking";
 import { attachTranscript } from "@/lib/aiPhoneCalls";
 import { logActivity } from "@/lib/activityLog";
@@ -39,7 +44,7 @@ import { deskInstructions, profileFromFacts, withFinancingAnswer } from "./profi
 import { deskFinancingAnswer } from "@/lib/financing/desk";
 import { noteDeskUse } from "./usage";
 import { callBackWaitingLine, CALL_BACK_TOOL, CAN_CALL_BACK, CANNOT_CALL_BACK, promisedCallBack } from "./callBackShared";
-import { waitingCallBackFor } from "./callBackStore";
+import { readCallBack, waitingCallBackFor } from "./callBackStore";
 import { deskBalanceFor, settleDeskUse } from "./minutes";
 
 const ORG_SELECT = { id: true, name: true, slug: true, timezone: true, logoUrl: true, phone: true, billingEmail: true, gmailSettingsJson: true, gmailTokensJson: true, tradeTypesJson: true, bookingSettingsJson: true } as const;
@@ -55,6 +60,15 @@ export type CallOutcome = {
   error?: string | null;
   /** The API refused the session as sent and the call ran on the settings from before — its words (voice/call.mjs fellBack). */
   fellBack?: string | null;
+  // What the call's result card is worked out from (2026-11-25, lib/aiDesk/callResult) — absent on older calls.
+  /** What the call asked the calendar: the caller wanted a visit (lib/aiDesk/callAsks). */
+  asks?: CallAsks | null;
+  /** The desk told them someone would call, wrote nothing down and could not keep it itself: the team was told. */
+  promised?: boolean;
+  /** A call back of the desk's own was set on this call — when it is due (ISO). */
+  callBackAt?: string | null;
+  /** Somebody spoke on the other end. */
+  spoke?: boolean;
 };
 
 const outcomeKey = (callSid: string) => `callout:${callSid}`;
@@ -187,13 +201,14 @@ function serviceFor(services: BookingService[], words: string | null): BookingSe
 /** `with`: whose time it is — the person coming, when the company reserved hours by person. */
 export type OpenTime = { id: string; label: string; startsAt: string; with?: string };
 
-export async function openTimes(organizationId: string, serviceWords: string | null, days = 7, now = new Date()): Promise<{ ok: true; times: OpenTime[]; note: string; serviceKey: string } | { ok: false; error: string }> {
+/** `none`: why there was nothing to offer, for the call's result card (lib/aiDesk/callResult) — the voice server reads only `error`. */
+export async function openTimes(organizationId: string, serviceWords: string | null, days = 7, now = new Date()): Promise<{ ok: true; times: OpenTime[]; note: string; serviceKey: string } | { ok: false; error: string; none?: CallAsks["none"] }> {
   const org = (await db.organization.findUnique({ where: { id: organizationId }, select: ORG_SELECT })) as OrgRow | null;
   if (!org) return { ok: false, error: "no such company" };
   const settings = settingsOf(org);
-  if (!settings.enabled) return { ok: false, error: "The company does not book visits by phone right now — offer to take a message instead." };
+  if (!settings.enabled) return { ok: false, error: "The company does not book visits by phone right now — offer to take a message instead.", none: "booking-off" };
   const service = serviceFor(settings.services, serviceWords);
-  if (!service) return { ok: false, error: "No visit types are set up — offer to take a message." };
+  if (!service) return { ok: false, error: "No visit types are set up — offer to take a message.", none: "booking-off" };
   // Open hours, or — when the company chose them — only the hours someone reserved for the desk.
   const { mode, days: daysOut } = await deskAvailabilityFor(org, service, now);
   const tz = org.timezone || "America/New_York";
@@ -206,7 +221,7 @@ export async function openTimes(organizationId: string, serviceWords: string | n
   }
   const names = await firstNames(organizationId, picked.map((s) => s.userId));
   for (const s of picked) times.push(openTime(service.key, s, tz, settings.arrivalWindow, names));
-  if (!times.length) return { ok: false, error: mode === "reserved" ? "No reserved hours are open in that time — offer to take a message so the office can find a time." : "Nothing is open in that time — offer to take a message so the office can find a time." };
+  if (!times.length) return { ok: false, error: mode === "reserved" ? "No reserved hours are open in that time — offer to take a message so the office can find a time." : "Nothing is open in that time — offer to take a message so the office can find a time.", none: "nothing-open" };
   return { ok: true, times, note: `${service.label} — ${service.priceText}${settings.arrivalWindow ? `, a ${settings.arrivalWindow / 60}-hour arrival window` : ""}.`, serviceKey: service.key };
 }
 
@@ -217,7 +232,7 @@ const openTime = (serviceKey: string, s: { startsAt: Date; endsAt: Date; userId:
 
 export type CheckedTime =
   | { ok: true; asked: string; open: boolean; time: OpenTime | null; nearest: OpenTime[]; note: string; say: string; serviceKey: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; none?: CallAsks["none"]; asked?: string };
 
 /**
  * "Can you do Thursday at 2?" — the day and hour the caller named, against the same calendar open_times reads. Open:
@@ -229,9 +244,9 @@ export async function checkTime(organizationId: string, input: { service: string
   const org = (await db.organization.findUnique({ where: { id: organizationId }, select: ORG_SELECT })) as OrgRow | null;
   if (!org) return { ok: false, error: "no such company" };
   const settings = settingsOf(org);
-  if (!settings.enabled) return { ok: false, error: "The company does not book visits by phone right now — offer to take a message instead." };
+  if (!settings.enabled) return { ok: false, error: "The company does not book visits by phone right now — offer to take a message instead.", none: "booking-off" };
   const service = serviceFor(settings.services, input.service);
-  if (!service) return { ok: false, error: "No visit types are set up — offer to take a message." };
+  if (!service) return { ok: false, error: "No visit types are set up — offer to take a message.", none: "booking-off" };
   const tz = org.timezone || "America/New_York";
   const today = shopToday(now, tz);
   const words = `${input.day ?? ""} ${input.time ?? ""}`;
@@ -256,7 +271,7 @@ export async function checkTime(organizationId: string, input: { service: string
     return { ok: true, asked: said, open: true, time: openTime(service.key, pick.exact, tz, settings.arrivalWindow, names), nearest: [], note, say: "That time is open. Tell the caller, and book it with book_visit and this id once they say yes.", serviceKey: service.key };
   }
   const nearest = pick.nearest.map((s) => openTime(service.key, s, tz, settings.arrivalWindow, names));
-  if (!nearest.length) return { ok: false, error: mode === "reserved" ? "No reserved hours are open near that day — offer to take a message so the office can find a time." : "Nothing is open near that day — offer to take a message so the office can find a time." };
+  if (!nearest.length) return { ok: false, error: mode === "reserved" ? "No reserved hours are open near that day — offer to take a message so the office can find a time." : "Nothing is open near that day — offer to take a message so the office can find a time.", none: "nothing-open", asked: said };
   // A day further out than the calendar books: the desk says how far it goes, not that the day is "full".
   const lastOpen = days.filter((d) => d.slots.length).at(-1)?.day ?? null;
   const say = pick.dayOpen
@@ -329,7 +344,13 @@ export async function takeMessage(organizationId: string, callSid: string, input
     const joined = await messageOnLead(organizationId, onFile.id, callSid, { name, phone, about, words, callBack: opts.callBack }).catch(() => null);
     if (joined) {
       // The Inbox, where the team answers people: this person's thread now waits for a reply.
-      if (!opts.callBack) afterResponse(() => messageToInbox(organizationId, { clientId: client?.id ?? null, leadId: onFile.id, name: joined.who, phone }, words).catch(() => undefined));
+      if (!opts.callBack) {
+        afterResponse(async () => {
+          await messageToInbox(organizationId, { clientId: client?.id ?? null, leadId: onFile.id, name: joined.who, phone }, words).catch(() => undefined);
+          // "Someone will call you back", said to a client: on the promise tracker (lib/aiDesk/onFile deskPromise).
+          if (client) await deskPromise(organizationId, client.id, { callSid, words }).catch(() => undefined);
+        });
+      }
       return { ok: true, leadId: onFile.id, known: true };
     }
   }
@@ -345,6 +366,7 @@ export async function takeMessage(organizationId: string, callSid: string, input
     // And the Inbox (2026-11-25): a client's message goes on the client's own thread, anyone else's on the thread
     // for that number — waiting for a reply either way.
     await messageToInbox(organizationId, { clientId: client?.id ?? null, leadId: lead.id, name: client?.name ?? name, phone }, words).catch(() => undefined);
+    if (client) await deskPromise(organizationId, client.id, { callSid, words }).catch(() => undefined);
   });
   // SmartBook (2026-10-31) follows up with times — by text only when the caller said yes on the call ("Texts: yes",
   // asked by the brief); an email heard on a call is never used (the desk's rule, bookingBook).
@@ -391,10 +413,26 @@ export async function finishCall(t: { callSid: string; organizationId: string },
   // call, whatever the summary makes of the call.
   const promised = mayLead && promisedCallBack(input.transcript);
   const kept = promised && row ? await import("./callBack").then((m) => m.keepUnwrittenPromise({ organizationId: t.organizationId, callSid: t.callSid, from: row.fromNumber, transcript: input.transcript })).catch(() => false) : false;
-  if (text) await attachTranscript(t.callSid, text, { lead: mayLead && !kept && !known, promised: promised && !kept && !known }).catch(() => null);
+  // WANTED A VISIT, NONE BOOKED (2026-11-25, lib/aiDesk/callResult). The call asked the calendar (lib/aiDesk/callAsks)
+  // and booked nothing: until now it read "answered", and whether a lead was made was left to the summary's guess. A
+  // caller nothing else holds — no message, no call back — is on a lead either way, and the team is told to set a time.
+  const asks = await takeCallAsks(t.callSid).catch(() => null);
+  const wanted = mayLead && !kept && askedForVisit(asks) ? wantedNote(asks) : null;
+  if (text) await attachTranscript(t.callSid, text, { lead: mayLead && !kept && !known, promised: promised && !kept && !known, wanted: known ? null : wanted }).catch(() => null);
   // The lead on file says they called — and, when the desk promised a call nobody wrote down, tells the team to call.
-  if (known && row) await calledAgain(t.organizationId, known.id, t.callSid, { phone: row.fromNumber, promised: promised && !kept }).catch(() => null);
+  if (known && row) await calledAgain(t.organizationId, known.id, t.callSid, { phone: row.fromNumber, promised: promised && !kept, wanted }).catch(() => null);
   if (theirs) await import("./callBack").then((m) => m.callerRangFirst(theirs, t.callSid)).catch(() => null);
   // The note that call_back asked for a name on this call (lib/aiDesk/callBack) has done its work.
   await db.syncState.deleteMany({ where: { key: `deskcbname:${t.callSid}` } }).catch(() => null);
+  // A promise nobody wrote down, made to a CLIENT: it goes on the promise tracker too (lib/promises), so the office
+  // is reminded the day it is due. (A message's promise is written by takeMessage.)
+  if (promised && !kept && row) {
+    const client = await clientByPhone(t.organizationId, row.fromNumber).catch(() => null);
+    if (client) await deskPromise(t.organizationId, client.id, { callSid: t.callSid, words: null }).catch(() => null);
+  }
+  // What the result card reads, beside the call (the first write above is the one Twilio waits for).
+  const lead = (await db.aiPhoneCall.findUnique({ where: { callSid: t.callSid }, select: { leadId: true } }).catch(() => null))?.leadId ?? null;
+  const cb = lead ? await readCallBack(t.organizationId, lead).catch(() => null) : null;
+  const facts: CallOutcome = { ...outcome, asks: input.booked ? null : asks, promised: promised && !kept, callBackAt: cb && cb.fromCallSid === t.callSid ? cb.dueAt : null, spoke: callerSpoke };
+  await db.syncState.update({ where: { key }, data: { cursor: JSON.stringify(facts) } }).catch(() => null);
 }

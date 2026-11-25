@@ -927,6 +927,37 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                 </div>
               ) : null}
 
+              {/* THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who, by when —
+                  and whether that step is still open. A row with nothing to say is not drawn. */}
+              {detail.desk?.result ? (
+                <div className={styles.dSec} data-call-result={detail.desk.result.kind} data-result-state={detail.desk.result.state}>
+                  <div className={styles.dSecLbl}>The AI desk · result</div>
+                  <div className={styles.resHead}>
+                    <span className={styles.resTitle}>{detail.desk.result.title}</span>
+                    {detail.desk.result.stateWords ? (
+                      <span className={`${styles.badge} ${detail.desk.result.state === "late" ? styles.kMissed : detail.desk.result.state === "done" ? styles.kIn : styles.kLive} ${styles.resState}`}>{detail.desk.result.stateWords}</span>
+                    ) : null}
+                  </div>
+                  <dl className={styles.cap}>
+                    {(
+                      [
+                        ["why", "Why", detail.desk.result.why],
+                        ["next", "Next step", detail.desk.result.next],
+                        ["who", "Who", detail.desk.result.who],
+                        ["by", "By when", detail.desk.result.by],
+                      ] as const
+                    ).map(([key, label, value]) =>
+                      value ? (
+                        <div className={`${styles.capRow} ${styles.resRow}`} key={key} data-result-row={key}>
+                          <dt className={styles.capLbl}>{label}</dt>
+                          <dd className={`${styles.capVal} ${key === "next" ? styles.resNext : ""}`}>{value}</dd>
+                        </div>
+                      ) : null,
+                    )}
+                  </dl>
+                </div>
+              ) : null}
+
               {/* WHAT THE DESK TOOK DOWN, a row each with its tick — not one summary line and a wall of transcript. */}
               {detail.captured?.length ? (
                 <div className={styles.dSec} data-call-captured>

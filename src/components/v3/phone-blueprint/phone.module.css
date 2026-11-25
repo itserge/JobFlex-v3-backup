@@ -1412,6 +1412,16 @@
 .bp :global(.content .sh-cap-row dt) { padding-top: 2px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
 .bp :global(.content .sh-cap-row dd) { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .bp :global(.content .sh-cap-tick) { width: 16px; height: 16px; margin-top: 1px; fill: none; stroke: var(--success); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+/* The call's result card (2026-11-25, lib/aiDesk/callResult): the result in ink with the state of its next step
+   beside it, then why / next step / who / by when in the frame the captured details use — no tick column. */
+.bp :global(.content .sh-res) { display: grid; gap: 10px; margin-bottom: 12px; }
+.bp :global(.content .sh-res-head) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.bp :global(.content .sh-res-title) { font-size: 16px; font-weight: 700; line-height: 1.3; color: var(--ink); }
+.bp :global(.content .sh-res-row) { grid-template-columns: 118px minmax(0, 1fr); }
+.bp :global(.content .sh-res-row[data-result-row="next"] dd) { font-weight: 700; }
+.bp :global(.content .res--open) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
+.bp :global(.content .res--late) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+.bp :global(.content .res--done) { border-color: var(--success); color: var(--success-dark); background: var(--success-soft); }
 
 /* transcript panel
    The donor keyed the arrival off `display: none` -> `display: flex` plus a

@@ -10,6 +10,8 @@ import { db } from "@/lib/db";
 import { isEstimatorRole, isSalesRole } from "@/lib/orgContext";
 import { viewerTimeZone } from "@/lib/viewerTz";
 import { readLeadCalls } from "@/lib/aiDesk/leadCalls";
+import type { CallOutcome } from "@/lib/aiDesk/liveCall";
+import { askedForVisit, cleanAsks, wantedShort } from "@/lib/aiDesk/callResult";
 import { addDays, buildBrief, dayKeyTz, startOfDayTz, type BriefInput, type CallRow, type CrmBrief, type ViewerKind } from "./brief";
 
 export const CHECKS_KEY = (organizationId: string, userId: string, dayKey: string) => `crmChecks:${organizationId}:${userId}:${dayKey}`;
@@ -148,7 +150,7 @@ export async function readCrmBrief(input: { organizationId: string; userId: stri
 
   // The desk's own calls to leads (lib/aiDesk/leadCalls): how each went, from the lead's call state — and the visits
   // booked for leads, any day in the last half year and ahead (2026-10-31).
-  const [deskCalls, leadVisits, deskMessages] = await Promise.all([
+  const [deskCalls, leadVisits, deskMessages, callOutcomes] = await Promise.all([
     readLeadCalls([...new Set(calls.flatMap((c) => (c.direction === "OUTBOUND" && c.leadId ? [c.leadId] : [])))]),
     db.appointment.findMany({ where: { organizationId, leadId: { not: null }, status: { not: "CANCELED" }, startsAt: { gte: d180 } }, select: { leadId: true, startsAt: true, status: true }, take: 2000 }),
     // Messages the AI desk took that still wait in the Inbox (2026-11-25, lib/aiDesk/onFile): the thread's newest
@@ -156,7 +158,23 @@ export async function readCrmBrief(input: { organizationId: string; userId: stri
     db.clientThread
       .findMany({ where: { organizationId, status: "NEEDS_REPLY", lastChannel: "CALL", lastAt: { gte: new Date(now.getTime() - 14 * 86_400_000) } }, orderBy: { lastAt: "asc" }, take: 50, select: { id: true, name: true, leadId: true, clientId: true, lastAt: true, lastPreview: true } })
       .catch(() => []),
+    // How each call the desk took went (SyncState `callout:<sid>`, lib/aiDesk/liveCall) — for the callers who asked
+    // about a visit and have none (2026-11-25, lib/aiDesk/callResult).
+    calls.some((c) => c.leadId)
+      ? db.syncState.findMany({ where: { key: { in: calls.filter((c) => c.leadId).map((c) => `callout:${c.callSid}`) } }, select: { key: true, cursor: true } }).catch(() => [])
+      : Promise.resolve([]),
   ]);
+  const wantedBySid = new Map<string, string>();
+  for (const r of callOutcomes) {
+    try {
+      const o = JSON.parse(r.cursor) as CallOutcome;
+      const asks = cleanAsks(o.asks);
+      // A visit booked on the call, or a call back the desk places itself: nothing for the team to chase.
+      if (!o.appointmentId && !o.callBackAt && askedForVisit(asks)) wantedBySid.set(r.key.slice("callout:".length), wantedShort(asks) || "asked about a visit");
+    } catch {
+      /* an unreadable row is a call nobody is chased for */
+    }
+  }
   const deskOutcome = (c: { direction: string; leadId: string | null; callSid: string }): CallRow["desk"] => {
     if (c.direction !== "OUTBOUND" || !c.leadId) return null;
     const s = deskCalls.get(c.leadId);
@@ -201,7 +219,7 @@ export async function readCrmBrief(input: { organizationId: string; userId: stri
       return { id: f.id, runAt: f.runAt, proposalId: f.proposalId, clientName: p?.client?.name ?? null, title: p?.title ?? f.note ?? null };
     }),
     changeOrders: changeOrders.map((c) => ({ id: c.id, title: c.title, total: c.total ?? c.amount, sentAt: c.sentAt, proposalId: c.proposalId, jobId: c.jobId, clientName: c.job?.client?.name ?? c.proposal?.client?.name ?? null })),
-    calls: calls.map((c) => ({ id: c.id, direction: c.direction, status: c.status, startedAt: c.startedAt, summary: c.summary, leadId: c.leadId, leadName: c.lead?.name ?? null, fromNumber: c.fromNumber, desk: deskOutcome(c) })),
+    calls: calls.map((c) => ({ id: c.id, direction: c.direction, status: c.status, startedAt: c.startedAt, summary: c.summary, leadId: c.leadId, leadName: c.lead?.name ?? null, fromNumber: c.fromNumber, desk: deskOutcome(c), wanted: wantedBySid.get(c.callSid) ?? null })),
     leadVisits: leadVisits.flatMap((v) => (v.leadId ? [{ leadId: v.leadId, startsAt: v.startsAt, status: v.status }] : [])),
     deskMessages: deskMessages.map((t) => ({ id: t.id, name: t.name, leadId: t.leadId, clientId: t.clientId, lastAt: t.lastAt, preview: t.lastPreview })),
     bookings,

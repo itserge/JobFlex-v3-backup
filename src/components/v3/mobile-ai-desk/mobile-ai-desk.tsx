@@ -138,6 +138,12 @@ const LOG = {
   recording: "Recording",
   recordingOff: "Recording unavailable",
   theDesk: "The AI desk",
+  theDeskResult: "The AI desk · result",
+  resWhy: "Why",
+  resNext: "Next step",
+  resWho: "Who",
+  resBy: "By when",
+  deskOnLine: (dur: string) => `The desk was on the line ${dur}.`,
   deskFailed: (err: string | null) => `The desk couldn't take this call${err ? `: ${err}` : ""} — the caller was asked to leave a message.`,
   deskDid: (label: string, dur: string) => `The desk ${label} and was on the line ${dur}.`,
   openVisit: (when: string) => `Open the visit · ${when}`,
@@ -860,8 +866,41 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
 
               {detail.desk ? (
                 <div className="mad-sec" data-sheet-desk>
-                  <div className="mad-label">{LOG.theDesk}</div>
-                  <p className="mad-text">{detail.desk.word === "failed" ? LOG.deskFailed(detail.desk.error) : LOG.deskDid(detail.desk.label, fmtDur(detail.desk.seconds))}</p>
+                  <div className="mad-label">{detail.desk.result ? LOG.theDeskResult : LOG.theDesk}</div>
+                  {/* THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who, by when —
+                      and whether that step is still open. A row with nothing to say is not drawn. */}
+                  {detail.desk.result ? (
+                    <div className="mad-res" data-call-result={detail.desk.result.kind} data-result-state={detail.desk.result.state}>
+                      <div className="mad-res-head">
+                        <b className="mad-res-title">{detail.desk.result.title}</b>
+                        {detail.desk.result.stateWords ? (
+                          <span className="mad-tag mad-res-state" data-state={detail.desk.result.state}>
+                            {detail.desk.result.stateWords}
+                          </span>
+                        ) : null}
+                      </div>
+                      <dl className="mad-res-rows">
+                        {(
+                          [
+                            ["why", LOG.resWhy, detail.desk.result.why],
+                            ["next", LOG.resNext, detail.desk.result.next],
+                            ["who", LOG.resWho, detail.desk.result.who],
+                            ["by", LOG.resBy, detail.desk.result.by],
+                          ] as const
+                        ).map(([key, label, value]) =>
+                          value ? (
+                            <div className="mad-res-row" key={key} data-result-row={key}>
+                              <dt>{label}</dt>
+                              <dd>{value}</dd>
+                            </div>
+                          ) : null,
+                        )}
+                      </dl>
+                      {detail.desk.word === "failed" ? null : <p className="mad-text">{LOG.deskOnLine(fmtDur(detail.desk.seconds))}</p>}
+                    </div>
+                  ) : (
+                    <p className="mad-text">{detail.desk.word === "failed" ? LOG.deskFailed(detail.desk.error) : LOG.deskDid(detail.desk.label, fmtDur(detail.desk.seconds))}</p>
+                  )}
                   {detail.desk.appointment ? (
                     <a
                       className="mad-btn mad-btn--wide"
