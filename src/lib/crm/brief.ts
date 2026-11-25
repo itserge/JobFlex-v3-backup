@@ -118,6 +118,9 @@ export type CallRow = {
   /** The AI desk's own call to a lead (2026-10-31, lib/aiDesk/leadCalls): how it went — read from the call's state,
    *  since the transcript's summary replaces the words the desk wrote during the call. */
   desk?: "booked" | "reached" | "missed" | "calling" | null;
+  /** The caller asked the AI desk about a visit on this call and none was booked (2026-11-25, lib/aiDesk/callResult):
+   *  what the calendar answered, in a few words — "asked for Thursday, November 26 at 2:00 PM". Null otherwise. */
+  wanted?: string | null;
 };
 
 export type BookingRow = { id: string; name: string; serviceLabel: string; startsAt: Date; status: string; createdAt: Date; appointmentId: string | null };
@@ -636,12 +639,48 @@ export function buildToday(input: BriefInput): TodayBrief {
     const deskTried = new Map<string, CallRow>();
     for (const c of deskCalls) if (!deskTried.has(c.leadId!)) deskTried.set(c.leadId!, c);
 
+    // WANTED A VISIT, NONE BOOKED (2026-11-25, lib/aiDesk/callResult). The caller asked the AI desk for a visit — the
+    // day and hour they named was not open, nothing was open, or they heard the times and picked none. Until now the
+    // call read "answered". They were ready to book: the sharpest thing this list can say about a lead, so the two
+    // lists below ("not called back", "messages the desk took") leave these people to this row. Off the row once a
+    // visit is on the calendar for them after the call, someone reached them after it, or the lead is closed; and
+    // after two days (the calls this list reads) the lists below have them again.
+    const wantedBy = new Map<string, CallRow>();
+    for (const c of input.calls.filter((c) => c.wanted && c.leadId).sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())) if (!wantedBy.has(c.leadId!)) wantedBy.set(c.leadId!, c);
+    const leadOf = new Map(input.leads.map((l) => [l.id, l]));
+    const wanting = Array.from(wantedBy.values())
+      .flatMap((c) => {
+        const l = leadOf.get(c.leadId!);
+        if (!l || !myLead(l)) return [];
+        if ((input.leadVisits ?? []).some((v) => v.leadId === l.id && v.status !== "CANCELED" && v.startsAt.getTime() > c.startedAt.getTime())) return [];
+        // Reached since (a call of the desk's own marks its lead reached as it ends — half an hour's grace).
+        if (l.contactedAt && l.contactedAt.getTime() > c.startedAt.getTime() + 1_800_000) return [];
+        return [{ call: c, lead: l }];
+      })
+      .sort((a, b) => a.call.startedAt.getTime() - b.call.startedAt.getTime());
+    const wantingIds = new Set(wanting.map((w) => w.lead.id));
+    if (wanting.length) {
+      drafts.push({
+        key: "sales.desk-wanted",
+        group: "sales",
+        tone: daysBetween(wanting[0].call.startedAt, now) >= 1 ? "danger" : "warn",
+        title: `${plural(wanting.length, "caller")} wanted a visit — not booked`,
+        why: "They asked the AI desk for a visit and none was booked on the call. They were ready to book — call and set a time.",
+        count: wanting.length,
+        amount: null,
+        cta: "Call to set a time",
+        href: wanting.length === 1 ? HREF.lead(wanting[0].lead.id) : HREF.leads,
+        goto: null,
+        items: wanting.map((w) => ({ label: w.lead.name, sub: `${w.call.wanted} · ${ago(w.call.startedAt, now)}${w.lead.assigneeName ? ` · ${w.lead.assigneeName}` : ""}`, href: HREF.lead(w.lead.id), amount: null })),
+      });
+    }
+
     // A lead with a visit on the calendar is not "nobody has reached them" (2026-11-25): the AI desk, the booking
     // page and SmartBook book visits for people no one on the team has called — the visit is the next step, and the
     // day's visits are listed below.
     const onCalendar = new Set((input.leadVisits ?? []).filter((v) => v.status !== "CANCELED").map((v) => v.leadId));
     const uncontacted = input.leads
-      .filter((l) => myLead(l) && !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status) && !onCalendar.has(l.id) && now.getTime() - l.createdAt.getTime() >= 3_600_000)
+      .filter((l) => myLead(l) && !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status) && !onCalendar.has(l.id) && !wantingIds.has(l.id) && now.getTime() - l.createdAt.getTime() >= 3_600_000)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     if (uncontacted.length) {
       const oldest = daysBetween(uncontacted[0].createdAt, now);
@@ -712,7 +751,7 @@ export function buildToday(input: BriefInput): TodayBrief {
     // the lead "not called back" (an hour in), so a lead nobody has reached yet is left to that list.
     const unreached = new Set(input.leads.filter((l) => !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status)).map((l) => l.id));
     const waiting = (input.deskMessages ?? [])
-      .filter((m) => !(m.leadId && unreached.has(m.leadId)))
+      .filter((m) => !(m.leadId && (unreached.has(m.leadId) || wantingIds.has(m.leadId))))
       .filter((m) => office || !sales || !m.leadId || input.leads.some((l) => l.id === m.leadId && myLead(l)))
       .sort((a, b) => a.lastAt.getTime() - b.lastAt.getTime());
     if (waiting.length) {

@@ -13,6 +13,8 @@ import { scheduleCallBack } from "@/lib/aiDesk/callBack";
 import { CALL_BACK } from "@/lib/aiDesk/callBackShared";
 import { outreachTool } from "@/lib/outreach/server";
 import { smartBookTool } from "@/lib/smartbook/phone";
+import { noteCallAsk } from "@/lib/aiDesk/callAsks";
+import { afterResponse } from "@/lib/server-events";
 import { deskRequest, json, str } from "../route-helpers";
 
 export const runtime = "nodejs";
@@ -29,6 +31,10 @@ export async function POST(req: Request) {
   if (!r.token.kind && name === "check_time") {
     const arg = (k: string, max: number) => str(args[k], max) || null;
     const t = await checkTime(r.token.organizationId, { service: arg("service", 200), day: arg("day", 80), time: arg("time", 40), part: arg("part", 20) });
+    // The day and hour they asked for, and whether it was open — for the call's result card (lib/aiDesk/callAsks).
+    const callSid = r.token.callSid;
+    if (t.ok) afterResponse(() => noteCallAsk(callSid, t.open ? { offered: 1 } : { offered: t.nearest.length, notOpen: t.asked }));
+    else if (t.none) afterResponse(() => noteCallAsk(callSid, { none: t.none, notOpen: t.asked ?? null }));
     // A day that could not be read is the desk's next question, not a failure of the call: it goes back as words.
     return json({ ok: true, output: t.ok ? { asked: t.asked, open: t.open, ...(t.time ? { time: t.time } : {}), ...(t.nearest.length ? { nearest: t.nearest } : {}), note: t.note, say: t.say } : { error: t.error } });
   }

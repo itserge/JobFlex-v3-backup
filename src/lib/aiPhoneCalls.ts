@@ -43,8 +43,10 @@ export async function attachRecording(callSid: string, url: string, durationSeco
 
 /** `lead: false` — the call is already on a lead, or booked a visit, or took a message: its transcript makes none.
  *  `promised` — the desk told the caller they would be called and wrote nothing down (lib/aiDesk/callBackShared
- *  promisedCallBack): a lead is made whatever the summary thinks of the call, because someone is waiting on one. */
-export async function attachTranscript(callSid: string, transcript: string, opts: { lead?: boolean; promised?: boolean } = {}) {
+ *  promisedCallBack): a lead is made whatever the summary thinks of the call, because someone is waiting on one.
+ *  `wanted` — the caller asked about a visit and none was booked (2026-11-25, lib/aiDesk/callResult wantedNote, the
+ *  line the lead opens with): a lead is made either way too — they were ready to book. */
+export async function attachTranscript(callSid: string, transcript: string, opts: { lead?: boolean; promised?: boolean; wanted?: string | null } = {}) {
   const call = await db.aiPhoneCall.findUnique({ where: { callSid } });
   if (!call) return null;
   const updated = await db.aiPhoneCall.update({
@@ -54,7 +56,7 @@ export async function attachTranscript(callSid: string, transcript: string, opts
   // Kick off summarization in-line (best-effort). The live desk (lib/aiDesk) passes
   // lead:false when it already booked a visit or took a message for this call.
   try {
-    await summarizeAndMaybeCreateLead(updated.id, opts.lead !== false, opts.promised === true);
+    await summarizeAndMaybeCreateLead(updated.id, opts.lead !== false, opts.promised === true, opts.wanted || null);
   } catch (err) {
     console.warn("[attachTranscript] summarize failed:", err);
   }
@@ -105,7 +107,7 @@ async function summarize(transcript: string): Promise<CallSummary | null> {
   }
 }
 
-async function summarizeAndMaybeCreateLead(callId: string, mayCreateLead = true, promised = false) {
+async function summarizeAndMaybeCreateLead(callId: string, mayCreateLead = true, promised = false, wanted: string | null = null) {
   const call = await db.aiPhoneCall.findUnique({ where: { id: callId } });
   if (!call || !call.transcript) return;
   const parsed = await summarize(call.transcript);
@@ -114,10 +116,11 @@ async function summarizeAndMaybeCreateLead(callId: string, mayCreateLead = true,
   await db.aiPhoneCall.update({ where: { id: callId }, data: { summary } });
   if (!mayCreateLead || call.leadId) return;
   const asJob = !!parsed?.shouldCreateLead && !!parsed.leadData;
-  // The desk promised a call and nothing was written down (2026-11-23): the lead is made either way.
-  if (!asJob && !promised) return;
+  // The desk promised a call and nothing was written down (2026-11-23), or the caller asked about a visit and none
+  // was booked (2026-11-25): the lead is made either way.
+  if (!asJob && !promised && !wanted) return;
   const d = parsed?.leadData ?? {};
-  const waiting = promised ? "The AI desk told this caller they would be called back, and no message was written down. Please call them." : "";
+  const waiting = [wanted ?? "", promised ? "The AI desk told this caller they would be called back, and no message was written down. Please call them." : ""].filter(Boolean).join("\n");
   // Quota: intentionally ALLOW-BUT-COUNT — automatic lead capture from a
   // completed call is never blocked (the call itself was already gated at
   // the voice webhook); the Lead row still counts toward "leads" usage.
@@ -128,7 +131,7 @@ async function summarizeAndMaybeCreateLead(callId: string, mayCreateLead = true,
       email: d.email ?? null,
       phone: d.phone ?? call.fromNumber,
       projectType: d.projectType ?? null,
-      description: [waiting, d.description ?? (promised ? parsed?.summary : null)].filter(Boolean).join("\n") || null,
+      description: [waiting, d.description ?? (promised || wanted ? parsed?.summary : null)].filter(Boolean).join("\n") || null,
       source: "phone",
       aiCategory: d.projectType ?? null,
     },
@@ -142,7 +145,7 @@ async function summarizeAndMaybeCreateLead(callId: string, mayCreateLead = true,
       organizationId: call.organizationId,
       leadId: lead.id,
       kind: "CALL",
-      summary: promised && !asJob ? `Lead made from a call the AI desk promised a call back on (${call.fromNumber}) — nothing was written down` : `Auto-created lead from inbound call ${call.fromNumber}`,
+      summary: wanted ? `Lead made from a call that asked the AI desk about a visit (${call.fromNumber}) — none was booked` : promised && !asJob ? `Lead made from a call the AI desk promised a call back on (${call.fromNumber}) — nothing was written down` : `Auto-created lead from inbound call ${call.fromNumber}`,
     },
   });
   // The office is told, as for any new lead (2026-11-23) — until then such a lead only appeared in the list.

@@ -13,6 +13,7 @@
 
 import type { CallsGo, DeskMode, DeskOutcomeWord, DeskVoice } from "@/lib/aiDesk/shared";
 import type { CapturedRow } from "@/lib/aiDesk/intakeNotes";
+import type { CallResultView } from "@/lib/aiDesk/callResult";
 
 /** One transcript line: [who, text], where `who` is 'caller', 'agent' or
  *  'desk' (the AI desk's side of a call it answered). */
@@ -61,8 +62,11 @@ export type Call = {
  *  (lib/aiDesk/liveCall CallOutcome), put in words by lib/aiDesk/shared. */
 export type CallDesk = {
   word: DeskOutcomeWord;
-  /** "booked a visit", "took a message", "handed to you", "answered". */
+  /** "booked a visit", "took a message", "wanted a visit — not booked", "handed to you", "answered". */
   label: string;
+  /** The result card (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who does it, by when —
+   *  and whether that step is still open. Absent on a fixture row. */
+  result?: CallResultView | null;
   /** Seconds the desk was on the line — the minutes the company is charged. */
   seconds: number;
   /** The visit it booked, with the calendar link's two halves — and who it is with, when the visit is a person's. */

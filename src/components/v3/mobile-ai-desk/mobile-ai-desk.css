@@ -1084,6 +1084,79 @@ body:has(.jf-mobile-ai-desk)::before {
 .jf-mobile-ai-desk .mad-raw {
   white-space: pre-wrap;
 }
+/* The call's result card (2026-11-25, lib/aiDesk/callResult): the result with the state of its next step beside it,
+   then why / next step / who / by when as rows in one frame. */
+.jf-mobile-ai-desk .mad-res {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.jf-mobile-ai-desk .mad-res-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.jf-mobile-ai-desk .mad-res-title {
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.jf-mobile-ai-desk .mad-res-state {
+  white-space: normal;
+}
+.jf-mobile-ai-desk .mad-res-state[data-state="open"] {
+  border-color: var(--amber);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+.jf-mobile-ai-desk .mad-res-state[data-state="late"] {
+  border-color: var(--rose);
+  background: var(--bad-soft);
+  color: var(--rose);
+}
+.jf-mobile-ai-desk .mad-res-state[data-state="done"] {
+  border-color: var(--emerald);
+  background: var(--ok-soft);
+  color: var(--emerald);
+}
+.jf-mobile-ai-desk .mad-res-rows {
+  margin: 0;
+  border: 1.5px solid var(--hair);
+}
+.jf-mobile-ai-desk .mad-res-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border-bottom: 1.5px solid var(--hair);
+}
+.jf-mobile-ai-desk .mad-res-row:last-child {
+  border-bottom: none;
+}
+.jf-mobile-ai-desk .mad-res-row dt {
+  padding-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+.jf-mobile-ai-desk .mad-res-row dd {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.jf-mobile-ai-desk .mad-res-row[data-result-row="next"] dd {
+  font-weight: 800;
+}
 .jf-mobile-ai-desk .mad-err {
   padding: 10px 12px;
   border: 1.5px solid var(--rose);

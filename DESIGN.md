@@ -157,6 +157,14 @@ caps, the day and hour in 15px/700 ink, "with <name>" under it, a white
 "Open visit" button 44px tall). On both: **Details captured · N** — rows in one
 frame, the label in mono annotation type, the answer in ink, a drawn success
 tick at the row's end; only what the caller gave is a row. No new colours.
+The call's **result card** (2026-11-25, the desk audit's "a clear action at
+the end of each call") sits above Details captured, under "The AI desk ·
+result": the result in ink (16–17px/700–800) with one state tag beside it —
+**Still to do** in the warning tone, **Late** in danger, **Done** in success,
+no tag when nothing is owed — then Why / Next step / Who / By when as rows in
+the Details-captured frame without the tick column; the next step is the
+heavier row. A row with nothing to say is not drawn. The log's desk tag says
+the result ("wanted a visit — not booked"). No new colours.
 Texting (owner, 2026-10-17) uses the same checklist on the desk and the phone:
 one status line in its tone, then "Set up texting" with Number, Team, Clients
 and Your own texts as rows; the extras stay as two cards at the foot. The

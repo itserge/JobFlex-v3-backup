@@ -839,6 +839,14 @@
 }
 .capVal { margin: 0; font-size: 14.5px; font-weight: 600; line-height: 1.4; color: var(--ink); overflow-wrap: anywhere; }
 .capTick { display: grid; place-items: center; width: 18px; height: 20px; color: var(--success); }
+/* THE CALL'S RESULT CARD (2026-11-25, lib/aiDesk/callResult) — the result in ink with the state of its next step
+   beside it, then why / next step / who / by when in the captured-details frame, without the tick column. The state
+   badge may wrap: "Done — a visit was booked Nov 26" is longer than a phone's line. */
+.resHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 11px; }
+.resTitle { font-size: 17px; font-weight: 800; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+.resState { white-space: normal; }
+.resRow { grid-template-columns: 96px minmax(0, 1fr); }
+.resNext { font-weight: 800; }
 .dSec { padding: var(--card-pad) var(--pad-x); border-bottom: 1.5px solid var(--hair); }
 .dSec:last-child { border-bottom: none; }
 .dSecLbl {
