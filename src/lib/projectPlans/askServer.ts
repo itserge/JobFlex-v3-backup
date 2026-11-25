@@ -10,7 +10,7 @@ import "server-only";
 import { zodResponseFormat } from "openai/helpers/zod";
 import type { z } from "zod";
 import { db } from "@/lib/db";
-import { getOpenAI, getVisionModel, isReasoningModelName, isTransientAIError, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
+import { getOpenAI, resolveVisionModel, isReasoningModelName, isTransientAIError, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import {
   ANSWER_NAME,
   ANSWER_SYSTEM,
@@ -49,8 +49,8 @@ type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { u
 /** One structured answer, with one patient retry on a rate limit or a 5xx. Pictures go to the vision model. */
 async function ask<T extends z.ZodType>(schema: T, name: string, system: string, content: string | Part[], maxTokens: number): Promise<unknown> {
   const client = getOpenAI();
-  const model = typeof content === "string" ? await resolveOpenAIModel() : getVisionModel();
-  const opts = isReasoningModelName(model) ? { reasoning_effort: "low" as const } : await samplingOptions(0);
+  const model = typeof content === "string" ? await resolveOpenAIModel() : await resolveVisionModel();
+  const opts = isReasoningModelName(model) ? { reasoning_effort: "low" as const } : await samplingOptions(0, undefined, { model });
   const call = () =>
     client.chat.completions.create(
       { model, ...opts, max_completion_tokens: maxTokens, response_format: zodResponseFormat(schema, name), messages: [{ role: "system", content: system }, { role: "user", content }] },

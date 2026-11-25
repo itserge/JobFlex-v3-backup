@@ -26,7 +26,8 @@ import { QUOTA_ALLTIME } from "@/lib/reportall";
 import { isReportAllEnabled } from "@/lib/reportall";
 import { isRegridEnabled } from "@/lib/parcel";
 import { isEagleViewEnabled } from "@/lib/eagleview";
-import { isOpenAIEnabled, getOpenAI, getOpenAIModel } from "@/lib/sdk/openai";
+import { isOpenAIEnabled, getOpenAI, getOpenAIModel, readModelSwitch } from "@/lib/sdk/openai";
+import { daysLeft, readableDate, retirementFor } from "@/lib/sdk/openaiModels";
 import { isResendEnabled, isEmailEnabled } from "@/lib/sdk/resend";
 import { isSmtpEnabled } from "@/lib/sdk/smtp";
 import { emailDaySummary } from "@/lib/emailLog";
@@ -102,25 +103,40 @@ async function readState(key: string) {
 }
 
 /* ── OpenAI ────────────────────────────────────────────────────────────────
-   models.retrieve on the model the environment names. Free: it returns the
-   model's metadata, not a completion. A 403 or 404 here is the failure that
-   used to surface as a broken estimator, so it is reported with the name. */
+   models.retrieve on the model everyone's requests run on — the one the
+   environment names, or the switch's once it says "everyone" (Admin → AI
+   models). Free: it returns the model's metadata, not a completion. A 403 or
+   404 here is the failure that used to surface as a broken estimator, so it
+   is reported with the name.
+
+   A model OpenAI has put a last day on is reported with that day
+   (2026-11-25): it works today, and it is a decision to make before the day
+   comes — "degraded", which wakes nobody (lib/sdk/openaiModels). */
 async function checkOpenAI(now: string): Promise<ServiceHealth> {
   const base = { key: "openai", name: "OpenAI", checkedAt: now };
   if (!isOpenAIEnabled()) return { ...base, level: "off", reason: "OPENAI_API_KEY is not set" };
-  const model = getOpenAIModel();
+  const own = getOpenAIModel();
+  const sw = await readModelSwitch(true);
+  const model = sw.mode === "everyone" ? sw.model : own;
   try {
     await getOpenAI().models.retrieve(model);
-    return { ...base, level: "ok", reason: `${model} available` };
   } catch (err) {
     const status = (err as { status?: number })?.status;
     const code = (err as { code?: string })?.code;
     if (status === 403 || status === 404 || code === "model_not_found") {
+      // The switch's model refused: requests are still answered, by the model before (lib/sdk/openai pickModel).
+      if (model !== own) return { ...base, level: "degraded", reason: `the switch names ${model}, which this project may not call (${status ?? "403"}) — still running on ${own}` };
       return { ...base, level: "down", reason: `this project may not call ${model} (${status ?? "403"})` };
     }
     if (status === 401) return { ...base, level: "down", reason: "the key was rejected (401)" };
     return { ...base, level: "degraded", reason: `could not verify ${model}${status ? ` (${status})` : ""}` };
   }
+  const ending = retirementFor(model);
+  if (ending) {
+    const days = daysLeft(ending.date, new Date(now));
+    return { ...base, level: "degraded", reason: `${model} available — OpenAI shuts it down on ${readableDate(ending.date)} (${days} day${days === 1 ? "" : "s"}). Admin → AI models moves JobFlex to ${ending.to}` };
+  }
+  return { ...base, level: "ok", reason: `${model} available` };
 }
 
 /* ── SerpAPI ───────────────────────────────────────────────────────────────

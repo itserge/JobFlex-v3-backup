@@ -8,7 +8,7 @@ import "server-only";
 
 import { z } from "zod";
 import { zodResponseFormat } from "openai/helpers/zod";
-import { getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
+import { getOpenAI, resolveVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { amountsIn, finishRows, readBudgetText, readWords, ticked, type BudgetRead, type ImportRow, type RawRow } from "@/lib/projectBudgetImport";
 
 const ModelRead = z.object({
@@ -53,12 +53,12 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 async function askModel(input: ReadInput): Promise<ModelRead | null> {
   const client = getOpenAI();
   const picture = !!input.images?.length;
-  const model = picture ? getVisionModel() : await resolveOpenAIModel();
+  const model = picture ? await resolveVisionModel() : await resolveOpenAIModel();
   const reasoning = isReasoningModelName(model);
   const words = (input.text ?? "").slice(0, 40_000);
   const res = await client.chat.completions.create({
     model,
-    ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0)),
+    ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0, undefined, { model })),
     max_completion_tokens: 8000,
     response_format: zodResponseFormat(ModelRead, "budget_read"),
     messages: [

@@ -15,7 +15,7 @@ import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { sendOrgEmail } from "@/lib/email/orgSend";
 import { localDayKey } from "@/lib/jobProgressShared";
 import { readStoredAsDataUrl } from "@/lib/media/privateStore";
-import { getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
+import { getOpenAI, resolveVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { isoDay } from "@/lib/projectTimeline/shared";
 import { stageSubsBudget } from "@/lib/projectSubs/shared";
@@ -558,11 +558,11 @@ export async function readInvoice(invoiceId: string): Promise<{ ok: boolean; sta
     // model is asked, so a failed read still leaves the button; never over a link the office pasted.
     const payLink = payLinkOf(doc.links ?? []);
     if (payLink) await keepPayLink(inv.organizationId, inv.id, payLink.url, "pdf", payLink.pays).catch(() => null);
-    const model = doc.from === "text" ? await resolveOpenAIModel() : getVisionModel();
+    const model = doc.from === "text" ? await resolveOpenAIModel() : await resolveVisionModel();
     const reasoning = isReasoningModelName(model);
     const res = await getOpenAI().chat.completions.create({
       model,
-      ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0)),
+      ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0, undefined, { model })),
       max_completion_tokens: 4000,
       response_format: zodResponseFormat(InvoiceRead, INVOICE_READ_SCHEMA_NAME),
       messages: [

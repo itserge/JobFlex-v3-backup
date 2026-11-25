@@ -12,7 +12,7 @@ import "server-only";
 
 import { zodTextFormat } from "openai/helpers/zod";
 import { openAiChatCents } from "@/lib/paidApiCosts";
-import { ensureModel, getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName } from "@/lib/sdk/openai";
+import { ensureModel, getOpenAI, resolveVisionModel, isOpenAIEnabled, isReasoningModelName } from "@/lib/sdk/openai";
 import { aiDrawingSchema } from "./autoDraw";
 import type { RoofAi } from "./autoRun";
 
@@ -27,7 +27,7 @@ export function openAiRoof(): RoofAi {
       chosen = (async () => {
         const wanted = process.env.OPENAI_ROOF_MODEL?.trim() || ROOF_OPENAI_DEFAULT;
         if (await ensureModel(wanted)) return wanted;
-        const fallback = getVisionModel();
+        const fallback = await resolveVisionModel();
         console.warn(`[roof-trace-auto] "${wanted}" is not available to this key's project — drawing with "${fallback}". Set OPENAI_ROOF_MODEL to a model the project has.`);
         return fallback;
       })();

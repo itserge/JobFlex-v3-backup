@@ -27,7 +27,7 @@ import type { DesignDoc } from "@/lib/design/model";
 import { PRODUCTS_MAX, sanitizeProduct, sanitizeProducts, type DesignProduct } from "@/lib/design/inventory";
 import { logServerError } from "@/lib/server-events";
 import { enforceRateLimit, HOUR } from "@/lib/rateLimit";
-import { friendlyAIError, getOpenAI, getVisionModel, isOpenAIEnabled, isTransientAIError, samplingOptions } from "@/lib/sdk/openai";
+import { friendlyAIError, getOpenAI, resolveVisionModel, isOpenAIEnabled, isTransientAIError, samplingOptions } from "@/lib/sdk/openai";
 
 const PREFIX = "designdraft:";
 const DRAFT_MAX = 40;
@@ -147,8 +147,8 @@ export async function readRoomNames(input: { image: string; count: number }): Pr
     return { ok: false, error: err instanceof Error ? err.message : "Too many reads — try again later." };
   }
   const client = getOpenAI();
-  const model = getVisionModel();
-  const sampling = await samplingOptions(0);
+  const model = await resolveVisionModel();
+  const sampling = await samplingOptions(0, undefined, { model });
   const ask = () =>
     client.chat.completions.create(
       {
@@ -218,8 +218,8 @@ const dataUrl = (s: unknown, max: number) => typeof s === "string" && /^data:ima
 
 async function askVision(system: string, content: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail: "high" | "low" } }>) {
   const client = getOpenAI();
-  const model = getVisionModel();
-  const sampling = await samplingOptions(0);
+  const model = await resolveVisionModel();
+  const sampling = await samplingOptions(0, undefined, { model });
   const ask = () => client.chat.completions.create({ model, ...sampling, messages: [{ role: "system", content: system }, { role: "user", content }], response_format: { type: "json_object" } }, { maxRetries: 0 });
   let completion: Awaited<ReturnType<typeof ask>>;
   try {

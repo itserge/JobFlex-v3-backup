@@ -151,6 +151,9 @@ export const ADMIN_NAV_SECTIONS: AdminNavSection[] = [
       // log. Admins only; no contractor sees the Advisor until the founder releases it.
       { label: "Business Advisor (test)", icon: "i-bulb", kind: "setup", href: "/admin/advisor" },
       { label: "Integrations", icon: "i-plug", kind: "setup", href: "/admin/integrations" },
+      // Added 2026-11-25: the OpenAI models JobFlex runs on, the day each is shut down (Jan 6 – Feb 26, 2027), and the
+      // switch that moves the main AI to the new one — admins first, then everyone (lib/sdk/openaiModels).
+      { label: "AI models", icon: "i-gear", kind: "setup", href: "/admin/ai-models" },
       // Texting is the one integration set up for every contractor at once
       // (2026-09-24) — a door of its own beside Integrations.
       { label: "Texting", icon: "i-sms", kind: "messages", href: "/admin/integrations/twilio" },

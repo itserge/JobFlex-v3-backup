@@ -23,7 +23,7 @@ import { logServerError } from "@/lib/server-events";
 import { anthropicCents } from "@/lib/paidApiCosts";
 import { notePaidCall } from "@/lib/trialMeter";
 import { runVisionStructured } from "@/lib/sdk/openaiVision";
-import { ensureModel, getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel } from "@/lib/sdk/openai";
+import { ensureModel, getOpenAI, resolveVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel } from "@/lib/sdk/openai";
 import { PHOTO_MAX_BYTES } from "@/lib/deck/housePhotoServer";
 import { sniffImage } from "@/lib/deck/photoDeckRead";
 import { SPECIES } from "./species";
@@ -139,7 +139,7 @@ async function askOpenAI(words: string, pic: Pic | null): Promise<{ raw: unknown
   const schema = woodReadingSchema as unknown as ZodType<WoodReadingStructured>;
   if (pic) {
     const wanted = [process.env.OPENAI_WOOD_MODEL?.trim(), ...OPENAI_PHOTO_MODELS].filter((m): m is string => !!m);
-    let model = getVisionModel();
+    let model = await resolveVisionModel();
     for (const m of wanted) {
       if (await ensureModel(m)) {
         model = m;

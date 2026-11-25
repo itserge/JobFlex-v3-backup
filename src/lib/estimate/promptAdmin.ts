@@ -21,13 +21,14 @@ import { REMODEL_PART_KEYS, REMODEL_PARTS, type BriefScope, type RemodelDomain, 
 import type { JobRange } from "./remodel-sanity";
 import { pricesFor } from "./step-prices";
 import { resolveOpenAIModel } from "@/lib/sdk/openai";
+import { isGpt5Class } from "@/lib/sdk/openaiModels";
 
 /** The model the estimate runs on decides whether the trade block rides along
  *  (actions/advancedEstimator: gpt-5-class models get the old prompt alone).
  *  The model is RESOLVED, never the env name: a key whose project is not
  *  entitled to it runs on the default, and the preview has to show what the
  *  estimate will really do (lib/sdk/openai.resolveOpenAIModel). */
-export const isReasoningModel = (model: string) => /^(gpt-5|o[1-9])/.test(model);
+export const isReasoningModel = isGpt5Class;
 
 export type PromptTextState = {
   /** The code default. */

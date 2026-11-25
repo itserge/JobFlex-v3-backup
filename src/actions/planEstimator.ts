@@ -22,7 +22,7 @@ import { requirePage } from "@/lib/customPageAccess";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { PLAN_LIMIT_MESSAGE, type LimitKey } from "@/lib/planLimits";
 import { takeTrialCap } from "@/lib/trialMeter";
-import { friendlyAIError, getOpenAI, getVisionModel, isOpenAIEnabled, isTransientAIError, samplingOptions } from "@/lib/sdk/openai";
+import { friendlyAIError, getOpenAI, resolveVisionModel, isOpenAIEnabled, isTransientAIError, samplingOptions } from "@/lib/sdk/openai";
 import { issuePlanPass, readPlanPass } from "@/lib/plans/planToken";
 import { PLAN_READ_SYSTEM, planReadPrompt } from "@/lib/plans/readPrompt";
 import { cleanSheetRead, type SheetRead } from "@/lib/plans/sheet";
@@ -117,13 +117,13 @@ export async function readPlanSheet(raw: unknown): Promise<{ ok: true; sheet: Sh
   }
 
   const client = getOpenAI();
-  const model = getVisionModel();
+  const model = await resolveVisionModel();
   const content = [
     { type: "text" as const, text: planReadPrompt({ page: input.page, pages: input.pages, textLayer: input.textLayer, tiles: input.images.length - 1, grid: input.grid ?? null, fileName: input.fileName }) },
     ...input.images.map((i) => ({ type: "image_url" as const, image_url: { url: i.url, detail: "high" as const } })),
   ];
   // Temperature 0: the same sheet reads the same way twice (a reasoning model takes none).
-  const sampling = await samplingOptions(0);
+  const sampling = await samplingOptions(0, undefined, { model });
   const ask = () =>
     client.chat.completions.create(
       {
@@ -244,8 +244,8 @@ export async function planHvacLoadAction(raw: unknown): Promise<{ ok: true; load
 /** One JSON answer from the vision model, with one patient retry on a rate limit or a 5xx. */
 async function askJson(system: string, content: string | Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail: "high" | "low" } }>): Promise<unknown> {
   const client = getOpenAI();
-  const model = getVisionModel();
-  const sampling = await samplingOptions(0);
+  const model = await resolveVisionModel();
+  const sampling = await samplingOptions(0, undefined, { model });
   const ask = () =>
     client.chat.completions.create(
       { model, ...sampling, messages: [{ role: "system", content: system }, { role: "user", content }], response_format: { type: "json_object" } },

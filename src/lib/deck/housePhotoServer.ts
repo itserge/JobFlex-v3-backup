@@ -21,7 +21,7 @@
 import { randomUUID } from "node:crypto";
 import { logServerError } from "@/lib/server-events";
 import { runVisionStructured, type VisionEffort } from "@/lib/sdk/openaiVision";
-import { ensureModel, friendlyAIError, getVisionModel, isOpenAIEnabled } from "@/lib/sdk/openai";
+import { ensureModel, friendlyAIError, resolveVisionModel, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { HOUSE_READ_PROMPT_PX, HOUSE_ZOOM_NOTE_PX, fromStructured, houseReadSchema, lookPastOf, parseHouseRead, refusedSubject, type HouseLookPast, type HouseRead, type HouseSubject } from "@/lib/deck/houseRead";
 import { HOUSE_CORNER_PROMPT, houseCornerSchema, type HouseCornerAnswer } from "@/lib/deck/houseCorner";
 import { putPrivate } from "@/lib/media/privateStore";
@@ -99,7 +99,7 @@ export async function readHouseImage(form: FormData, logAs: { organizationId: st
     const close = form.get("look") === "close";
     const models = houseModels();
     const wanted = close ? models.close : models.read;
-    const fallback = getVisionModel();
+    const fallback = await resolveVisionModel();
     const model = (await ensureModel(wanted)) ? wanted : fallback;
     if (model !== wanted) console.warn(`[deck-house-read] "${wanted}" is not available to this key's project — reading with "${model}". Set OPENAI_HOUSE_MODEL to a GPT-6 model the project is entitled to.`);
     const ask = (m: string) =>
@@ -154,7 +154,7 @@ export async function readHouseCornerImage(form: FormData, logAs: { organization
   try {
     const dataUrl = `data:${p.file.type};base64,${Buffer.from(await p.file.arrayBuffer()).toString("base64")}`;
     const models = houseModels();
-    const fallback = getVisionModel();
+    const fallback = await resolveVisionModel();
     const model = (await ensureModel(models.close)) ? models.close : fallback;
     const answer = await runVisionStructured({
       schema: houseCornerSchema,
