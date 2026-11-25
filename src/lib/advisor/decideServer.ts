@@ -8,7 +8,7 @@ import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from 
 import { openAiChatCents } from "@/lib/paidApiCosts";
 import { decisionSchema, decisionSystem, type CaseDef, type RawDecision } from "./decision";
 import { pageKindIn } from "./page";
-import { MODEL_CALL_MS, factsForModel, secondTry, shapeParts, sourcesForModel, type Problem, type SnapFact, type SnapSource } from "./snapshot";
+import { ADVISOR_SEED, MODEL_CALL_MS, factsForModel, secondTry, shapeParts, sourcesForModel, type Problem, type SnapFact, type SnapSource } from "./snapshot";
 import { jsonOf } from "./understandServer";
 
 /** A call that hangs is a failed call — given up after MODEL_CALL_MS, never retried by the SDK — not a function the platform kills with nothing recorded. */
@@ -25,7 +25,7 @@ export async function writeDecision(question: string, facts: SnapFact[], def: Ca
     const model = await resolveOpenAIModel();
     const completion = await ai.chat.completions.create({
       model,
-      ...(await samplingOptions(0)),
+      ...(await samplingOptions(0, ADVISOR_SEED)),
       messages: [
         { role: "system", content: decisionSystem(def, sources.length > 0, pageKindIn(facts)) },
         { role: "user", content: `THE QUESTION:\n${question}\n\nTHE FACTS:\n${factsForModel(facts)}${sources.length ? `\n\nTHE SOURCES:\n${sourcesForModel(sources)}` : ""}` },
