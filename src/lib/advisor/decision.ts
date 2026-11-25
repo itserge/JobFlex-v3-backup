@@ -267,11 +267,7 @@ export function checkDecision(raw: RawDecision, facts: SnapFact[], goal: GoalId 
     if (!p.success) continue;
     const o = { name: tidy(p.data.name, 80), what: tidy(p.data.what, 360), cost: tidy(p.data.cost, 240), risk: tidy(p.data.risk, 240), bestWhen: tidy(p.data.bestWhen, 240) };
     if (o.name.length < 3 || o.what.length < 12) continue;
-    const bad = [o.name, o.what, o.cost, o.risk, o.bestWhen].filter(Boolean).map(wrong).find(Boolean);
-    if (bad) {
-      drop(o.name, bad);
-      continue;
-    }
+    if (judge.dropOf(o.name, [o.name, o.what, o.cost, o.risk, o.bestWhen].filter(Boolean))) continue;
     if (o.risk.length < 8 || o.bestWhen.length < 8) {
       drop(o.name, "incomplete");
       continue;
@@ -288,8 +284,7 @@ export function checkDecision(raw: RawDecision, facts: SnapFact[], goal: GoalId 
   if (def.never && new RegExp(def.never.pattern, "i").test(title)) return fail(title, "jumps_ahead");
   if (def.id === "grow" && verdict && verdict !== "ready" && MORE_WORK.test(title)) return fail(title, "jumps_ahead");
   const why = tidy(raw.first.why, 600);
-  const badFirst = [title, why].map(wrong).find(Boolean);
-  if (badFirst) return fail(title, badFirst);
+  if (judge.dropOf(title, [title, why])) return out(null);
   if (why.length < 20) return fail(title, "incomplete");
   const thisWeek = keepLines(raw.first.thisWeek, 4, 260);
   if (thisWeek.length < 2) return fail(title, "too_few_steps");

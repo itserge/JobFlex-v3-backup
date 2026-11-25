@@ -5,7 +5,7 @@
 //   NODE_PATH=.cache/shim/node_modules npx tsx qa/tests/logic/advisor-snapshot.check.ts
 import fs from "node:fs";
 import path from "node:path";
-import { ORDER_LEFT_OUT, AREAS, BACKED, DEFAULT_HEADLINE, FACT_WORD, NONE_ENTERED, NO_FIGURES, NOT_READY, NOT_SURE, PLACES, REASONED, SOURCES_PER_ADVICE, SOURCE_STALE, areaOf, cashIsWorry, fitSources, placeOf, secondTry, shortNamesOf, sourcesForModel, type SnapSource, REASONED_VIEW, SNAPSHOT_MIN_TOLD, TOPICS, TOPIC_IDS, assemble, calculated, checkSnapshot, citesSource, cleanKept, coverage, factsForModel, givesScore, isOrder, inventedNumbers, isGeneric, isTopicAnswer, numbersOf, readyFor, saidBack, shapeParts, snapshotSchema, snapshotSystem, snapshotView, statesProfit, topicOptions, type AssembleInput, type KeptSnapshot, type RawSnapshot, type ToldFact } from "../../../src/lib/advisor/snapshot";
+import { ADVISOR_SEED, ORDER_LEFT_OUT, AREAS, BACKED, DEFAULT_HEADLINE, FACT_WORD, NONE_ENTERED, NO_FIGURES, NOT_READY, NOT_SURE, PLACES, REASONED, SOURCES_PER_ADVICE, SOURCE_STALE, areaOf, cashIsWorry, fitSources, placeOf, secondTry, shortNamesOf, sourcesForModel, type SnapSource, REASONED_VIEW, SNAPSHOT_MIN_TOLD, TOPICS, TOPIC_IDS, assemble, calculated, checkSnapshot, citesSource, cleanKept, coverage, factsForModel, givesScore, isOrder, inventedNumbers, isGeneric, isTopicAnswer, numbersOf, readyFor, saidBack, shapeParts, snapshotSchema, snapshotSystem, snapshotView, statesProfit, topicOptions, type AssembleInput, type KeptSnapshot, type RawSnapshot, type ToldFact } from "../../../src/lib/advisor/snapshot";
 import { LIMIT_REACHED_ADVICE } from "../../../src/lib/advisor/meter";
 import { ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "../../../src/lib/advisor/gate";
 
@@ -154,6 +154,23 @@ function main() {
   // ── no sources, no profit figure, no score, nothing generic ──────────────────
   {
     for (const s of ["Studies show contractors lose half their leads.", "According to the trade association, deposits are standard.", "The industry average close rate is higher.", "Most roofers charge more for that.", "A typical margin is higher than that.", "This is a proven best practice.", "NRCA recommends it.", "See https://example.com for more.", "As a rule of thumb, keep three months of cash.", "Benchmark your prices."]) ok(citesSource(s), `a source the Advisor cannot have checked: ${JSON.stringify(s)}`);
+    // Real-AI fix (2026-11-25): the same words in their ordinary sense are not a source. A choice was thrown out as
+    // "a source" in a real run, and counted as made up, with only its name kept.
+    for (const s of ["This approach is proven to increase close rates.", "Use a proven system for follow-up.", "According to industry data, deposits are standard.", "Benchmarks show a higher close rate.", "Compare your prices with the industry benchmark."]) ok(citesSource(s), `still a source: ${JSON.stringify(s)}`);
+    for (const s of ["Best when the overflow work has proven steady for a few months.", "A sub who has proven reliable on small jobs.", "According to your answers, cash would last less than 2 weeks.", "According to the invoices in JobFlex, some money is late.", "According to JobFlex, a new lead waits hours for a reply.", "Use the trial month as a benchmark for the next one.", "Your own benchmark is what the last 5 jobs left."]) ok(!citesSource(s), `ordinary words, not a source: ${JSON.stringify(s)}`);
+    {
+      // What was thrown out is kept with the very words that were wrong.
+      const c = checkSnapshot(snapshotSchema.parse({ advice: [advice({ title: "Ask for a deposit on every new job", why: "You told me cash is your worry. Studies show contractors who take deposits get paid sooner. A deposit also covers materials." }), advice({ area: "leads", title: "Take yourself off the phone", basedOn: ["t.holdsBack"] })] }), FACTS, "scale");
+      const kept = c.dropped.find((d) => d.why === "source");
+      ok(kept?.what === "Ask for a deposit on every new job — “Studies show contractors who take deposits get paid sooner.”" && c.snapshot?.advice.length === 1, `a thrown-out advice is kept with its name and the sentence that was wrong (${JSON.stringify(c.dropped)})`);
+      const own = checkSnapshot(snapshotSchema.parse({ advice: [advice({ title: "Ask for a 30% deposit on every job" }), advice({ area: "leads", title: "Take yourself off the phone", basedOn: ["t.holdsBack"] })] }), FACTS, "scale");
+      ok(own.dropped.find((d) => d.why === "invented_number")?.what === "Ask for a 30% deposit on every job", "…and when the name itself is what was wrong, it is kept once, as before");
+    }
+    {
+      const srvA = code("src/lib/advisor/snapshotServer.ts");
+      const srvB = code("src/lib/advisor/decideServer.ts");
+      ok(/\.\.\.\(await samplingOptions\(0, ADVISOR_SEED\)\),/.test(srvA) && /\.\.\.\(await samplingOptions\(0, ADVISOR_SEED\)\),/.test(srvB) && Number.isInteger(ADVISOR_SEED), "the same facts should get the same answer: both writers ask for the least randomness and a fixed seed");
+    }
     for (const s of ["Compare the last 5 jobs with each other.", "Ask three customers why they chose you.", "Your own records show 2 accepted proposals.", "Keep a score card for each subcontractor's punctuality."]) ok(!citesSource(s), `not a source: ${JSON.stringify(s)}`);
     ok(statesProfit("Your profit is about $20K a month.") && statesProfit("You are running a 15% margin.") && statesProfit("$12,000 of that is profit."), "a profit or margin figure is caught");
     ok(!statesProfit("Profit is not known yet.") && !statesProfit("Find out what each job really costs, so profit stops being a guess."), "saying that profit is unknown is not a profit figure");

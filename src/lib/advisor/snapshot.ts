@@ -235,6 +235,12 @@ export const NOT_READY = "Tell me a little about your business first — the kin
  * by the SDK: the one second try belongs to ./advise. Two calls of this length fit inside the pages' maxDuration.
  */
 export const MODEL_CALL_MS = 90_000;
+/**
+ * The same facts should get the same answer: the Advisor's writers ask for the least randomness and a fixed seed
+ * (the provider's best effort, not a promise). Real runs, 2026-11-25: with nothing changed, a case that passed five
+ * times failed the sixth on one stray line.
+ */
+export const ADVISOR_SEED = 20261123;
 
 // ── what the model must hand back ────────────────────────────────────────────
 
@@ -359,7 +365,7 @@ export function inventedNumbers(text: string, allowed: Figures): string[] {
 }
 
 /** Leaning on a source the Advisor does not have: a study, a benchmark, "the industry", a publisher, a link. */
-const SOURCE_WORDS = /\b(?:stud(?:y|ies)|research|surveys?|statistics|experts?) (?:show|shows|suggest|suggests|indicate|indicates|found|say|says|agree|recommend|recommends)\b|\bindustry[- ](?:average|standard|benchmark|norm|data|rule|practice)s?\b|\bbenchmarks?\b|\baccording to\b|\bbest practices?\b|\bon average,? (?:contractors|companies|businesses|roofers|remodelers|builders)\b|\b(?:most|many|top|successful) (?:contractors|roofers|remodelers|builders|companies|businesses) (?:see|get|earn|make|charge|aim|keep|run|use|have)\b|\btypical(?:ly)? (?:net |gross )?(?:margin|markup|close rate|conversion)s?\b|\brule of thumb\b|\bproven\b|https?:\/\/|\bwww\./i;
+const SOURCE_WORDS = /\b(?:stud(?:y|ies)|research|surveys?|statistics|experts?) (?:show|shows|suggest|suggests|indicate|indicates|found|say|says|agree|recommend|recommends)\b|\bindustry[- ](?:average|standard|benchmark|norm|data|rule|practice)s?\b|(?<!\b(?:as a|as your|as the|your own|your|a|this|that) )\bbenchmarks?\b|\baccording to (?!your\b|you\b|what you\b|the facts\b|jobflex\b|the (?:records?|numbers|figures|invoices?|proposals?|jobs?|answers?|schedule|calendar|list)\b)|\bbest practices?\b|\bon average,? (?:contractors|companies|businesses|roofers|remodelers|builders)\b|\b(?:most|many|top|successful) (?:contractors|roofers|remodelers|builders|companies|businesses) (?:see|get|earn|make|charge|aim|keep|run|use|have)\b|\btypical(?:ly)? (?:net |gross )?(?:margin|markup|close rate|conversion)s?\b|\brule of thumb\b|\bproven (?:to (?:work|increase|boost|improve|raise|reduce|cut|save|win)|methods?|approach(?:es)?|strateg(?:y|ies)|systems?|formulas?|track record)\b|https?:\/\/|\bwww\./i;
 const NAMES = ["CFMA", "NRCA", "NAHB", "NARI", "ACCA", "SBA", "AGC", "IRS", "FTC", "FDIC", "BLS", "DOL", "CII", "Harvard", "McKinsey", "Forbes", "Gartner", "HomeAdvisor", "Angi", "Houzz"] as const;
 /** The short names a publisher goes by, so an advice that attached its source may say "the IRS". */
 const SHORT_NAME: [RegExp, string][] = [[/internal revenue/i, "IRS"], [/small business administration/i, "SBA"], [/federal trade commission/i, "FTC"], [/fdic/i, "FDIC"], [/labor statistics/i, "BLS"], [/department of labor/i, "DOL"], [/home builders/i, "NAHB"], [/construction financial management/i, "CFMA"]];
@@ -550,7 +556,21 @@ export function makeJudge(facts: readonly SnapFact[], sources: readonly SnapSour
   const keep = (cited: readonly SnapSource[]) => {
     for (const x of cited) used.set(x.key, x);
   };
-  return { ids, wrong, drop, keepLines, attach, detach, keep, dropped, kept: () => [...used.values()], critical: () => critical };
+  /**
+   * Throws out a thing made of several texts — an advice, a choice, a first step — when one of them is wrong, and
+   * keeps its name WITH the very words that were wrong (the sentence, when it can be told apart). Real run,
+   * 2026-11-25: a choice was thrown out as "a source" and only its name was kept, so nobody could tell a made-up
+   * study from the word "proven". Returns why, or null when every text may be shown.
+   */
+  const dropOf = (name: string, texts: readonly string[]): Problem | null => {
+    const at = texts.find((t) => wrong(t));
+    if (at === undefined) return null;
+    const why = wrong(at)!;
+    const words = at.split(/(?<=[.!?;])\s+/).find((x) => wrong(x) === why) ?? at;
+    drop(words === name ? name : `${name.slice(0, 50)} — “${words.slice(0, 100)}”`, why);
+    return why;
+  };
+  return { ids, wrong, drop, dropOf, keepLines, attach, detach, keep, dropped, kept: () => [...used.values()], critical: () => critical };
 }
 
 export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId | null, sources: readonly SnapSource[] = []): Checked {
@@ -578,11 +598,7 @@ export function checkSnapshot(raw: RawSnapshot, facts: SnapFact[], goal: GoalId 
     const alternative = tidy(a.alternative, 500);
     const wouldChange = tidy(a.wouldChange, 500);
     const scalars = [title, why, alternative, wouldChange];
-    const bad = scalars.map(wrong).find(Boolean);
-    if (bad) {
-      drop(title, bad);
-      continue;
-    }
+    if (judge.dropOf(title, scalars)) continue;
     if (why.length < 20 || alternative.length < 12 || wouldChange.length < 12) {
       drop(title, "incomplete");
       continue;
