@@ -79,6 +79,7 @@ import { DeskBrief } from "@/components/v3/ai-desk/desk-brief";
 import { DeskBooking } from "@/components/v3/ai-desk/desk-booking";
 import { DeskVoiceAndTest } from "@/components/v3/ai-desk/desk-voice";
 import { DeskMinutes } from "@/components/v3/ai-desk/desk-minutes";
+import { CompanyClockNotice, useClockAsk } from "@/components/v3/company-clock/company-clock-notice";
 import desk$ from "@/components/v3/ai-desk/ai-desk.module.css";
 import "./mobile-ai-desk.css";
 
@@ -285,7 +286,8 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
   const [written, setWritten] = useState(desk?.steps.profile ?? false);
   const [samples, setSamples] = useState<DeskFaq[]>([]);
   const [toCheck, setToCheck] = useState(desk?.profile ? desk.review.length : 0);
-  const o = desk ? deskOverview(desk, number, toCheck, written) : null;
+  const clockAsk = useClockAsk(desk?.clock);
+  const o = desk ? deskOverview(desk, number, toCheck, written, clockAsk) : null;
   const phone = desk?.businessPhone ?? "";
   const b = desk?.minutes.balance ?? null;
   const minutesLeft = b ? Math.max(0, Math.floor(b.remainingSeconds / 60)) : 0;
@@ -485,6 +487,8 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
         {/* ════════ THE PAGE (status, figures, tabs) — hidden while a step is open ════════ */}
         <div className="mad-content" hidden={view !== null && desk !== null}>
           <h1 className="mad-title">{C.title}</h1>
+
+          {desk ? <CompanyClockNotice clock={desk.clock} canManage={desk.canManage} where="desk" /> : null}
 
           {status ? (
             <section className="mad-state" data-tone={status.tone} aria-label={C.overviewLabel} data-desk-live>

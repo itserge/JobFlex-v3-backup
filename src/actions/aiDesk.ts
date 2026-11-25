@@ -46,6 +46,9 @@ import { saveSettings as saveBookingSettings, settingsOf as bookingSettingsOf } 
 import type { BookingService, DayHours } from "@/lib/booking";
 import { DEFAULT_VOICE_MODEL, realtimeCallsUrl, TEST_NOTE, TEST_TOOL_NAMES, testSession, timeIdWords, type RealtimeApi } from "@/lib/aiDesk/testCall";
 import { noteDeskUse } from "@/lib/aiDesk/usage";
+import { DEFAULT_TIMEZONE } from "@/lib/usTimezone";
+import { zoneName, type OldClockVisit } from "@/lib/companyClock";
+import { chooseCompanyClock, settleOldClockVisits, visitsOnOldClock } from "@/lib/companyClockServer";
 
 const SETTINGS_PATH = "/dashboard/settings";
 
@@ -627,16 +630,51 @@ export async function setBusinessPhone(raw: string): Promise<DeskActionResult<{ 
   return { ok: true, phone: typed || null, note: "Saved." };
 }
 
-/** The company's time zone — the clock the desk tells callers and books by. */
-export async function setCompanyTimezone(tz: string): Promise<DeskActionResult<{ timezone: string }>> {
+/**
+ * The company's time zone — the clock the desk tells callers and books by. A person's pick is kept as theirs
+ * (lib/companyClockServer): the address never moves it again, and nobody is asked about it a second time.
+ * `onOldClock`: the visits still ahead that were booked on the zone before — their callers were told that clock's
+ * reading, so the calendar now shows them hours off until they are moved (moveClockVisits).
+ */
+export async function setCompanyTimezone(tz: string): Promise<DeskActionResult<{ timezone: string; onOldClock: OldClockVisit[] }>> {
   const { organizationId, user } = await requireManager();
   const timezone = (tz ?? "").trim().slice(0, 80);
   if (!timezone || !validTimezone(timezone)) return { ok: false, error: "Pick a time zone from the list." };
+  const before = await db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } });
+  const previous = before?.timezone || DEFAULT_TIMEZONE;
   await db.organization.update({ where: { id: organizationId }, data: { timezone } });
-  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `The company's time zone is ${timezone}` });
+  await chooseCompanyClock(organizationId, timezone, user.id, previous);
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: previous !== timezone ? `The company's clock is now ${zoneName(timezone)} (it was ${zoneName(previous)})` : `The company's clock stays on ${zoneName(timezone)}` });
   revalidatePath(SETTINGS_PATH);
   revalidatePath("/dashboard/calendar");
-  return { ok: true, timezone, note: "Saved." };
+  revalidatePath("/dashboard/phone");
+  const old = previous !== timezone ? await visitsOnOldClock(organizationId).catch(() => null) : null;
+  return { ok: true, timezone, onOldClock: old?.visits ?? [], note: "Saved." };
+}
+
+/** "Keep it": the zone the company has is the right one, said by a person — the question is not asked again. */
+export async function keepCompanyClock(): Promise<DeskActionResult<{ timezone: string }>> {
+  const { organizationId, user } = await requireManager();
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } });
+  const timezone = org?.timezone || DEFAULT_TIMEZONE;
+  await chooseCompanyClock(organizationId, timezone, user.id, null);
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `The company's clock stays on ${zoneName(timezone)}` });
+  revalidatePath(SETTINGS_PATH);
+  revalidatePath("/dashboard/calendar");
+  revalidatePath("/dashboard/phone");
+  return { ok: true, timezone, note: "Kept." };
+}
+
+/** The visits booked on the old clock go to the reading their callers were told, on the new one — or, `move` false,
+ *  stay where they are. Either way the answer is kept, and they are not listed again. */
+export async function moveClockVisits(move: boolean): Promise<DeskActionResult<{ moved: number }>> {
+  const { organizationId, user } = await requireManager();
+  const moved = await settleOldClockVisits(organizationId, move === true);
+  if (moved) await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `${moved} booked visit${moved === 1 ? "" : "s"} moved to the time the customer was told, on the company's new clock` });
+  revalidatePath(SETTINGS_PATH);
+  revalidatePath("/dashboard/calendar");
+  revalidatePath("/dashboard/phone");
+  return { ok: true, moved, note: moved ? `Moved ${moved} visit${moved === 1 ? "" : "s"}.` : "Nothing to move." };
 }
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;

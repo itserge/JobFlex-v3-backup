@@ -636,8 +636,9 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
   const { readRegistration } = await import("@/lib/sms/registration");
   const { settingsOf } = await import("@/lib/bookingBook");
   const { leadCallReadiness } = await import("@/lib/aiDesk/leadCalls");
+  const { companyClockView } = await import("@/lib/companyClockServer");
   const canManage = ["OWNER", "ADMIN", "MANAGER"].includes(role);
-  const [settings, facts, phoneLocked, use, minutes, assignedNumbers, registration, orgRow, leadCallsReady] = await Promise.all([
+  const [settings, facts, phoneLocked, use, minutes, assignedNumbers, registration, orgRow, leadCallsReady, clock] = await Promise.all([
     readDeskSettings(organizationId).catch(() => null),
     companyFacts(organizationId).catch(() => null),
     isPageLocked(organizationId, "phone").catch(() => true),
@@ -647,6 +648,7 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     readRegistration(organizationId).catch(() => null),
     db.organization.findUnique({ where: { id: organizationId }, select: { phone: true, timezone: true, tradeTypesJson: true, bookingSettingsJson: true } }).catch(() => null),
     leadCallReadiness(organizationId).catch(() => ({ ok: false as const, why: "The desk can't place calls right now." })),
+    companyClockView(organizationId).catch(() => null),
   ]);
   const bookingSettings = orgRow ? settingsOf(orgRow) : null;
   const { callsGo, parseDeskSettings, prettyPhone } = await import("@/lib/aiDesk/shared");
@@ -663,6 +665,7 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     forwarding: d.forwarding,
     businessPhone: orgRow?.phone?.trim() || null,
     timezone: orgRow?.timezone || "America/New_York",
+    clock: clock ?? { zone: orgRow?.timezone || "America/New_York", ask: false, pending: [] },
     booking: {
       enabled: bookingSettings?.enabled ?? false,
       hoursWords: facts?.hoursWords ?? "",

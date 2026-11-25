@@ -5,6 +5,8 @@
 // runtime mutations (drag-to-reschedule, create, delete, confirm) start from
 // the same state on every navigation.
 
+import type { CompanyClockView } from "@/lib/companyClock";
+
 /** "desk": hours reserved for the AI desk to book into (2026-10-16). */
 export type CalKind = "job" | "appointment" | "blocked" | "desk";
 
@@ -254,6 +256,9 @@ export type CalendarSeed = {
   canSmartBook?: boolean;
   /** The AI desk's reserved hours: where it books from, the shop's clock, who I am, who hours can be reserved for. */
   desk?: { mode: "open-hours" | "reserved"; timeZone: string; me: string; people: Array<{ userId: string; name: string }> };
+  /** The company's clock against this device's (2026-11-25, lib/companyClock): every time on this calendar is drawn
+   *  on the device's clock — the notice above it says so when the two differ, and asks when nobody chose the zone. */
+  clock?: CompanyClockView;
 };
 
 /** Which tabs each event kind offers, in order. `all` is prepended by the UI. */

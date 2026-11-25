@@ -21,12 +21,15 @@ export type Overview = {
   minutesWords: string;
 };
 
-export function deskOverview(d: DeskSettingsData, number: string | null, toCheck: number, written: boolean): Overview {
+/** `clockAsk`: the company's zone was never chosen and this device is on another clock (lib/companyClock, known only in
+ *  the browser) — the Booking step, where the clock is picked, is then not done: the desk would offer callers times
+ *  on a clock that may not be the company's. */
+export function deskOverview(d: DeskSettingsData, number: string | null, toCheck: number, written: boolean, clockAsk = false): Overview {
   const forwardingPending = !!number && d.forwarding !== "none" && d.forwardCheck?.status !== "works";
   const done = {
     numbers: !!number && !forwardingPending,
     business: written && toCheck === 0,
-    booking: d.steps.booking,
+    booking: d.steps.booking && !clockAsk,
     voice: d.steps.tested,
   };
   const count = SETUP_TABS.filter((k) => done[k]).length;
@@ -49,7 +52,7 @@ export function deskOverview(d: DeskSettingsData, number: string | null, toCheck
   const tabs: Record<DeskTab, TabState> = {
     numbers: !number ? { tone: "todo", words: "To do" } : forwardingPending ? { tone: "check", words: "Forwarding to check" } : { tone: "done", words: "Done" },
     business: toCheck > 0 ? { tone: "check", words: `${toCheck} to check` } : written ? { tone: "done", words: "Done" } : { tone: "todo", words: "To do" },
-    booking: done.booking ? { tone: "done", words: "Booking on" } : { tone: "todo", words: "Messages only" },
+    booking: clockAsk ? { tone: "check", words: "Clock to check" } : done.booking ? { tone: "done", words: "Booking on" } : { tone: "todo", words: "Messages only" },
     voice: done.voice ? { tone: "done", words: "Tested" } : { tone: "todo", words: "Not tested" },
     minutes: b.out ? { tone: "warn", words: "Out" } : b.low ? { tone: "check", words: minutesWords.replace(/ — running low$/, "") } : { tone: "info", words: minutesWords },
   };

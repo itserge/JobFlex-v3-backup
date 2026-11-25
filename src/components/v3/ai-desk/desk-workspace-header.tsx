@@ -5,6 +5,7 @@ import Link from "next/link";
 import { PhoneCall, SlidersHorizontal } from "lucide-react";
 import { DeskSteps } from "./desk-steps";
 import { DeskScheduledCalls } from "./desk-scheduled-calls";
+import { CompanyClockNotice } from "../company-clock/company-clock-notice";
 import type { ScheduledCall } from "@/lib/aiDesk/callBackShared";
 import { DESK_COPY, type DeskSettingsData } from "../settings-blueprint/settings-data";
 import type { SmsRegistrationView } from "@/lib/sms/registrationShared";
@@ -33,6 +34,9 @@ export function DeskWorkspaceHeader({ settings }: { settings?: DeskWorkspaceData
           AI desk setup
         </Link>
       </nav>
+      {/* Which clock the desk tells callers (2026-11-25): asked once, when nobody chose the company's. On the setup
+          tab the setup itself draws it (DeskSteps) — here for the Calls tab, and for a role that cannot open setup. */}
+      {settings?.desk && (!settingsOpen || !settings.desk.canManage) ? <CompanyClockNotice clock={settings.desk.clock} canManage={settings.desk.canManage} where="desk" /> : null}
       {!settingsOpen && settings?.scheduled ? <DeskScheduledCalls rows={settings.scheduled} /> : null}
       {settingsOpen && <div className={s.settings}>
           {settings?.desk?.canManage ? (
