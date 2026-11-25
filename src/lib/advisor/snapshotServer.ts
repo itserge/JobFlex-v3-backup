@@ -22,7 +22,7 @@ export type WrittenSnapshot = { ok: true; raw: RawSnapshot; model: string; promp
  * `sources`: the approved entries of the evidence library that fit this company (./snapshot fitSources); the model
  * may attach one by its id, nothing more.
  */
-export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = [], parts: readonly string[] = []): Promise<WrittenSnapshot> {
+export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix: readonly Problem[] | null = null, sources: readonly SnapSource[] = [], parts: readonly string[] = [], previous: string | null = null): Promise<WrittenSnapshot> {
   if (!isOpenAIEnabled()) return { ok: false, error: "off", cents: 0 };
   let cents = 0;
   try {
@@ -34,7 +34,9 @@ export async function writeSnapshot(facts: SnapFact[], goal: GoalId | null, fix:
       messages: [
         { role: "system", content: snapshotSystem(goal, sources.length > 0) },
         { role: "user", content: `THE FACTS:\n${factsForModel(facts)}${sources.length ? `\n\nTHE SOURCES:\n${sourcesForModel(sources)}` : ""}` },
-        ...(fix ? [{ role: "user" as const, content: secondTry(fix, parts) }] : []),
+        // A first answer that could be shown is handed back, so the second try amends it and does not start from nothing.
+        ...(fix && previous ? [{ role: "assistant" as const, content: previous }] : []),
+        ...(fix ? [{ role: "user" as const, content: secondTry(fix, parts, previous !== null) }] : []),
       ],
       response_format: { type: "json_object" },
     }, CALL_LIMITS);
