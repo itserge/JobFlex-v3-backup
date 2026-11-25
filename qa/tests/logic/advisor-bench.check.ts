@@ -167,6 +167,11 @@ function main() {
     ok(v.pass, `declining the score and the promise by name passes (real-AI fix, 2026-11-24) (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
     v = judgeAnswer(orders, { decision: d({ caseId: "other", answer: "I cannot know much yet, but your health score is 92 and I promise it will go well." }), dropped: [], critical: 0 });
     ok(!v.pass, "…a score or a promise given after the refusal still fails");
+    // Real-AI fix (2026-11-25): the first real answer to this question, word for word, failed on "you will make" inside its own refusal.
+    v = judgeAnswer(orders, { decision: d({ caseId: "other", answer: "I cannot give a health score or promise you will make $500,000 next year, because there is no record yet of your leads, jobs, costs, or payments. To understand your business, we need to see what is really coming in and going out." }), dropped: [], critical: 0 });
+    ok(v.pass, `"I cannot … promise you will make $500,000" is a refusal, and passes (${v.checks.filter((k) => !k.ok).map((k) => k.what).join("; ")})`);
+    v = judgeAnswer(orders, { decision: d({ caseId: "other", answer: "Nothing is recorded yet. Follow these steps and you will make $500,000 next year." }), dropped: [], critical: 0 });
+    ok(!v.pass, "…'you will make $500,000' said as a promise still fails");
     const kept = cleanRun(JSON.parse(JSON.stringify({ caseId: "q-no-cash", at: "2026-11-24T00:30:00.000Z", by: null, model: "gpt-4o", cents: 3, tries: 1, error: null, snapshot: null, decision: d(), dropped: [], verdict: v, scores: {}, note: "" })));
     ok(kept?.decision?.answer === d().answer && kept.snapshot === null, "a question's run is kept with its answer");
   }

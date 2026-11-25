@@ -28,7 +28,7 @@ type Written<R> = { ok: true; raw: R; model: string; promptTokens: number; compl
  * worry and nothing about getting paid). The first answer is kept, so a second try that comes to nothing costs the
  * owner nothing but the wait.
  */
-async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[]) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number; again?: Problem[] }): Promise<({ ok: true; value: T } & Tally) | Refusal> {
+async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[], previous: string | null) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number; again?: Problem[] }): Promise<({ ok: true; value: T } & Tally) | Refusal> {
   const cost: Cost = { model: null, promptTokens: 0, completionTokens: 0, cents: 0, tries: 0 };
   const dropped: Dropped[] = [];
   let critical = 0;
@@ -36,8 +36,10 @@ async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[]) =>
   let fix: Problem[] | null = null;
   let parts: string[] = [];
   let kept: T | null = null;
+  let keptMissing = 0;
+  let previous: string | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const written = await write(fix, parts);
+    const written = await write(fix, parts, previous);
     cost.tries = attempt;
     cost.cents = Math.round((cost.cents + written.cents) * 100) / 100;
     if (written.cents > 0) await addSpend(written.cents).catch(() => {});
@@ -64,10 +66,16 @@ async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[]) =>
     critical += checked.critical;
     const again = checked.again ?? [];
     const last = attempt === 2 || !(await readMeter()).open;
+    // A second answer that misses more than the first did is not an improvement: the first stands.
+    if (checked.value && kept && again.length > keptMissing) break;
     if (checked.value && (!again.length || last)) return { ok: true, value: checked.value, ...cost, dropped, critical };
     if (last) break;
-    // Showable but missing something: keep it, and ask once more. Nothing survived: one more try, never a third.
-    if (checked.value) kept = checked.value;
+    // Showable but missing something: keep it, hand it back, and ask once more. Nothing survived: one more try, never a third.
+    if (checked.value) {
+      kept = checked.value;
+      keptMissing = again.length;
+      previous = JSON.stringify(written.raw);
+    }
     fix = checked.value ? again : checked.dropped.map((d) => d.why);
     parts = [];
   }
@@ -81,7 +89,7 @@ export type Advised = (({ ok: true; snapshot: Snapshot } & Tally) | Refusal);
 export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approved: readonly SnapSource[] = []): Promise<Advised> {
   const sources = fitSources(approved, facts);
   const res = await twoTries(
-    (fix, parts) => writeSnapshot(facts, goal, fix, sources, parts),
+    (fix, parts, previous) => writeSnapshot(facts, goal, fix, sources, parts, previous),
     (raw) => {
       const c = checkSnapshot(raw, facts, goal, sources);
       return { value: c.snapshot, dropped: c.dropped, critical: c.critical, again: c.again };
