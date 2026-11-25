@@ -26,7 +26,7 @@ import { logServerError } from "@/lib/server-events";
 import { anthropicCents } from "@/lib/paidApiCosts";
 import { notePaidCall } from "@/lib/trialMeter";
 import { runVisionStructured, type VisionEffort } from "@/lib/sdk/openaiVision";
-import { ensureModel, getVisionModel, isOpenAIEnabled } from "@/lib/sdk/openai";
+import { ensureModel, resolveVisionModel, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { HOUSE_MODEL_DEFAULT, PHOTO_MAX_BYTES } from "@/lib/deck/housePhotoServer";
 import { PD_PHOTO_TYPES, PHOTO_DECK_PROMPT, cleanAsk, parsePhotoDeckRead, photoDeckUserPrompt, refusedPhotoDeck, sniffImage, type PdPhotoType, type PhotoDeckRead } from "@/lib/deck/photoDeckRead";
 import { photoDeckIssues, photoDeckJsonSchema, photoDeckSchema, unquote, type PhotoDeckStructured } from "@/lib/deck/photoDeckSchema";
@@ -157,7 +157,7 @@ async function askOpenAI(pic: { type: PdPhotoType; bytes: Buffer }, ask: string)
   // read the owner's deck with its cut corner on the wrong side): OPENAI_DECK_PHOTO_MODEL, then the larger GPT-6
   // models, then the house photo's, then the estimators' vision model, which every project has.
   const wanted = [process.env.OPENAI_DECK_PHOTO_MODEL?.trim(), ...DECK_PHOTO_OPENAI_MODELS, process.env.OPENAI_HOUSE_MODEL?.trim() || HOUSE_MODEL_DEFAULT].filter((m): m is string => !!m);
-  let model = getVisionModel();
+  let model = await resolveVisionModel();
   for (const m of wanted) {
     if (await ensureModel(m)) {
       model = m;

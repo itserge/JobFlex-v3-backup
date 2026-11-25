@@ -9,7 +9,7 @@ import "server-only";
 
 import { zodResponseFormat } from "openai/helpers/zod";
 import { db } from "@/lib/db";
-import { getOpenAI, getVisionModel, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
+import { getOpenAI, resolveVisionModel, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { ModelCheck, setWords, type SetSummary } from "./plans/countyMatch";
 
 /* ── What is being built, for the search ───────────────────────────────── */
@@ -68,13 +68,13 @@ export type CheckInput = { text?: string | null; images?: string[]; set: SetSumm
 export async function askCheck(input: CheckInput): Promise<ModelCheck | null> {
   const client = getOpenAI();
   const picture = !!input.images?.length;
-  const model = picture ? getVisionModel() : await resolveOpenAIModel();
+  const model = picture ? await resolveVisionModel() : await resolveOpenAIModel();
   const reasoning = isReasoningModelName(model);
   const words = (input.text ?? "").slice(0, 40_000);
   const set = setWords(input.set);
   const res = await client.chat.completions.create({
     model,
-    ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0)),
+    ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0, undefined, { model })),
     max_completion_tokens: 10_000,
     response_format: zodResponseFormat(ModelCheck, "permit_requirements"),
     messages: [

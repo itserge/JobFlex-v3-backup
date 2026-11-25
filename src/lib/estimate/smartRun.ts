@@ -5,7 +5,8 @@ import "server-only";
 // The callers keep their own gates — the session, the page, the feature, the caps — and pass the company in.
 import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
-import { friendlyAIError, getOpenAI, isTransientAIError, resolveOpenAIModel } from "@/lib/sdk/openai";
+import { friendlyAIError, getOpenAI, isTransientAIError, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
+import { isGpt5Class } from "@/lib/sdk/openaiModels";
 import { type LimitKey } from "@/lib/planLimits";
 import { resolveMarkupRates } from "@/lib/pricing/markup";
 import { measureUnit } from "@/lib/estimate/console-model";
@@ -204,7 +205,11 @@ export async function runSmartEstimate(organizationId: string, input: GenerateIn
     // The model this process can actually call — the env name when the key's
     // project is entitled to it, the default when it is not (lib/sdk/openai).
     const model = await resolveOpenAIModel();
-    const reasoningModel = /^(gpt-5|o[1-9])/.test(model);
+    // Two different questions (2026-11-25, before the move off gpt-4.1). WHICH PROMPT: a gpt-5-class model gets the
+    // old prompt alone; every other model — gpt-4.1 today, and the gpt-6 family that replaces it — gets the trade
+    // rules too, so moving the model changes the model and nothing else. WHAT IT IS SENT: no reasoning model takes
+    // a temperature or a seed, gpt-6 included (samplingOptions below).
+    const reasoningModel = isGpt5Class(model);
     // What the platform admin changed on /admin/prompts — the master prompt,
     // the system message, a specialty's preamble or procedure. Defaults when
     // nothing was saved (or the table is not there yet).
@@ -255,7 +260,7 @@ export async function runSmartEstimate(organizationId: string, input: GenerateIn
       const completion = await client.chat.completions.create(
         {
           model,
-          ...(reasoningModel ? {} : { temperature: 0, seed: 42 }),
+          ...(await samplingOptions(0, 42, { model })),
           messages: [
             // The platform admin's system message when one is saved on
             // /admin/prompts, the built-in one otherwise.

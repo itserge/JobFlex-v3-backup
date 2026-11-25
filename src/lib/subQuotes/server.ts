@@ -18,7 +18,7 @@ import { db } from "@/lib/db";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { localDayKey } from "@/lib/jobProgressShared";
 import { readStoredAsDataUrl } from "@/lib/media/privateStore";
-import { getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
+import { getOpenAI, resolveVisionModel, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { dollars, stageSubsBudget } from "@/lib/projectSubs/shared";
 import { pdfTextOf } from "./pdfText";
@@ -167,11 +167,11 @@ export async function readVersion(versionId: string): Promise<ReadOutcome> {
     const { parts, from, text, pages } = doc;
 
     const client = getOpenAI();
-    const model = from === "text" ? await resolveOpenAIModel() : getVisionModel();
+    const model = from === "text" ? await resolveOpenAIModel() : await resolveVisionModel();
     const reasoning = isReasoningModelName(model);
     const res = await client.chat.completions.create({
       model,
-      ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0)),
+      ...(reasoning ? { reasoning_effort: "low" as const } : await samplingOptions(0, undefined, { model })),
       max_completion_tokens: 6000,
       response_format: zodResponseFormat(QuoteRead, READ_SCHEMA_NAME),
       // The parts are built above as plain data; the SDK's union is satisfied at run time (text, file, image_url).

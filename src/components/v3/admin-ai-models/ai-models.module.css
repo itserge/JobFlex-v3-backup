@@ -1,0 +1,54 @@
+/* Admin → AI models (2026-11-25). Scoped like the other admin modules; the card, the table rows, the chips and the
+   pill switch are the shared admin kit's (admin-influencers/admin-ui) — these only lay the page out. Colours are the
+   shell's tokens. */
+/* One column that may shrink: a grid child is as wide as its longest word unless told otherwise, and a long chip or
+   a model's name would push the whole page past a phone's edge. */
+:global(.jf-blueprint .content) .root { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+:global(.jf-blueprint .content) .root :global(.chip) { max-width: 100%; white-space: normal; text-align: left; }
+:global(.jf-blueprint .content) .root :global(.kpi-val) { overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .hint { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--muted); max-width: 78ch; }
+:global(.jf-blueprint .content) .error { margin: 0; padding: 10px 14px; border: 1.5px solid var(--danger); color: var(--danger); background: var(--danger-soft); font-size: 13.5px; font-weight: 600; }
+:global(.jf-blueprint .content) .done { margin: 0 16px 14px; padding: 10px 14px; border: 1.5px solid var(--success); color: var(--success); background: var(--success-soft); font-size: 13.5px; font-weight: 600; }
+:global(.jf-blueprint .content) .pad { margin: 0 16px 12px; font-size: 13.5px; line-height: 1.5; }
+:global(.jf-blueprint .content) .note { color: var(--muted); max-width: 90ch; }
+:global(.jf-blueprint .content) .steps { margin: 0; padding: 2px 16px 14px 38px; display: grid; gap: 8px; font-size: 13.5px; line-height: 1.5; max-width: 90ch; list-style: decimal outside; }
+:global(.jf-blueprint .content) .steps li { display: list-item; }
+:global(.jf-blueprint .content) .steps li::marker { font-family: var(--font-mono); font-weight: 700; }
+:global(.jf-blueprint .content) .field { margin: 0 16px 14px; display: grid; gap: 6px; justify-items: start; }
+:global(.jf-blueprint .content) .field > [role="group"] { flex-wrap: wrap; max-width: 100%; }
+:global(.jf-blueprint .content) .field > [role="group"] > button { min-height: 44px; }
+:global(.jf-blueprint .content) .label { font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .sub { margin: 0; font-size: 13px; line-height: 1.5; color: var(--muted); max-width: 80ch; }
+:global(.jf-blueprint .content) .sub :global(.chip) { margin-left: 4px; vertical-align: baseline; }
+:global(.jf-blueprint .content) .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 16px 16px; }
+:global(.jf-blueprint .content) .root > .actions { margin: 0; }
+:global(.jf-blueprint .content) .actions :global(.btn) { min-height: 44px; }
+:global(.jf-blueprint .content) .model { font-family: var(--font-mono); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .stays { font-style: normal; color: var(--success); font-weight: 600; }
+
+:global(.jf-blueprint .content) .when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0 16px 10px; font-size: 14px; }
+:global(.jf-blueprint .content) .days { font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; color: var(--warning); }
+:global(.jf-blueprint .content) .daysSoon { color: var(--danger); }
+
+:global(.jf-blueprint .content) .tbl { margin: 0 16px 12px; }
+:global(.jf-blueprint .content) .cols { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.3fr) minmax(0, 0.9fr) minmax(0, 1.3fr); gap: 12px; align-items: baseline; font-size: 13.5px; }
+
+:global(.jf-blueprint .content) .targets { margin: 0 16px 12px; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+:global(.jf-blueprint .content) .targets li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+
+:global(.jf-blueprint .content) .results { margin: 0 16px 16px; padding: 12px 14px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: var(--paper); display: grid; gap: 10px; }
+:global(.jf-blueprint .content) .results ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+:global(.jf-blueprint .content) .results li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; font-size: 13.5px; line-height: 1.45; }
+:global(.jf-blueprint .content) .how { display: block; color: var(--muted); overflow-wrap: anywhere; }
+
+/* A phone: each row of a group's table becomes a small block with its labels beside the values. */
+@media (max-width: 768px) {
+  :global(.jf-blueprint .content) .cols { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  :global(.jf-blueprint .content) .cols[role="row"]:first-child { display: none; }
+  :global(.jf-blueprint .content) .cols > [role="cell"]::before { content: attr(data-l) ": "; font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  :global(.jf-blueprint .content) .cols > [role="cell"]:first-child { font-weight: 700; }
+  :global(.jf-blueprint .content) .cols > [role="cell"]:first-child::before { content: none; }
+  :global(.jf-blueprint .content) .field > [role="group"] { display: grid; width: 100%; }
+  :global(.jf-blueprint .content) .field > [role="group"] > button { white-space: normal; }
+  :global(.jf-blueprint .content) .actions :global(.btn) { width: 100%; justify-content: center; }
+}

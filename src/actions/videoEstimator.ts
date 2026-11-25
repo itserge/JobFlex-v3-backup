@@ -45,7 +45,7 @@ import { enforceRateLimit, HOUR } from "@/lib/rateLimit";
 
 import { z } from "zod";
 import { requireEstimatorOrManager } from "@/lib/orgContext";
-import { friendlyAIError, getOpenAI, getVisionModel, isOpenAIEnabled, isReasoningModelName, isTransientAIError, resolveOpenAIModel } from "@/lib/sdk/openai";
+import { friendlyAIError, getOpenAI, isOpenAIEnabled, isTransientAIError, resolveVisionModel, samplingOptions } from "@/lib/sdk/openai";
 import { HVAC_READING_ADDENDUM, isHvacBrief } from "@/lib/estimate/hvac-prompt";
 import { WALKTHROUGH_READER_PROMPT } from "@/lib/estimate/video-prompt";
 import { checkPlanLimit } from "@/lib/limitsEngine";
@@ -65,18 +65,17 @@ import { requirePage } from "@/lib/customPageAccess";
 
 /** The reader reads with the model the rest of JobFlex runs on (gpt-4.1 on
  *  jobflex.app since 2026-09-19), through the pictures' rule in lib/sdk/openai
- *  getVisionModel: OPENAI_VISION_MODEL when one is set, else OPENAI_MODEL, never
- *  a mini or nano tier — reading a fence run off a frame against a door for
+ *  resolveVisionModel: OPENAI_VISION_MODEL when one is set, else OPENAI_MODEL, never
+ *  a small tier — reading a fence run off a frame against a door for
  *  scale is spatial reasoning, exactly where those fall over.
  *  The reader's own knob, OPENAI_VIDEO_MODEL, is gone (owner, 2026-10-15:
  *  "JobFlex already uses 4.1 — add it to video as well"): a value left in an
  *  environment (the example file set it to gpt-4o) could hold the video a model
  *  behind everything else. The availability check runs first, so a main model
- *  the key's project cannot use falls back to gpt-4o here exactly as it does
- *  for the planner. Read at call time. */
+ *  the key's project cannot use falls back to the default here exactly as it does
+ *  for the planner. Read at call time, for whoever is asking (the model switch). */
 async function videoModel(): Promise<string> {
-  await resolveOpenAIModel();
-  return getVisionModel();
+  return resolveVisionModel();
 }
 
 type Fail = { ok: false; error: string; code?: "PLAN_LIMIT_REACHED"; resource?: LimitKey };
@@ -189,7 +188,7 @@ export async function analyzeWalkthrough(
       const completion = await client.chat.completions.create({
         model,
         // A reasoning model rejects a temperature.
-        ...(isReasoningModelName(model) ? {} : { temperature: 0.2 }),
+        ...(await samplingOptions(0.2, undefined, { model })),
         messages: [
           {
             role: "system",

@@ -18,6 +18,7 @@ import { db } from "@/lib/db";
 import { ensureModel, getOpenAI, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { operatorEngine } from "@/lib/assistant/speed";
 import { NEW_BRAIN_MODEL, brainOptions, liveVoiceFor, type OperatorEngine, type TurnSpeed } from "@/lib/assistant/words";
+import { isGpt6 } from "@/lib/sdk/openaiModels";
 import { noteRequestOrg } from "@/lib/trialMeter";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { isUnlimited } from "@/lib/planLimits";
@@ -559,7 +560,9 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   // request, the turn is answered by the model before — and the new one is left alone for ten minutes.
   const wanted = fast && Date.now() > newBrainOffUntil ? process.env.ASSISTANT_MODEL?.trim() || NEW_BRAIN_MODEL : null;
   let model = wanted && wanted !== resolved && (await ensureModel(wanted)) ? wanted : resolved;
-  const classicOptions = { ...(await samplingOptions(0.2)), ...effort };
+  // …and a GPT-6 one not at all: it is handed tools, and over Chat Completions it calls one only with its thinking off
+  // (2026-11-25 — the day the model before is shut down, this engine runs on one).
+  const classicOptions = isGpt6(resolved) ? brainOptions(resolved) : { ...(await samplingOptions(0.2, undefined, { model: resolved })), ...effort };
 
   /** The read-backs this turn planned, in order. */
   const chain: FeedAction[] = [];

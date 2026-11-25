@@ -689,7 +689,7 @@ In production a server action's *thrown* error text is hidden; only *returned* e
 **Integrations → env names.**
 - DB: POSTGRES_URL, POSTGRES_URL_NON_POOLING; the build swaps the SQLite schema for Postgres.
 - Auth: NEXTAUTH_URL, NEXTAUTH_SECRET, GOOGLE_CLIENT_ID/SECRET.
-- OpenAI: OPENAI_API_KEY, OPENAI_MODEL (unset/unentitled → gpt-4o); whisper-1 for walkthroughs; AI desk gpt-4o-mini-tts, gpt-4o-mini-transcribe, VOICE_MODEL (default gpt-realtime-mini).
+- OpenAI: OPENAI_API_KEY, OPENAI_MODEL (unset/unentitled → gpt-6-luna; Admin → AI models holds the switch to the new model); whisper-1 for walkthroughs; AI desk gpt-4o-mini-tts, gpt-4o-mini-transcribe, VOICE_MODEL (default gpt-realtime-mini).
 - Stripe: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_CONNECT_CLIENT_ID, STRIPE_CONNECT_WEBHOOK_SECRET. Live-key writes need STRIPE_ALLOW_LIVE_WRITES=true.
 - Twilio: the /admin/integrations/twilio settings, else TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_MESSAGING_SERVICE_SID or TWILIO_PHONE_NUMBER.
 - Fly.io voice service: VOICE_SERVER_URL, VOICE_SERVER_SECRET.
