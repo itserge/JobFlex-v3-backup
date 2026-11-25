@@ -225,6 +225,15 @@ export async function fileInboundPortal(organizationId: string, client: { id: st
   return m.id;
 }
 
+// ── a message the AI desk took on a call (2026-11-25, lib/aiDesk/onFile) ─────
+
+/** The person's thread moves and waits for a reply — the client's own thread, or the one for that number. Nothing
+ *  is stored here: the call is already in the thread (AiPhoneCall, matched by number in readThreadMessages). */
+export async function fileInboundCall(organizationId: string, who: ThreadWho, words: string): Promise<void> {
+  const t = await ensureThread(organizationId, who);
+  await bump(t.id, { direction: "IN", channel: "CALL", preview: words });
+}
+
 // ── replies ──────────────────────────────────────────────────────────────────
 
 /** A message sent to a client from outside the inbox (the client page's Message dialog): its words go on the
@@ -415,10 +424,12 @@ export async function readThreadMessages(thread: { id: string; organizationId: s
     if (!(samePhone(phone, m.to) || samePhone(phone, m.from))) continue;
     out.push({ id: `sms:${m.id}`, at: m.createdAt, direction: m.direction === "IN" ? "IN" : "OUT", channel: "SMS", subject: null, body: m.body, detail: m.status === "SKIPPED" ? "not sent" : null, attachments: [] });
   }
+  // The rows say OUTBOUND (lib/aiPhoneCalls); "OUT" was never written, so the desk's own calls to a person read as
+  // that person calling in (2026-11-25).
   for (const c of calls) {
     if (!(samePhone(phone, c.fromNumber) || samePhone(phone, c.toNumber))) continue;
     const mins = c.durationSeconds ? `${Math.max(1, Math.round(c.durationSeconds / 60))} min` : null;
-    out.push({ id: `call:${c.id}`, at: c.startedAt, direction: c.direction === "OUT" ? "OUT" : "IN", channel: "CALL", subject: null, body: c.summary ?? "Call", detail: mins, attachments: [] });
+    out.push({ id: `call:${c.id}`, at: c.startedAt, direction: c.direction === "OUT" || c.direction === "OUTBOUND" ? "OUT" : "IN", channel: "CALL", subject: null, body: c.summary ?? "Call", detail: mins, attachments: [] });
   }
   for (const l of letters) {
     out.push({ id: `mail:${l.id}`, at: l.createdAt, direction: "OUT", channel: "EMAIL", subject: l.subject, body: l.subject, detail: l.status === "sent" ? null : l.status, attachments: [] });

@@ -85,7 +85,8 @@ export async function scheduleCallBack(t: CallToken, args: Record<string, unknow
     const made = await takeMessage(t.organizationId, t.callSid, { name, phone, about }, { callBack: whenWords });
     if (!made.ok) return back("The call back could not be saved. Take a message with take_message instead, and say the team will call them.");
     leadId = made.leadId;
-    fresh = true;
+    // A caller with an open lead: the promise is kept on it (lib/aiDesk/onFile) — nothing new to announce.
+    fresh = !made.known;
   } else {
     await db.aiPhoneCall.updateMany({ where: { callSid: t.callSid, organizationId: t.organizationId }, data: { leadId, summary: `Call back ${whenWords}: ${about.slice(0, 100)}` } }).catch(() => null);
   }

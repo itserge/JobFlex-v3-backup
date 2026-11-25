@@ -16,7 +16,8 @@
 //   finishCall  the transcript and outcome on the Phone page; the summary as before
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
-import { createBooking, deskAvailabilityFor, settingsOf } from "@/lib/bookingBook";
+import { clientByPhone, createBooking, deskAvailabilityFor, openLeadByPhone, settingsOf } from "@/lib/bookingBook";
+import { calledAgain, messageOnLead, messageToInbox } from "./onFile";
 import { slotLabel, type BookingService } from "@/lib/booking";
 import { attachTranscript } from "@/lib/aiPhoneCalls";
 import { logActivity } from "@/lib/activityLog";
@@ -315,25 +316,41 @@ async function visitPerson(appointmentId: string): Promise<string | null> {
 /** `callBack`: the message is a call back the desk will place itself (lib/aiDesk/callBack) — "today at 12:21 PM". The
  *  lead says so, SmartBook leaves it alone (the desk is calling them), and the caller's team notice is sent by the
  *  scheduler once the promise is written. */
-export async function takeMessage(organizationId: string, callSid: string, input: { name: string; phone: string; about: string }, opts: { callBack?: string } = {}): Promise<{ ok: true; leadId: string } | { ok: false; error: string }> {
+export async function takeMessage(organizationId: string, callSid: string, input: { name: string; phone: string; about: string }, opts: { callBack?: string } = {}): Promise<{ ok: true; leadId: string; known: boolean } | { ok: false; error: string }> {
   const name = input.name.trim().slice(0, 80) || "Caller";
   const phone = toE164(input.phone) ?? input.phone.trim().slice(0, 30);
   const about = input.about.trim().slice(0, 2000);
+  const words = stripTextsLine(about);
+  // WHO IS CALLING (2026-11-25, lib/aiDesk/onFile). A visit the desk books knows its caller — the client, or their
+  // open lead (lib/bookingBook). A message did not: every one made a new lead, so a person who rang three times was
+  // three leads. A caller with an open lead now adds to it (`known`), and the team hears "called again".
+  const [onFile, client] = await Promise.all([openLeadByPhone(organizationId, phone).catch(() => null), clientByPhone(organizationId, phone).catch(() => null)]);
+  if (onFile) {
+    const joined = await messageOnLead(organizationId, onFile.id, callSid, { name, phone, about, words, callBack: opts.callBack }).catch(() => null);
+    if (joined) {
+      // The Inbox, where the team answers people: this person's thread now waits for a reply.
+      if (!opts.callBack) afterResponse(() => messageToInbox(organizationId, { clientId: client?.id ?? null, leadId: onFile.id, name: joined.who, phone }, words).catch(() => undefined));
+      return { ok: true, leadId: onFile.id, known: true };
+    }
+  }
   // What the desk learned goes onto the lead as fields too (2026-11-21), not only as lines of text: the job and the address.
   const learned = detailsFromNotes(about);
-  const lead = await db.lead.create({ data: { organizationId, name, phone, email: emailFromNotes(about), ...(learned.address ? { address: learned.address.slice(0, 200) } : {}), ...(learned.job ? { projectType: learned.job.slice(0, 120) } : {}), description: [stripTextsLine(about), opts.callBack ? `Call back: they asked to be called back — the AI desk calls them ${opts.callBack}.` : ""].filter(Boolean).join("\n"), source: "phone", status: "NEW" }, select: { id: true } });
+  const lead = await db.lead.create({ data: { organizationId, name, phone, email: emailFromNotes(about), ...(learned.address ? { address: learned.address.slice(0, 200) } : {}), ...(learned.job ? { projectType: learned.job.slice(0, 120) } : {}), description: [words, opts.callBack ? `Call back: they asked to be called back — the AI desk calls them ${opts.callBack}.` : ""].filter(Boolean).join("\n"), source: "phone", status: "NEW" }, select: { id: true } });
   await db.aiPhoneCall.updateMany({ where: { callSid }, data: { leadId: lead.id, summary: opts.callBack ? `Call back ${opts.callBack} — ${name}: ${about.slice(0, 100)}` : `Message from ${name}: ${about.slice(0, 100)}` } });
   await logActivity({ organizationId, actorId: null, kind: "CREATED", summary: opts.callBack ? `${name} (${phone}) asked the AI desk for a call back: ${about.slice(0, 120)}` : `The AI desk took a message from ${name} (${phone}): ${about.slice(0, 120)}`, leadId: lead.id });
-  if (opts.callBack) return { ok: true, leadId: lead.id };
+  if (opts.callBack) return { ok: true, leadId: lead.id, known: false };
   // The office is told, as for any new lead (2026-11-23): "someone will call you back" needs someone to know.
   afterResponse(async () => {
     await import("@/lib/notify").then((m) => m.notifyLeadCreated(lead.id)).catch(() => undefined);
+    // And the Inbox (2026-11-25): a client's message goes on the client's own thread, anyone else's on the thread
+    // for that number — waiting for a reply either way.
+    await messageToInbox(organizationId, { clientId: client?.id ?? null, leadId: lead.id, name: client?.name ?? name, phone }, words).catch(() => undefined);
   });
   // SmartBook (2026-10-31) follows up with times — by text only when the caller said yes on the call ("Texts: yes",
   // asked by the brief); an email heard on a call is never used (the desk's rule, bookingBook).
   const textsOk = /^\s*texts?\s*:\s*yes\b/im.test(about);
   void import("@/lib/smartbook/engine").then((m) => m.startSmartBook(lead.id, "desk", { trustEmail: false, consent: { text: textsOk ? "phone-call" : null } })).catch(() => null);
-  return { ok: true, leadId: lead.id };
+  return { ok: true, leadId: lead.id, known: false };
 }
 
 /** The desk's "Texts: yes/no" line is for SmartBook, not the lead's description. */
@@ -363,13 +380,20 @@ export async function finishCall(t: { callSid: string; organizationId: string },
   const theirs = owed && owed.fromCallSid !== t.callSid ? owed : null;
   if (theirs && !row?.leadId) await db.aiPhoneCall.updateMany({ where: { callSid: t.callSid, organizationId: t.organizationId }, data: { leadId: theirs.leadId } }).catch(() => null);
   const mayLead = opts.newLead !== false && !input.booked && !input.messageTaken && callerSpoke && !row?.leadId && !theirs;
+  // A caller with an open lead who rang again, talked, booked nothing and left no message (2026-11-25): the call is
+  // that lead's — never a second lead made from its transcript. (A promise the desk keeps itself lands on it too:
+  // call_back reads the call's lead.)
+  const known = mayLead && row && row.direction !== "OUTBOUND" ? await openLeadByPhone(t.organizationId, row.fromNumber).catch(() => null) : null;
+  if (known) await db.aiPhoneCall.updateMany({ where: { callSid: t.callSid, organizationId: t.organizationId }, data: { leadId: known.id } }).catch(() => null);
   // The desk told them they would be called and wrote nothing down (2026-11-23: the owner's caller waited on a call
   // nobody knew about). They said how long ("in five minutes") and the desk can dial: the promise is written now and
   // the desk keeps it (lib/aiDesk/callBack keepUnwrittenPromise). Otherwise the lead is made and the office told to
   // call, whatever the summary makes of the call.
   const promised = mayLead && promisedCallBack(input.transcript);
   const kept = promised && row ? await import("./callBack").then((m) => m.keepUnwrittenPromise({ organizationId: t.organizationId, callSid: t.callSid, from: row.fromNumber, transcript: input.transcript })).catch(() => false) : false;
-  if (text) await attachTranscript(t.callSid, text, { lead: mayLead && !kept, promised: promised && !kept }).catch(() => null);
+  if (text) await attachTranscript(t.callSid, text, { lead: mayLead && !kept && !known, promised: promised && !kept && !known }).catch(() => null);
+  // The lead on file says they called — and, when the desk promised a call nobody wrote down, tells the team to call.
+  if (known && row) await calledAgain(t.organizationId, known.id, t.callSid, { phone: row.fromNumber, promised: promised && !kept }).catch(() => null);
   if (theirs) await import("./callBack").then((m) => m.callerRangFirst(theirs, t.callSid)).catch(() => null);
   // The note that call_back asked for a name on this call (lib/aiDesk/callBack) has done its work.
   await db.syncState.deleteMany({ where: { key: `deskcbname:${t.callSid}` } }).catch(() => null);

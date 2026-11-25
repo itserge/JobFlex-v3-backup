@@ -182,6 +182,10 @@ export type ClientRow = { id: string; name: string; createdAt: Date };
 
 /** Who is reading: the office sees everything; a sales rep sees the pipeline
  *  and the calendar, never the money; an estimator sees proposals only. */
+/** An Inbox thread that waits for a reply and whose newest item is a message the AI desk took on a call
+ *  (2026-11-25, lib/aiDesk/onFile). */
+export type DeskMessageRow = { id: string; name: string; leadId: string | null; clientId: string | null; lastAt: Date; preview: string | null };
+
 export type ViewerKind = "office" | "sales" | "estimator";
 
 export type BriefInput = {
@@ -205,6 +209,8 @@ export type BriefInput = {
   calls: CallRow[];
   /** Visits booked for leads, the last 180 days and ahead, canceled ones left out (2026-10-31). */
   leadVisits?: LeadVisitRow[];
+  /** Messages the AI desk took that still wait in the Inbox, the last 14 days (2026-11-25). */
+  deskMessages?: DeskMessageRow[];
   /** Bookings made in the last 2 days or still ahead. */
   bookings: BookingRow[];
   /** From yesterday to eight days out. */
@@ -435,6 +441,7 @@ export const HREF = {
   reviews: "/dashboard/reviews",
   servicePlans: "/dashboard/hvac-estimator/service-desk",
   messages: "/dashboard/messages",
+  inbox: "/dashboard/inbox",
   phone: "/dashboard/phone",
   workers: "/dashboard/workers",
 };
@@ -629,8 +636,12 @@ export function buildToday(input: BriefInput): TodayBrief {
     const deskTried = new Map<string, CallRow>();
     for (const c of deskCalls) if (!deskTried.has(c.leadId!)) deskTried.set(c.leadId!, c);
 
+    // A lead with a visit on the calendar is not "nobody has reached them" (2026-11-25): the AI desk, the booking
+    // page and SmartBook book visits for people no one on the team has called — the visit is the next step, and the
+    // day's visits are listed below.
+    const onCalendar = new Set((input.leadVisits ?? []).filter((v) => v.status !== "CANCELED").map((v) => v.leadId));
     const uncontacted = input.leads
-      .filter((l) => myLead(l) && !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status) && now.getTime() - l.createdAt.getTime() >= 3_600_000)
+      .filter((l) => myLead(l) && !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status) && !onCalendar.has(l.id) && now.getTime() - l.createdAt.getTime() >= 3_600_000)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
     if (uncontacted.length) {
       const oldest = daysBetween(uncontacted[0].createdAt, now);
@@ -693,6 +704,30 @@ export function buildToday(input: BriefInput): TodayBrief {
         href: HREF.phone,
         goto: null,
         items: deskSince.map((c) => ({ label: c.leadName ?? c.fromNumber, sub: `${how(c)} · ${ago(c.startedAt, now)}`, href: HREF.lead(c.leadId!), amount: null })),
+      });
+    }
+
+    // Messages the AI desk took that still wait in the Inbox (2026-11-25) — from people the lists above do not
+    // already name: a caller whose lead was reached long ago and who rang again, a client. A new caller's message IS
+    // the lead "not called back" (an hour in), so a lead nobody has reached yet is left to that list.
+    const unreached = new Set(input.leads.filter((l) => !l.contactedAt && ["NEW", "ROUTED", "CLAIMED"].includes(l.status)).map((l) => l.id));
+    const waiting = (input.deskMessages ?? [])
+      .filter((m) => !(m.leadId && unreached.has(m.leadId)))
+      .filter((m) => office || !sales || !m.leadId || input.leads.some((l) => l.id === m.leadId && myLead(l)))
+      .sort((a, b) => a.lastAt.getTime() - b.lastAt.getTime());
+    if (waiting.length) {
+      drafts.push({
+        key: "sales.desk-messages",
+        group: "sales",
+        tone: daysBetween(waiting[0].lastAt, now) >= 1 ? "danger" : "warn",
+        title: `${plural(waiting.length, "message")} the AI desk took, not answered`,
+        why: "They called and left a message, and the desk told them someone would call back. Call, or answer from the Inbox.",
+        count: waiting.length,
+        amount: null,
+        cta: "Open the Inbox",
+        href: HREF.inbox,
+        goto: null,
+        items: waiting.map((m) => ({ label: m.name, sub: `${(m.preview ?? "").replace(/^Message taken by the AI desk:\s*/i, "").slice(0, 70) || "left a message"} · ${ago(m.lastAt, now)}`, href: m.leadId ? HREF.lead(m.leadId) : m.clientId ? HREF.client(m.clientId) : HREF.inbox, amount: null })),
       });
     }
 

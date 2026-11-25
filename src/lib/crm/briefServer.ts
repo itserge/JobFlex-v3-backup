@@ -148,9 +148,14 @@ export async function readCrmBrief(input: { organizationId: string; userId: stri
 
   // The desk's own calls to leads (lib/aiDesk/leadCalls): how each went, from the lead's call state — and the visits
   // booked for leads, any day in the last half year and ahead (2026-10-31).
-  const [deskCalls, leadVisits] = await Promise.all([
+  const [deskCalls, leadVisits, deskMessages] = await Promise.all([
     readLeadCalls([...new Set(calls.flatMap((c) => (c.direction === "OUTBOUND" && c.leadId ? [c.leadId] : [])))]),
     db.appointment.findMany({ where: { organizationId, leadId: { not: null }, status: { not: "CANCELED" }, startsAt: { gte: d180 } }, select: { leadId: true, startsAt: true, status: true }, take: 2000 }),
+    // Messages the AI desk took that still wait in the Inbox (2026-11-25, lib/aiDesk/onFile): the thread's newest
+    // item is the call, and nobody has answered since.
+    db.clientThread
+      .findMany({ where: { organizationId, status: "NEEDS_REPLY", lastChannel: "CALL", lastAt: { gte: new Date(now.getTime() - 14 * 86_400_000) } }, orderBy: { lastAt: "asc" }, take: 50, select: { id: true, name: true, leadId: true, clientId: true, lastAt: true, lastPreview: true } })
+      .catch(() => []),
   ]);
   const deskOutcome = (c: { direction: string; leadId: string | null; callSid: string }): CallRow["desk"] => {
     if (c.direction !== "OUTBOUND" || !c.leadId) return null;
@@ -198,6 +203,7 @@ export async function readCrmBrief(input: { organizationId: string; userId: stri
     changeOrders: changeOrders.map((c) => ({ id: c.id, title: c.title, total: c.total ?? c.amount, sentAt: c.sentAt, proposalId: c.proposalId, jobId: c.jobId, clientName: c.job?.client?.name ?? c.proposal?.client?.name ?? null })),
     calls: calls.map((c) => ({ id: c.id, direction: c.direction, status: c.status, startedAt: c.startedAt, summary: c.summary, leadId: c.leadId, leadName: c.lead?.name ?? null, fromNumber: c.fromNumber, desk: deskOutcome(c) })),
     leadVisits: leadVisits.flatMap((v) => (v.leadId ? [{ leadId: v.leadId, startsAt: v.startsAt, status: v.status }] : [])),
+    deskMessages: deskMessages.map((t) => ({ id: t.id, name: t.name, leadId: t.leadId, clientId: t.clientId, lastAt: t.lastAt, preview: t.lastPreview })),
     bookings,
     appointments: appointments.map((a) => ({
       id: a.id,
