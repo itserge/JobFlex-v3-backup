@@ -21,6 +21,7 @@ import { capturedRows, type CapturedRow } from "@/lib/aiDesk/intakeNotes";
 import { readDeskUse } from "@/lib/aiDesk/usage";
 import type { PhoneContentProps } from "@/components/v3/phone-blueprint/phone-content";
 import type { Call, CallDesk, CallScriptLine } from "@/components/v3/phone-blueprint/phone-data";
+import { zoneName } from "@/lib/companyClock";
 
 export type PhoneProps = PhoneContentProps;
 
@@ -132,7 +133,9 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
       word,
       label: DESK_OUTCOME_LABEL[word],
       seconds: o.seconds,
-      appointment: a ? { id: a.id, when: a.startsAt.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz }), date: localDate(a.startsAt, tz), with: withOf(a) } : null,
+      // On the company's clock, and said so (2026-11-25): the calendar draws the same visit on the device's clock, and
+      // the two were read as one ("10:00 AM" on the call, "7:00 AM" on the calendar — lib/companyClock).
+      appointment: a ? { id: a.id, when: `${a.startsAt.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz })} · ${zoneName(tz)}`, date: localDate(a.startsAt, tz), with: withOf(a) } : null,
       error: typeof o.error === "string" && o.error ? o.error : null,
     };
   };

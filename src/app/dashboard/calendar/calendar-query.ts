@@ -25,6 +25,7 @@ import { db } from "@/lib/db";
 import { countNewForSurface } from "@/lib/badgeCounts";
 import { aptSourceKey, bookedLine, parseAptSource, visitVia } from "@/lib/calendar/visitVia";
 import { deskHoursKey, expandWindows, parseDeskHours } from "@/lib/deskHours";
+import { companyClockView } from "@/lib/companyClockServer";
 import { DEFAULT_REPAIR_HOURS } from "@/lib/repairs/shared";
 import type {
   CalEvent,
@@ -210,6 +211,9 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     db.syncState.findUnique({ where: { key: deskHoursKey(organizationId) }, select: { cursor: true } }),
     db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }),
   ]).catch(() => [null, null] as const);
+  // The company's clock against the device that is looking (2026-11-25, lib/companyClock): the calendar draws on the
+  // device's clock, the AI desk tells callers the company's.
+  const clockP = companyClockView(organizationId).catch(() => null);
 
   // Who booked each visit — the AI desk and the booking page leave a marker
   // beside the appointment. Started now and awaited after the picker reads, so
@@ -581,6 +585,7 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
     today: new Date().toISOString(),
     events: [...jobEvents, ...appointmentEvents, ...blockedEvents, ...deskEvents],
     desk: { mode: deskHours.mode, timeZone: deskTz, me: userId, people: deskPeople },
+    clock: (await clockP) ?? undefined,
     workers,
     tray,
     inbox,

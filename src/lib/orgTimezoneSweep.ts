@@ -8,6 +8,7 @@ import "server-only";
 
 import { db } from "@/lib/db";
 import { DEFAULT_TIMEZONE, timezoneFixFor } from "@/lib/usTimezone";
+import { clockChosenAmong } from "@/lib/companyClockServer";
 
 export type OrgTimezoneSweepResult = { scanned: number; fixed: number; failed: number };
 
@@ -19,7 +20,10 @@ export async function runOrgTimezoneSweep(): Promise<OrgTimezoneSweepResult> {
     take: 2000,
   });
   out.scanned = orgs.length;
+  // "Keep Eastern", said by a person (lib/companyClockServer, 2026-11-25): the default is then a choice, and stays.
+  const chosen = await clockChosenAmong(orgs.map((o) => o.id));
   for (const o of orgs) {
+    if (chosen.has(o.id)) continue;
     const tz = timezoneFixFor(DEFAULT_TIMEZONE, { address: o.address, phone: o.phone });
     if (!tz) continue;
     try {

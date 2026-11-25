@@ -19,6 +19,7 @@ import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-
 import { setDeskPaused } from "@/actions/aiDesk";
 import { deskOverview, firstTab, pausedTo, SETUP_TABS, type DeskTab, type TabState } from "./desk-overview";
 import { DeskBooking } from "./desk-booking";
+import { CompanyClockNotice, useClockAsk } from "../company-clock/company-clock-notice";
 import { DeskBrief } from "./desk-brief";
 import { DeskLeadCalls } from "./desk-lead-calls";
 import { DeskCallBacks } from "./desk-call-backs";
@@ -134,7 +135,8 @@ export function DeskSteps({
       setPauseBusy(false);
     }
   };
-  const o = deskOverview({ ...desk, paused }, number, toCheck, written);
+  const clockAsk = useClockAsk(desk.clock);
+  const o = deskOverview({ ...desk, paused }, number, toCheck, written, clockAsk);
   // A rebuild of the page (another width) keeps the tab picked since it loaded; a fresh load reads the address.
   const [tab, setTab] = useState<DeskTab>(() => rememberedTab() ?? firstTab(o, typeof window !== "undefined" ? window.location.search : search ? `?${search.toString()}` : ""));
   // Every step starts closed (owner, 2026-10-17) unless the address names one (?step=, back from a minutes purchase).
@@ -225,6 +227,9 @@ export function DeskSteps({
   return (
     <div className={s.desk} data-desk-steps data-nest="">
       {intro ? <p className={s.intro}>{intro}</p> : null}
+
+      {/* which clock the desk tells callers (2026-11-25): asked once, when nobody chose the company's */}
+      <CompanyClockNotice clock={desk.clock} canManage={desk.canManage} where="desk" />
 
       {/* the state: amber while something stands between the desk and the calls, green once it answers */}
       {o.forwardingPending && !paused ? (

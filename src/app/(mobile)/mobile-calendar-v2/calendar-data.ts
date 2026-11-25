@@ -164,6 +164,8 @@ export type CalendarBook = {
   desk?: { mode: "open-hours" | "reserved"; timeZone: string; me: string; people: Array<{ userId: string; name: string }> };
   /** The projects whose jobs are on the calendar, with their colour slot (see the desktop seed). */
   projects?: Array<{ id: string; name: string; tone: number }>;
+  /** The company's clock against this phone's (see the desktop seed; lib/companyClock). */
+  clock?: import("@/lib/companyClock").CompanyClockView;
 };
 
 /** The book last installed — the identity guard, so a re-render is a no-op. */

@@ -73,6 +73,7 @@ import { useRouter } from "next/navigation";
 import styles from "./mobile-calendar.module.css";
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { SmartBookRequests } from "@/components/v3/smartbook/smartbook-requests";
+import { CompanyClockNotice } from "@/components/v3/company-clock/company-clock-notice";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
 import { getCalendarSeed } from "@/app/dashboard/calendar/calendar-actions";
@@ -1940,6 +1941,10 @@ function CalendarBoard({ book }: { book: CalendarBook }) {
               )}
             </div>
           </div>
+
+          {/* WHOSE CLOCK (2026-11-25): this calendar draws on the phone's clock; the AI desk tells callers the
+              company's. Shown only when the two differ (see the desktop calendar). */}
+          {book.clock ? <CompanyClockNotice clock={book.clock} canManage={book.canManage} where="calendar" /> : null}
 
           {/* SMARTBOOK REQUESTS (2026-10-31): customers waiting on a time they named — only when one waits, for the
               office and the sales reps; the card loads itself. */}

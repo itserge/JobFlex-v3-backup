@@ -26,6 +26,7 @@ import { useRouter } from "next/navigation";
 import { useBlueprintContent } from "@/components/v3/blueprint-shell/use-blueprint-content";
 import { JobOffers } from "@/components/v3/jobs-blueprint/job-offers";
 import { SmartBookRequests } from "@/components/v3/smartbook/smartbook-requests";
+import { CompanyClockNotice } from "@/components/v3/company-clock/company-clock-notice";
 import { initCalendarContent } from "./calendar-behavior";
 import type { CalendarSeed } from "./calendar-data";
 import "./calendar-global.css";
@@ -125,6 +126,10 @@ export function CalendarContent({ seed, standalone = false }: { seed?: CalendarS
       {canManage || seed?.canSmartBook ? (
         <SmartBookRequests onBooked={() => window.dispatchEvent(new Event("jf:calendar-reload"))} />
       ) : null}
+
+      {/* WHOSE CLOCK (2026-11-25): this calendar draws every time on the device's clock; the AI desk tells callers the
+          company's. Shown only when the two differ — asked when nobody chose the company's, otherwise only said. */}
+      {seed?.clock ? <CompanyClockNotice clock={seed.clock} canManage={!!seed.canManage} where="calendar" /> : null}
 
       {/* TOOLBAR: navigation · title · views · inbox · create · tray */}
       <div className="cal-bar">

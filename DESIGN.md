@@ -432,6 +432,22 @@ monthly" is one 12px line (weight 600) under the price.
   ("Live voice — just talk. You can talk over it."). Settings → AI Operator →
   Speed test gains "Live voice": a paragraph that says what it is and what a minute
   costs, and two buttons, "Live voice on" / "Off", the pressed one primary.
+- The company's clock (2026-11-25, after the AI desk audit's "said 10:00 AM, shown
+  7:00 AM";
+  [company-clock-notice.tsx](src/components/v3/company-clock/company-clock-notice.tsx)).
+  No new look: the setup cards' frame (2px ink on the sheet, the 3px offset
+  shadow) with a 6px amber left edge — the "something to decide" mark of the
+  desk's own bars. A caps title, one paragraph with the two clocks and the two
+  times in bold, then two caps buttons: the change filled with ink, the keep
+  outlined; 44px tall and full width on a phone. Under them one muted line with
+  the link to the zone picker. It shows on the AI desk page (both tabs) and
+  over the calendar, in both editions, only when the device's clock differs from
+  the company's and nobody chose the company's. After a change the same card
+  lists the visits booked on the old clock, one ruled row each (who and what in
+  bold, "Customer was told … · calendar now shows …" in muted text). A zone that
+  was chosen gets no card: one quiet line over the calendar with a 4px blue
+  left edge. Its margin and padding use a doubled class — the calendar's sheet
+  resets both on every element.
 - The AI desk's scheduled calls (owner, 2026-11-23: "show in the ai desk scheduled
   calls and when";
   [desk-scheduled-calls.tsx](src/components/v3/ai-desk/desk-scheduled-calls.tsx)).

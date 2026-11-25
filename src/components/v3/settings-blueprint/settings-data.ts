@@ -32,6 +32,7 @@ import type { DeskReviewItem } from '@/lib/aiDesk/tradePresets';
 import type { ForwardCheck } from '@/lib/aiDesk/forwardCheck';
 import type { CallsGo, DeskBalance, DeskForwarding, DeskListen, DeskMode, DeskPackRecord, DeskUse, DeskVoice } from '@/lib/aiDesk/shared';
 import type { DeskAnswerHours, LeadCallHours } from '@/lib/aiDesk/answerHours';
+import type { CompanyClockView } from '@/lib/companyClock';
 
 export type IconName =
   | 'i-arrow'
@@ -1634,6 +1635,9 @@ export interface DeskSettingsData {
   /** The number customers call the company on (Organization.phone), as typed. */
   businessPhone: string | null;
   timezone: string;
+  /** The company's clock against the device's (2026-11-25, lib/companyClock): whether to ask which is right, and the
+   *  visits booked on the clock before the last change. */
+  clock: CompanyClockView;
   /** The booking calendar the desk books from — its hours and visits, changed right in the Booking step (2026-11-11). */
   booking: {
     enabled: boolean;
