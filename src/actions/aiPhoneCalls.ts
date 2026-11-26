@@ -49,3 +49,18 @@ export async function createLeadFromCall(callId: string) {
   });
   return { leadId: lead.id };
 }
+
+/**
+ * "Mark done" on a call's result card (2026-11-25, lib/aiDesk/callSteps): the team's next step on a call the AI desk
+ * took — call them back, set a time — is done. The card says so and the reminders stop. It is the one way to tell
+ * JobFlex about a call made from a phone of one's own. Returns the words the card's tag now shows.
+ */
+export async function markCallStepDone(callId: string): Promise<{ words: string }> {
+  const { organizationId, user } = await requireSalesOrManager();
+  await requirePage(organizationId, "phone");
+  const { markStepDone } = await import("@/lib/aiDesk/callSteps");
+  const r = await markStepDone(organizationId, String(callId ?? "").slice(0, 60), { id: user.id, name: user.name ?? null });
+  if (!r.ok) throw new Error(r.error);
+  revalidatePath("/dashboard/phone");
+  return { words: r.words };
+}

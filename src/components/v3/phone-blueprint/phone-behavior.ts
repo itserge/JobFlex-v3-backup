@@ -42,7 +42,7 @@
 // stat and the sheet's action bar rather than re-rendering the log. The row
 // stagger plays on first paint only.
 
-import { createLeadFromCall } from "@/actions/aiPhoneCalls";
+import { createLeadFromCall, markCallStepDone } from "@/actions/aiPhoneCalls";
 import { staggerIn } from "@/components/v3/blueprint-shell/list-motion";
 import { CALLS_SEED, type Call, type PhoneStats } from "./phone-data";
 
@@ -457,7 +457,15 @@ export function initPhoneContent(
       row("next", "Next step", r.next) +
       row("who", "Who", r.who) +
       row("by", "By when", r.by) +
-      "</dl></div>"
+      "</dl>" +
+      // The team was reminded (lib/aiDesk/callSteps) — and the one way to tell JobFlex about a call made from a phone
+      // of one's own: "Mark done". The reminders stop there.
+      (r.reminded ? '<div class="sh-res-note" data-result-reminded>' + esc(r.reminded) + "</div>" : "") +
+      (r.canMark
+        ? '<div class="sh-res-act"><button class="btn btn-ghost btn--sm" type="button" data-act="step-done"><span data-step-lbl>Mark done</span></button>' +
+          '<span class="sh-res-hint">Already called them? This stops the reminders.</span></div>'
+        : "") +
+      "</div>"
     );
   }
   /** What the AI desk did on the call: its result card, and the visit it booked — a link onto the calendar. */
@@ -658,6 +666,36 @@ export function initPhoneContent(
     }
   }
 
+  /** "Mark done" on the result card: the team's step is done. Only the desk's section is redrawn — the tag turns to
+   *  "Done — marked by …", the button goes — and the row keeps its place. */
+  let stepSaving = false;
+  async function submitStepDone() {
+    if (stepSaving) return;
+    const c = byId(ph.selected);
+    const r = c?.desk?.result;
+    if (!c || !c.desk || !r || !r.canMark) return;
+    setCallError(null);
+    stepSaving = true;
+    const btn = $<HTMLButtonElement>('[data-act="step-done"]');
+    const lbl = btn?.querySelector<HTMLElement>("[data-step-lbl]");
+    if (btn) btn.disabled = true;
+    if (lbl) lbl.textContent = "Saving…";
+    try {
+      const res = await markCallStepDone(c.id);
+      c.desk.result = { ...r, state: "done", stateWords: res.words, canMark: false };
+      if (ph.selected === c.id) {
+        const sec = $("[data-sheet-desk]");
+        if (sec) sec.outerHTML = deskHtml(c);
+      }
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      if (lbl) lbl.textContent = "Mark done";
+      setCallError(actionError(err));
+    } finally {
+      stepSaving = false;
+    }
+  }
+
   // ================= CLIPBOARD =================
   // The donor's Copy button only relabelled itself. This one writes, and only
   // claims success when the write resolved.
@@ -730,6 +768,9 @@ export function initPhoneContent(
     if (act && act.dataset.act === "make-lead") {
       void submitMakeLead();
     }
+    if (act && act.dataset.act === "step-done") {
+      void submitStepDone();
+    }
   });
 
   // Escape closes the transcript panel — it is a modal overlay with a scrim,
@@ -741,6 +782,14 @@ export function initPhoneContent(
 
   // ================= INITIALIZATION =================
   renderPhone();
+  // A reminder's link opens its call (`?call=<id>`, lib/aiDesk/callSteps): the card with the number, the lead and
+  // "Mark done". An id that is not in the log (an older call) opens nothing.
+  try {
+    const wanted = new URLSearchParams(window.location.search).get("call");
+    if (wanted && byId(wanted)) openCall(wanted);
+  } catch {
+    /* no address to read: the log as it is */
+  }
 
   // The matchMedia polyfill, mobile nav drawer and FLUID SCALE belong to the
   // persistent chrome and live in

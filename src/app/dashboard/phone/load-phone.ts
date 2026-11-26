@@ -22,9 +22,7 @@ import { readDeskUse } from "@/lib/aiDesk/usage";
 import type { PhoneContentProps } from "@/components/v3/phone-blueprint/phone-content";
 import type { Call, CallDesk, CallScriptLine } from "@/components/v3/phone-blueprint/phone-data";
 import { zoneName } from "@/lib/companyClock";
-import { cleanAsks, NOTHING_AFTER, resultView, type AfterCall } from "@/lib/aiDesk/callResult";
-import { callBackKey, parseCallBack, type CallBack } from "@/lib/aiDesk/callBackShared";
-import { toE164 } from "@/lib/phone";
+import { callCards, type CallCard } from "@/lib/aiDesk/callSteps";
 
 export type PhoneProps = PhoneContentProps;
 
@@ -116,7 +114,7 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
   const leads = leadIds.length
     ? await db.lead.findMany({
         where: { id: { in: leadIds }, organizationId },
-        select: { id: true, name: true, phone: true, email: true, address: true, description: true, scope: true, status: true, contactedAt: true, assignedTo: { select: { name: true } }, claimedBy: { select: { name: true } } },
+        select: { id: true, name: true, phone: true, email: true, address: true, description: true, scope: true, status: true, contactedAt: true, assignedToId: true, claimedById: true, assignedTo: { select: { name: true } }, claimedBy: { select: { name: true } } },
       })
     : [];
   const nameByLead = new Map(leads.map((l) => [l.id, l.name?.trim() || null]));
@@ -134,91 +132,24 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
   const tz = org?.timezone || "America/New_York";
 
   // THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who, by when — and whether
-  // that step is still open, read from what happened with the caller since: a visit booked for them, the lead
-  // reached, a call placed to their number, an answer from the Inbox, the lead closed, the desk's own call back.
-  const deskCalls = calls.filter((c) => outcomes.has(c.callSid));
-  const oldest = deskCalls.length ? new Date(Math.min(...deskCalls.map((c) => c.startedAt.getTime()))) : null;
-  const deskLeadIds = Array.from(new Set(deskCalls.map((c) => c.leadId).filter((x): x is string => !!x)));
-  const [laterVisits, answered, callBackRows] = await Promise.all([
-    oldest && deskLeadIds.length
-      ? db.appointment.findMany({ where: { organizationId, leadId: { in: deskLeadIds }, status: { not: "CANCELED" }, createdAt: { gte: oldest } }, select: { id: true, leadId: true, createdAt: true }, orderBy: { createdAt: "asc" }, take: 500 }).catch(() => [])
-      : Promise.resolve([]),
-    oldest ? db.clientThread.findMany({ where: { organizationId, lastDirection: "OUT", lastAt: { gte: oldest }, phone: { not: null } }, select: { phone: true, lastAt: true }, take: 300 }).catch(() => []) : Promise.resolve([]),
-    deskLeadIds.length ? db.syncState.findMany({ where: { key: { in: deskLeadIds.map((id) => callBackKey(organizationId, id)) } }, select: { cursor: true } }).catch(() => []) : Promise.resolve([]),
-  ]);
-  const callBackByLead = new Map<string, CallBack>();
-  for (const r of callBackRows) {
-    const cb = parseCallBack(r.cursor);
-    if (cb) callBackByLead.set(cb.leadId, cb);
-  }
-  const answeredBy = new Map<string, Date>();
-  for (const t of answered) {
-    const n = toE164(t.phone ?? "");
-    if (n && (!answeredBy.has(n) || answeredBy.get(n)! < t.lastAt)) answeredBy.set(n, t.lastAt);
-  }
-  // A call that went out to them AND reached them: the other end spoke (or, on a call from before that was kept, it
-  // ran long enough to be a talk). A call nobody picked up settles nothing.
-  const reached = (c: (typeof calls)[number]): boolean => {
-    const o = outcomes.get(c.callSid);
-    if (o && (o.appointmentId || o.messageTaken || o.spoke === true)) return true;
-    return typeof o?.spoke === "boolean" ? false : (c.durationSeconds ?? 0) >= 45;
-  };
-  const outgoing = calls.filter((c) => c.direction === "OUTBOUND" && reached(c)).map((c) => ({ to: toE164(c.toNumber), at: c.startedAt }));
-  const first = (name: string | null | undefined): string | null => (name ?? "").trim().split(/\s+/)[0] || null;
-  /** A minute's grace: what the call itself wrote as it ended is not "since". */
-  const GRACE_MS = 120_000;
-  const afterOf = (c: (typeof calls)[number], o: CallOutcome): AfterCall => {
-    const ended = (c.endedAt ?? c.startedAt).getTime() + GRACE_MS;
-    const lead = c.leadId ? leadById.get(c.leadId) : null;
-    const number = toE164(c.direction === "OUTBOUND" ? c.toNumber : c.fromNumber);
-    const visit = c.leadId ? laterVisits.find((v) => v.leadId === c.leadId && v.id !== o.appointmentId && v.createdAt.getTime() > ended) : null;
-    const called = number ? outgoing.filter((x) => x.to === number && x.at.getTime() > ended).sort((a, b) => a.at.getTime() - b.at.getTime())[0] : null;
-    const reply = number ? answeredBy.get(number) : null;
-    const cb = c.leadId ? callBackByLead.get(c.leadId) : null;
-    return {
-      ...NOTHING_AFTER,
-      visitAt: visit?.createdAt ?? null,
-      reachedAt: lead?.contactedAt && lead.contactedAt.getTime() > ended ? lead.contactedAt : null,
-      calledAt: called?.at ?? null,
-      answeredAt: reply && reply.getTime() > ended ? reply : null,
-      closed: !!lead && ["WON", "LOST", "ARCHIVED"].includes(lead.status),
-      callBack: cb && cb.fromCallSid === c.callSid ? { status: cb.status, note: cb.note } : null,
-    };
-  };
-  const now = new Date();
-  const resultOf = (c: (typeof calls)[number], o: CallOutcome) => {
-    const a = o.appointmentId ? apptById.get(o.appointmentId) : null;
-    const lead = c.leadId ? leadById.get(c.leadId) : null;
-    return resultView(
-      {
-        direction: c.direction === "OUTBOUND" ? "OUTBOUND" : "INBOUND",
-        outcome: o.outcome,
-        at: c.endedAt ?? c.startedAt,
-        booked: o.appointmentId ? { startsAt: a?.startsAt ?? null, with: a ? withOf(a) : null } : null,
-        messageTaken: o.messageTaken,
-        callBackAt: o.callBackAt ? new Date(o.callBackAt) : null,
-        promised: o.promised === true,
-        asks: cleanAsks(o.asks),
-        spoke: typeof o.spoke === "boolean" ? o.spoke : null,
-        error: typeof o.error === "string" && o.error ? o.error : null,
-        owner: first(lead?.assignedTo?.name) ?? first(lead?.claimedBy?.name),
-      },
-      afterOf(c, o),
-      now,
-      tz,
-    );
-  };
+  // that step is still open, read from what happened with the caller since (lib/aiDesk/callSteps callCards — the
+  // same reading the team's reminders use, so the card and a reminder never disagree about "done").
+  const cards = await callCards(organizationId, calls, tz, new Date(), {
+    outcomes,
+    leads: leadById,
+    visits: new Map(appts.map((a) => [a.id, { startsAt: a.startsAt, with: withOf(a) }])),
+  }).catch(() => new Map<string, CallCard>());
 
   const deskOf = (c: (typeof calls)[number]): CallDesk | null => {
     const o = outcomes.get(c.callSid);
     if (!o) return null;
     const word = deskOutcomeWord(o);
     const a = o.appointmentId ? apptById.get(o.appointmentId) : null;
-    const result = resultOf(c, o);
+    const result = cards.get(c.callSid)?.view ?? null;
     return {
       word,
       // The row says the result (2026-11-25): "wanted a visit — not booked" was "answered" until now.
-      label: result.label || DESK_OUTCOME_LABEL[word],
+      label: result?.label || DESK_OUTCOME_LABEL[word],
       result,
       seconds: o.seconds,
       // On the company's clock, and said so (2026-11-25): the calendar draws the same visit on the device's clock, and

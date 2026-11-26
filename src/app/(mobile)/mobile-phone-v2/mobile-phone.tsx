@@ -62,13 +62,13 @@
 // unconfigured and prints the real webhook URL.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import styles from "./mobile-phone.module.css";
 import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
 import { DeskWorkspaceHeader } from "@/components/v3/ai-desk/desk-workspace-header";
-import { createLeadFromCall } from "@/actions/aiPhoneCalls";
+import { createLeadFromCall, markCallStepDone } from "@/actions/aiPhoneCalls";
 import type { PhoneProps } from "@/app/dashboard/phone/load-phone";
 import {
   ALL,
@@ -530,6 +530,32 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
     }
   };
 
+  /** "Mark done" on the result card (2026-11-25, lib/aiDesk/callSteps): the team's step is done — the tag says so
+   *  once the write resolves, and the reminders stop. */
+  const [markingStep, setMarkingStep] = useState<string | null>(null);
+  const markStep = async (id: string) => {
+    if (markingStep) return;
+    setMarkingStep(id);
+    setLeadErr("");
+    try {
+      const res = await markCallStepDone(id);
+      setData((prev) => prev.map((x) => (x.id === id && x.desk?.result ? { ...x, desk: { ...x.desk, result: { ...x.desk.result, state: "done" as const, stateWords: res.words, canMark: false } } } : x)));
+    } catch (err) {
+      setLeadErr(actionError(err));
+    } finally {
+      setMarkingStep(null);
+    }
+  };
+
+  /* A reminder's link opens its call (`?call=<id>`): the card with the number, the lead and "Mark done". Adjusted
+     during render, as the log's own seed is above — once per address, so closing the call does not reopen it. */
+  const linkedCall = useSearchParams().get("call");
+  const [linkSeen, setLinkSeen] = useState<string | null>(null);
+  if (linkedCall && linkedCall !== linkSeen) {
+    setLinkSeen(linkedCall);
+    if (entries.some((c) => c.id === linkedCall)) setOpenId(linkedCall);
+  }
+
   const menuRows = useMemo<MenuRow[]>(() => {
     const c = actCall;
     if (!c) return [];
@@ -955,6 +981,17 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                       ) : null,
                     )}
                   </dl>
+                  {/* The team was reminded — and the one way to tell JobFlex about a call made from a phone of one's
+                      own: "Mark done". The reminders stop there. */}
+                  {detail.desk.result.reminded ? <div className={styles.resNote} data-result-reminded>{detail.desk.result.reminded}</div> : null}
+                  {detail.desk.result.canMark ? (
+                    <div className={styles.resAct}>
+                      <button className={styles.resDone} type="button" disabled={Boolean(markingStep)} onClick={() => void markStep(detail.id)} data-act="step-done">
+                        {markingStep === detail.id ? "Saving…" : "Mark done"}
+                      </button>
+                      <span className={styles.resHint}>Already called them? This stops the reminders.</span>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
