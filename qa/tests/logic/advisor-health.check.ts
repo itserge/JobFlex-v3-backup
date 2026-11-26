@@ -13,7 +13,7 @@ import { CONFIDENCE_RULE, CONFIDENCE_WORD, HEALTH_AREAS, HEALTH_INTRO, HEALTH_NE
 import { WIN_RATE_MIN, type NumbersRaw } from "../../../src/lib/advisor/numbers";
 import { NOT_SURE, assemble, type AssembleInput, type SnapFact, type ToldFact } from "../../../src/lib/advisor/snapshot";
 import { ADVISOR_TABS } from "../../../src/lib/advisor/launcher";
-import { ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "../../../src/lib/advisor/gate";
+import { ADVISOR_STAGE, ADVISOR_TODAY } from "../../../src/lib/advisor/gate";
 
 let n = 0;
 const failed: string[] = [];
@@ -191,7 +191,7 @@ function main() {
     ok(/Records as of \{health\.recordsAsOf\}/.test(ui) && /you last told me something on/.test(ui), "the as-of dates are on the page");
     ok(!/getOpenAI|@\/actions\//.test(ui) && /The facts carry no opinion and no score\./.test(HEALTH_INTRO) && /An AI writes that reading and code checks it against the facts above/.test(HEALTH_NEXT) && /part of the day's AI limit/.test(HEALTH_NEXT), "the frame itself asks no AI anything; the page says the reading is an AI's, checked by code, and costs part of the day's limit");
     ok(ADVISOR_STAGE.now >= 14 && ADVISOR_STAGE.of === 25, "stage 14 or later, of 25");
-    ok(ADVISOR_TODAY.some((l) => /A Health report tab sorts every fact into eight areas/.test(l) && /it gives no score/.test(l)) && ADVISOR_NOT_YET.some((l) => /not yet set beside the one before it/.test(l)), "what works today says the report's frame; what is not there yet says its history");
+    ok(ADVISOR_TODAY.some((l) => /A Health report tab sorts every fact into eight areas/.test(l) && /it gives no score/.test(l)) && ADVISOR_TODAY.some((l) => /a new one is set beside the one before/.test(l)), "what works today says the report's frame, and that each report is set beside the one before");
   }
 
   console.log(failed.length ? `advisor-health: ${failed.length} of ${n} FAILED` : `advisor-health: ${n} checks ok`);

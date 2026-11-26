@@ -23,7 +23,7 @@ import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
 import { readPageFacts } from "@/lib/advisor/pageServer";
 import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
-import { addMessage, confirmDraft, keepAnswer, keepDecision, keepReport, keepSnapshot, lastOwnerMessageId, latestSnapshot, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { addMessage, confirmDraft, keepAnswer, keepDecision, keepReport, keepSnapshot, lastOwnerMessageId, latestSnapshot, recentReports, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
 import { adviseFrom, decideFrom, reportFrom } from "@/lib/advisor/advise";
 import { REPORT_FAILED, REPORT_REFUSED, reportFacts, type KeptReport } from "@/lib/advisor/report";
 import { ASK_FIRST, DECISION_FAILED, DECISION_REFUSED, QUESTION_MAX, QUESTION_MIN, factsForCase, routeCase, type DecisionView, type KeptDecision } from "@/lib/advisor/decision";
@@ -237,6 +237,8 @@ export async function makeAdvisorReport(): Promise<ReportResult> {
       return { ok: false, error: written.error === "limit" ? LIMIT_REACHED_ADVICE : written.error === "off" ? AI_OFF : written.error === "refused" ? REPORT_REFUSED : REPORT_FAILED };
     }
     const kept: KeptReport = { v: 1, madeAt: now.toISOString(), goal: focus.primary, facts, report: written.report };
+    // The reports before this one, read before it is kept: the page sets the newest of them beside it (part 3).
+    const earlier = await recentReports(g.org).catch(() => []);
     const thread = await threadOf(g.org, g.userId);
     await keepReport(g.org, thread.id, kept, { model: written.model ?? "", promptTokens: written.promptTokens, completionTokens: written.completionTokens, cents: written.cents, dropped: written.dropped.length, critical: written.critical });
     try {
@@ -244,7 +246,7 @@ export async function makeAdvisorReport(): Promise<ReportResult> {
     } catch {
       /* outside a request: nothing to refresh */
     }
-    return { ok: true, report: shownReport(kept, told, raw) };
+    return { ok: true, report: shownReport(kept, told, raw, earlier) };
   } catch (err) {
     logServerError("advisor:report", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: REPORT_FAILED };

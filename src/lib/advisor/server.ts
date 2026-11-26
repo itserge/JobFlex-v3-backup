@@ -13,7 +13,8 @@ import { readNumbers } from "./numbersServer";
 import { sourcesForAdvice } from "./evidenceServer";
 import { decisionView, type DecisionView, type KeptDecision } from "./decision";
 import { healthView, trendsOf, type HealthView, type Trends } from "./health";
-import { latestDecision, latestReport, latestSnapshot, readDraft, savedFacts, toldAsOf, toldFacts, type SavedFact } from "./profile";
+import { latestDecision, latestSnapshot, readDraft, recentReports, savedFacts, toldAsOf, toldFacts, type SavedFact } from "./profile";
+import { reportHistory, type PastReport, type ReportCompare } from "./reportHistory";
 import { reportView, type KeptReport, type ReportView } from "./report";
 import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
@@ -129,12 +130,29 @@ export type AdvisorView = {
   report: ShownReport | null;
 };
 
-export type ShownReport = ReportView & { madeLabel: string; reviewLabel: string };
+export type ShownReport = ReportView & {
+  madeLabel: string;
+  reviewLabel: string;
+  /** Stage 14 part 3: the report before this one set beside it, and the earlier ones listed — each with its date written out. */
+  compare: (ReportCompare & { sinceLabel: string }) | null;
+  past: (PastReport & { label: string })[];
+};
 
-/** A kept report as the page shows it: a question answered since is not asked again; dates are written out on the company's clock. */
-export function shownReport(kept: KeptReport, told: ToldFact[], raw: Pick<KnownRaw, "company">): ShownReport {
+/**
+ * A kept report as the page shows it: a question answered since is not asked again; dates are written out on the
+ * company's clock. `earlier`: the company's other reports, any order — the one before this is set beside it.
+ */
+export function shownReport(kept: KeptReport, told: ToldFact[], raw: Pick<KnownRaw, "company">, earlier: readonly KeptReport[] = []): ShownReport {
   const view = reportView(kept, told.filter((t) => t.key.startsWith("q.")).map((t) => t.key.slice(2)));
-  return { ...view, madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }), reviewLabel: dayLabel(view.reviewOn, raw.company.timezone) };
+  const history = reportHistory([kept, ...earlier.filter((k) => k.madeAt !== kept.madeAt && Date.parse(k.madeAt) < Date.parse(kept.madeAt))]);
+  const tz = raw.company.timezone;
+  return {
+    ...view,
+    madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }),
+    reviewLabel: dayLabel(view.reviewOn, tz),
+    compare: history.compare ? { ...history.compare, sinceLabel: asOfLabel({ asOf: history.compare.since, company: raw.company }) } : null,
+    past: history.past.map((p) => ({ ...p, label: asOfLabel({ asOf: p.madeAt, company: raw.company }) })),
+  };
 }
 
 /** A kept answer as the page shows it: what was answered since is not asked again; dates are written out here. */
@@ -179,12 +197,12 @@ export function shownSnapshot(kept: KeptSnapshot, told: ToldFact[], raw: Pick<Kn
   return { ...view, advice, madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }) };
 }
 
-export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY, health: HealthView | null = null, report: KeptReport | null = null): AdvisorView {
+export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY, health: HealthView | null = null, reports: readonly KeptReport[] = []): AdvisorView {
   const answers = all.flatMap((t) => {
     const topic = t.key.startsWith("q.") ? t.key.slice(2) : "";
     return isTopic(topic) ? [{ topic, ask: TOPICS[topic].ask, text: t.text }] : [];
   });
-  return { health, report: report ? shownReport(report, all, raw) : null, answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
+  return { health, report: reports[0] ? shownReport(reports[0], all, raw, reports.slice(1)) : null, answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */
@@ -192,7 +210,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   const now = new Date();
   const [focus, raw] = await Promise.all([readFocus(org), readKnown(org, now)]);
   if (!raw) return null;
-  const [nums, told, draft, all, kept, asked, progress, report] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org), latestDecision(org), readProgress(org).catch(() => EMPTY_PROGRESS), latestReport(org).catch(() => null)]);
+  const [nums, told, draft, all, kept, asked, progress, reports] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org), latestDecision(org), readProgress(org).catch(() => EMPTY_PROGRESS), recentReports(org).catch(() => [])]);
   // Today's approved sources are looked up only when the advice or the answer on screen attached one.
   const approved = kept?.snapshot.sources.length || asked?.decision.sources.length ? await sourcesForAdvice() : null;
   // The advice's 90 days, read once: what changed since the advice, and the health report's facts, both stand on it.
@@ -207,7 +225,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
     past: pastPlans(progress, madeAt).map((p) => ({ label: dayLabel(p.madeAt, raw.company.timezone), done: p.done, of: p.of })),
     changes,
   };
-  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health, report);
+  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health, reports);
 }
 
 const DAY = 86_400_000;

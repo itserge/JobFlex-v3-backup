@@ -173,13 +173,19 @@ export async function keepReport(org: string, threadId: string, kept: KeptReport
   return addMessage(org, threadId, "advisor", `Health report. ${said}`, { keptReport: kept, ...cost }, "report");
 }
 
-/** The company's newest health report, or null when none was written (or the kept one cannot be read back). */
-export async function latestReport(org: string): Promise<KeptReport | null> {
-  const m = await db.advisorMessage.findFirst({ where: { organizationId: org, role: "advisor", kind: "report" }, orderBy: { createdAt: "desc" }, select: { metaJson: true } });
-  if (!m?.metaJson) return null;
-  try {
-    return cleanKeptReport((JSON.parse(m.metaJson) as { keptReport?: unknown }).keptReport);
-  } catch {
-    return null;
+
+/** The company's newest reports, newest first: the one on screen and the earlier ones it is set beside (stage 14 part 3). */
+export async function recentReports(org: string, take = 7): Promise<KeptReport[]> {
+  const rows = await db.advisorMessage.findMany({ where: { organizationId: org, role: "advisor", kind: "report" }, orderBy: { createdAt: "desc" }, take, select: { metaJson: true } });
+  const out: KeptReport[] = [];
+  for (const m of rows) {
+    if (!m.metaJson) continue;
+    try {
+      const kept = cleanKeptReport((JSON.parse(m.metaJson) as { keptReport?: unknown }).keptReport);
+      if (kept) out.push(kept);
+    } catch {
+      /* a report that cannot be read back is left out */
+    }
   }
+  return out;
 }

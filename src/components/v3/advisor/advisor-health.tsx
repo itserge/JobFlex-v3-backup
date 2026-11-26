@@ -9,6 +9,7 @@
 
 import { CONFIDENCE_RULE, HEALTH_INTRO, HEALTH_NEXT, TREND_RULE, type Confidence, type HealthAreaView, type HealthFact, type HealthView } from "@/lib/advisor/health";
 import { REPORT_VIEW, type Based, type ReportView } from "@/lib/advisor/report";
+import { HISTORY_NOTE } from "@/lib/advisor/reportHistory";
 import type { ShownReport } from "@/lib/advisor/server";
 import { FACT_WORD, NOT_READY } from "@/lib/advisor/snapshot";
 import s from "./advisor.module.css";
@@ -223,6 +224,49 @@ export function AdvisorHealth({ health, report, ready, writing, reportError, ans
               <p className={s.sub} data-report-made>
                 Written {report.madeLabel}. Look again on {report.reviewLabel}.
               </p>
+              {report.compare ? (
+                <div className={s.hSince} data-report-since>
+                  <span className={s.lab}>Since your report of {report.compare.sinceLabel}</span>
+                  {report.compare.facts.length ? (
+                    <ul className={s.hChanges} data-report-since-facts>
+                      {report.compare.facts.map((c) => (
+                        <li key={c.name}>
+                          <b>{c.name}</b>
+                          <span>
+                            {c.was} <i aria-hidden="true">→</i> <span className={s.srOnly}>now </span>
+                            {c.now}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className={s.sub} data-report-since-same>
+                      None of the facts it stands on changed since then.
+                    </p>
+                  )}
+                  <ul className={s.hChanges} data-report-since-ranks>
+                    {report.compare.ranks.map((r) => (
+                      <li key={r.area} data-rank-area={r.area}>
+                        <b>{r.areaName}</b>
+                        <span>{r.word}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  {report.compare.urgency.length ? (
+                    <ul className={s.hChanges} data-report-since-urgency>
+                      {report.compare.urgency.map((u) => (
+                        <li key={u.area}>
+                          <b>{u.areaName}</b>
+                          <span>
+                            {u.was} <i aria-hidden="true">→</i> <span className={s.srOnly}>now </span>
+                            {u.now}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
               <div data-report-priorities>
                 <span className={s.lab}>The top three, most important first</span>
                 <ol className={s.hTop}>
@@ -354,6 +398,21 @@ export function AdvisorHealth({ health, report, ready, writing, reportError, ans
                     ))}
                   </ul>
                 </div>
+              ) : null}
+              {report.past.length ? (
+                <details className={s.hRules} data-report-past>
+                  <summary>Earlier reports ({report.past.length})</summary>
+                  <div className={s.hBody}>
+                    <p className={s.sub}>{HISTORY_NOTE}</p>
+                    <ul className={s.list}>
+                      {report.past.map((p) => (
+                        <li key={p.madeAt} data-report-past-item>
+                          <b>{p.label}.</b> {p.top.map((t, i) => `${i + 1}. ${t.title} (${t.areaName})`).join(" ")}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </details>
               ) : null}
               <p className={s.note} data-report-what>
                 {REPORT_VIEW}
