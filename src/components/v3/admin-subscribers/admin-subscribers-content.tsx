@@ -58,9 +58,11 @@ import so from "./subscriber-sort.module.css";
 import { AdminCancelSubscription } from "@/components/v3/admin-users/admin-cancel-subscription";
 import { PlanStack } from "@/components/v3/admin-overview/plan-stack";
 import type { PlanParts } from "@/lib/planParts";
-import { ByTrade } from "./by-trade";
+import { ByTrade, matchesTradeFilters, mrrText, useTradeQuery, writeTradeQuery, type TradeFields } from "./by-trade";
+import { TradeEdit } from "./trade-edit";
+import bt from "./by-trade.module.css";
 
-export interface SubscriberRowDTO extends BillingFacts {
+export interface SubscriberRowDTO extends BillingFacts, TradeFields {
   id: string;
   /** The plan's catalog name; `plan` (the slug) is only a key and a title. */
   planName: string;
@@ -82,8 +84,6 @@ export interface SubscriberRowDTO extends BillingFacts {
   changeKind: ChangeKind;
   /** null = Stripe was not read (neither "with card" nor "no card"). */
   card: PaymentCard | null;
-  /** The company's trade (lib/subscriberTrade); null = not counted (test, QA, team). */
-  trade: string | null;
 }
 
 type CardFilter = "" | "with" | "none";
@@ -117,7 +117,9 @@ export function AdminSubscribersContent({
   const [status, setStatus] = useState("");
   const [promo, setPromo] = useState("");
   const [cardFilter, setCardFilter] = useState<CardFilter>("");
-  const [trade, setTrade] = useState("");
+  // By trade's pick and filters live in the address (by-trade.tsx); the list follows the pick.
+  const tq = useTradeQuery();
+  const trade = tq.trade;
   // ?org=<organizationId> (2026-10-21, the Failed payments page links here): that company's row arrives open.
   const searchParams = useSearchParams();
   const orgParam = searchParams.get("org");
@@ -163,7 +165,7 @@ export function AdminSubscribersContent({
       if (plan && r.plan !== plan) return false;
       if (status && r.status !== status) return false;
       if (promo && r.promoCode !== promo) return false;
-      if (trade && r.trade !== trade) return false;
+      if (trade && !(r.trade === trade && matchesTradeFilters(r, tq))) return false;
       if (!q) return true;
       return (
         r.orgName.toLowerCase().includes(q) ||
@@ -173,14 +175,21 @@ export function AdminSubscribersContent({
         (r.card?.label ?? "").toLowerCase().includes(q)
       );
     });
-  }, [rows, query, plan, status, promo, trade]);
+  }, [rows, query, plan, status, promo, trade, tq]);
   const filtered = useMemo(
     () =>
       cardFilter === "with" ? narrowed.filter((r) => hasPayment(r.card)) : cardFilter === "none" ? narrowed.filter((r) => hasNoCard(r.card)) : narrowed,
     [narrowed, cardFilter],
   );
   // Display order only: everything counted below reads `filtered`.
-  const sorted = useMemo(() => sortRows(filtered, sort), [filtered, sort]);
+  // Unknown picked with no sort of its own: the paying ones first, the biggest first — the ones to mark by hand.
+  const sorted = useMemo(
+    () =>
+      trade === "Unknown" && !sort
+        ? [...filtered].sort((a, b) => Number(b.paid) - Number(a.paid) || b.amountCents - a.amountCents || a.orgName.localeCompare(b.orgName))
+        : sortRows(filtered, sort),
+    [filtered, sort, trade],
+  );
   const withCard = narrowed.filter((r) => hasPayment(r.card)).length;
   const noCard = narrowed.filter((r) => hasNoCard(r.card)).length;
   const cardUnknown = narrowed.length - withCard - noCard;
@@ -268,7 +277,7 @@ export function AdminSubscribersContent({
       <div className="kpi-grid">
         <div className="kpi">
           <div className="kpi-lbl">MRR</div>
-          <div className="kpi-val accent">{money(view.mrrCents / 100, cur)}</div>
+          <div className="kpi-val accent">{mrrText(view.mrrCents, cur)}</div>
           <div className={s.kpiSrc}>{MRR_RULE}</div>
         </div>
         <div className="kpi">
@@ -319,17 +328,20 @@ export function AdminSubscribersContent({
         currency={metrics.currency}
         pagePaying={metrics.payingCount}
         pageMrrCents={metrics.mrrCents}
-        picked={trade}
-        onPick={(next) => {
-          setTrade(next);
-          if (next) requestAnimationFrame(() => document.querySelector("[data-all-subs]")?.scrollIntoView({ block: "start", behavior: "smooth" }));
-        }}
       />
 
       <div className="card" data-all-subs>
         <div className="card-head">
           <div className="card-titles">
-            <div className="card-title">All subscriptions{trade ? ` · ${trade}` : ""}</div>
+            <div className="card-title">
+              All subscriptions
+              {trade && (
+                <button type="button" className={`chip ${bt.tradeChip}`} data-trade-chip onClick={() => writeTradeQuery({ trade: "" })} aria-label={`Clear the trade filter (${trade})`}>
+                  Trade: {trade}
+                  <span className={bt.x} aria-hidden="true">×</span>
+                </button>
+              )}
+            </div>
           </div>
           {/* Each part keeps its words together and the parts wrap, so the
               head never runs past the card on a phone. */}
@@ -501,7 +513,7 @@ export function AdminSubscribersContent({
                 setStatus("");
                 setPromo("");
                 setCardFilter("");
-                setTrade("");
+                writeTradeQuery({ trade: "" });
               }}
             >
               Reset
@@ -735,6 +747,7 @@ function Detail({ row }: { row: SubscriberRowDTO }) {
           <dd>{row.source === "stripe" ? "Stripe subscription" : "Platform record"}</dd>
         </div>
       </dl>
+      {row.organizationId && row.trade !== null && <TradeEdit row={row} />}
       {row.matchedBy === "none" && <div className={s.detailNote}>No matching JobFlex org.</div>}
       {row.comped && (
         <div className={s.detailNote}>Admin grant — provider MANUAL, never invoiced.</div>

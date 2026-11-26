@@ -1,18 +1,75 @@
-/* By trade (2026-11-25) — two-class selectors so the shell's reset never wins on prod (CLAUDE.md). */
-:global(.jf-blueprint .content) .box {
-  overflow-x: auto;
-}
-:global(.jf-blueprint .content) .tbl {
-  min-width: 720px;
-}
+/* By trade (2026-11-25) — every rule has ≥ 2 classes so the shell's reset never wins on prod (CLAUDE.md). */
+:global(.jf-blueprint .content) .card { margin-bottom: 24px; overflow: visible; }
+:global(.jf-blueprint .content) .headActs { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; }
+:global(.jf-blueprint .content) .headActs :global(.btn) { white-space: nowrap; }
+:global(.jf-blueprint .content) .filters { margin-bottom: 16px; }
+
+/* Fixed layout: ten columns that fit the card at 1280 and 1440 — no sideways scroll, so the head can stick. */
+:global(.jf-blueprint .content) .tbl { table-layout: fixed; width: 100%; }
+:global(.jf-blueprint .content) .tbl th[data-col="trade"] { width: 15%; }
+:global(.jf-blueprint .content) .tbl th[data-col="total"] { width: 8%; }
+:global(.jf-blueprint .content) .tbl th[data-col="share"] { width: 10%; }
+:global(.jf-blueprint .content) .tbl th[data-col="paying"] { width: 8%; }
+:global(.jf-blueprint .content) .tbl th[data-col="trial"] { width: 7%; }
+:global(.jf-blueprint .content) .tbl th[data-col="pastDue"] { width: 10%; }
+:global(.jf-blueprint .content) .tbl th[data-col="comp"] { width: 8%; }
+:global(.jf-blueprint .content) .tbl th[data-col="free"] { width: 7%; }
+:global(.jf-blueprint .content) .tbl th[data-col="mrr"] { width: 13%; }
+:global(.jf-blueprint .content) .tbl th[data-col="fresh"] { width: 14%; }
 :global(.jf-blueprint .content) .tbl th,
-:global(.jf-blueprint .content) .tbl td {
-  white-space: nowrap;
+:global(.jf-blueprint .content) .tbl td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:global(.jf-blueprint .content) .tbl thead th {
+  position: sticky;
+  top: var(--by-trade-stick, 0px);
+  z-index: 2;
+  background: var(--paper-deep);
 }
-:global(.jf-blueprint .content) .total td {
-  font-weight: 600;
-  border-top: 1.5px solid var(--ink);
+/* A long trade name ("General Contractor") wraps rather than being cut. */
+:global(.jf-blueprint .content) .tbl td[data-l="Trade"] { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+:global(.jf-blueprint .content) .tbl th :global(button) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* The picked row stays marked while the list below is narrowed to it. */
+:global(.jf-blueprint .content) .row.picked td { background: var(--accent-soft); }
+:global(.jf-blueprint .content) .row.picked td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+
+:global(.jf-blueprint .content) .tbl .zero { color: var(--ink-faint); }
+
+:global(.jf-blueprint .content) .shareTd .bar {
+  display: block;
+  height: 3px;
+  margin-top: 4px;
+  width: 100%;
+  background: var(--ink-line);
 }
-:global(.jf-blueprint .content) :global([data-by-trade].card) {
-  margin-bottom: 24px;
+:global(.jf-blueprint .content) .bar .fill { display: block; height: 100%; margin-left: auto; background: var(--accent); }
+
+:global(.jf-blueprint .content) .tbl .total td { font-weight: 700; border-top: 1.5px solid var(--ink); }
+:global(.jf-blueprint .content) .note.note { margin: 14px 0 0; }
+
+/* "Show empty": a square box and its words. */
+:global(.jf-blueprint .content) .toggle {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 38px; padding: 0 4px;
+  border: 0; background: none; cursor: pointer;
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ink);
+}
+:global(.jf-blueprint .content) .toggle .box { width: 16px; height: 16px; border: 1.5px solid var(--ink); background: var(--paper-deep); }
+:global(.jf-blueprint .content) .toggle[aria-pressed="true"] .box { background: var(--accent); box-shadow: inset 0 0 0 2px var(--paper-deep); }
+:global(.jf-blueprint .content) .toggle:focus-visible { outline: 2px solid var(--sky); outline-offset: 2px; }
+
+/* The trade chip beside "All subscriptions": the console chip, as a button that clears the pick. */
+:global(.jf-blueprint .content) .tradeChip.tradeChip { cursor: pointer; margin-left: 10px; vertical-align: middle; font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; }
+:global(.jf-blueprint .content) .tradeChip .x { margin-left: 6px; font-weight: 700; }
+
+/* The trade select in an opened subscriber. */
+:global(.jf-blueprint .content) .edit.edit { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 14px; }
+:global(.jf-blueprint .content) .edit .editLbl { font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+:global(.jf-blueprint .content) .edit .editNote { font-size: 12.5px; color: var(--muted); }
+:global(.jf-blueprint .content) .edit .setBy { color: var(--accent); font-weight: 600; }
+
+@media (max-width: 860px) {
+  :global(.jf-blueprint .content) .tbl { table-layout: auto; }
+  :global(.jf-blueprint .content) .tbl thead th { position: static; }
+  :global(.jf-blueprint .content) .toggle { height: 44px; }
 }
