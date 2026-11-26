@@ -280,6 +280,7 @@ export function reportSystem(goal: GoalId | null): string {
     "6. Then rank the top three priorities across the whole business by what they would change, how soon they bite, and how doable they are this month for a company of this size.",
     "7. MONEY THAT IS LATE IS THE NEAREST MONEY: when a recorded fact says part of what is owed is late, the FIRST priority is to go and ask for it — the unpaid invoices oldest first, who to call or write to this week.",
     "8. CASH FIRST: if the owner names cash as a worry, cash would last a month or less, or customers pay everything at the end, the FIRST priority is in the cash area, unless the owner's own figures do not agree — then settling them comes first.",
+    "8b. FIGURES THAT DO NOT AGREE FIRST: if a calculated fact says two of the owner's figures do not agree, the FIRST priority (area sales) is to settle which one is right — before any priority built on them.",
     "9. THE OWNER'S WORRY: if a told fact is the owner's worry or what holds them back, one of the top three or an area's reading deals with exactly that and lists that fact in its basedOn.",
     "10. FIT THE TRADE: take up the trade note that bears most on a weakness or a priority, in the words of that trade, and list its id in that part's basedOn. A note is something to find out, never something true of this company, and it never gets a figure.",
     "11. A COUNT OF NOTHING IN JOBFLEX means nothing has been entered there yet, not that the business has none.",

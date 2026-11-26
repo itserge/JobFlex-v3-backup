@@ -183,13 +183,13 @@ function main() {
     ok(/const advised = await adviseFrom\(benchFacts\(c\), c\.goal, await sourcesForAdvice\(\)\);/.test(srv) && !/writeSnapshot|checkSnapshot|writeDecision|checkDecision|getOpenAI/.test(srv), "a case goes through the same one function a tester's own advice goes through, with the same approved sources — the bench has no pipeline of its own");
     ok(/judge\(c, \{ snapshot, dropped: advised\.dropped, critical: advised\.critical \}\)/.test(srv), "the verdict counts what was thrown out in every try");
     const writes = [...srv.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => m[1]);
-    ok(writes.length === 1 && writes[0] === "syncState" && /const key = \(caseId: string\) => `advisor:bench:\$\{caseId\}`;/.test(srv), "the bench writes one kind of row, its own: advisor:bench:<case>");
+    ok(writes.length === 2 && writes.every((w) => w === "syncState") && /const key = \(caseId: string\) => `advisor:bench:\$\{caseId\}`;/.test(srv) && /const reportKey = \(caseId: string\) => `advisor:benchreport:\$\{caseId\}`;/.test(srv), "the bench writes its own rows only: advisor:bench:<case> for the thirty, advisor:benchreport:<case> for the health report's cases");
     ok(!/db\.(?!syncState)\w+\./.test(srv), "it reads no company's records: the cases are made up");
     ok(/scores: \{\}, note: ""/.test(srv), "a new run starts with no scores: the old ones were for a different answer");
     ok(/if \(run\.error === "limit"\) return run;\s*await keep\(run\);/.test(srv), "a run the day's limit stopped keeps nothing: the last run stays");
     const act = code("src/actions/advisorBench.ts");
     const exported = [...act.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]);
-    eq(exported, ["runAdvisorBenchCase", "scoreAdvisorBenchCase"], "two actions: run a case, keep the scores");
+    eq(exported, ["runAdvisorBenchCase", "runAdvisorReportCase", "scoreAdvisorBenchCase"], "three actions: run a case, run a health-report case, keep the scores");
     for (const name of exported) {
       const body = act.slice(act.indexOf(`export async function ${name}(`));
       ok(body.indexOf("const a = await admin();") > 0 && body.indexOf("const a = await admin();") < body.indexOf("try {"), `${name} asks for a platform admin before anything else`);
