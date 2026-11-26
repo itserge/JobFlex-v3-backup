@@ -119,6 +119,21 @@ export function ReportsContent({ rollup }: { rollup: ReportsRollup }) {
         <div className="funnel" id="funnel"></div>
       </div>
 
+      {/* AI DESK CALLS (2026-11-26, the desk audit: "calls in the Reports funnel, tests apart") — what happened on
+          the calls the desk answered in this range, a bar per result. Hidden until the rollup brings them (the
+          fixture has none); test calls are in none of the numbers and are counted in the note under the bars. */}
+      <div className="card rp-card is-hidden" id="deskCard">
+        <div className="rp-head">
+          <div>
+            <div className="card-title">AI desk calls</div>
+            <div className="card-sub">What happened on the calls the desk answered. Test calls are left out.</div>
+          </div>
+          <div className="rp-desk-total" id="deskTotal"></div>
+        </div>
+        <div className="funnel" id="deskCalls"></div>
+        <div className="rp-desk-notes" id="deskNotes"></div>
+      </div>
+
       {/* CREWS */}
       <div className="card rp-card">
         <div className="rp-head">

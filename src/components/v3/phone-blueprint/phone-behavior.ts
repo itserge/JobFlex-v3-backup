@@ -42,7 +42,8 @@
 // stat and the sheet's action bar rather than re-rendering the log. The row
 // stagger plays on first paint only.
 
-import { createLeadFromCall, markCallStepDone } from "@/actions/aiPhoneCalls";
+import { createLeadFromCall, markCallStepDone, markCallTest } from "@/actions/aiPhoneCalls";
+import { callTestWords } from "@/lib/aiDesk/callsReport";
 import { staggerIn } from "@/components/v3/blueprint-shell/list-motion";
 import { CALLS_SEED, type Call, type PhoneStats } from "./phone-data";
 
@@ -293,6 +294,7 @@ export function initPhoneContent(
       "</span>" +
       (c.lead ? '<span class="pstatus lead-flag">lead</span>' : "") +
       (c.desk ? '<span class="pstatus desk-flag">' + esc(c.desk.label) + "</span>" : "") +
+      (c.desk?.test?.on ? '<span class="pstatus test-flag" data-test-flag>test</span>' : "") +
       "</td>" +
       '<td><span class="ph-dur">' +
       fmtDur(c.dur) +
@@ -433,7 +435,8 @@ export function initPhoneContent(
       fmtDur(c.dur) +
       "</span>" +
       (c.lead ? '<span class="pstatus lead-flag" data-lead-badge>lead</span>' : "") +
-      (c.desk ? '<span class="pstatus desk-flag">AI desk · ' + esc(c.desk.label) + "</span>" : "")
+      (c.desk ? '<span class="pstatus desk-flag">AI desk · ' + esc(c.desk.label) + "</span>" : "") +
+      (c.desk?.test?.on ? '<span class="pstatus test-flag" data-test-badge>Test call</span>' : "")
     );
   }
   /** THE RESULT CARD (2026-11-25, lib/aiDesk/callResult): the result, why, the next step, who does it, by when — and
@@ -500,7 +503,25 @@ export function initPhoneContent(
           (a.with ? " · with " + esc(a.with) : "") +
           "</a>"
         : "") +
-      "</div></div>"
+      "</div>" +
+      testHtml(c) +
+      "</div>"
+    );
+  }
+  /** TEST CALLS (2026-11-26, lib/aiDesk/callsReport): the mark, why, and the one button that flips it. A test call is
+   *  left out of Reports and tagged here; nothing else about it changes. */
+  function testHtml(c: Call) {
+    const t = c.desk?.test;
+    if (!t) return "";
+    const words = callTestWords(t);
+    return (
+      '<div class="sh-test" data-call-test="' +
+      (t.on ? "1" : "0") +
+      '">' +
+      (words ? '<span class="sh-res-hint" data-call-test-words>' + esc(words) + "</span>" : "") +
+      '<button class="btn btn-ghost btn--sm" type="button" data-act="test-toggle"><span data-test-lbl>' +
+      (t.on ? "Not a test call" : "Mark as a test call") +
+      "</span></button></div>"
     );
   }
   /** What the desk took down on the call, a row each with its tick (2026-11-21) — the job, who, where, how soon,
@@ -696,6 +717,43 @@ export function initPhoneContent(
     }
   }
 
+  /** "Mark as a test call" / "Not a test call": the desk's section, the sheet's badges and the row's tag follow once
+   *  the write resolves. */
+  let testSaving = false;
+  async function submitTestToggle() {
+    if (testSaving) return;
+    const c = byId(ph.selected);
+    const t = c?.desk?.test;
+    if (!c || !c.desk || !t) return;
+    setCallError(null);
+    testSaving = true;
+    const btn = $<HTMLButtonElement>('[data-act="test-toggle"]');
+    if (btn) btn.disabled = true;
+    try {
+      c.desk.test = await markCallTest(c.id, !t.on);
+      if (ph.selected === c.id) {
+        const sec = $("[data-sheet-desk]");
+        if (sec) sec.outerHTML = deskHtml(c);
+        const badges = $("#shBadges");
+        if (badges) badges.innerHTML = badgesHtml(c);
+      }
+      const cell = $('tr[data-call="' + CSS.escape(c.id) + '"] [data-cell="dir"]');
+      const flag = cell?.querySelector("[data-test-flag]");
+      if (c.desk.test.on && cell && !flag) {
+        const el = document.createElement("span");
+        el.className = "pstatus test-flag";
+        el.setAttribute("data-test-flag", "");
+        el.textContent = "test";
+        cell.appendChild(el);
+      } else if (!c.desk.test.on && flag) flag.remove();
+    } catch (err) {
+      if (btn) btn.disabled = false;
+      setCallError(actionError(err));
+    } finally {
+      testSaving = false;
+    }
+  }
+
   // ================= CLIPBOARD =================
   // The donor's Copy button only relabelled itself. This one writes, and only
   // claims success when the write resolved.
@@ -770,6 +828,9 @@ export function initPhoneContent(
     }
     if (act && act.dataset.act === "step-done") {
       void submitStepDone();
+    }
+    if (act && act.dataset.act === "test-toggle") {
+      void submitTestToggle();
     }
   });
 

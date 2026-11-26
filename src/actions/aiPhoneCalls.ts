@@ -64,3 +64,20 @@ export async function markCallStepDone(callId: string): Promise<{ words: string 
   revalidatePath("/dashboard/phone");
   return { words: r.words };
 }
+
+/**
+ * "Mark as a test call" / "Not a test call" on the Calls page (2026-11-26, lib/aiDesk/callsReport). A test call is
+ * tagged in the log and left out of Reports — and nothing else: its lead, its Inbox entry and the team's reminders
+ * stay, so the whole chain can be tried from one's own phone (the owner's choice). A mark by hand wins over the
+ * automatic one (a call from a team number).
+ */
+export async function markCallTest(callId: string, test: boolean): Promise<{ on: boolean; by: "hand" | "team" | null }> {
+  const { organizationId } = await requireSalesOrManager();
+  await requirePage(organizationId, "phone");
+  const { setCallTest } = await import("@/lib/aiDesk/callsReportServer");
+  const r = await setCallTest(organizationId, String(callId ?? "").slice(0, 60), test === true);
+  if (!r) throw new Error("That call was not found.");
+  revalidatePath("/dashboard/phone");
+  revalidatePath("/dashboard/reports");
+  return r;
+}

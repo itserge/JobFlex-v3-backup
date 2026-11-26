@@ -184,6 +184,14 @@ on the desk, a 44px ink-bordered button on a phone — and one muted line of why
 ("Already called them? This stops the reminders."); once a reminder went, a
 mono annotation line says when. Pressed, only the tag changes ("Done — marked
 by <name>") and the button goes.
+A **test call** (2026-11-26) wears a dashed plain tag — "test" in the log,
+"Test call" in the sheet — a note about the call, not a status, so it takes no
+tone; under the desk's section one muted line says why and one ghost button
+flips the mark. On Reports, **AI desk calls** is a card in the pipeline's own
+language: a row and a track per result, the fill a share of the calls
+answered — booked in the success tone, "wanted a visit — not booked" in the
+warning tone, the rest in the blueprint blue — the total in mono at the
+head's right and one mono line of notes under the bars. No new colours.
 Texting (owner, 2026-10-17) uses the same checklist on the desk and the phone:
 one status line in its tone, then "Set up texting" with Number, Team, Clients
 and Your own texts as rows; the extras stay as two cards at the foot. The

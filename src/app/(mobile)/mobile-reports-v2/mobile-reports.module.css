@@ -513,6 +513,17 @@
 /* Delivered is the only step that is an outcome, so it is the only one that
    takes a status tone. */
 .fnFill.s4 { background: var(--success); }
+/* AI desk calls (2026-11-26): the same tracks, a bar per result — "wanted a visit — not booked" in the warning
+   tone — and one mono line of notes under them (the leads, the desk's own calls, the minutes, the tests left out). */
+.fnFill.dkWarn { background: var(--warning); }
+.dkNotes {
+  display: flex; flex-wrap: wrap; gap: 4px 16px;
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px; font-weight: 600;
+  color: var(--muted);
+}
+.dkNone { padding: 10px 0; font-size: 14px; color: var(--muted); }
 .fnDrop {
   margin-top: 7px;
   font-family: var(--font-mono);
