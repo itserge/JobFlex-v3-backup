@@ -7,21 +7,38 @@
 // target (saveAdvisorGrowth); Ready to grow keeps its own.
 
 import { useState, useTransition } from "react";
-import { saveAdvisorGrowth } from "@/actions/advisor";
+import { saveAdvisorGrowth, saveAdvisorPace } from "@/actions/advisor";
 import { GROWTH_INTRO, MEASURES, PACE_RULE, TARGET_MAX, TARGET_MIN, growthView, type MeasureId } from "@/lib/advisor/growth";
 import { money } from "@/lib/advisor/numbers";
 import { readiness, type Answers, type Pace } from "@/lib/advisor/readiness";
 import type { GrowthInput } from "@/lib/advisor/server";
+import { ROADMAP_NOTE, roadmapOf, type Milestone } from "@/lib/advisor/roadmap";
 import { FACT_WORD, isTopic, type ToldFact } from "@/lib/advisor/snapshot";
 import { AdvisorReady } from "./advisor-ready";
 import s from "./advisor.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+/** "Dec 26, 2026" on the company's clock (UTC when its zone is not known). */
+const dayOf = (iso: string, tz: string | null) => {
+  const d = new Date(iso);
+  try {
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: tz || "UTC" });
+  } catch {
+    return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+  }
+};
+const WHEN: { id: Milestone["when"]; name: string }[] = [
+  { id: "30", name: "The first 30 days" },
+  { id: "60", name: "Days 31 to 60" },
+  { id: "90", name: "Days 61 to 90" },
+  { id: "target", name: "The target" },
+];
+const KIND_WORD: Record<Milestone["kind"], string> = { fix: "Fix first", answer: "Answer", step: "Growth step", check: "Check", target: "Target" };
 
 export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { input: GrowthInput | null; answers: { topic: string; text: string }[]; pace: Pace; hidden: boolean; onAnswered: (a: { topic: string; ask: string; text: string }) => void }) {
   const [record, setRecord] = useState(input?.record ?? null);
   const [measure, setMeasure] = useState<MeasureId | null>(input?.record.measure ?? null);
-  const [amount, setAmount] = useState(input?.record.amount ? String(input.record.amount) : "");
+  const [amount, setAmount] = useState(input?.record.amount ? input.record.amount.toLocaleString("en-US") : "");
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -30,7 +47,23 @@ export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { in
   const given: Answers = {};
   for (const a of answers) if (isTopic(a.topic)) given[a.topic] = a.text;
   const told: ToldFact[] = input ? [...input.told.filter((t) => !t.key.startsWith("q.")), ...answers.filter((a) => isTopic(a.topic)).map((a) => ({ key: `q.${a.topic}`, text: a.text, value: null }))] : [];
-  const view = input && record ? growthView(record, input.nums, told, readiness(given, pace), input.disagree) : null;
+  const ready = readiness(given, pace);
+  const view = input && record ? growthView(record, input.nums, told, ready, input.disagree) : null;
+  // Worked out on the page, on the answers it holds now. "Today" is when the server read the records, so the server's
+  // render and the browser's agree on every date.
+  const plan = view && input ? roadmapOf(view, ready, input.nums.asOf) : null;
+  const choose = (id: string) =>
+    start(async () => {
+      setError(null);
+      setSaved(false);
+      try {
+        const res = await saveAdvisorPace(id);
+        if (!res.ok) return setError(res.error);
+        setRecord(res.record);
+      } catch {
+        setError("That did not go through. Check the connection and try again.");
+      }
+    });
 
   const save = () =>
     start(async () => {
@@ -159,6 +192,9 @@ export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { in
                             </li>
                           ))}
                         </ul>
+                        <button className={cx(s.btn, s.small, plan?.pace === p.id && plan.chosen && s.primary)} type="button" disabled={busy} aria-pressed={plan?.pace === p.id && plan.chosen} onClick={() => choose(p.id)} data-growth-choose={p.id}>
+                          {plan?.pace === p.id && plan.chosen ? "Your pace" : "Plan at this pace"}
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -166,6 +202,91 @@ export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { in
                     {PACE_RULE}
                   </p>
                 </div>
+                {plan ? (
+                  <div className={s.gPlan} data-growth-roadmap data-pace={plan.pace}>
+                    <span className={s.lab}>Your 30, 60 and 90 days{plan.chosen ? `, at the ${plan.paceName.toLowerCase()} pace` : ` — at the careful pace until you pick one`}</span>
+                    <p className={s.sub} data-growth-roadmap-start>
+                      From {dayOf(plan.start, input.timezone)}. {ROADMAP_NOTE}
+                    </p>
+                    {plan.note ? <p className={s.note}>{plan.note}</p> : null}
+                    {WHEN.map((w) => {
+                      const rows = plan.milestones.filter((m) => m.when === w.id);
+                      return rows.length ? (
+                        <div key={w.id} data-growth-when={w.id}>
+                          <span className={s.lab}>{w.name}</span>
+                          <ol className={s.gSteps}>
+                            {rows.map((m) => (
+                              <li key={m.id} data-milestone={m.id} data-kind={m.kind}>
+                                <div className={s.gStepHead}>
+                                  <span className={cx(s.tag, m.kind === "fix" || m.kind === "answer" ? s.tUnknown : m.kind === "check" ? s.tRec : s.tCalc)}>{KIND_WORD[m.kind]}</span>
+                                  <b>{m.title}</b>
+                                  <small>by {dayOf(m.due, input.timezone)}</small>
+                                </div>
+                                <dl className={s.gStepFacts}>
+                                  <div>
+                                    <dt>Who</dt>
+                                    <dd>{m.owner}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>Done when</dt>
+                                    <dd>{m.metric}</dd>
+                                  </div>
+                                  {m.prerequisite ? (
+                                    <div>
+                                      <dt>After</dt>
+                                      <dd>{m.prerequisite}</dd>
+                                    </div>
+                                  ) : null}
+                                  {m.impact ? (
+                                    <div>
+                                      <dt>What it does</dt>
+                                      <dd>{m.impact}</dd>
+                                    </div>
+                                  ) : null}
+                                  <div>
+                                    <dt>How sure</dt>
+                                    <dd>{m.confidence}</dd>
+                                  </div>
+                                </dl>
+                                {m.link ? (
+                                  <a className={s.quiet} href={m.link.href} data-milestone-link>
+                                    Open {m.link.name}
+                                  </a>
+                                ) : null}
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      ) : null;
+                    })}
+                    {plan.checkpoints.length ? (
+                      <div data-growth-checkpoints>
+                        <span className={s.lab}>Decision checkpoints</span>
+                        <ul className={s.list}>
+                          {plan.checkpoints.map((c) => (
+                            <li key={c}>{c}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {plan.risks.length ? (
+                      <div data-growth-risks>
+                        <span className={s.lab}>Risks, and what to do about each</span>
+                        <ul className={s.gNeeds}>
+                          {plan.risks.map((x) => (
+                            <li key={`${x.area}:${x.risk}`} data-risk={x.area}>
+                              <b>{x.area}</b>
+                              <span>
+                                {x.risk}
+                                <small>{x.mitigation}</small>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {view.unknown.length ? (
                   <div data-growth-unknown>
                     <span className={s.lab}>What I cannot work out yet</span>

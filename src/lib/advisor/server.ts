@@ -93,7 +93,7 @@ export async function writeGrowth(org: string, rec: GrowthRecord): Promise<void>
  * told it, and whether two of their figures disagree. The page runs ./growth growthView on it, so a tapped answer
  * shows at once — the same way Ready to grow does.
  */
-export type GrowthInput = { record: GrowthRecord; nums: NumbersRaw; told: ToldFact[]; disagree: boolean };
+export type GrowthInput = { record: GrowthRecord; nums: NumbersRaw; told: ToldFact[]; disagree: boolean; /** The company's clock, for the roadmap's dates. */ timezone: string | null };
 
 // ── stage 11: Today — the owner's ticks on their priorities, one row per company ──────────────────────────────────
 const progressKey = (org: string) => `advisor:progress:${org}`;
@@ -253,7 +253,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
     past: pastPlans(progress, madeAt).map((p) => ({ label: dayLabel(p.madeAt, raw.company.timezone), done: p.done, of: p.of })),
     changes,
   };
-  const growth: GrowthInput = { record: target, nums: nums90, told: all, disagree: facts90.some((f) => f.id === "c.jobSizeGap") };
+  const growth: GrowthInput = { record: target, nums: nums90, told: all, disagree: facts90.some((f) => f.id === "c.jobSizeGap"), timezone: raw.company.timezone };
   return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health, reports, growth);
 }
 
