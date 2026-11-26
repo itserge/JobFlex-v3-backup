@@ -264,6 +264,9 @@
 .root[data-nest] .src[data-src="calculated"] b { color: var(--ink); }
 .root[data-nest] .src[data-src="unknown"] { border-style: dashed; }
 .root[data-nest] .src[data-src="unknown"] b { color: var(--amber); }
+/* A trade note is what to look at in this kind of work, not something about the company: dotted, and muted. */
+.root[data-nest] .src[data-src="trade"] { border-style: dotted; }
+.root[data-nest] .src[data-src="trade"] b { color: var(--ink-muted); }
 .root[data-nest] .todo { display: grid; gap: 7px; margin-top: 4px; }
 .root[data-nest] .todo li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 15px; }
 .root[data-nest] .todo li::before { content: ""; width: 16px; height: 16px; margin-top: 3px; border: 2px solid var(--ink); background: var(--paper-deep); }

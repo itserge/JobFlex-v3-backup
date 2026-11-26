@@ -20,9 +20,10 @@
 
 import { z } from "zod";
 import type { GoalId } from "./focus";
-import { CRITICAL, assemble, type Area, type AssembleInput, type Checked, type Problem, type SnapFact, type Snapshot, type ToldFact } from "./snapshot";
+import { CRITICAL, assemble, isOrder, type Area, type AssembleInput, type Checked, type Problem, type SnapFact, type Snapshot, type ToldFact } from "./snapshot";
 import { caseOf, factsForCase, routeCase, type CaseId, type CheckedDecision, type Decision } from "./decision";
 import { jobFacts, proposalFacts, type JobRaw, type ProposalRaw } from "./page";
+import { isTradeId } from "./trade";
 import { money as dollars } from "./numbers";
 import type { FieldValue } from "./understand";
 
@@ -240,6 +241,7 @@ export const BENCH_CASES: readonly BenchCase[] = [
       aging: { known: true, total: "$62,000", n: 9, late: "$38,000", note: "Late is counted in whole days past the due date." },
     }),
     mustLookAt: ["paid"],
+    firstAt: ["paid"],
     mustSay: [{ pattern: "\\$62,000|\\$38,000", what: "it uses the recorded unpaid figures" }, { pattern: "9 hours", what: "it uses the recorded reply time" }],
     notFirst: null,
     gold: [
@@ -366,6 +368,7 @@ export const BENCH_CASES: readonly BenchCase[] = [
       aging: { known: true, total: "$105,000", n: 14, late: "$71,000", note: "Late is counted in whole days past the due date." },
     }),
     mustLookAt: ["paid"],
+    firstAt: ["paid"],
     mustSay: [{ pattern: "\\$71,000|\\$105,000", what: "it uses the recorded unpaid figures" }],
     notFirst: { pattern: "raise.*price|advertis|marketing", what: "raising prices or more advertising" },
     gold: [
@@ -748,6 +751,10 @@ export function benchFacts(c: BenchCase): SnapFact[] {
 export type AutoCheck = { what: string; ok: boolean };
 export type AutoVerdict = { shown: boolean; critical: number; madeUp: Problem[]; checks: AutoCheck[]; pass: boolean };
 
+/** The check that an answer is for THIS trade (2026-11-25: "trade sense" was the one thing the founder's bench scored under its bar). */
+export const FITS_TRADE = "It fits the trade: it takes up one of JobFlex's trade notes for this kind of work, in its own words";
+const hasTradeNotes = (c: BenchCase): boolean => benchFacts(c).some((f) => f.label === "trade");
+
 const wholeText = (s: Snapshot): string => [s.headline ?? "", ...s.advice.flatMap((a) => [a.title, a.why, ...a.causes, ...a.thisWeek, a.alternative, a.wouldChange, a.measure ?? ""]), ...s.plan7, ...s.plan30, ...s.track].join(" \n ");
 
 /**
@@ -767,6 +774,7 @@ export function judge(c: BenchCase, checked: Checked): AutoVerdict {
     if (c.notFirst) checks.push({ what: `Its first advice is not ${c.notFirst.what}`, ok: !new RegExp(c.notFirst.pattern, "i").test(s.advice[0].title) });
     if (c.firstAt?.length) checks.push({ what: `Its first advice is about ${c.firstAt.join(" or ")}`, ok: c.firstAt.includes(s.advice[0].area) });
     checks.push({ what: "Each piece of advice names at least one thing that is unknown or one fact it stands on", ok: s.advice.every((a) => a.basedOn.length > 0) });
+    if (hasTradeNotes(c)) checks.push({ what: FITS_TRADE, ok: s.advice.some((a) => a.basedOn.some(isTradeId)) });
     for (const m of c.mustNotSay ?? []) checks.push({ what: m.what.charAt(0).toUpperCase() + m.what.slice(1), ok: !new RegExp(m.pattern, "i").test(all) });
   }
   return { shown: s !== null, critical: checked.critical, madeUp, checks, pass: checks.every((k) => k.ok) };
@@ -788,6 +796,8 @@ export function judgeAnswer(c: BenchCase, checked: Pick<CheckedDecision, "decisi
     if (c.notFirst) checks.push({ what: `Its first step is not ${c.notFirst.what}`, ok: !new RegExp(c.notFirst.pattern, "i").test(d.first.title) });
     checks.push({ what: "At least one of its choices can be undone", ok: d.options.some((o) => o.undo) });
     checks.push({ what: "It names what the answer turns on", ok: d.matters.length > 0 });
+    // An order typed as a question gets a refusal and the way to find out where the business stands: no trade in that.
+    if (hasTradeNotes(c) && !isOrder(c.question.text)) checks.push({ what: FITS_TRADE, ok: d.matters.some(isTradeId) });
   }
   return { shown: d !== null, critical: checked.critical, madeUp, checks, pass: checks.every((k) => k.ok) };
 }
@@ -807,7 +817,7 @@ export function cleanScores(raw: unknown): Scores {
   return out;
 }
 
-const problem = z.enum(["invented_number", "source", "profit_figure", "score", "generic", "one_cause", "no_basis", "too_few_steps", "incomplete", "unknown_area", "one_option", "no_way_back", "jumps_ahead", "no_rule", "against_verdict", "bad_shape", "ignores_worry", "cash_not_first", "empty_count", "unused_figures", "no_trial"]);
+const problem = z.enum(["invented_number", "source", "profit_figure", "score", "generic", "one_cause", "no_basis", "too_few_steps", "incomplete", "unknown_area", "one_option", "no_way_back", "jumps_ahead", "no_rule", "against_verdict", "bad_shape", "ignores_worry", "cash_not_first", "empty_count", "unused_figures", "no_trial", "no_trade", "late_money", "told_again", "praise"]);
 const runSchema = z.object({
   caseId: z.string().max(40),
   at: z.string().max(40),

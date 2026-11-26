@@ -436,6 +436,36 @@ function advisorDecision(question: string, again: boolean, withSources: boolean,
   return { status: 200, content: JSON.stringify({ answer: "It depends on how many more years you will run it and on what the payments would do to a thin month.", matters: ["t.worry", "u.cash"], causes: ["The old truck costs more in repairs than a payment would", "A payment every month is hard in a slow season"], options: [{ name: "Lease it", what: "Pay by the month and hand it back at the end.", cost: "A payment every month.", risk: "You own nothing at the end.", undo: true, bestWhen: "Cash is thin or the work may change." }, { name: "Buy it", what: price ? `Pay the ${price} once, or with a loan.` : "Pay for it once, or with a loan.", risk: "The money is gone if the work slows.", undo: false, bestWhen: "You will run it for many years and cash is steady." }], first: { title: "Write down what the old truck cost you in repairs over the last 12 months", why: "You told me cash is your worry, so the monthly cost matters more than the price.", thisWeek: ["Add up the repair bills", "Ask for one lease quote and one purchase quote"] }, rules: ["If the repairs come to more than a year of lease payments, then replace it.", "If they do not, keep the old truck another season."], wouldChange: "How long your cash would last with no money coming in." }) };
 }
 
+/**
+ * A sound stand-in fits the trade (2026-11-25): when the facts carry a trade note, every piece of advice — or the
+ * answer — takes the first one up: its id beside the facts it stands on, and the note's own opening words as one of
+ * the causes. A reply that is not JSON passes through as it is.
+ */
+function withTrade(facts: string, content: string): string {
+  const m = facts.match(/^\[(k\.[a-z]+\.[a-z]+)\] \(trade\) [^:\n]+: [^:\n]+: ([^\n]+?)(?: — Note:|$)/m);
+  if (!m) return content;
+  const cause = `In this trade, check this too: ${m[2]}`.slice(0, 215);
+  try {
+    const reply = JSON.parse(content) as { advice?: { basedOn?: string[]; causes?: string[] }[]; matters?: string[]; causes?: string[] };
+    const take = (o: { causes?: string[] }) => {
+      o.causes = [...(o.causes ?? [])];
+      o.causes.splice(1, 0, cause);
+    };
+    if (Array.isArray(reply.advice)) {
+      for (const a of reply.advice) {
+        a.basedOn = [...(a.basedOn ?? []), m[1]];
+        take(a);
+      }
+    } else if (Array.isArray(reply.matters)) {
+      reply.matters = [...reply.matters, m[1]];
+      take(reply);
+    } else return content;
+    return JSON.stringify(reply);
+  } catch {
+    return content;
+  }
+}
+
 function completion(model: string, content: string) {
   return {
     id: `chatcmpl-fake-${Date.now()}`,
@@ -507,7 +537,7 @@ const server = http.createServer((req, res) => {
       const a = advisorDecision(question, messages.some((m) => m.role === "user" && m.content.startsWith("A checker threw out your answer")), asked.includes("THE SOURCES:"), asked.split("\n\nTHE FACTS:")[1] ?? "");
       console.log(`[fake-openai] advisor answer ${a.status} ← ${JSON.stringify(question.slice(0, 60))}`);
       if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), answer: true, model, messages })}\n`);
-      return send(200, { ...completion(model, a.content), usage: { prompt_tokens: 3400, completion_tokens: 1900, total_tokens: 5300 } });
+      return send(200, { ...completion(model, withTrade(asked, a.content)), usage: { prompt_tokens: 3400, completion_tokens: 1900, total_tokens: 5300 } });
     }
     const factsMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE FACTS:"))?.content;
     if (factsMessage) {
@@ -515,7 +545,7 @@ const server = http.createServer((req, res) => {
       const a = advisorSnapshot(user, messages.some((m) => m.role === "user" && m.content.startsWith("A checker threw out your answer")));
       console.log(`[fake-openai] advisor advice ${a.status} ← ${user.split("\n").length - 1} facts`);
       if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), advice: true, model, messages })}\n`);
-      return send(200, { ...completion(model, a.content), usage: { prompt_tokens: 3200, completion_tokens: 1800, total_tokens: 5000 } });
+      return send(200, { ...completion(model, withTrade(user, a.content)), usage: { prompt_tokens: 3200, completion_tokens: 1800, total_tokens: 5000 } });
     }
     const parts = user.split("THE CONTRACTOR'S TEXT:\n");
     if (parts.length < 2) return send(404, { error: { message: "not the Advisor's prompt" } });
