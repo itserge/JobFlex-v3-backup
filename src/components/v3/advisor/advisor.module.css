@@ -442,6 +442,23 @@
   .root[data-nest] .gForm > button { justify-self: stretch; min-width: 0; }
   .root[data-nest] .gRow, .root[data-nest] .gNeeds li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
+/* Past records from a file (stage 16): the columns to set, and the months kept. */
+.root[data-nest] .hCols { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.root[data-nest] .hCols li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); gap: 10px; align-items: center; padding: 8px 10px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); }
+.root[data-nest] .hCols li[data-sure="no"] { border-color: var(--amber); }
+.root[data-nest] .hCols li b { display: block; font-size: 14.5px; font-weight: 800; overflow-wrap: anywhere; }
+.root[data-nest] .hCols li small { display: block; color: var(--ink-muted); font-size: 12px; overflow-wrap: anywhere; }
+.root[data-nest] .hCols li small.hAsk { color: var(--amber); font-weight: 700; }
+.root[data-nest] .hCols select, .root[data-nest] [data-history-sheet] { min-height: 44px; padding: 6px 10px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper); color: var(--ink); font: 600 14px/1.2 var(--font-sans); }
+.root[data-nest] .hTableWrap { overflow-x: auto; max-width: 100%; border: 1.5px solid var(--ink-line); }
+.root[data-nest] .hTable { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.root[data-nest] .hTable th, .root[data-nest] .hTable td { padding: 6px 10px; border-bottom: 1px solid var(--ink-line); text-align: right; white-space: nowrap; }
+.root[data-nest] .hTable th:first-child { text-align: left; }
+.root[data-nest] .hTable thead th { color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] [data-history-file] { min-height: 44px; font-size: 14px; }
+@media (max-width: 600px) {
+  .root[data-nest] .hCols li { grid-template-columns: minmax(0, 1fr); }
+}
 .root[data-nest] .todayFocus { font-size: 15px; }
 .root[data-nest] .sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 2px solid var(--ink); }
 .root[data-nest] .sum > div { display: grid; gap: 2px; padding: 10px 12px; border-left: 2px solid var(--ink); background: var(--paper-deep); }

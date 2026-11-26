@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 15, of: 25, name: "The Scaling Readiness Report: your target and what it takes" } as const;
+export const ADVISOR_STAGE = { now: 16, of: 25, name: "Your past records: monthly sums from a file" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -103,6 +103,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "On the Growth tab, a “Ready to grow?” card says ready, ready once one thing is fixed, not yet, or that it cannot tell yet — worked out by plain code from your answers, with no score — and what would break first if the work doubled.",
   "Also on the Growth tab: you set a target — how much a month, and whether it counts work sold, completed, invoiced or collected — and plain code works out what it takes from your own figures and JobFlex's records: more jobs a month, crews' worth of work, more proposals at your own win rate, each as a range with how it was worked out. Three paces reach the same target in 12, 6 or 3 months, and Ready to grow decides which one is advised. It never starts from a figure that counts something else.",
   "Pick a pace and the Growth tab lays out your 30, 60 and 90-day roadmap: what to fix first, each growth step as a share of your target, a check on cash and the money on each job before every next step, and the target — each with who, by when, what to look at, how sure it is and where in JobFlex to do it — plus the risks and what to do about each. While Ready to grow says not yet, the 90 days are the fix, not growth.",
+  "On My business you can bring in a past job list, estimates or a money spreadsheet (CSV or Excel). Plain code reads each column, you set what each one is — a date, sold, work completed, invoiced, collected or a cost — and it shows the months and everything it left out (rows without a date, a total row, the same row twice, cancelled work, open estimates) before you keep anything. Only the monthly sums are kept: the file is thrown away, with no customer name or row.",
   "A profit figure you give it stays yours: it explains what such a figure can and cannot mean and asks what it leaves out. It never confirms one, and never states one of its own.",
   "It answers with your choices — one of them always a choice you can undo — what it would do first, and a rule for deciding. Its first step is never the big move itself.",
   "It asks one question at a time, with answers to tap. “I’m not sure” is always an answer.",
@@ -120,6 +121,7 @@ export const ADVISOR_TODAY: readonly string[] = [
 
 export const ADVISOR_NOT_YET: readonly string[] = [
   "Most advice still shows no outside source: the library is small, and where nothing in it fits a point, the advice says it is a reasoned view.",
+  "The sums from your past files are kept and shown, but not yet used in the health report or on the Growth tab. A column whose name the rules do not know is left for you to set: an AI does not read it yet. PDFs are not read.",
   "A health report attaches no outside source yet.",
   "The trade notes for lawn care and landscaping, painting, concrete and plumbing are first drafts, and other trades have none yet: their advice is written without them.",
   "“Ready to grow?” reads only your answers, not your JobFlex records yet. The Growth tab cannot say what extra work ties up in cash: JobFlex does not hold what a job costs before it is paid. A question outside the six gets a general answer, by the same rules.",
