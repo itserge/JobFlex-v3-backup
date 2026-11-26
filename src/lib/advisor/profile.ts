@@ -4,6 +4,7 @@ import "server-only";
 // the facts. Every row carries the company's id and every read asks by it. No JobFlex record is touched.
 import { db } from "@/lib/db";
 import { cleanKeptDecision, type KeptDecision } from "./decision";
+import { cleanKeptReport, type KeptReport } from "./report";
 import { cleanKept, isTopic, isTopicAnswer, type KeptSnapshot, type ToldFact, type TopicId } from "./snapshot";
 import { FIELD_IDS, FIELD_META, cleanDraft, cleanValue, emptyDraft, toFacts, type Draft, type FieldGroup, type FieldId } from "./understand";
 
@@ -35,7 +36,7 @@ export async function writeDraft(org: string, threadId: string, draft: Draft | n
   await db.advisorThread.updateMany({ where: { id: threadId, organizationId: org }, data: { draftJson: draft && draft.fields.length ? JSON.stringify(cleanDraft(draft)) : null } });
 }
 
-export async function addMessage(org: string, threadId: string, role: "owner" | "advisor", body: string, meta: Record<string, unknown> | null = null, kind: "text" | "voice" | "snapshot" | "decision" = "text"): Promise<string> {
+export async function addMessage(org: string, threadId: string, role: "owner" | "advisor", body: string, meta: Record<string, unknown> | null = null, kind: "text" | "voice" | "snapshot" | "decision" | "report" = "text"): Promise<string> {
   const m = await db.advisorMessage.create({ data: { organizationId: org, threadId, role, kind, body: body.slice(0, 8000), metaJson: meta ? JSON.stringify(meta) : null }, select: { id: true } });
   return m.id;
 }
@@ -77,6 +78,12 @@ export async function confirmDraft(org: string, threadId: string, userId: string
 export async function lastOwnerMessageId(org: string, threadId: string): Promise<string | null> {
   const m = await db.advisorMessage.findFirst({ where: { organizationId: org, threadId, role: "owner" }, orderBy: { createdAt: "desc" }, select: { id: true } });
   return m?.id ?? null;
+}
+
+/** When the owner last told the Advisor something and confirmed it — the "as of" of everything labelled told. Null when nothing was. */
+export async function toldAsOf(org: string): Promise<string | null> {
+  const r = await db.advisorFact.findFirst({ where: { organizationId: org, status: "CONFIRMED" }, orderBy: { confirmedAt: "desc" }, select: { confirmedAt: true } });
+  return r ? r.confirmedAt.toISOString() : null;
 }
 
 // ── stage 7: what the first advice is made from, and where it is kept ────────
@@ -157,3 +164,22 @@ export async function latestDecision(org: string): Promise<KeptDecision | null> 
   }
 }
 
+
+// ── stage 14: the Business Health Report ─────────────────────────────────────
+
+/** The report's reading, kept with the facts it stood on that day. A later one is added beside it; none is rewritten (BHA-03). */
+export async function keepReport(org: string, threadId: string, kept: KeptReport, cost: { model: string; promptTokens: number; completionTokens: number; cents: number; dropped: number; critical: number }): Promise<string> {
+  const said = kept.report.priorities.map((p, i) => `${i + 1}. ${p.title}`).join(" ");
+  return addMessage(org, threadId, "advisor", `Health report. ${said}`, { keptReport: kept, ...cost }, "report");
+}
+
+/** The company's newest health report, or null when none was written (or the kept one cannot be read back). */
+export async function latestReport(org: string): Promise<KeptReport | null> {
+  const m = await db.advisorMessage.findFirst({ where: { organizationId: org, role: "advisor", kind: "report" }, orderBy: { createdAt: "desc" }, select: { metaJson: true } });
+  if (!m?.metaJson) return null;
+  try {
+    return cleanKeptReport((JSON.parse(m.metaJson) as { keptReport?: unknown }).keptReport);
+  } catch {
+    return null;
+  }
+}

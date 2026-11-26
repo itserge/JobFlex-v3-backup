@@ -63,6 +63,9 @@ export type LeadsContentOptions = {
   /** Opens a lead's page (2026-09-22): a row click or its Open button. The
    *  scope, the homeowner's words and the estimator buttons live there. */
   navigate?: (href: string) => void;
+  /** The company the sheet belongs to — the staged import rows are kept per company (audit WORK-007), so a
+   *  person who switches company in the same tab never sees, or imports, the other company's batch. */
+  orgId?: string;
 };
 
 /** The only way into a mounted leads sheet from React. */
@@ -226,6 +229,94 @@ export function initLeadsContent(
     saving: false,
   };
   const staged: StagedRow[] = [];
+
+  // ================= THE LIST SURVIVES A LEAD (audit WORK-001, 2026-11-25) =================
+  // Search "smith" → open a lead → browser Back came back to the whole list with
+  // the box empty; so did From JobFlex after a Lead Center record. The list's
+  // choices now ride in the address (`?q=smith&side=jobflex…`, replaceState, the
+  // calendar's way), so Back — and the lead page's "‹ My leads", which reads the
+  // last address from this tab — lands on the same rows. A fresh Leads (the
+  // sidebar) still opens on the whole list, and Clear / emptying the box still
+  // clears. Only non-default choices are written; other parameters (`imported`)
+  // are left as they are.
+  const LIST_KEY = "jf:leads:list";
+  const LIST_PARAMS = ["q", "side", "src", "status", "spec", "tab", "view", "page"] as const;
+  const word = (v: string | null, max = 60) => (v && v.length <= max ? v : null);
+  (function readListAddress() {
+    const p = new URLSearchParams(window.location.search);
+    const q = p.get("q");
+    if (q && q.length <= 100) lstate.query = q;
+    const side = p.get("side");
+    if (side === "jobflex" || side === "own") lstate.side = side;
+    const src = word(p.get("src"));
+    if (src && lstate.side !== "jobflex") lstate.source = src;
+    const status = p.get("status");
+    if (status && /^[A-Z_]{2,24}$/.test(status)) lstate.status = status;
+    lstate.spec = word(p.get("spec"));
+    const tab = p.get("tab");
+    if (tab === "incoming" || tab === "import") lstate.tab = tab;
+    if (p.get("view") === "board") lstate.view = "board";
+    const page = Number(p.get("page"));
+    if (Number.isInteger(page) && page > 1 && page < 10000) lstate.page = page;
+  })();
+  /** Write the list's choices into the address (no navigation) and remember it for "‹ My leads". */
+  function keepListInAddress() {
+    const url = new URL(window.location.href);
+    // Only while this sheet is the page on screen — never rewrite a lead's address.
+    if (url.pathname.replace(/\/+$/, "") !== "/dashboard/leads") return;
+    LIST_PARAMS.forEach((k) => url.searchParams.delete(k));
+    const set = (k: (typeof LIST_PARAMS)[number], v: string | null | false) => {
+      if (v) url.searchParams.set(k, v);
+    };
+    set("q", lstate.query.trim() ? lstate.query : null);
+    set("side", lstate.side || null);
+    set("src", lstate.source);
+    set("status", lstate.status !== "ALL" && lstate.status);
+    set("spec", lstate.spec);
+    set("tab", lstate.tab !== "all" && lstate.tab);
+    set("view", lstate.view === "board" && "board");
+    set("page", lstate.page > 1 && String(lstate.page));
+    const next = url.pathname + url.search + url.hash;
+    if (next !== window.location.pathname + window.location.search + window.location.hash) {
+      window.history.replaceState(window.history.state, "", next);
+    }
+    try {
+      window.sessionStorage.setItem(LIST_KEY, next);
+    } catch {
+      /* storage off (a private window): Back still works from the address */
+    }
+  }
+
+  // ================= STAGED ROWS SURVIVE LEAVING (audit WORK-007, 2026-11-25) =================
+  // The batch lived only in this module, so leaving Import with rows staged
+  // dropped them without a word. They are kept in this tab (sessionStorage, per
+  // company) until they are imported or removed — never sent anywhere, and gone
+  // when the tab closes. Staging still creates no lead and contacts no one.
+  const STAGED_KEY = options.orgId ? "jf:leads:staged:" + options.orgId : null;
+  const isText = (v: unknown) => v === null || v === undefined || (typeof v === "string" && v.length <= 2000);
+  (function readStaged() {
+    if (!STAGED_KEY) return;
+    try {
+      const raw = JSON.parse(window.sessionStorage.getItem(STAGED_KEY) || "[]") as unknown;
+      if (!Array.isArray(raw)) return;
+      raw.slice(0, 500).forEach((r: Record<string, unknown>) => {
+        if (!r || typeof r.name !== "string" || !r.name.trim() || typeof r.source !== "string") return;
+        if (![r.email, r.phone, r.project, r.description, r.address, r.city, r.state, r.zip].every(isText)) return;
+        staged.push(r as unknown as StagedRow);
+      });
+    } catch {
+      /* unreadable or storage off: start empty */
+    }
+  })();
+  function keepStaged() {
+    if (!STAGED_KEY) return;
+    try {
+      if (staged.length) window.sessionStorage.setItem(STAGED_KEY, JSON.stringify(staged));
+      else window.sessionStorage.removeItem(STAGED_KEY);
+    } catch {
+      /* storage off or full: the rows stay on screen for this visit */
+    }
+  }
 
   // ================= FAILURE SURFACES =================
   /** Errors that have a dialog / panel of their own land in a boxed line. */
@@ -466,7 +557,7 @@ export function initLeadsContent(
           ? '<i class="flt-dot" style="--dot:' + now.tone + '" aria-hidden="true"></i>' + esc(now.label) + ' <span class="flt-n">' + now.count + "</span>"
           : 'All <span class="flt-n">' + own + "</span>";
       if (menu)
-        menu.innerHTML = [{ key: "", label: "All sources", tone: "", count: own }]
+        menu.innerHTML = [{ key: "", label: "All your sources", tone: "", count: own }]
           .concat(counts)
           .map(function (c) {
             const sel = (lstate.source ?? "") === c.key;
@@ -569,6 +660,7 @@ export function initLeadsContent(
       ' aria-label="Next"><svg class="ic rot-r"><use href="#i-chev"/></svg></button>';
   }
   function renderTable() {
+    keepListInAddress();
     const rows = filtered();
     const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
     if (lstate.page > pages) lstate.page = pages;
@@ -935,6 +1027,8 @@ export function initLeadsContent(
     $("#inboxEmpty")?.classList.toggle("is-hidden", offersData.length + incoming().length !== 0);
   }
   function renderStaged() {
+    keepStaged();
+    $("#stagedKeep")?.classList.toggle("is-hidden", staged.length === 0);
     const count = $("#stagedCount");
     if (count) count.textContent = String(staged.length);
     // The card is a permanent column of the import row, so "empty" is a state
@@ -1084,6 +1178,7 @@ export function initLeadsContent(
   function switchTab(name: string) {
     const arriving = lstate.tab !== name;
     lstate.tab = name;
+    keepListInAddress();
     root.querySelectorAll<HTMLElement>("#lTabs .ptab").forEach(function (t) {
       t.classList.toggle("active", t.dataset.tab === name);
     });
@@ -1232,18 +1327,22 @@ export function initLeadsContent(
       renderBoard();
     }
   });
-  onEl($("#vSwitch"), "click", function (e) {
-    const btn = (e.target as HTMLElement).closest<HTMLElement>(".vsw-btn");
-    if (!btn) return;
-    lstate.view = btn.dataset.view || "table";
+  function showView(view: string) {
+    lstate.view = view === "board" ? "board" : "table";
     root.querySelectorAll<HTMLElement>("#vSwitch .vsw-btn").forEach(function (b) {
-      b.classList.toggle("active", b === btn);
+      b.classList.toggle("active", (b.dataset.view || "table") === lstate.view);
     });
     $("#tableView")?.classList.toggle("is-hidden", lstate.view !== "table");
     $("#boardView")?.classList.toggle("is-hidden", lstate.view !== "board");
     // The board is display:none until now, so every width it could have been
     // measured on was zero — the rail can only be sized once it is on screen.
     if (lstate.view === "board") syncRail();
+    keepListInAddress();
+  }
+  onEl($("#vSwitch"), "click", function (e) {
+    const btn = (e.target as HTMLElement).closest<HTMLElement>(".vsw-btn");
+    if (!btn) return;
+    showView(btn.dataset.view || "table");
   });
 
   // ================= BOARD RAIL: HORIZONTAL SCROLL CONTROL =================
@@ -1467,11 +1566,23 @@ export function initLeadsContent(
           source: r.source as "MANUAL" | "EMAIL" | "IMPORT",
         })),
       );
+      const made = staged.length;
       staged.length = 0;
       setBusy("#importBtn", false, "", "Import leads");
       renderStaged();
+      // The new leads come first in My leads (newest first) — clear the list's
+      // search and filters so none of them is hidden behind an old choice.
+      lstate.query = "";
+      lstate.side = "";
+      lstate.source = null;
+      lstate.status = "ALL";
+      lstate.spec = null;
+      lstate.page = 1;
+      const box = root.querySelector<HTMLInputElement>("#lSearch");
+      if (box) box.value = "";
       switchTab("all");
       refresh();
+      toast("Imported " + made + " lead" + (made === 1 ? "" : "s") + " — they're at the top of My leads.");
     } catch (err) {
       setBusy("#importBtn", false, "", "Import leads");
       setErr("#impErr", actionError(err));
@@ -1736,7 +1847,16 @@ export function initLeadsContent(
   });
 
   // ================= INITIALIZATION =================
+  if (lSearch && lstate.query) lSearch.value = lstate.query;
   renderLeads();
+  renderStaged();
+  if (lstate.view === "board") showView("board");
+  if (lstate.tab !== "all") {
+    // switchTab only moves the panels when the tab CHANGES — start it from "all".
+    const kept = lstate.tab;
+    lstate.tab = "all";
+    switchTab(kept);
+  }
   // The lists ARRIVE here and only here — later repaints are patches, not
   // arrivals, so they do not re-stagger (blueprint-shell/list-motion).
   staggerList("#leadTableBody");

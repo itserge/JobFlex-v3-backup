@@ -346,6 +346,53 @@
 .root[data-nest] .tabs button:first-child { border-left: 0; }
 .root[data-nest] .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .root[data-nest] .tabs button:hover:not([aria-pressed="true"]) { background: var(--paper-deep); }
+/* The Business Health Report's frame (stage 14): eight areas, each closed until opened. */
+.root[data-nest] .hAreas { display: grid; gap: 0; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .hArea { border-top: 2px solid var(--ink); }
+.root[data-nest] .hArea:first-child { border-top: 0; }
+.root[data-nest] .hArea > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 48px; padding: 10px 12px; cursor: pointer; list-style: none; }
+.root[data-nest] .hArea > summary::-webkit-details-marker { display: none; }
+.root[data-nest] .hArea > summary::before { content: "+"; width: 16px; font: 900 16px/1 var(--font-mono); }
+.root[data-nest] .hArea[open] > summary::before { content: "−"; }
+.root[data-nest] .hArea[open] > summary { background: var(--paper-deep); border-bottom: 1.5px solid var(--ink-line); }
+.root[data-nest] .hArea > summary b { font-size: 15px; font-weight: 900; }
+.root[data-nest] .hArea > summary small { margin-left: auto; color: var(--ink-muted); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.root[data-nest] .hBody { display: grid; gap: 12px; min-width: 0; padding: 12px; }
+.root[data-nest] .hFacts, .root[data-nest] .hAsks, .root[data-nest] .hTrends { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.root[data-nest] .hFact { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 8px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hFact b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.root[data-nest] .hFact[data-src="told"] b { color: var(--emerald); }
+.root[data-nest] .hFact[data-src="calculated"] b { color: var(--ink); }
+.root[data-nest] .hFact small { display: block; margin-top: 2px; color: var(--ink-muted); font-size: 12px; }
+.root[data-nest] .hAsks li { display: grid; gap: 6px; padding: 8px; border: 1.5px dashed var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hTrends li { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: baseline; padding: 6px 8px; border: 1.5px solid var(--ink); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hTrends small { display: block; color: var(--ink-muted); font: 700 10px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.root[data-nest] .hTrends i { font-style: normal; font-weight: 800; }
+.root[data-nest] .hUrgency { color: var(--rose); background: color-mix(in srgb, var(--rose) 8%, var(--paper-deep)); }
+.root[data-nest] .hUrgency[data-report-urgency="soon"] { color: var(--amber); background: color-mix(in srgb, var(--amber) 10%, var(--paper-deep)); }
+.root[data-nest] .hUrgency[data-report-urgency="watch"] { color: var(--ink-muted); background: var(--paper-deep); }
+.root[data-nest] .hReading { display: grid; gap: 8px; padding: 10px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .hPoints { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.root[data-nest] .hPoints li { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; align-items: baseline; font-size: 14px; }
+.root[data-nest] .hPoints b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--emerald); }
+.root[data-nest] .hPoints li[data-kind="weakness"] b { color: var(--rose); }
+.root[data-nest] .hNext { font-size: 14px; }
+.root[data-nest] .hTop { display: grid; gap: 8px; margin: 4px 0 0; padding: 0; list-style: none; }
+.root[data-nest] .hTop li { display: grid; gap: 6px; padding: 12px; border: 2px solid var(--ink); background: var(--paper); font-size: 14px; }
+.root[data-nest] .hTopHead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.root[data-nest] .hTopHead i { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--paper); font: 900 13px/1 var(--font-sans); font-style: normal; }
+.root[data-nest] .hTopHead b { flex: 1 1 200px; font-size: 15.5px; font-weight: 900; line-height: 1.25; }
+.root[data-nest] .hPlan { display: grid; gap: 14px; }
+.root[data-nest] .hRules { border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
+.root[data-nest] .hRules > summary { min-height: 44px; padding: 10px 12px; cursor: pointer; font-weight: 700; }
+.root[data-nest] .hActions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 600px) {
+  .root[data-nest] .hFact { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .root[data-nest] .hTrends li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .root[data-nest] .hTrends li b, .root[data-nest] .hTrends li i { grid-column: 1 / -1; }
+  .root[data-nest] .hArea > summary small { margin-left: 0; flex-basis: 100%; }
+  .root[data-nest] .hActions .btn { flex: 1 1 100%; }
+}
 .root[data-nest] .todayFocus { font-size: 15px; }
 .root[data-nest] .sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 2px solid var(--ink); }
 .root[data-nest] .sum > div { display: grid; gap: 2px; padding: 10px 12px; border-left: 2px solid var(--ink); background: var(--paper-deep); }

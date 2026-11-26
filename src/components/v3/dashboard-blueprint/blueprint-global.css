@@ -454,6 +454,10 @@ body:has(.jf-blueprint) {
   padding: 22px 12px; text-align: center;
   font-family: var(--font-mono); font-size: 11px; color: var(--ink-muted);
 }
+/* A record's hint is its own words (an email, a city, a client's name) — kept as written, not upper-cased. */
+.jf-blueprint .cmdk-item-h--rec { font-family: var(--font-sans), sans-serif; font-size: 11.5px; letter-spacing: 0; text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* "Searching…" under the page matches while the record search is out. */
+.jf-blueprint .cmdk-empty--soft { padding: 12px; color: var(--ink-faint); }
 
 /* The topbar field is a button now — keep it looking like the field it was. */
 .jf-blueprint .search-ph { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-faint); }

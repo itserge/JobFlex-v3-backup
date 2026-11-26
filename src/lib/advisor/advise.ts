@@ -15,6 +15,8 @@ import type { GoalId } from "./focus";
 import { addSpend, readMeter } from "./meterServer";
 import { checkSnapshot, fitSources, type Dropped, type Problem, type SnapFact, type SnapSource, type Snapshot } from "./snapshot";
 import { writeSnapshot } from "./snapshotServer";
+import { checkReport, type Report } from "./report";
+import { writeReport } from "./reportServer";
 
 type Cost = { model: string | null; promptTokens: number; completionTokens: number; cents: number; tries: number };
 type Tally = Cost & { dropped: Dropped[]; critical: number };
@@ -115,4 +117,20 @@ export async function decideFrom(question: string, facts: SnapFact[], goal: Goal
   if (!res.ok) return res;
   const { value, ...rest } = res;
   return { ...rest, decision: value };
+}
+
+export type Reported = (({ ok: true; report: Report } & Tally) | Refusal);
+
+/** The Business Health Report's reading (stage 14), from the report's facts (./report reportFacts). The same one path. */
+export async function reportFrom(facts: SnapFact[], goal: GoalId | null): Promise<Reported> {
+  const res = await twoTries(
+    (fix, parts, previous) => writeReport(facts, goal, fix, parts, previous),
+    (raw) => {
+      const c = checkReport(raw, facts, goal);
+      return { value: c.report, dropped: c.dropped, critical: c.critical, again: c.again };
+    },
+  );
+  if (!res.ok) return res;
+  const { value, ...rest } = res;
+  return { ...rest, report: value };
 }

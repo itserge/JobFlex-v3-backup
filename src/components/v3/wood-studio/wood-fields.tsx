@@ -165,6 +165,32 @@ export function Note({ tone, title, children, basis }: { tone: "ok" | "info" | "
   );
 }
 
+/** A section's own head (2026-11-25, the owner's design): its name, one line under it, its buttons on the right. */
+export function SectionHead({ title, sub, children }: { title: string; sub?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className={s.sectHead}>
+      <div style={{ minWidth: 0 }}>
+        <h2 className={s.sectTitle}>{title}</h2>
+        {sub ? <p className={s.sectSub}>{sub}</p> : null}
+      </div>
+      {children ? <div className={s.headActions}>{children}</div> : null}
+    </div>
+  );
+}
+
+/** A section's two or three views, as underlined words (My woodshop: Equipment · Team · Overhead). */
+export function SubTabs<T extends string>({ value, options, onChange, label, name }: { value: T; options: ReadonlyArray<{ id: T; label: string }>; onChange: (v: T) => void; label: string; name: string }) {
+  return (
+    <div className={s.subTabs} role="tablist" aria-label={label} data-wood-subtabs={name}>
+      {options.map((o) => (
+        <button key={o.id} type="button" role="tab" aria-selected={o.id === value} data-wood-subtab={o.id} onClick={() => onChange(o.id)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** Download a text or data URL as a file (the dashboard, not an artifact: a plain link download works here). */
 export function download(name: string, data: string, type = "text/plain") {
   const url = data.startsWith("data:") ? data : URL.createObjectURL(new Blob([data], { type }));

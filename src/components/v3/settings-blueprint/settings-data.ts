@@ -1182,6 +1182,11 @@ export const DESK_COPY = {
   statCalls: 'Calls this month',
   statVoice: 'Voice',
   progressWords: (n: number) => `${n} of 4 set up`,
+  // what the desk can do on a call right now (2026-11-26, the desk audit's "readiness per task")
+  tasksTitle: 'On a call right now',
+  tasksSub: 'What the desk can do if someone calls this minute — and why not, where it can\'t.',
+  tasksOpen: (t: string) => `Open ${t}`,
+  tasksCount: (ok: number, n: number) => `${ok} of ${n} ready`,
   // the setup as a checklist (owner, 2026-10-16): every step a row that says it opens
   checklistTitle: 'Set up the desk',
   stepOpen: 'Open',
@@ -1262,21 +1267,34 @@ export const DESK_COPY = {
   helloFix: 'Use the standard hello',
   helloFixing: 'Saving\u2026',
   setupSiteLabel: 'Your website',
-  setupSite: 'Set up my desk from my website',
-  setupSiteBusy: 'Reading your site and setting up\u2026',
-  setupSiteSub: 'JobFlex reads your site and fills in everything the desk needs to answer a call and win the job \u2014 what you do, where, your hours, the prices you publish, the questions callers ask \u2014 then shows you the parts to check. It replaces what the desk knows now, and it is on your calls at once.',
-  setupSiteAsk: 'This replaces what the desk knows now with what your website says.',
-  setupSiteYes: 'Yes, set it up from my website',
+  // ONE website path, with a preview (2026-11-26, the desk audit: "one company-knowledge path with preview + Apply").
+  setupSite: 'Read my website',
+  setupSiteBusy: 'Reading your site\u2026',
+  setupSiteSub: 'JobFlex reads your site and shows you what the desk would say \u2014 what you do, where, your hours, the prices you publish, the questions callers ask. Nothing changes on your calls until you press Apply.',
+  webTitle: (site: string, pages: number) => `From ${site} \u00b7 ${pages} page${pages === 1 ? '' : 's'} read`,
+  webNotLive: 'Not on your calls yet',
+  webSub: 'This is what the desk would say. Read it over, then apply it or leave the desk as it is.',
+  webColPart: 'Part',
+  webColNext: 'The desk would say',
+  webColNow: 'It says now',
+  webNowNone: 'Nothing yet',
+  webSame: 'Same as now',
+  webReplaces: 'Applying replaces what the desk knows now with this.',
+  webToCheck: (n: number) => (n ? `${n} part${n === 1 ? ' is' : 's are'} marked \u201cCheck this\u201d after you apply \u2014 prices, hours and anything your site does not say.` : 'Nothing will be left to check.'),
+  webApply: 'Apply to the desk',
+  webApplying: 'Applying\u2026',
+  webBoxOnly: 'Only add the description to my box',
+  webDiscard: 'Discard',
+  webDiscarded: 'Discarded \u2014 the desk is as it was.',
+  webInBox: 'The site\u2019s description is in the box below. Check every line, then press Write it professionally. Nothing changed on your calls.',
   liveNow: (kind: string, when: string) => `On your calls now: ${kind}${when ? ` \u00b7 saved ${when}` : ''}`,
   liveNone: 'No setup saved yet \u2014 the desk answers from your company details only.',
   notLiveKind: (saved: string) => `Not on your calls yet \u2014 calls still answer as ${saved}. Press Preset the desk to switch.`,
   notLiveBrief: 'Not on your calls yet \u2014 press Write it professionally and the desk answers from this.',
   siteTitle: 'Have a website? Start from it',
-  siteSub: 'JobFlex reads your site and writes what it says into the box below — then you check it, add what\u2019s missing and press Write it professionally.',
+  siteSub: 'Read it in Quick setup at the top \u2014 you see what the desk would say before anything changes, and you can put just the description in this box.',
   sitePlaceholder: 'yourcompany.com',
-  siteRead: 'Read my website',
-  siteReading: 'Reading…',
-  siteDone: (site: string, pages: number) => `Read ${pages} page${pages === 1 ? '' : 's'} of ${site} — it\u2019s in the box. Check every line, then press Write it professionally.`,
+  siteGo: 'Go to Quick setup',
   coverageTitle: 'Covered so far',
   writePro: 'Write it professionally',
   rewritePro: 'Write it again from this',
@@ -1682,6 +1700,23 @@ export interface DeskSettingsData {
   /** Call backs (2026-11-23, lib/aiDesk/callBack): the desk calls a caller back itself when they ask — the switch,
    *  and whether the desk could dial now (the same test as Call new leads). */
   callBacks: { on: boolean; ready: boolean; why: string | null };
+  /** What the desk can do on a call RIGHT NOW (2026-11-26, the desk audit's "readiness per task instead of 4 of 4" —
+   *  components/v3/ai-desk/desk-overview deskTasks): the live desk is connected, where it books from and whether a
+   *  time is open at all, and whether the company's number may text a caller. Absent on a fixture. */
+  tasks?: DeskTaskFacts;
+}
+
+export interface DeskTaskFacts {
+  /** The voice server is connected: the desk talks. False = callers are asked to leave a recording. */
+  live: boolean;
+  /** Where the desk books from (lib/deskHours): the weekly open hours, or only hours someone reserved. */
+  hoursMode: "open-hours" | "reserved";
+  /** How many reservations there are — "Only hours we reserve" with none books nothing. */
+  reserved: number;
+  /** Open times the desk could offer in the next 14 days (up to six are looked for); null = not looked (booking off). */
+  openTimes: number | null;
+  /** The company's number may text a caller (a registered number, on the plan): the booking's text confirmation. */
+  canText: boolean;
 }
 
 export interface DeskMinutesData {

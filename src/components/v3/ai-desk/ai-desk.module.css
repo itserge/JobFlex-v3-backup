@@ -476,6 +476,96 @@
   color: var(--k-blue);
 }
 
+/* ── the lights: what the desk can do on a call right now (2026-11-26) ─────
+   One framed card above the setup checklist. Its head: the title, one muted line, "N of 7 ready". Then a row per
+   task: its stamp (Ready in the ok tone, Not now in the warning tone, Off in the plain frame — the state is the word,
+   the colour only repeats it), the task in ink, the reason under it, and — when a setup step fixes it — a button to
+   that step at the row's end. No new colours. */
+.tasks {
+  min-width: 0;
+  border: var(--k-frame);
+  border-radius: var(--k-r);
+  background: var(--k-sheet);
+  box-shadow: var(--k-card-shadow);
+}
+.tasksHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 16px 22px;
+  border-bottom: var(--k-frame);
+}
+.tasksTitles {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.desk .tasksTitles h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 900;
+  line-height: 1.2;
+  color: var(--k-ink);
+}
+.taskList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 22px;
+  border-bottom: var(--k-frame-thin);
+}
+.task:last-child {
+  border-bottom: 0;
+}
+.task .chip {
+  justify-self: start;
+}
+.taskText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.taskName {
+  font-size: 14.5px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--k-ink);
+}
+.taskWords {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--k-muted);
+  overflow-wrap: anywhere;
+}
+.task[data-light="warn"] .taskWords {
+  color: var(--k-warn-dark);
+}
+.taskGo {
+  white-space: nowrap;
+}
+@media (max-width: 700px) {
+  .tasksHead {
+    padding: 14px 16px;
+  }
+  .task {
+    grid-template-columns: 84px minmax(0, 1fr);
+    padding: 12px 16px;
+  }
+  .taskGo {
+    grid-column: 2;
+    justify-self: start;
+    min-height: 44px;
+  }
+}
+
 /* ── a part, as a card ─────────────────────────────────────────────────── */
 .panel {
   display: grid;
@@ -2363,6 +2453,101 @@
 .quickOk {
   color: var(--k-ok-dark);
   font-weight: 600;
+}
+/* THE WEBSITE PREVIEW (2026-11-26, the desk audit: "one company-knowledge path with preview + Apply"). A framed
+   panel under Quick setup's website row, in the warning tone's frame while it is only a preview: where it came from,
+   the stamp "Not on your calls yet", then a row per part — the part's name in annotation type, what the desk WOULD
+   say in ink, and what it says now, muted, under it. The buttons: Apply (the one primary), the description only, and
+   Discard. No new colours. */
+.web {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  border: 2px solid var(--k-warn);
+  border-left-width: 6px;
+  border-radius: var(--k-r);
+  background: var(--k-sheet);
+}
+.webHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.webTitle {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--k-ink);
+  overflow-wrap: anywhere;
+}
+.webRows {
+  margin: 0;
+  border: 1.5px solid var(--k-ink);
+  border-radius: var(--k-r);
+}
+.webRow {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 4px 14px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--k-ink);
+}
+.webRow:last-child {
+  border-bottom: 0;
+}
+.webRow dt {
+  grid-row: 1 / span 2;
+  padding-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  text-transform: uppercase;
+  color: var(--k-muted);
+}
+.webRow dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.webNext {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--k-ink);
+}
+.webNow {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--k-muted);
+}
+.webNowLbl {
+  margin-right: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.webRow[data-changed="0"] .webNext {
+  font-weight: 500;
+}
+@media (max-width: 700px) {
+  .web {
+    padding: 12px;
+  }
+  .webRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .webRow dt {
+    grid-row: auto;
+  }
+  .web .acts .btn.btn {
+    min-height: 44px;
+  }
 }
 /* What is on the screen and not on the calls yet. */
 .notLive {
