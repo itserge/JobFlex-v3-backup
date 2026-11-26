@@ -466,6 +466,39 @@ function withTrade(facts: string, content: string): string {
   }
 }
 
+/**
+ * The Business Health Report's reading (stage 14 part 2), written from whichever facts it is handed: a sound report
+ * with two lines a checker must throw out — praise with nothing to compare it to, and a figure of its own.
+ */
+function advisorReport(facts: string): { status: number; content: string } {
+  const has = (id: string) => facts.includes(`[${id}]`);
+  const pick = (...ids: string[]) => ids.filter(has);
+  const late = /\[n\.owed\][^\n]*is late/.test(facts);
+  const note = facts.match(/^\[(k\.[a-z]+\.[a-z]+)\] \(trade\) [^:\n]+: [^:\n]+: ([^\n]+?)(?: — Note:|$)/m);
+  const cashOn = pick("n.owed", "t.worry", "t.q.terms", "u.terms", "t.q.cash", "u.cash", "u.collected");
+  const first = late
+    ? { area: "cash", title: "Go after the money that is late, oldest invoice first", why: `It is money already earned and the nearest money you have.${note ? ` In this trade, check this too: ${note[2]}`.slice(0, 300) : ""}`, firstStep: "Call the customers on the oldest unpaid invoices this week and ask what holds the payment", basedOn: [...cashOn, ...(note ? [note[1]] : [])] }
+    : { area: "cash", title: "Find out how long your money takes to come in", why: `I do not know how your customers pay you, and more work means more going out before they do.${note ? ` In this trade, check this too: ${note[2]}`.slice(0, 300) : ""}`, firstStep: "List the last 5 finished jobs with the day each was paid in full", basedOn: [...cashOn, ...(note ? [note[1]] : [])] };
+  const report = {
+    summary: "The work is coming in, but how fast the money follows and what a job costs are not known yet, so what you keep cannot be judged.",
+    areas: [
+      { id: "cash", strengths: [], weaknesses: ["I cannot see how long a customer takes to pay after a job is finished."], urgency: "now", next: "List the last 5 finished jobs with the day each was paid in full.", basedOn: cashOn },
+      { id: "profit", strengths: [], weaknesses: ["I cannot see what a job costs, so what is kept is not known."], urgency: "soon", next: "Write down labor and materials for the last 5 jobs beside their price.", basedOn: pick("u.costs", "u.jobCost", "t.q.jobCost", "n.costs") },
+      { id: "sales", strengths: ["You have strong sales."], weaknesses: ["I cannot see how many of your proposals are won."], urgency: "watch", next: "Enter each new proposal and whether it was accepted.", basedOn: pick("r.leads", "r.proposals", "u.winRate", "n.winRate", "u.sold", "n.sold") },
+    ],
+    priorities: [
+      first,
+      { area: "profit", title: "Write down what the last 5 jobs cost", why: "No cost is recorded, so nobody can say what a job leaves after it is paid for.", firstStep: "Take the last 5 finished jobs and write labor and materials beside the price", basedOn: pick("u.costs", "u.jobCost", "t.q.jobCost", "n.costs", "u.profit") },
+      { area: "team", title: "List what comes to you in a week and hand one kind over", why: "What only the owner can do sets how much work the company can carry, and I do not know where your week goes.", firstStep: "Keep a list for 5 working days of every question that reaches you", basedOn: pick("t.holdsBack", "u.ownerTime", "t.q.ownerTime", "t.crews") },
+    ],
+    consequences: ["If money keeps coming in after the work, every new job is paid for by you first.", "Fixing this could add $50,000 a month."],
+    plan7: ["List the last 5 finished jobs with the day each was paid", "Write labor and materials beside the price of each"],
+    plan30: ["Change how new jobs are paid if the money comes late"],
+    plan90: ["Look again at what the jobs left after their costs"],
+  };
+  return { status: 200, content: JSON.stringify(report) };
+}
+
 function completion(model: string, content: string) {
   return {
     id: `chatcmpl-fake-${Date.now()}`,
@@ -538,6 +571,13 @@ const server = http.createServer((req, res) => {
       console.log(`[fake-openai] advisor answer ${a.status} ← ${JSON.stringify(question.slice(0, 60))}`);
       if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), answer: true, model, messages })}\n`);
       return send(200, { ...completion(model, withTrade(asked, a.content)), usage: { prompt_tokens: 3400, completion_tokens: 1900, total_tokens: 5300 } });
+    }
+    const reportMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE FACTS FOR THE HEALTH REPORT:"))?.content;
+    if (reportMessage) {
+      const a = advisorReport(reportMessage);
+      console.log(`[fake-openai] advisor health report ${a.status} ← ${reportMessage.split("\n").length - 1} facts`);
+      if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), report: true, model, messages })}\n`);
+      return send(200, { ...completion(model, a.content), usage: { prompt_tokens: 3600, completion_tokens: 2000, total_tokens: 5600 } });
     }
     const factsMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE FACTS:"))?.content;
     if (factsMessage) {

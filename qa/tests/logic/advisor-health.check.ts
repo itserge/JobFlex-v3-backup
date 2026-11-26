@@ -185,13 +185,13 @@ function main() {
     const page = code("src/components/v3/advisor/advisor-page.tsx");
     ok(/\{ id: "health", label: "Health report" \}/.test(page) && /<AdvisorHealth health=\{view\.health\}/.test(page) && /hidden=\{tab !== "health"\}/.test(page) && /onAnswer=\{answerQuestion\}/.test(page), "the page has the tab, and a tapped answer is kept by the same action as the Advisor's other questions");
     const ui = code("src/components/v3/advisor/advisor-health.tsx");
-    ok(/\{HEALTH_INTRO\}/.test(ui) && /\{CONFIDENCE_RULE\}/.test(ui) && /\{TREND_RULE\}/.test(ui) && /\{HEALTH_NEXT\}/.test(ui), "the page prints what the report is, both rules, and what is not built yet");
+    ok(/\{HEALTH_INTRO\}/.test(ui) && /\{CONFIDENCE_RULE\}/.test(ui) && /\{TREND_RULE\}/.test(ui) && /\{ready \? HEALTH_NEXT : NOT_READY\}/.test(ui), "the page prints what the frame is, both rules, and what the reading is — or what is needed before one can be written");
     ok(/Discuss this with the Advisor/.test(ui) && /Add missing information/.test(ui) && /data-health-answer=\{o\}/.test(ui) && /onClick=\{\(\) => onAnswer\(u\.ask!\.topic, o\)\}/.test(ui), "UX-10: 'Discuss this with the Advisor', 'Add missing information', and answers that are tapped, not typed");
     ok(/<details className=\{s\.hArea\}/.test(ui) && /data-health-standing/.test(ui) && ui.indexOf("data-health-standing") < ui.indexOf("data-health-areas"), "a one-screen summary first; each area opens for its detail");
     ok(/Records as of \{health\.recordsAsOf\}/.test(ui) && /you last told me something on/.test(ui), "the as-of dates are on the page");
-    ok(!/makeAdvisor|askAdvisor|getOpenAI/.test(ui) && /Nothing on this page is an opinion or a score\./.test(HEALTH_INTRO) && /is the next step and is not built yet/.test(HEALTH_NEXT), "this part asks no AI anything, and says so");
+    ok(!/getOpenAI|@\/actions\//.test(ui) && /The facts carry no opinion and no score\./.test(HEALTH_INTRO) && /An AI writes that reading and code checks it against the facts above/.test(HEALTH_NEXT) && /part of the day's AI limit/.test(HEALTH_NEXT), "the frame itself asks no AI anything; the page says the reading is an AI's, checked by code, and costs part of the day's limit");
     ok(ADVISOR_STAGE.now >= 14 && ADVISOR_STAGE.of === 25, "stage 14 or later, of 25");
-    ok(ADVISOR_TODAY.some((l) => /A Health report tab sorts every fact into eight areas/.test(l) && /it gives no score/.test(l)) && ADVISOR_NOT_YET.some((l) => /The Health report has no reading of its own yet/.test(l)), "what works today says the report's frame; what is not there yet says its reading and its history");
+    ok(ADVISOR_TODAY.some((l) => /A Health report tab sorts every fact into eight areas/.test(l) && /it gives no score/.test(l)) && ADVISOR_NOT_YET.some((l) => /not yet set beside the one before it/.test(l)), "what works today says the report's frame; what is not there yet says its history");
   }
 
   console.log(failed.length ? `advisor-health: ${failed.length} of ${n} FAILED` : `advisor-health: ${n} checks ok`);

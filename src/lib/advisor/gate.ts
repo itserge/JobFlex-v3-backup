@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 14, of: 25, name: "The Business Health Report: the facts, area by area" } as const;
+export const ADVISOR_STAGE = { now: 14, of: 25, name: "The Business Health Report: the facts by area, and the Advisor's reading of them" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -109,6 +109,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "On a job or a proposal, the button offers to read it: tick “Ask about this job” and it reads that one record from JobFlex — its status, dates and money, never the client’s name or address. If it cannot read it, it says so instead of guessing.",
   "You mark a priority done (or undo it) on Today, and see what changed since your advice: what you told it since, and JobFlex’s own counts — compared by plain code. A new advice starts a new plan; the old one is kept.",
   "A Health report tab sorts every fact into eight areas of the business — sales, profit, cash, operations, team, jobs and changes, marketing, and what the business leans on — as what JobFlex recorded, what you told it and what is not known. It says in words what each area stands on, lets you answer a missing thing with a tap, and sets the last 90 days beside the 90 days before where the records carry a comparison. Plain code builds it; it gives no score.",
+  "On that tab, “Write my health report” has the Advisor read those facts: where the business stands, what is working and what is a risk in each area, how soon each matters, the top three things to do, what it costs to leave them, and a plan for 7, 30 and 90 days — with the facts each part stands on shown under it. Code checks every line against your facts; money that is late comes first, and cash comes first when cash is your worry. Each report is kept with its date.",
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
   "An AI reads only what you tell it and the facts listed on the page, inside a daily spending limit set in Admin.",
   "Where a point of the advice is supported by a source approved in Admin’s evidence library, the advice shows that source: its exact quotation, its link and its limits.",
@@ -117,7 +118,7 @@ export const ADVISOR_TODAY: readonly string[] = [
 
 export const ADVISOR_NOT_YET: readonly string[] = [
   "Most advice still shows no outside source: the library is small, and where nothing in it fits a point, the advice says it is a reasoned view.",
-  "The Health report has no reading of its own yet: what is strong, what is weak, the top three priorities and the 7, 30 and 90-day plan come next. It is not kept or compared with an earlier report yet.",
+  "A health report is kept with its date, but it is not yet set beside the one before it, and it attaches no outside source.",
   "The trade notes for lawn care and landscaping, painting, concrete and plumbing are first drafts, and other trades have none yet: their advice is written without them.",
   "“Ready to grow?” reads only your answers, not your JobFlex records yet, and it is not the full Scaling Readiness Report (that comes in Phase 2). A question outside the six gets a general answer, by the same rules.",
   "It sends no reminders: it waits for you to come back. A weekly review comes in Phase 2.",

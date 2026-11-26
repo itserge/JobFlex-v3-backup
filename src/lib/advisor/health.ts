@@ -257,5 +257,5 @@ export function healthView(facts: readonly SnapFact[], trends: Trends, recordsAs
   return { recordsAsOf, toldAsOf, aims: frame.aims.map(asFact), areas, count: frame.count, standing, trends: { none: trends.none, not: trends.not, periodNow: trends.periodNow, periodBefore: trends.periodBefore, shown: trends.shown.length }, canAnswer: frame.open.length };
 }
 
-export const HEALTH_INTRO = "Where the facts stand, area by area. Plain code sorts them: what JobFlex recorded, what you told me, and what is not known. Nothing on this page is an opinion or a score.";
-export const HEALTH_NEXT = "The Advisor's reading of each area — what is strong, what is weak and what to do first — is the next step and is not built yet.";
+export const HEALTH_INTRO = "Where the facts stand, area by area. Plain code sorts them: what JobFlex recorded, what you told me, and what is not known. The facts carry no opinion and no score.";
+export const HEALTH_NEXT = "The Advisor can read these facts for you: what is strong, what is weak, the top three things to do and a plan for 7, 30 and 90 days. An AI writes that reading and code checks it against the facts above. It uses part of the day's AI limit.";
