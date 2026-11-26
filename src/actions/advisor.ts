@@ -17,14 +17,15 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { readFocus, readKnown, readProgress, shownDecision, shownSnapshot, snapshotFacts, writeFocus, writeProgress } from "@/lib/advisor/server";
+import { readFocus, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeProgress, type ShownReport } from "@/lib/advisor/server";
 import { doneFor, tick } from "@/lib/advisor/today";
 import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
 import { readPageFacts } from "@/lib/advisor/pageServer";
 import { LIMIT_REACHED, LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
-import { addMessage, confirmDraft, keepAnswer, keepDecision, keepSnapshot, lastOwnerMessageId, latestSnapshot, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
-import { adviseFrom, decideFrom } from "@/lib/advisor/advise";
+import { addMessage, confirmDraft, keepAnswer, keepDecision, keepReport, keepSnapshot, lastOwnerMessageId, latestSnapshot, savedFacts, threadOf, toldFacts, writeDraft, type SavedFact } from "@/lib/advisor/profile";
+import { adviseFrom, decideFrom, reportFrom } from "@/lib/advisor/advise";
+import { REPORT_FAILED, REPORT_REFUSED, reportFacts, type KeptReport } from "@/lib/advisor/report";
 import { ASK_FIRST, DECISION_FAILED, DECISION_REFUSED, QUESTION_MAX, QUESTION_MIN, factsForCase, routeCase, type DecisionView, type KeptDecision } from "@/lib/advisor/decision";
 import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
 import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
@@ -210,6 +211,43 @@ export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
   } catch (err) {
     logServerError("advisor:snapshot", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: SNAPSHOT_FAILED };
+  }
+}
+
+export type ReportResult = { ok: true; report: ShownReport } | { ok: false; error: string };
+
+/**
+ * "Write my health report" (stage 14 part 2). The lock, enough to go on, the same numbered facts as the first advice
+ * with the period comparisons code made, the day's limit, the model, the checks, kept — in that order (./advise
+ * reportFrom is the one path). Kept beside any earlier report with the facts it stood on; none is rewritten.
+ */
+export async function makeAdvisorReport(): Promise<ReportResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    const [focus, raw] = await Promise.all([readFocus(g.org), readKnown(g.org, now)]);
+    if (!raw) return { ok: false, error: "Not found." };
+    const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
+    if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
+    const facts = reportFacts(snapshotFacts(focus, raw, nums, told), await readTrends(g.org, raw, nums, now));
+    const written = await reportFrom(facts, focus.primary);
+    if (!written.ok) {
+      if (written.error === "refused") console.warn(`[advisor] health report refused by its own checks after ${written.tries} ${written.tries === 1 ? "try" : "tries"}: ${[...new Set(written.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
+      return { ok: false, error: written.error === "limit" ? LIMIT_REACHED_ADVICE : written.error === "off" ? AI_OFF : written.error === "refused" ? REPORT_REFUSED : REPORT_FAILED };
+    }
+    const kept: KeptReport = { v: 1, madeAt: now.toISOString(), goal: focus.primary, facts, report: written.report };
+    const thread = await threadOf(g.org, g.userId);
+    await keepReport(g.org, thread.id, kept, { model: written.model ?? "", promptTokens: written.promptTokens, completionTokens: written.completionTokens, cents: written.cents, dropped: written.dropped.length, critical: written.critical });
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, report: shownReport(kept, told, raw) };
+  } catch (err) {
+    logServerError("advisor:report", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: REPORT_FAILED };
   }
 }
 

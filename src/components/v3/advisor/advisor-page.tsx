@@ -10,7 +10,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { answerAdvisor, answerAdvisorQuestion, discardAdvisorDraft, makeAdvisorSnapshot, markAdvisorDone, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
+import { answerAdvisor, answerAdvisorQuestion, discardAdvisorDraft, makeAdvisorReport, makeAdvisorSnapshot, markAdvisorDone, saveAdvisorFocus, saveAdvisorProfile, tellAdvisor, tickAdvisorRow } from "@/actions/advisor";
 import { ADVISOR_HREF, INTERNAL_TEST } from "@/lib/advisor/gate";
 import { ADVISOR_GOALS, ALSO_MAX, CHECKUP_GOAL, LATER_GOAL, goalName, type GoalId } from "@/lib/advisor/focus";
 import type { KnownFact, KnownGroup } from "@/lib/advisor/known";
@@ -165,6 +165,21 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
         setDone([]);
       } catch {
         setAdviceError("That did not go through. Check the connection and try again.");
+      }
+    });
+  // The Business Health Report's reading (stage 14 part 2): written on a press, kept by the server beside any earlier one.
+  const [report, setReport] = useState(initial.report);
+  const [writing, startWriting] = useTransition();
+  const [reportError, setReportError] = useState<string | null>(null);
+  const writeReport = () =>
+    startWriting(async () => {
+      setReportError(null);
+      try {
+        const res = await makeAdvisorReport();
+        if (!res.ok) return setReportError(res.error);
+        setReport(res.report);
+      } catch {
+        setReportError("That did not go through. Check the connection and try again.");
       }
     });
   const answerQuestion = (topic: string, answer: string) =>
@@ -1011,7 +1026,7 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
             </p>
           </section>
 
-          <AdvisorHealth health={view.health} answered={Object.fromEntries(answers.map((a) => [a.topic, a.text]))} busy={making} error={tab === "health" ? adviceError : null} hidden={tab !== "health"} onAnswer={answerQuestion} onTell={() => go("talk", "advisor-tell")} onAsk={() => go("talk", "advisor-ask")} />
+          <AdvisorHealth health={view.health} report={report} ready={view.snapshotReady} writing={writing} reportError={reportError} onWrite={writeReport} answered={Object.fromEntries(answers.map((a) => [a.topic, a.text]))} busy={making} error={tab === "health" ? adviceError : null} hidden={tab !== "health"} onAnswer={answerQuestion} onTell={() => go("talk", "advisor-tell")} onAsk={() => go("talk", "advisor-ask")} />
 
           <section className={s.card} id="advisor-tell" data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"} hidden={tab !== "talk"}>
             <div className={s.cardHead}>

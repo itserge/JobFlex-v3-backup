@@ -8,7 +8,9 @@
 // missing information"); the two buttons at the foot lead to the same conversation as the rest of the page.
 
 import { CONFIDENCE_RULE, HEALTH_INTRO, HEALTH_NEXT, TREND_RULE, type Confidence, type HealthAreaView, type HealthFact, type HealthView } from "@/lib/advisor/health";
-import { FACT_WORD } from "@/lib/advisor/snapshot";
+import { REPORT_VIEW, type Based, type ReportView } from "@/lib/advisor/report";
+import type { ShownReport } from "@/lib/advisor/server";
+import { FACT_WORD, NOT_READY } from "@/lib/advisor/snapshot";
 import s from "./advisor.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -31,21 +33,72 @@ function Fact({ f }: { f: HealthFact }) {
   );
 }
 
-function Area({ a, answered, busy, onAnswer, onTell }: { a: HealthAreaView; answered: Record<string, string>; busy: boolean; onAnswer: (topic: string, answer: string) => void; onTell: () => void }) {
+function BasedOn({ based }: { based: Based[] }) {
+  if (!based.length) return null;
+  return (
+    <div className={s.based} data-report-based>
+      {based.map((b) => (
+        <span className={s.src} key={`${b.label}:${b.name}`} data-src={b.label}>
+          <b>{b.word}</b>
+          {b.name}
+          {b.label === "unknown" ? "" : `: ${b.text}`}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Area({ a, reading, answered, busy, onAnswer, onTell }: { a: HealthAreaView; reading: ReportView["areas"][HealthAreaView["id"]] | null; answered: Record<string, string>; busy: boolean; onAnswer: (topic: string, answer: string) => void; onTell: () => void }) {
   const open = a.unknown.filter((u) => !(u.ask && answered[u.ask.topic]));
   return (
-    <details className={s.hArea} data-health-area={a.id} data-confidence={a.confidence}>
+    <details className={s.hArea} data-health-area={a.id} data-confidence={a.confidence} data-reading={reading ? "yes" : "no"}>
       <summary>
         <b>{a.name}</b>
         <span className={cx(s.tag, a.confidence === "records" ? s.tRec : a.confidence === "words" ? s.tCalc : s.tUnknown)} data-health-confidence>
           {a.confidenceWord}
         </span>
+        {reading?.urgencyWord ? (
+          <span className={cx(s.tag, s.hUrgency)} data-report-urgency={reading.urgency}>
+            {reading.urgencyWord}
+          </span>
+        ) : null}
         <small>
           {a.observed.length} recorded · {a.told.length} told · {plural(open.length + a.untold.length, "thing")} not known
         </small>
       </summary>
       <div className={s.hBody}>
         <p className={s.sub}>{a.covers}</p>
+        {reading ? (
+          <div className={s.hReading} data-report-area={a.id}>
+            <span className={s.lab}>The Advisor&apos;s reading</span>
+            {reading.strengths.length ? (
+              <ul className={s.hPoints} data-report-strengths>
+                {reading.strengths.map((x) => (
+                  <li key={x} data-kind="strength">
+                    <b>Working</b>
+                    <span>{x}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {reading.weaknesses.length ? (
+              <ul className={s.hPoints} data-report-weaknesses>
+                {reading.weaknesses.map((x) => (
+                  <li key={x} data-kind="weakness">
+                    <b>Risk</b>
+                    <span>{x}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {reading.next ? (
+              <p className={s.hNext} data-report-next>
+                <b>Next:</b> {reading.next}
+              </p>
+            ) : null}
+            <BasedOn based={reading.based} />
+          </div>
+        ) : null}
         {a.trends.length ? (
           <div data-health-trends>
             <span className={s.lab}>This period against the one before</span>
@@ -142,9 +195,10 @@ function Area({ a, answered, busy, onAnswer, onTell }: { a: HealthAreaView; answ
   );
 }
 
-export function AdvisorHealth({ health, answered, busy, error, hidden, onAnswer, onTell, onAsk }: { health: HealthView | null; answered: Record<string, string>; busy: boolean; error: string | null; hidden: boolean; onAnswer: (topic: string, answer: string) => void; onTell: () => void; onAsk: () => void }) {
+export function AdvisorHealth({ health, report, ready, writing, reportError, answered, busy, error, hidden, onWrite, onAnswer, onTell, onAsk }: { health: HealthView | null; report: ShownReport | null; ready: boolean; writing: boolean; reportError: string | null; answered: Record<string, string>; busy: boolean; error: string | null; hidden: boolean; onWrite: () => void; onAnswer: (topic: string, answer: string) => void; onTell: () => void; onAsk: () => void }) {
+  const questions = report ? report.questions.filter((q) => !answered[q.topic]) : [];
   return (
-    <section className={s.card} data-advisor-health data-health={health ? "yes" : "no"} hidden={hidden} aria-busy={busy}>
+    <section className={s.card} data-advisor-health data-health={health ? "yes" : "no"} data-report={report ? "yes" : "no"} hidden={hidden} aria-busy={busy || writing}>
       <div className={s.cardHead}>
         <h2>Business health report</h2>
         {health ? (
@@ -160,6 +214,38 @@ export function AdvisorHealth({ health, answered, busy, error, hidden, onAnswer,
         </p>
       ) : (
         <>
+          {report ? (
+            <div data-report>
+              <div className={s.aHero} data-report-summary>
+                <span className={s.lab}>Where your business stands today</span>
+                <p>{report.summary}</p>
+              </div>
+              <p className={s.sub} data-report-made>
+                Written {report.madeLabel}. Look again on {report.reviewLabel}.
+              </p>
+              <div data-report-priorities>
+                <span className={s.lab}>The top three, most important first</span>
+                <ol className={s.hTop}>
+                  {report.priorities.map((p) => (
+                    <li key={p.n} data-report-priority={p.n} data-area={p.area}>
+                      <div className={s.hTopHead}>
+                        <i>{p.n}</i>
+                        <b>{p.title}</b>
+                        <span className={cx(s.tag, s.tRec)}>{p.areaName}</span>
+                      </div>
+                      <p>{p.why}</p>
+                      {p.firstStep ? (
+                        <p className={s.hNext}>
+                          <b>First step:</b> {p.firstStep}
+                        </p>
+                      ) : null}
+                      <BasedOn based={p.based} />
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+          ) : null}
           <p className={s.sub} data-health-intro>
             {HEALTH_INTRO}
           </p>
@@ -188,7 +274,7 @@ export function AdvisorHealth({ health, answered, busy, error, hidden, onAnswer,
           ) : null}
           <div className={s.hAreas} data-health-areas>
             {health.areas.map((a) => (
-              <Area key={a.id} a={a} answered={answered} busy={busy} onAnswer={onAnswer} onTell={onTell} />
+              <Area key={a.id} a={a} reading={report?.areas[a.id] ?? null} answered={answered} busy={busy} onAnswer={onAnswer} onTell={onTell} />
             ))}
           </div>
           {error ? (
@@ -220,8 +306,72 @@ export function AdvisorHealth({ health, answered, busy, error, hidden, onAnswer,
               <p data-health-rule>{CONFIDENCE_RULE}</p>
             </div>
           </details>
+          {report ? (
+            <div className={s.hPlan} data-report-plan>
+              {report.consequences.length ? (
+                <div data-report-consequences>
+                  <span className={s.lab}>If the top three are left as they are</span>
+                  <ul className={s.list}>
+                    {report.consequences.map((x) => (
+                      <li key={x}>{x}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {(
+                [
+                  ["plan7", "The next 7 days", report.plan7],
+                  ["plan30", "The 30 days after", report.plan30],
+                  ["plan90", "By 90 days", report.plan90],
+                ] as const
+              ).map(([id, name, rows]) =>
+                rows.length ? (
+                  <div key={id} data-report-steps={id}>
+                    <span className={s.lab}>{name}</span>
+                    <ul className={s.list}>
+                      {rows.map((x) => (
+                        <li key={x}>{x}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null,
+              )}
+              {questions.length ? (
+                <div data-report-questions>
+                  <span className={s.lab}>Answers that would sharpen this report</span>
+                  <ul className={s.hAsks}>
+                    {questions.map((q) => (
+                      <li key={q.topic} data-report-question={q.topic}>
+                        <span>{q.ask}</span>
+                        <div className={s.chips}>
+                          {q.options.map((o) => (
+                            <button key={o} className={s.chip} type="button" disabled={busy} onClick={() => onAnswer(q.topic, o)} data-report-answer={o}>
+                              {o}
+                            </button>
+                          ))}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              <p className={s.note} data-report-what>
+                {REPORT_VIEW}
+              </p>
+            </div>
+          ) : null}
+          {reportError ? (
+            <p className={s.error} role="alert" data-report-error>
+              {reportError}
+            </p>
+          ) : null}
           <div className={s.hActions}>
-            <button className={cx(s.btn, s.primary)} type="button" onClick={onAsk} data-health-discuss>
+            {ready ? (
+              <button className={cx(s.btn, s.primary)} type="button" disabled={writing} onClick={onWrite} data-report-write>
+                {writing ? "Reading your facts…" : report ? "Update my health report" : "Write my health report"}
+              </button>
+            ) : null}
+            <button className={cx(s.btn, !ready && s.primary)} type="button" onClick={onAsk} data-health-discuss>
               Discuss this with the Advisor
             </button>
             <button className={s.btn} type="button" onClick={onTell} data-health-add>
@@ -229,7 +379,7 @@ export function AdvisorHealth({ health, answered, busy, error, hidden, onAnswer,
             </button>
           </div>
           <p className={s.sub} data-health-next>
-            {HEALTH_NEXT}
+            {ready ? HEALTH_NEXT : NOT_READY}
           </p>
         </>
       )}
