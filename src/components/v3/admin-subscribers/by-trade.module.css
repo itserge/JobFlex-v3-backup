@@ -1,0 +1,18 @@
+/* By trade (2026-11-25) — two-class selectors so the shell's reset never wins on prod (CLAUDE.md). */
+:global(.jf-blueprint .content) .box {
+  overflow-x: auto;
+}
+:global(.jf-blueprint .content) .tbl {
+  min-width: 720px;
+}
+:global(.jf-blueprint .content) .tbl th,
+:global(.jf-blueprint .content) .tbl td {
+  white-space: nowrap;
+}
+:global(.jf-blueprint .content) .total td {
+  font-weight: 600;
+  border-top: 1.5px solid var(--ink);
+}
+:global(.jf-blueprint .content) :global([data-by-trade].card) {
+  margin-bottom: 24px;
+}

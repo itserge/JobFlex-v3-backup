@@ -4,6 +4,7 @@ import { AdminSubscribersContent } from "@/components/v3/admin-subscribers/admin
 import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
 import { freeWasLabel } from "@/lib/freePlan";
 import { namedPlanParts } from "@/lib/planParts";
+import { readOrgTrades } from "@/lib/subscriberTrade";
 
 export default async function AdminSubscribersPage() {
   await requirePlatformAdmin();
@@ -18,11 +19,14 @@ export default async function AdminSubscribersPage() {
   // in MRR or Paying (an ended row is neither).
   const visible = rows.filter((r) => r.status !== "CANCELED" || r.onFree);
   const shown = computeMetrics(visible, metrics.currency);
+  // By trade (2026-11-25, lib/subscriberTrade): each row's company trade; null = not counted (test, QA, team, deleted).
+  const { trades, excluded } = await readOrgTrades(visible.flatMap((r) => (r.organizationId ? [r.organizationId] : [])));
 
   return (
     <AdminSubscribersContent
       rows={visible.map((r) => ({
         ...r,
+        trade: r.organizationId && excluded.has(r.organizationId) ? null : ((r.organizationId && trades.get(r.organizationId)?.trade) || "Unknown"),
         // On Free the tools are gone with the plan: the name says what it was, the title the whole line.
         ...(r.onFree ? { planName: freeWasLabel(r.planName), planParts: namedPlanParts(freeWasLabel(r.planParts.name)), status: "FREE" } : {}),
         currentPeriodEnd: r.currentPeriodEnd?.toISOString() ?? null,
