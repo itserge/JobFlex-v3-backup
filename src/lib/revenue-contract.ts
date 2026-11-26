@@ -21,4 +21,12 @@ export type RevenueReport = {
    *  Absent on a read saved before part 5 (the next read adds it) and when that part of the read failed. */
   toolPlans?: ToolPlansReport;
 };
-export const revenueDate = (seconds: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(seconds * 1000));
+/** One formatter for every date (2026-11-26: a new one per call cost ~28 µs, and the Stripe read's chart called it for
+ *  every payment on every day — lib/revenuePoints). The day is put together from its parts, so it is YYYY-MM-DD
+ *  whatever a runtime's own pattern for en-CA is. */
+const PT_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" });
+export const revenueDate = (seconds: number) => {
+  const parts = PT_DAY.formatToParts(new Date(seconds * 1000));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+};

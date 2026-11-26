@@ -16,6 +16,11 @@ import type { RevenueReport } from "@/lib/revenue-contract";
 // read after it was cut off at the five-minute limit, so none was saved and nothing said so. Now a read has the
 // page's 800 s (and the hourly timer's, app/api/cron/revenue), each part it passes is written on its mark, a read
 // that died is kept with the part it was in (`revenueReport:stopped`), and an old copy says so on the page.
+//
+// 2026-11-26 (owner: "why in admin revenue page are not updating"): it showed the read of Nov 22 again — every read
+// since went quiet right after the bill previews (lib/revenue-server, lib/revenuePoints). Now a read saves its figures
+// BEFORE the previews (the forecast fills in when they are done), never waits more than a moment on its own marks,
+// says who began it, and the hourly timer notes each run (`revenueReport:timer`).
 
 const SAVED = "revenueReport";
 const READING = "revenueReport:reading";
@@ -31,9 +36,16 @@ const READING_MS = 14 * 60_000;
 const FAILED_MS = 2 * 60_000;
 /** A saved copy older than this, with the reads after it not finishing, is called out on the page. */
 const STALE_MS = 2 * 60 * 60_000;
+/** The hourly timer's last run: when, what it did, how long. */
+const TIMER = "revenueReport:timer";
+/** The longest a read waits for its own marks before going on (a mark is never worth the figures). */
+const MARKS_WAIT_MS = 3_000;
+const pause = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** `parts`: each part of the read — its ms once done, null while it runs. */
-type ReadMark = { startedAt: number; endedAt?: number; failed?: boolean; error?: string; parts?: Record<string, number | null> };
+type ReadMark = { startedAt: number; endedAt?: number; failed?: boolean; error?: string; parts?: Record<string, number | null>; by?: ReadBy; firstSavedAt?: number };
+/** Who began a read: the page (its saved copy over ten minutes old), the Refresh button, or the hourly timer. */
+type ReadBy = "page" | "refresh" | "timer";
 type StoppedMark = ReadMark & { noticedAt: number };
 export type RevenueView = { kind: "report"; report: RevenueReport } | { kind: "reading" } | { kind: "failed" };
 
@@ -64,12 +76,12 @@ const isReading = (m: ReadMark | null) => !!m && !m.endedAt && Date.now() - m.st
 
 /** A new read, saved when it lands — or null when another is already running. Wrapped, so awaiting this waits for
  *  the start, not the read. */
-async function beginRead(): Promise<{ read: Promise<RevenueReport> } | null> {
+async function beginRead(by: ReadBy): Promise<{ read: Promise<RevenueReport> } | null> {
   const before = await readJson<ReadMark>(READING);
   if (isReading(before)) return null;
   // The read before this one died with its function: keep where it was, for the page and for whoever looks.
   if (before && !before.endedAt) await writeJson(STOPPED, { ...before, noticedAt: Date.now() } satisfies StoppedMark).catch(() => {});
-  const mark: ReadMark = { startedAt: Date.now(), parts: {} };
+  const mark: ReadMark = { startedAt: Date.now(), parts: {}, by };
   await writeJson(READING, mark);
   // Each part's start and end on the mark, one write at a time, in order.
   let writing: Promise<void> = Promise.resolve();
@@ -78,18 +90,25 @@ async function beginRead(): Promise<{ read: Promise<RevenueReport> } | null> {
     const snapshot: ReadMark = { ...mark, parts: { ...mark.parts } };
     writing = writing.then(() => writeOwnMark(snapshot)).catch(() => {});
   };
-  const read = readRevenueReport(progress).then(
+  /** The marks written so far, waited for only a moment. */
+  const marksLanded = () => Promise.race([writing, pause(MARKS_WAIT_MS)]);
+  const onFirst = async (report: RevenueReport) => {
+    await marksLanded();
+    await writeJson(SAVED, report);
+    mark.firstSavedAt = Date.now();
+  };
+  const read = readRevenueReport({ progress, flush: marksLanded, onFirst }).then(
     async (report) => {
-      await writing;
+      await marksLanded();
       await writeJson(SAVED, report);
-      await writeOwnMark({ ...mark, endedAt: Date.now() });
+      await writeOwnMark({ ...mark, parts: { ...mark.parts }, endedAt: Date.now() });
       return report;
     },
     async (error: unknown) => {
       const words = error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : "UnknownError";
       console.error("[revenue] read failed", words);
-      await writing;
-      const failed: ReadMark = { ...mark, endedAt: Date.now(), failed: true, error: words };
+      await marksLanded();
+      const failed: ReadMark = { ...mark, parts: { ...mark.parts }, endedAt: Date.now(), failed: true, error: words };
       await writeOwnMark(failed).catch(() => {});
       await writeJson(STOPPED, { ...failed, noticedAt: Date.now() } satisfies StoppedMark).catch(() => {});
       throw error;
@@ -121,7 +140,7 @@ export async function readRevenueView(): Promise<RevenueView> {
     const stalled = await stalledOf(saved, mark).catch(() => undefined);
     const shown = (updating: boolean): RevenueView => ({ kind: "report", report: { ...saved, updating, ...(stalled ? { stalled } : {}) } });
     if (Date.now() - Date.parse(saved.asOf) > FRESH_MS && !isReading(mark)) {
-      const begun = await beginRead();
+      const begun = await beginRead("page");
       if (begun) keepGoing(begun.read);
       return shown(!!begun);
     }
@@ -129,7 +148,7 @@ export async function readRevenueView(): Promise<RevenueView> {
   }
   if (isReading(mark)) return { kind: "reading" };
   if (mark?.failed && mark.endedAt && Date.now() - mark.endedAt < FAILED_MS) return { kind: "failed" };
-  const begun = await beginRead();
+  const begun = await beginRead("page");
   if (!begun) return { kind: "reading" };
   const first = await Promise.race([begun.read.then((report) => report, () => "failed" as const), new Promise<null>((done) => setTimeout(() => done(null), WAIT_MS))]);
   if (first === "failed") return { kind: "failed" };
@@ -140,16 +159,23 @@ export async function readRevenueView(): Promise<RevenueView> {
 
 /** Refresh pressed: a new read behind the saved one, unless one is running. */
 export async function startRevenueRead(): Promise<void> {
-  const begun = await beginRead();
+  const begun = await beginRead("refresh");
   if (begun) keepGoing(begun.read);
 }
 
 /** The hourly timer (app/api/cron/revenue): a read waited for to the end, so the page opens on figures under an hour
  *  old even when nobody has opened it. Skipped while the saved copy is fresh or another read runs. */
 export async function readRevenueOnTimer(freshMs = 45 * 60_000): Promise<"fresh" | "running" | "saved" | "failed"> {
-  const saved = await readJson<RevenueReport>(SAVED);
-  if (saved && Date.now() - Date.parse(saved.asOf) < freshMs) return "fresh";
-  const begun = await beginRead();
-  if (!begun) return "running";
-  return begun.read.then(() => "saved" as const, () => "failed" as const);
+  const at = Date.now();
+  const result = await (async () => {
+    const saved = await readJson<RevenueReport>(SAVED);
+    if (saved && Date.now() - Date.parse(saved.asOf) < freshMs) return "fresh" as const;
+    // The timer writes its own note first, so a run cut off still shows it began.
+    await writeJson(TIMER, { at, result: "reading" }).catch(() => {});
+    const begun = await beginRead("timer");
+    if (!begun) return "running" as const;
+    return begun.read.then(() => "saved" as const, () => "failed" as const);
+  })();
+  await writeJson(TIMER, { at, result, ms: Date.now() - at }).catch(() => {});
+  return result;
 }

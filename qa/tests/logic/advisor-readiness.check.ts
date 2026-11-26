@@ -211,7 +211,7 @@ function main() {
   // ── what the page says about itself ──────────────────────────────────────────
   ok(ADVISOR_STAGE.now >= 10 && ADVISOR_STAGE.of === 25, "stage 10 or later, of 25");
   ok(ADVISOR_TODAY.some((l) => /goes deep on six/.test(l) && /ready to grow/.test(l)) && ADVISOR_TODAY.some((l) => /“Ready to grow\?” card/.test(l) && /no score/.test(l)), "what works today says: six questions, and the Ready to grow? card with no score");
-  ok(ADVISOR_NOT_YET.some((l) => /reads only your answers/.test(l) && /no 30, 60 and 90-day roadmap yet/.test(l)), "what is not there yet: JobFlex records, and the Growth tab's roadmap");
+  ok(ADVISOR_NOT_YET.some((l) => /reads only your answers/.test(l) && /cannot say what extra work ties up in cash/.test(l)), "what is not there yet: JobFlex records, and the cash the extra work ties up");
 
   console.log(failed.length ? `advisor-readiness: ${failed.length} of ${n} FAILED` : `advisor-readiness: ${n} checks ok`);
   if (failed.length) process.exit(1);
