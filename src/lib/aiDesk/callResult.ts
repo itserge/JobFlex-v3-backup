@@ -10,6 +10,8 @@
 //   callResult      the result, why, the next step, who does it, by when
 //   nextStepState   whether that step is still open, done, or late — read from what happened since
 //   wantedVisit     the caller asked about a visit and none was booked (its own row on CRM → Today)
+//   stepReminder    when the team is reminded of a step still not done (owner, 2026-11-25: "Email + text" — once at
+//                   3 PM the day it is due, once more at 9 AM the next morning) — and never once someone marked it done
 // The facts are kept beside the call (SyncState `callout:<callSid>`, lib/aiDesk/liveCall CallOutcome — no schema
 // change), so the words here can get better and every past call follows.
 //
@@ -266,9 +268,14 @@ export type AfterCall = {
   closed: boolean;
   /** The desk's own call back: how it ended. */
   callBack?: { status: "waiting" | "calling" | "done" | "missed" | "cancelled"; note: string | null } | null;
+  /** Their Inbox conversation was closed by someone on the team. */
+  inboxClosedAt?: Date | null;
+  /** Someone on the team pressed "Mark done" on the call's card — and who. */
+  markedAt?: Date | null;
+  markedBy?: string | null;
 };
 
-export const NOTHING_AFTER: AfterCall = { visitAt: null, reachedAt: null, calledAt: null, answeredAt: null, closed: false, callBack: null };
+export const NOTHING_AFTER: AfterCall = { visitAt: null, reachedAt: null, calledAt: null, answeredAt: null, closed: false, callBack: null, inboxClosedAt: null, markedAt: null, markedBy: null };
 
 export type StepState = { state: "open" | "late" | "done" | "none"; words: string };
 
@@ -284,8 +291,9 @@ const daysLate = (byDay: string, today: string): number => Math.round((Date.pars
 
 /**
  * Open, late or done. A step of the team's is done by what JobFlex can see: a visit booked for them since, the lead
- * reached, a call from JobFlex that got through to them, an answer from the Inbox, the lead closed. (A call made from a phone of
- * your own leaves no trace here — the lead's "contacted" mark, or a reply, is how the card learns of it.)
+ * reached, a call from JobFlex that got through to them, an answer from the Inbox (or the conversation closed
+ * there), the lead closed. A call made from a phone of your own leaves no trace here — "Mark done" on the card is
+ * how it learns of that one.
  */
 export function nextStepState(r: CallResult, after: AfterCall, now: Date, tz: string): StepState {
   if (r.kind === "call-back") {
@@ -301,6 +309,8 @@ export function nextStepState(r: CallResult, after: AfterCall, now: Date, tz: st
   if (after.reachedAt) return { state: "done", words: `Done — reached ${shortDay(after.reachedAt, tz)}` };
   if (after.calledAt) return { state: "done", words: `Done — called ${shortDay(after.calledAt, tz)}` };
   if (after.answeredAt) return { state: "done", words: `Done — answered ${shortDay(after.answeredAt, tz)}` };
+  if (after.markedAt) return { state: "done", words: `Done — marked ${after.markedBy?.trim() ? `by ${after.markedBy.trim()} ` : ""}${shortDay(after.markedAt, tz)}` };
+  if (after.inboxClosedAt) return { state: "done", words: `Done — closed in the Inbox ${shortDay(after.inboxClosedAt, tz)}` };
   if (after.closed) return { state: "done", words: "The lead was closed" };
   if (r.by?.kind === "day") {
     const late = daysLate(dayKey(new Date(r.by.at), tz), dayKey(now, tz));
@@ -334,10 +344,102 @@ export type CallResultView = {
   by: string;
   state: StepState["state"];
   stateWords: string;
+  /** The team owes the step and it is not done: the card offers "Mark done". */
+  canMark?: boolean;
+  /** "Reminder sent to the team Nov 25, 3:00 PM" — when one went. */
+  reminded?: string | null;
 };
 
-export function resultView(f: CallFacts, after: AfterCall, now: Date, tz: string): CallResultView {
+export function viewOf(r: CallResult, s: StepState, now: Date, tz: string, log: StepLog | null = null): CallResultView {
+  return { kind: r.kind, title: r.title, label: r.label, why: r.why, next: r.next, who: r.who, by: byWords(r.by, now, tz), state: s.state, stateWords: s.words, canMark: r.owed && (s.state === "open" || s.state === "late"), reminded: remindedWords(log, tz) };
+}
+
+export function resultView(f: CallFacts, after: AfterCall, now: Date, tz: string, log: StepLog | null = null): CallResultView {
   const r = callResult(f, tz);
-  const s = nextStepState(r, after, now, tz);
-  return { kind: r.kind, title: r.title, label: r.label, why: r.why, next: r.next, who: r.who, by: byWords(r.by, now, tz), state: s.state, stateWords: s.words };
+  return viewOf(r, nextStepState(r, after, now, tz), now, tz, log);
+}
+
+/* ── Reminding the team (owner, 2026-11-25: "Email + text") ───────────── */
+
+/** What is kept beside a call about its next step (SyncState `callstep:<callSid>`, no schema change): when the team
+ *  was reminded, and who marked it done. */
+export type StepLog = { due?: string | null; late?: string | null; doneAt?: string | null; doneBy?: string | null };
+
+const isoOf = (v: unknown): string | null => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null);
+
+export function cleanStepLog(raw: unknown): StepLog {
+  if (!raw || typeof raw !== "object") return {};
+  const o = raw as Record<string, unknown>;
+  const by = typeof o.doneBy === "string" ? o.doneBy.replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  return { due: isoOf(o.due), late: isoOf(o.late), doneAt: isoOf(o.doneAt), doneBy: by || null };
+}
+
+/** The day a step is due, the team is reminded from this hour; any later day, from this one. */
+export const STEP_DUE_HOUR = 15;
+export const STEP_LATE_HOUR = 9;
+/** Nobody is emailed or texted about a call before 8 in the morning or from 7 in the evening, the company's time. */
+export const STEP_HOURS = { from: 8, to: 19 };
+/** A step is chased for this many days after the day it was due — then it is left to CRM → Today. */
+export const STEP_CHASE_DAYS = 2;
+/** Never sooner than this after the call: the team has only just been told of it. */
+export const STEP_GRACE_MS = 2 * 3_600_000;
+
+/**
+ * Is a reminder owed right now for a step of the team's? Only a step that has a day and is not done.
+ *   "due"   the day it is due, from 3 PM — two hours after the call at the earliest
+ *   "late"  the next morning from 9 AM (and for a day after, should that run be missed) — once
+ * One of each at most, never a third; nothing outside 8 AM – 7 PM on the company's clock; nothing once someone
+ * marked it done (the state says so). A call that ends at 4:50 PM is due that day and has no "due" reminder — two
+ * hours on is the evening — only the morning one.
+ */
+export function stepReminder(r: CallResult, state: StepState, log: StepLog, callEnded: Date, now: Date, tz: string): "due" | "late" | null {
+  if (!r.owed || r.by?.kind !== "day") return null;
+  if (state.state !== "open" && state.state !== "late") return null;
+  const hour = hourOf(now, tz);
+  if (hour < STEP_HOURS.from || hour >= STEP_HOURS.to) return null;
+  const due = dayKey(new Date(r.by.at), tz);
+  const today = dayKey(now, tz);
+  if (today > due) {
+    if (log.late || daysLate(due, today) > STEP_CHASE_DAYS) return null;
+    return hour >= STEP_LATE_HOUR ? "late" : null;
+  }
+  if (today < due || log.due || log.late) return null;
+  if (now.getTime() - callEnded.getTime() < STEP_GRACE_MS) return null;
+  return hour >= STEP_DUE_HOUR ? "due" : null;
+}
+
+/** "Reminder sent to the team Nov 25, 3:00 PM" — the newest one, and that there were two. */
+export function remindedWords(log: StepLog | null | undefined, tz: string): string | null {
+  const at = log?.late ?? log?.due ?? null;
+  if (!at) return null;
+  let when = "";
+  try {
+    when = new Date(at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz });
+  } catch {
+    when = at.slice(0, 10);
+  }
+  return log?.late && log?.due ? `The team was reminded twice — last ${when}` : `Reminder sent to the team ${when}`;
+}
+
+/** What happened, said of the caller — the reminder's first words after their name. */
+const STEP_WHAT: Partial<Record<CallResultKind, string>> = {
+  message: "left a message with the AI desk",
+  "no-time": "wanted a visit and none was booked",
+  promised: "was told by the AI desk that someone would call back",
+  failed: "called, and the AI desk could not take the call",
+  missed: "was not reached by the AI desk",
+  talked: "wanted a visit and none was booked",
+};
+
+/** The reminder's facts, for the email and the office text. `href` opens the call — its card has "Mark done". */
+export type StepNotice = { kind: CallResultKind; caller: string; phone: string; why: string | null; next: string; late: boolean; lateWords: string; href: string };
+
+export const stepWhat = (kind: CallResultKind): string => STEP_WHAT[kind] ?? "is waiting to hear from you";
+
+/** The step in three words, for a chip and the text: "Call to set a time" for a caller who wanted a visit. */
+export const stepShort = (kind: CallResultKind): string => (kind === "no-time" || kind === "talked" ? "Call to set a time" : "Call them back");
+
+/** The office text, one line. */
+export function stepNoticeLine(n: StepNotice): string {
+  return `${n.late ? "Late" : "Still to do"}: ${n.caller} ${stepWhat(n.kind)}. ${stepShort(n.kind)}: ${n.phone}. Already done? Open the call and press "Mark done": ${n.href}`;
 }

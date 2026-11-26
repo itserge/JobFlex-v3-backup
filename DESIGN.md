@@ -165,6 +165,11 @@ no tag when nothing is owed — then Why / Next step / Who / By when as rows in
 the Details-captured frame without the tick column; the next step is the
 heavier row. A row with nothing to say is not drawn. The log's desk tag says
 the result ("wanted a visit — not booked"). No new colours.
+While the team owes the step the card ends with **Mark done** — a ghost button
+on the desk, a 44px ink-bordered button on a phone — and one muted line of why
+("Already called them? This stops the reminders."); once a reminder went, a
+mono annotation line says when. Pressed, only the tag changes ("Done — marked
+by <name>") and the button goes.
 Texting (owner, 2026-10-17) uses the same checklist on the desk and the phone:
 one status line in its tone, then "Set up texting" with Number, Team, Clients
 and Your own texts as rows; the extras stay as two cards at the foot. The

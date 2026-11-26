@@ -1422,6 +1422,10 @@
 .bp :global(.content .res--open) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
 .bp :global(.content .res--late) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
 .bp :global(.content .res--done) { border-color: var(--success); color: var(--success-dark); background: var(--success-soft); }
+/* …and under the rows: when the team was reminded, and "Mark done" with one line of why (2026-11-25). */
+.bp :global(.content .sh-res-note) { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; color: var(--muted); }
+.bp :global(.content .sh-res-act) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.bp :global(.content .sh-res-hint) { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
 
 /* transcript panel
    The donor keyed the arrival off `display: none` -> `display: flex` plus a

@@ -32,6 +32,14 @@ export async function GET(req: Request) {
       console.warn("[follow-ups] promise sweep failed:", err instanceof Error ? err.message : err);
       return null;
     });
+  // The AI desk's calls (2026-11-25, lib/aiDesk/callSteps): a next step of the team's that is still not done — call
+  // them back, set a time — is said again by email and text, once at 3 PM the day it is due and once the next morning.
+  const callSteps = await import("@/lib/aiDesk/callSteps")
+    .then((m) => m.sweepCallSteps())
+    .catch((err) => {
+      console.warn("[follow-ups] call-step sweep failed:", err instanceof Error ? err.message : err);
+      return null;
+    });
   // Campaigns still going out (2026-11-10, lib/winback): each sends its next batch, inside the company's own hours.
   const campaigns = await Promise.all([import("@/lib/winback/server"), import("@/lib/appUrl")])
     .then(async ([m, u]) => m.drainCampaigns(await u.appBaseUrl()))
@@ -47,5 +55,5 @@ export async function GET(req: Request) {
       console.warn("[follow-ups] weekly report failed:", err instanceof Error ? err.message : err);
       return null;
     });
-  return NextResponse.json({ ok: true, ...res, leadFollowUps: leads, orgTimezones: timezones, promises, campaigns, weeklyReports: weekly });
+  return NextResponse.json({ ok: true, ...res, leadFollowUps: leads, orgTimezones: timezones, promises, callSteps, campaigns, weeklyReports: weekly });
 }
