@@ -68,7 +68,8 @@ import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
 import { DeskWorkspaceHeader } from "@/components/v3/ai-desk/desk-workspace-header";
-import { createLeadFromCall, markCallStepDone } from "@/actions/aiPhoneCalls";
+import { createLeadFromCall, markCallStepDone, markCallTest } from "@/actions/aiPhoneCalls";
+import { callTestWords } from "@/lib/aiDesk/callsReport";
 import type { PhoneProps } from "@/app/dashboard/phone/load-phone";
 import {
   ALL,
@@ -547,6 +548,23 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
     }
   };
 
+  /** "Mark as a test call" / "Not a test call" (2026-11-26, lib/aiDesk/callsReport): the tag follows once the write
+   *  resolves. A mark by hand wins over the automatic one. */
+  const [markingTest, setMarkingTest] = useState<string | null>(null);
+  const toggleTest = async (id: string, on: boolean) => {
+    if (markingTest) return;
+    setMarkingTest(id);
+    setLeadErr("");
+    try {
+      const t = await markCallTest(id, on);
+      setData((prev) => prev.map((x) => (x.id === id && x.desk ? { ...x, desk: { ...x.desk, test: t } } : x)));
+    } catch (err) {
+      setLeadErr(actionError(err));
+    } finally {
+      setMarkingTest(null);
+    }
+  };
+
   /* A reminder's link opens its call (`?call=<id>`): the card with the number, the lead and "Mark done". Adjusted
      during render, as the log's own seed is above — once per address, so closing the call does not reopen it. */
   const linkedCall = useSearchParams().get("call");
@@ -855,6 +873,7 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                               ) : (
                                 <span className={`${styles.badge} ${styles.isNoLead}`}>No lead</span>
                               )}
+                              {c.desk?.test?.on ? <span className={`${styles.badge} ${styles.isTest}`} data-test-flag>Test</span> : null}
                             </span>
                           </div>
                           {/* Last line of the card: the summary owns the text
@@ -927,6 +946,8 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                 )}
                 {/* what the AI desk did, as the desktop sheet says it (2026-11-21) */}
                 {detail.desk ? <span className={`${styles.badge} ${styles.isDesk}`}>AI desk · {detail.desk.label}</span> : null}
+                {/* a test call (2026-11-26): tagged here and left out of Reports — nothing else about it changes */}
+                {detail.desk?.test?.on ? <span className={`${styles.badge} ${styles.isTest}`} data-test-badge>Test call</span> : null}
               </div>
 
               {/* THE VISIT IT BOOKED — the first thing an owner wants to know about a call (2026-11-21): the day,
@@ -992,6 +1013,19 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                       <span className={styles.resHint}>Already called them? This stops the reminders.</span>
                     </div>
                   ) : null}
+                </div>
+              ) : null}
+
+              {/* TEST CALLS: the mark, why, and the one button that flips it. */}
+              {detail.desk?.test ? (
+                <div className={styles.dSec} data-call-test={detail.desk.test.on ? "1" : "0"}>
+                  <div className={styles.dSecLbl}>Test call</div>
+                  {callTestWords(detail.desk.test) ? <div className={styles.resHint} data-call-test-words>{callTestWords(detail.desk.test)}</div> : <div className={styles.resHint}>A test call is left out of Reports. Everything else about the call stays the same.</div>}
+                  <div className={styles.resAct}>
+                    <button className={styles.resDone} type="button" disabled={Boolean(markingTest)} onClick={() => void toggleTest(detail.id, !detail.desk?.test?.on)} data-act="test-toggle">
+                      {markingTest === detail.id ? "Saving…" : detail.desk.test.on ? "Not a test call" : "Mark as a test call"}
+                    </button>
+                  </div>
                 </div>
               ) : null}
 

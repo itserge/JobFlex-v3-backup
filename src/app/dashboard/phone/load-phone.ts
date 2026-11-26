@@ -23,6 +23,8 @@ import type { PhoneContentProps } from "@/components/v3/phone-blueprint/phone-co
 import type { Call, CallDesk, CallScriptLine } from "@/components/v3/phone-blueprint/phone-data";
 import { zoneName } from "@/lib/companyClock";
 import { callCards, type CallCard } from "@/lib/aiDesk/callSteps";
+import { callTests } from "@/lib/aiDesk/callsReportServer";
+import type { CallTest } from "@/lib/aiDesk/callsReport";
 
 export type PhoneProps = PhoneContentProps;
 
@@ -140,6 +142,10 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
     visits: new Map(appts.map((a) => [a.id, { startsAt: a.startsAt, with: withOf(a) }])),
   }).catch(() => new Map<string, CallCard>());
 
+  // TEST CALLS (2026-11-26, lib/aiDesk/callsReport): a call from the team's own number, or one marked by hand —
+  // tagged in the log and left out of Reports; the lead, the Inbox and the reminders are as for any call.
+  const tests = await callTests(organizationId, calls.filter((c) => outcomes.has(c.callSid))).catch(() => new Map<string, CallTest>());
+
   const deskOf = (c: (typeof calls)[number]): CallDesk | null => {
     const o = outcomes.get(c.callSid);
     if (!o) return null;
@@ -156,6 +162,7 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
       // the two were read as one ("10:00 AM" on the call, "7:00 AM" on the calendar — lib/companyClock).
       appointment: a ? { id: a.id, when: `${a.startsAt.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz })} · ${zoneName(tz)}`, date: localDate(a.startsAt, tz), with: withOf(a) } : null,
       error: typeof o.error === "string" && o.error ? o.error : null,
+      test: tests.get(c.callSid) ?? { on: false, by: null },
     };
   };
 

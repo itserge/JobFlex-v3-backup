@@ -11,6 +11,7 @@
 // then a filter over the same in-memory rows rather than four more round trips.
 
 import { db } from "@/lib/db";
+import type { DeskCallsReport } from "@/lib/aiDesk/callsReport";
 import { WORKER_ROLES } from "@/components/v3/workers-blueprint/workers-data";
 
 export type RangeKey = "mtd" | "q" | "ytd" | "12m";
@@ -38,6 +39,9 @@ export type ReportsRollup = {
   /** Mean days from proposal sent to accepted, per range. Null when nothing
    *  closed in the range — the sheet prints an em dash rather than a zero. */
   avgDaysToClose: Record<RangeKey, number | null>;
+  /** The calls the AI desk took, by result, per range — test calls left out (2026-11-26, lib/aiDesk/callsReport).
+   *  Absent on the fixture, and when the calls could not be read: the sheet then draws no card rather than zeros. */
+  desk?: Record<RangeKey, DeskCallsReport>;
 };
 
 const RANGE_KEYS: RangeKey[] = ["mtd", "q", "ytd", "12m"];
@@ -233,5 +237,9 @@ export async function getReportsRollup(organizationId: string): Promise<ReportsR
       .sort((x, y) => y.revenue - x.revenue || y.jobs - x.jobs);
   }
 
-  return { ranges, months: buckets, rangeMonths, funnel, crew, avgDaysToClose };
+  // The AI desk's calls (2026-11-26, the desk audit: "calls in the Reports funnel, tests apart"). Its own read: a
+  // failure here never takes the rest of the sheet with it.
+  const desk = await import("@/lib/aiDesk/callsReportServer").then((m) => m.deskCallsRollup(organizationId, starts, windowStart)).catch(() => undefined);
+
+  return { ranges, months: buckets, rangeMonths, funnel, crew, avgDaysToClose, desk };
 }

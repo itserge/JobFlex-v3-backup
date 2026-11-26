@@ -821,6 +821,8 @@
   color: var(--ink);
 }
 .isDesk { border-color: var(--blueprint); background: var(--blueprint-soft); color: var(--blueprint); }
+/* A test call (2026-11-26): a dashed plain tag — a note about the call, not a status. */
+.isTest { border-style: dashed; border-color: var(--ink); color: var(--ink); }
 /* WHAT THE DESK TOOK DOWN — rows in one frame: the label in annotation type, the answer in ink, a tick at the end. */
 .cap { margin: 0; border: 1.5px solid var(--hair); border-radius: var(--radius); background: var(--sheet); }
 .capRow {

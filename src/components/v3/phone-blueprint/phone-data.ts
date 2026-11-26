@@ -14,6 +14,7 @@
 import type { CallsGo, DeskMode, DeskOutcomeWord, DeskVoice } from "@/lib/aiDesk/shared";
 import type { CapturedRow } from "@/lib/aiDesk/intakeNotes";
 import type { CallResultView } from "@/lib/aiDesk/callResult";
+import type { CallTest } from "@/lib/aiDesk/callsReport";
 
 /** One transcript line: [who, text], where `who` is 'caller', 'agent' or
  *  'desk' (the AI desk's side of a call it answered). */
@@ -73,6 +74,9 @@ export type CallDesk = {
   appointment: { id: string; when: string; date: string; with?: string | null } | null;
   /** Why it could not take the call, when it could not (OpenAI's words, or the session never opening). */
   error: string | null;
+  /** A TEST call (2026-11-26, lib/aiDesk/callsReport): from the team's own number, or marked by hand — tagged here
+   *  and left out of Reports; nothing else about the call changes. Absent on a fixture row. */
+  test?: CallTest;
 };
 
 /** Stat-strip figures, counted server-side over the whole table rather than

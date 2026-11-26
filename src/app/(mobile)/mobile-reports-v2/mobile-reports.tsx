@@ -60,6 +60,7 @@ import { MobileNav } from "@/components/v3/mobile-shell/mobile-nav";
 import { useSheetDrag } from "@/components/v3/mobile-shell/use-sheet-drag";
 import { lockScroll } from "@/lib/scrollLock";
 import type { ReportsProps } from "@/app/dashboard/reports/load-reports";
+import { deskReportNotes, deskReportRows } from "@/lib/aiDesk/callsReport";
 import {
   FORMATS,
   avgDaysFor,
@@ -310,6 +311,8 @@ export function MobileReports({ rollup }: MobileReportsProps) {
   const months = useMemo(() => monthsFor(rollup, range), [rollup, range]);
   const sum = useMemo(() => summaryFor(rollup, range), [rollup, range]);
   const funnel = useMemo(() => funnelFor(rollup, range), [rollup, range]);
+  // The AI desk's calls in this range (2026-11-26, lib/aiDesk/callsReport) — absent on the fixture.
+  const desk = rollup.desk ? rollup.desk[range] : undefined;
   const conv = useMemo(() => conversionFor(rollup, range), [rollup, range]);
   const avgDays = avgDaysFor(rollup, range);
 
@@ -731,6 +734,47 @@ export function MobileReports({ rollup }: MobileReportsProps) {
               </div>
             </div>
           </div>
+
+          {/* ============ AI DESK CALLS (2026-11-26) ============
+              What happened on the calls the desk answered in the range, a bar per result; test calls are in none of
+              the numbers. No rollup for the desk (the fixture): no card. */}
+          {desk ? (
+            <div className={styles.card} data-desk-calls>
+              <div className={styles.cardHead}>
+                <div className={styles.cardTitles}>
+                  <div className={styles.cardTitle}>AI desk calls</div>
+                  <div className={styles.cardSub}>
+                    {desk.calls} {desk.calls === 1 ? "call" : "calls"} answered · test calls left out
+                  </div>
+                </div>
+              </div>
+              <div className={styles.funnel}>
+                {desk.calls ? (
+                  deskReportRows(desk).map((r) => {
+                    const pct = (r.count / desk.calls) * 100;
+                    return (
+                      <div className={styles.fnRow} key={`${range}-${r.key}`} data-desk-row={r.key}>
+                        <div className={styles.fnTop}>
+                          <span className={styles.fnL}>{r.label}</span>
+                          <span className={styles.fnV}>{r.count} · {pct.toFixed(0)}%</span>
+                        </div>
+                        <div className={styles.fnTrack}>
+                          <span className={`${styles.fnFill} ${r.key === "booked" ? styles.s4 : r.key === "wanted" ? styles.dkWarn : styles.s2}`} style={{ "--fw": `${pct.toFixed(1)}%` } as React.CSSProperties} />
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className={styles.dkNone}>The AI desk answered no calls in this range.</div>
+                )}
+                <div className={styles.dkNotes}>
+                  {deskReportNotes(desk).map((n) => (
+                    <span key={n}>{n}</span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : null}
 
           {/* ============ CONVERSION ============ */}
           <div className={styles.card}>

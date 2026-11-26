@@ -8,6 +8,7 @@
 // reports-behavior.ts so the figures cannot drift from the desktop sheet.
 
 import { toCsv } from "@/lib/csv";
+import { deskReportRows } from "@/lib/aiDesk/callsReport";
 // Types come from the desktop's own data module, which re-exports them from
 // @/actions/reports. Going through it rather than straight at the action keeps
 // a "use server" module out of this client bundle's import graph.
@@ -225,6 +226,25 @@ export function buildReportCsv(r: ReportsRollup, range: RangeKey, excluded: stri
         ["step", "detail", "rate"],
       ),
   );
+  // The AI desk's calls (2026-11-26, lib/aiDesk/callsReport) — the same rows the desktop's export writes.
+  const desk = r.desk ? r.desk[range] : undefined;
+  if (desk) {
+    sections.push(
+      "AI desk calls (test calls left out)\n" +
+        toCsv(
+          [
+            { result: "Calls answered", count: desk.calls },
+            ...deskReportRows(desk).map((row) => ({ result: row.label, count: row.count })),
+            { result: "Leads from these calls", count: desk.leads },
+            { result: "Calls the desk placed", count: desk.placed },
+            { result: "Of those, reached", count: desk.reached },
+            { result: "Minutes on the line", count: desk.minutes },
+            { result: "Test calls left out", count: desk.tests },
+          ],
+          ["result", "count"],
+        ),
+    );
+  }
   sections.push(
     "Crew\n" +
       toCsv(

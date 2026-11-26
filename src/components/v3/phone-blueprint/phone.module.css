@@ -1426,6 +1426,10 @@
 .bp :global(.content .sh-res-note) { font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; color: var(--muted); }
 .bp :global(.content .sh-res-act) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .bp :global(.content .sh-res-hint) { font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+/* A test call (2026-11-26, lib/aiDesk/callsReport): a plain dashed tag in the log and the sheet — it is a note about
+   the call, not a status — and under the desk's section the reason with the one button that flips the mark. */
+.bp :global(.content .test-flag) { border-style: dashed; border-color: var(--ink); color: var(--ink); background: transparent; margin-left: 7px; }
+.bp :global(.content .sh-test) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--hair-soft); }
 
 /* transcript panel
    The donor keyed the arrival off `display: none` -> `display: flex` plus a
