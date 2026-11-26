@@ -4,8 +4,9 @@
 //   · Your business → the greeting: three hellos one click away; "Hello only" puts the short one in the box and says,
 //     in plain words, which states want callers told the line is recorded; the recorded one clears that; it is saved
 //     and read back;
-//   · Your business → "Have a website? Start from it": the company's own pages are read into the description box —
-//     services, about and FAQ, never the blog — under what was already typed, and nothing is saved by it;
+//   · Your business → Quick setup → "Read my website" (one path with a preview since 2026-11-26): the company's own
+//     pages are read — services, about and FAQ, never the blog — a preview opens, and "Only add the description to my
+//     box" puts the site's words in the description box under what was already typed; nothing is saved by it;
 //   · Voice & test → "How it listens": Patient / Balanced / Quick, kept as picked;
 //   · on a phone the same parts fit the screen.
 // The stand's desk is put back as it was.
@@ -81,7 +82,9 @@ async function startFake(): Promise<{ seen: () => Promise<string[]>; asked: () =
       const site = /own website/.test(system);
       if (site) asked = String(json.messages?.[1]?.content ?? "");
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion", created: 1, model: json.model ?? "fake", choices: [{ index: 0, message: { role: "assistant", content: site ? JSON.stringify({ description: SITE_WORDS }) : "{}" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+      // The website read, then the write-up the preview is made of (anything else: an empty answer, as before).
+      const content = site ? JSON.stringify({ description: SITE_WORDS, name: "Hartwell Closets", kind: "custom closets" }) : /working instructions/.test(system) ? JSON.stringify({ profile: { knowledge: "WHAT WE DO\nCustom closets, pantries and garage storage." }, questions: [], samples: [] }) : "{}";
+      res.end(JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion", created: 1, model: json.model ?? "fake", choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
     });
   });
   const up = await new Promise<boolean>((resolve) => {
@@ -165,23 +168,30 @@ async function main() {
     await page.waitForTimeout(800);
     check("saved: the desk's settings hold the hello", (await saved())?.profile?.greeting === recorded, (await saved())?.profile?.greeting);
 
-    // ── read my website ──
+    // ── read my website: one path, with a preview ──
     const site = page.locator("[data-desk-site]");
-    check("'Have a website? Start from it' sits over the description box", (await site.isVisible()) && /Read my website/.test((await site.textContent()) ?? ""));
+    check("'Have a website? Start from it' sits over the description box and points to Quick setup", (await site.isVisible()) && /Go to Quick setup/.test((await site.textContent()) ?? "") && /before anything changes/.test((await site.textContent()) ?? ""));
     const brief = page.locator("#desk-brief");
     const greetingBefore = (await saved())?.profile?.greeting;
     await brief.fill("We answer the phone ourselves on Saturdays.");
-    await page.locator("#desk-site").fill(`http://127.0.0.1:${FAKE_PORT}/site/`);
-    await site.locator("[data-desk-site-read]").click();
-    const note = site.locator("[data-desk-site-note]");
-    await page.waitForFunction(() => !/Reading/.test(document.querySelector("[data-desk-site-read]")?.textContent ?? ""), null, { timeout: 90_000 });
-    const noteWords = ((await note.textContent()) ?? "").trim();
-    if (!/^Read \d+ pages? of/.test(noteWords)) {
-      console.log(`skip (the website part) — the stand was not started with the fake on :${FAKE_PORT}: "${noteWords.slice(0, 140)}"`);
+    const quickNote = page.locator("[data-desk-quick-note]");
+    await page.locator("#desk-quick-site").fill(`http://127.0.0.1:${FAKE_PORT}/site/`);
+    await page.locator("[data-desk-site-read]").click();
+    await page.waitForFunction(() => !!document.querySelector("[data-desk-web-preview]") || /\S/.test(document.querySelector("[data-desk-quick-note]")?.textContent ?? ""), null, { timeout: 120_000 });
+    const preview = page.locator("[data-desk-web-preview]");
+    if (!(await preview.count())) {
+      console.log(`skip (the website part) — the stand was not started with the fake on :${FAKE_PORT}: "${(((await quickNote.textContent().catch(() => "")) ?? "").trim()).slice(0, 140)}"`);
     } else {
+      const head = ((await preview.textContent()) ?? "").replace(/\s+/g, " ");
+      check("the preview says how many pages, of which site, and that it is not on the calls yet", /From 127\.0\.0\.1\S* · 4 pages read/.test(head) && /Not on your calls yet/i.test(head), head.slice(0, 160));
+      check("nothing was saved by reading: the desk's settings are as they were", (await saved())?.profile?.greeting === greetingBefore);
+      await shot(page, "site-preview", "[data-desk-quick]");
+      await page.locator("[data-desk-web-box]").click();
+      await preview.waitFor({ state: "detached", timeout: 15_000 });
       const text = await brief.inputValue();
-      check("the site's words are in the box, under what was already typed", text.startsWith("We answer the phone ourselves on Saturdays.\n\nWe design and install custom closets") && /12 months same as cash/.test(text), text.slice(0, 160));
-      check("the note says how many pages, of which site, and to check it", /^Read 4 pages of 127\.0\.0\.1/.test(noteWords) && /Check every line/.test(noteWords), noteWords);
+      check("only the description: the site's words are in the box, under what was already typed", text.startsWith("We answer the phone ourselves on Saturdays.\n\nWe design and install custom closets") && /12 months same as cash/.test(text), text.slice(0, 160));
+      const noteWords = ((await quickNote.textContent()) ?? "").trim();
+      check("the note says it is in the box, to check it, and that the calls did not change", /in the box below/.test(noteWords) && /Check every line/.test(noteWords) && /Nothing changed on your calls/.test(noteWords), noteWords);
       const seen = await fake.seen();
       if (seen.length) {
         const got = seen.filter((x) => x.startsWith("GET ")).map((x) => x.slice(4));
@@ -189,15 +199,15 @@ async function main() {
         const asked = await fake.asked();
         check("the model was given the pages' words — no scripts, no markup — and told they are text to read", /=== PAGE http:\/\/127\.0\.0\.1/.test(asked) && /Custom closets, built to fit/.test(asked) && !/never read|<h1>|font:16px/.test(asked));
       }
-      check("nothing was saved by reading: the desk's settings are as they were", (await saved())?.profile?.greeting === greetingBefore);
+      check("still nothing saved: the desk's settings are as they were", (await saved())?.profile?.greeting === greetingBefore);
       check("the box holds changes not saved yet, and the save bar says so", (await page.locator("[data-desk-savebar]").getAttribute("data-sticky")) === "1");
       await shot(page, "site-read", "[data-desk-describe]");
     }
     // An address that is not a website is told so, on the spot.
-    await page.locator("#desk-site").fill("facebook.com/hartwell");
-    await site.locator("[data-desk-site-read]").click();
-    await page.waitForFunction(() => /website address|can't be read/.test(document.querySelector("[data-desk-site-note]")?.textContent ?? ""), null, { timeout: 60_000 }).catch(() => {});
-    check("a Facebook page is not a website: said plainly", /doesn't look like a website address/.test((await note.textContent()) ?? ""), (await note.textContent()) ?? "");
+    await page.locator("#desk-quick-site").fill("facebook.com/hartwell");
+    await page.locator("[data-desk-site-read]").click();
+    await page.waitForFunction(() => /website address|can't be read/.test(document.querySelector("[data-desk-quick-note]")?.textContent ?? ""), null, { timeout: 60_000 }).catch(() => {});
+    check("a Facebook page is not a website: said plainly", /doesn't look like a website address/.test((await quickNote.textContent()) ?? ""), (await quickNote.textContent()) ?? "");
 
     // ── how it listens ──
     page.once("dialog", (d) => void d.accept());

@@ -15,7 +15,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { composeDeskProfile, presetDeskProfile, readDeskWebsite, saveDeskProfile, setDeskName, setupDeskFromWebsite } from "@/actions/aiDesk";
+import { applyDeskWebsite, composeDeskProfile, discardDeskWebsite, presetDeskProfile, previewDeskFromWebsite, saveDeskProfile, setDeskName } from "@/actions/aiDesk";
+import type { WebsitePreview } from "@/lib/aiDesk/website";
 import { DictateButton } from "@/components/estimator/DictateButton";
 import { briefCoverage, greetingAdvice, greetingChoices, MAX_FAQS, PROFILE_SECTIONS, profileFromFacts, renameProfile, spokenName, type DeskFaq, type DeskProfile } from "@/lib/aiDesk/profile";
 import { nameLooksUnfinished } from "@/lib/aiDesk/shared";
@@ -73,35 +74,50 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
   const unsaved = dirty || brief.trim() !== briefSaved.trim();
   // "Looks right to all" asks once before it clears every highlighted part.
   const [allAsk, setAllAsk] = useState(false);
-  const [busy, setBusy] = useState<null | "preset" | "compose" | "save" | "site" | "name" | "setup" | "hello">(null);
+  const [busy, setBusy] = useState<null | "preset" | "compose" | "save" | "name" | "preview" | "apply" | "hello">(null);
   // QUICK SETUP (2026-11-22): the name callers hear, and the whole desk from the website in one press.
   const [name, setName] = useState(desk.facts.name);
   const [savedName, setSavedName] = useState(desk.facts.name);
   // What calls answer as now — the kind of business the saved setup was made for.
   const [savedBusiness, setSavedBusiness] = useState(desk.savedBusiness);
-  const [setupAsk, setSetupAsk] = useState(false);
   const [quickNote, setQuickNote] = useState<{ ok: boolean; words: string } | null>(null);
-  // "Read my website": the address (the company's own to start with) and what came of the last read.
+  // ONE WEBSITE PATH (2026-11-26, the desk audit: "one company-knowledge path with preview + Apply"): the address
+  // (the company's own to start with), and the preview the last read came back with — what the desk would say,
+  // against what it says now. Nothing is on a call until Apply; the draft itself waits on the server.
   const [site, setSite] = useState(desk.facts.website ?? "");
-  const [siteNote, setSiteNote] = useState<{ ok: boolean; words: string } | null>(null);
-  const readSite = async () => {
-    setBusy("site");
-    setSiteNote(null);
+  const [webPreview, setWebPreview] = useState<{ preview: WebsitePreview; text: string } | null>(null);
+  const previewSite = async () => {
+    setBusy("preview");
+    setQuickNote(null);
+    setNote("");
+    setErr("");
     try {
-      const r = await readDeskWebsite(site);
+      const r = await previewDeskFromWebsite(site);
       if (!r.ok) {
-        setSiteNote({ ok: false, words: r.error });
+        setQuickNote({ ok: false, words: r.error });
         return;
       }
-      // Under whatever is already in the box — the owner's own words are never replaced.
-      setBrief((b) => (b.trim() ? `${b.trim()}\n\n${r.text}` : r.text).slice(0, 4000));
-      setSiteNote({ ok: true, words: C.siteDone(r.site, r.pages) });
-      window.setTimeout(() => briefRef.current?.focus(), 40);
+      setWebPreview({ preview: r.preview, text: r.text });
     } catch {
-      setSiteNote({ ok: false, words: "Couldn't reach JobFlex. Try again." });
+      setQuickNote({ ok: false, words: "Couldn't reach JobFlex. Try again." });
     } finally {
       setBusy(null);
     }
+  };
+  const discardSite = () => {
+    setWebPreview(null);
+    setQuickNote({ ok: true, words: C.webDiscarded });
+    void discardDeskWebsite().catch(() => null);
+  };
+  // The site's description alone, under whatever is already in the box — the owner's own words are never replaced.
+  const siteToBox = () => {
+    const text = webPreview?.text ?? "";
+    if (!text) return;
+    setBrief((b) => (b.trim() ? `${b.trim()}\n\n${text}` : text).slice(0, 4000));
+    setWebPreview(null);
+    setQuickNote({ ok: true, words: C.webInBox });
+    void discardDeskWebsite().catch(() => null);
+    window.setTimeout(() => briefRef.current?.focus(), 40);
   };
   const saveName = async () => {
     setBusy("name");
@@ -150,22 +166,20 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
       setBusy(null);
     }
   };
-  const setupFromSite = async () => {
-    if (written && !setupAsk) {
-      setSetupAsk(true);
-      return;
-    }
-    setSetupAsk(false);
-    setBusy("setup");
+  const applySite = async () => {
+    setBusy("apply");
     setQuickNote(null);
     setNote("");
     setErr("");
     try {
-      const r = await setupDeskFromWebsite(site);
+      const r = await applyDeskWebsite();
       if (!r.ok) {
+        // The draft is gone (two hours, or applied from another tab): the preview on screen is of nothing.
+        setWebPreview(null);
         setQuickNote({ ok: false, words: r.error });
         return;
       }
+      setWebPreview(null);
       setProfile(r.profile);
       setQuestions(r.questions);
       setReview(r.review);
@@ -179,7 +193,7 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
       setDirty(false);
       setShowDetails(true);
       setSamples(r.samples);
-      setQuickNote({ ok: true, words: r.note ?? "Set up." });
+      setQuickNote({ ok: true, words: r.note ?? "Applied." });
       onWritten?.(r.samples);
       router.refresh();
     } catch {
@@ -459,29 +473,54 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
               inputMode="url"
               autoComplete="url"
               disabled={disabled || busy !== null}
-              onChange={(e) => {
-                setSite(e.target.value);
-                setSetupAsk(false);
-              }}
+              onChange={(e) => setSite(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && site.trim() && busy === null && desk.aiConfigured) void setupFromSite();
+                if (e.key === "Enter" && site.trim() && busy === null && desk.aiConfigured) void previewSite();
               }}
             />
-            <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={disabled || busy !== null || !desk.aiConfigured || !site.trim()} onClick={() => void setupFromSite()} data-desk-setup-site>
-              {busy === "setup" ? C.setupSiteBusy : C.setupSite}
+            <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={disabled || busy !== null || !desk.aiConfigured || !site.trim()} onClick={() => void previewSite()} data-desk-site-read>
+              {busy === "preview" ? C.setupSiteBusy : C.setupSite}
             </button>
           </span>
           <span className={s.note}>{desk.aiConfigured ? C.setupSiteSub : C.aiOff}</span>
         </div>
-        {setupAsk ? (
-          <div className={s.confirm} role="alert" data-desk-setup-ask>
-            <span>{C.setupSiteAsk}</span>
+        {/* THE PREVIEW (2026-11-26): what the desk would say from the site, a row each against what it says now.
+            Nothing is on a call until Apply — the stamp says so. Three ways on: apply it, take only the description
+            into the box, or drop it. */}
+        {webPreview ? (
+          <div className={s.web} role="region" aria-label={C.webTitle(webPreview.preview.site, webPreview.preview.pages)} data-desk-web-preview>
+            <div className={s.webHead}>
+              <b className={s.webTitle}>{C.webTitle(webPreview.preview.site, webPreview.preview.pages)}</b>
+              <span className={s.chip} data-tone="check" data-desk-web-stamp>
+                {C.webNotLive}
+              </span>
+            </div>
+            <p className={s.note}>{C.webSub}</p>
+            <dl className={s.webRows}>
+              {webPreview.preview.rows.map((r) => (
+                <div key={r.key} className={s.webRow} data-web-row={r.key} data-changed={r.changed ? "1" : "0"}>
+                  <dt>{r.label}</dt>
+                  <dd className={s.webNext}>{r.next}</dd>
+                  <dd className={s.webNow}>
+                    <span className={s.webNowLbl}>{C.webColNow}</span>
+                    {r.changed ? r.now || C.webNowNone : C.webSame}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className={s.note} data-desk-web-check>
+              {webPreview.preview.replaces ? `${C.webReplaces} ` : ""}
+              {C.webToCheck(webPreview.preview.toCheck)}
+            </p>
             <span className={s.acts}>
-              <button type="button" className={`${s.btn} ${s.btnPrimary}`} onClick={() => void setupFromSite()} data-desk-setup-yes>
-                {C.setupSiteYes}
+              <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={disabled || busy !== null} onClick={() => void applySite()} data-desk-web-apply>
+                {busy === "apply" ? C.webApplying : C.webApply}
               </button>
-              <button type="button" className={s.btn} onClick={() => setSetupAsk(false)}>
-                {C.cancel}
+              <button type="button" className={s.btn} disabled={disabled || busy !== null} onClick={siteToBox} data-desk-web-box>
+                {C.webBoxOnly}
+              </button>
+              <button type="button" className={s.btn} disabled={busy !== null} onClick={discardSite} data-desk-web-discard>
+                {C.webDiscard}
               </button>
             </span>
           </div>
@@ -586,31 +625,27 @@ export function DeskBrief({ desk, onWritten, onReview }: { desk: DeskSettingsDat
             </span>
           ))}
         </div>
-        {/* a website already says most of it (2026-11-21): read it into the box, to be checked before it is used */}
+        {/* a website already says most of it: ONE place reads it (2026-11-26) — Quick setup, with its preview. Here
+            only the way there. */}
         <div className={s.site} data-desk-site>
-          <label className={s.siteHead} htmlFor="desk-site">
-            {C.siteTitle}
-          </label>
-          <span className={s.siteLine}>
-            <input
-              id="desk-site"
-              className={s.in}
-              value={site}
-              placeholder={C.sitePlaceholder}
-              inputMode="url"
-              autoComplete="url"
-              disabled={disabled || busy !== null}
-              onChange={(e) => setSite(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && site.trim() && busy === null) void readSite();
-              }}
-            />
-            <button type="button" className={s.btn} disabled={disabled || busy !== null || !desk.aiConfigured || !site.trim()} onClick={() => void readSite()} data-desk-site-read>
-              {busy === "site" ? C.siteReading : C.siteRead}
-            </button>
+          <span className={s.siteHead}>{C.siteTitle}</span>
+          <span className={s.note} data-desk-site-note>
+            {C.siteSub}
           </span>
-          <span className={`${s.note} ${siteNote && !siteNote.ok ? s.noteErr : ""}`} role={siteNote ? "status" : undefined} data-desk-site-note>
-            {siteNote ? siteNote.words : C.siteSub}
+          <span className={s.siteLine}>
+            <button
+              type="button"
+              className={s.btn}
+              disabled={disabled}
+              onClick={() => {
+                const el = document.getElementById("desk-quick-site");
+                el?.scrollIntoView({ block: "center" });
+                window.setTimeout(() => el?.focus({ preventScroll: true }), 60);
+              }}
+              data-desk-site-go
+            >
+              {C.siteGo}
+            </button>
           </span>
         </div>
         <textarea ref={briefRef} id="desk-brief" className={`${s.area} ${s.briefArea}`} value={brief} placeholder={C.briefPlaceholder} disabled={disabled} onChange={(e) => setBrief(e.target.value)} data-desk-brief />

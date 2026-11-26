@@ -157,3 +157,70 @@ export function siteName(url: string): string {
     return url;
   }
 }
+
+/* ── The preview: what the desk says now, against what the site would make it say (2026-11-26) ──
+ * The AI desk audit of 2026-11-24: "one company-knowledge path with preview + Apply". There were two website
+ * buttons: one only filled the description box, the other read the site and saved everything at once — on the
+ * company's calls that minute, with nothing shown first. Now one button reads the site and shows this; nothing
+ * reaches a call until the owner presses Apply (actions/aiDesk previewDeskFromWebsite / applyDeskWebsite). */
+
+/** One line of the preview. `now` is empty when the desk says nothing on it yet; `changed` false = the same words. */
+export type WebsitePreviewRow = { key: string; label: string; now: string; next: string; changed: boolean };
+
+export type WebsitePreview = {
+  site: string;
+  pages: number;
+  rows: WebsitePreviewRow[];
+  /** How many parts will be marked "check this" once applied (prices, hours, what was not on the site…). */
+  toCheck: number;
+  /** A desk is already written: applying replaces what it knows. */
+  replaces: boolean;
+};
+
+/** What the preview reads of a desk — the saved one, or the one the site would make. */
+export type PreviewSide = {
+  name: string;
+  business: string;
+  profile: { greeting: string; about: string; services: string[]; serviceArea: string; hours: string; pricing: string; credentials: string; faqs: ReadonlyArray<{ q: string }>; intake: string[] } | null;
+};
+
+const squash = (t: string, max = 220): string => {
+  const w = String(t ?? "").replace(/\s+/g, " ").trim();
+  return w.length > max ? `${w.slice(0, max - 1).trimEnd()}…` : w;
+};
+const sameWords = (a: string, b: string): boolean => squash(a, 4000).toLowerCase() === squash(b, 4000).toLowerCase();
+const countWords = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/**
+ * The rows, in the order a caller meets them: the name, the kind of business, the hello, who the company is, what
+ * it does, where, when, prices, credentials, the questions it can answer, what it asks. A row the site gives nothing
+ * for is left out — the preview never shows an empty "would say". Long text is cut for the eye only; Apply saves all
+ * of it.
+ */
+export function websitePreviewRows(now: PreviewSide, next: PreviewSide): WebsitePreviewRow[] {
+  const rows: WebsitePreviewRow[] = [];
+  const add = (key: string, label: string, was: string, will: string) => {
+    if (!will.trim()) return;
+    rows.push({ key, label, now: squash(was), next: squash(will), changed: !sameWords(was, will) });
+  };
+  const a = now.profile;
+  const b = next.profile;
+  add("name", "Callers hear", now.name, next.name);
+  add("business", "Kind of business", now.business, next.business);
+  if (!b) return rows;
+  add("greeting", "The hello", a?.greeting ?? "", b.greeting);
+  add("about", "Who you are", a?.about ?? "", b.about);
+  add("services", "What you do", (a?.services ?? []).join(", "), b.services.join(", "));
+  add("area", "Where you work", a?.serviceArea ?? "", b.serviceArea);
+  add("hours", "Hours", a?.hours ?? "", b.hours);
+  add("pricing", "Prices", a?.pricing ?? "", b.pricing);
+  add("credentials", "Licence, insurance, warranty", a?.credentials ?? "", b.credentials);
+  const q = (side: PreviewSide["profile"]) => (side?.faqs.length ? `${countWords(side.faqs.length, "question")}: ${side.faqs.slice(0, 2).map((f) => f.q).join(" · ")}${side.faqs.length > 2 ? " …" : ""}` : "");
+  add("faqs", "Questions it can answer", q(a), q(b));
+  const ask = (side: PreviewSide["profile"]) => (side?.intake.length ? `${countWords(side.intake.length, "question")}: ${side.intake.slice(0, 2).join(" · ")}${side.intake.length > 2 ? " …" : ""}` : "");
+  add("intake", "What it asks callers", ask(a), ask(b));
+  return rows;
+}
+
+/** How long a preview may wait for its Apply: after this it is read again (the site, or the desk, may have changed). */
+export const WEBSITE_PREVIEW_MS = 2 * 3_600_000;
