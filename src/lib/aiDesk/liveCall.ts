@@ -21,7 +21,8 @@ import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
 import { clientByPhone, createBooking, deskAvailabilityFor, openLeadByPhone, settingsOf } from "@/lib/bookingBook";
 import { calledAgain, deskPromise, messageOnLead, messageToInbox } from "./onFile";
-import { askedForVisit, wantedNote, type CallAsks } from "./callResult";
+import { askedForVisit, callResult, wantedNote, type CallAsks } from "./callResult";
+import { callQuality, cleanHeard, type CallQuality, type HeardStats } from "./callQuality";
 import { takeCallAsks } from "./callAsks";
 import { slotLabel, type BookingService } from "@/lib/booking";
 import { attachTranscript } from "@/lib/aiPhoneCalls";
@@ -69,6 +70,10 @@ export type CallOutcome = {
   callBackAt?: string | null;
   /** Somebody spoke on the other end. */
   spoke?: boolean;
+  /** The voice server's counts for the call — how often the caller cut in, and the rest (2026-11-26). */
+  heard?: HeardStats | null;
+  /** The call's quality check, worked out as it ended (2026-11-26, lib/aiDesk/callQuality). */
+  quality?: CallQuality | null;
 };
 
 const outcomeKey = (callSid: string) => `callout:${callSid}`;
@@ -380,7 +385,7 @@ const stripTextsLine = (about: string) => about.replace(/^\s*texts?\s*:\s*(yes|n
 
 /** `newLead: false` — the desk's own call to a lead (lib/aiDesk/leadCalls): its transcript never makes a second lead; SmartBook's callers
  *  pass it too (the lead is on file). */
-export async function finishCall(t: { callSid: string; organizationId: string }, input: { outcome: CallOutcome["outcome"]; transcript: Array<{ role: string; text: string }>; seconds: number; booked: { appointmentId: string } | null; messageTaken: boolean; error?: string | null; fellBack?: string | null }, opts: { newLead?: boolean } = {}): Promise<void> {
+export async function finishCall(t: { callSid: string; organizationId: string }, input: { outcome: CallOutcome["outcome"]; transcript: Array<{ role: string; text: string }>; seconds: number; booked: { appointmentId: string } | null; messageTaken: boolean; error?: string | null; fellBack?: string | null; heard?: unknown }, opts: { newLead?: boolean } = {}): Promise<void> {
   const text = input.transcript.map((l) => `${l.role === "desk" ? "Desk" : "Caller"}: ${l.text}`).join("\n").slice(0, 20_000);
   const outcome: CallOutcome = { outcome: input.outcome, appointmentId: input.booked?.appointmentId ?? null, seconds: Math.max(0, Math.round(input.seconds)), messageTaken: input.messageTaken, at: new Date().toISOString(), error: typeof input.error === "string" && input.error ? input.error.slice(0, 300) : null, ...(typeof input.fellBack === "string" && input.fellBack ? { fellBack: input.fellBack.slice(0, 300) } : {}) };
   const key = outcomeKey(t.callSid);
@@ -433,6 +438,33 @@ export async function finishCall(t: { callSid: string; organizationId: string },
   // What the result card reads, beside the call (the first write above is the one Twilio waits for).
   const lead = (await db.aiPhoneCall.findUnique({ where: { callSid: t.callSid }, select: { leadId: true } }).catch(() => null))?.leadId ?? null;
   const cb = lead ? await readCallBack(t.organizationId, lead).catch(() => null) : null;
-  const facts: CallOutcome = { ...outcome, asks: input.booked ? null : asks, promised: promised && !kept, callBackAt: cb && cb.fromCallSid === t.callSid ? cb.dueAt : null, spoke: callerSpoke };
+  const facts: CallOutcome = { ...outcome, asks: input.booked ? null : asks, promised: promised && !kept, callBackAt: cb && cb.fromCallSid === t.callSid ? cb.dueAt : null, spoke: callerSpoke, heard: cleanHeard(input.heard) };
+  // THE QUALITY CHECK (2026-11-26, lib/aiDesk/callQuality): what the desk got on this call, worked out now — the
+  // team filling a name in later does not change it. A failure here never costs the call its other facts.
+  facts.quality = await qualityOf(t, row?.direction === "OUTBOUND" ? "OUTBOUND" : "INBOUND", facts, lead, input.transcript).catch(() => null);
   await db.syncState.update({ where: { key }, data: { cursor: JSON.stringify(facts) } }).catch(() => null);
+}
+
+/** The facts the quality check reads: the call's result, its hello, the lead it is on, the booked visit's address. */
+async function qualityOf(t: { callSid: string; organizationId: string }, direction: "INBOUND" | "OUTBOUND", facts: CallOutcome, leadId: string | null, transcript: ReadonlyArray<{ role: string; text: string }>): Promise<CallQuality> {
+  const [org, lead, visit] = await Promise.all([
+    db.organization.findUnique({ where: { id: t.organizationId }, select: { timezone: true } }),
+    leadId ? db.lead.findFirst({ where: { id: leadId, organizationId: t.organizationId }, select: { name: true, projectType: true, scope: true, description: true, address: true } }) : Promise.resolve(null),
+    facts.appointmentId ? db.booking.findFirst({ where: { appointmentId: facts.appointmentId, organizationId: t.organizationId }, select: { address: true } }) : Promise.resolve(null),
+  ]);
+  const kind = callResult(
+    { direction, outcome: facts.outcome, at: new Date(), booked: facts.appointmentId ? { startsAt: null, with: null } : null, messageTaken: facts.messageTaken, callBackAt: facts.callBackAt ? new Date(facts.callBackAt) : null, promised: facts.promised === true, asks: facts.asks ?? null, spoke: facts.spoke ?? null, error: facts.error ?? null, owner: null },
+    org?.timezone || "America/New_York",
+  ).kind;
+  const notes = detailsFromNotes([lead?.scope, lead?.description].filter(Boolean).join("\n"));
+  const first = transcript.find((l) => l.role === "desk" && l.text.trim());
+  return callQuality({
+    direction,
+    kind,
+    firstDeskLine: first ? first.text : null,
+    lead: lead ? { name: lead.name, job: lead.projectType || notes.job || null, address: lead.address || notes.address || null } : null,
+    visitAddress: visit?.address ?? null,
+    interruptions: facts.heard ? facts.heard.interruptions : null,
+    error: facts.error ?? null,
+  });
 }

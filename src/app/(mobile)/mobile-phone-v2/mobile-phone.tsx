@@ -70,6 +70,7 @@ import { lockScroll } from "@/lib/scrollLock";
 import { DeskWorkspaceHeader } from "@/components/v3/ai-desk/desk-workspace-header";
 import { createLeadFromCall, markCallStepDone, markCallTest } from "@/actions/aiPhoneCalls";
 import { callTestWords } from "@/lib/aiDesk/callsReport";
+import { qualityWords } from "@/lib/aiDesk/callQuality";
 import type { PhoneProps } from "@/app/dashboard/phone/load-phone";
 import {
   ALL,
@@ -1013,6 +1014,27 @@ export function MobilePhone({ entries, stats, webhookUrl, twilioConfigured, desk
                       <span className={styles.resHint}>Already called them? This stops the reminders.</span>
                     </div>
                   ) : null}
+                </div>
+              ) : null}
+
+              {/* THE QUALITY CHECK (2026-11-26): the checks that apply to this call — passed, or missed with what to do. */}
+              {detail.desk?.quality?.total ? (
+                <div className={styles.dSec} data-call-quality data-quality-missed={detail.desk.quality.total - detail.desk.quality.passed}>
+                  <div className={styles.dSecLbl}>Quality check · {qualityWords(detail.desk.quality)}</div>
+                  <dl className={styles.cap}>
+                    {detail.desk.quality.checks.map((k) => (
+                      <div className={`${styles.capRow} ${styles.qRow}`} key={k.key} data-quality={k.key} data-ok={k.ok ? "1" : "0"}>
+                        <dt className={`${styles.capLbl} ${k.ok ? "" : styles.qMissed}`}>{k.ok ? "Passed" : "Missed"}</dt>
+                        <dd className={styles.capVal}>
+                          {k.label}
+                          {k.words ? <span className={styles.qWords}>{k.words}</span> : null}
+                        </dd>
+                        <span className={`${styles.capTick} ${k.ok ? "" : styles.qCross}`} aria-hidden="true">
+                          <Icon id={k.ok ? "i-phone-check" : "i-x"} />
+                        </span>
+                      </div>
+                    ))}
+                  </dl>
                 </div>
               ) : null}
 

@@ -192,6 +192,12 @@ language: a row and a track per result, the fill a share of the calls
 answered — booked in the success tone, "wanted a visit — not booked" in the
 warning tone, the rest in the blueprint blue — the total in mono at the
 head's right and one mono line of notes under the bars. No new colours.
+The call's **Quality check** (2026-11-26) sits under the result card on both
+Calls screens, titled "Quality check · 5 of 6 checks passed": the
+captured-details frame, "Passed" / "Missed" in annotation type in the label
+column, the check in ink with what to do under a missed one in muted type, and
+a drawn tick — or a cross in the danger tone — at the row's end. Only the
+checks that fit the call are rows. No new colours.
 Texting (owner, 2026-10-17) uses the same checklist on the desk and the phone:
 one status line in its tone, then "Set up texting" with Number, Team, Clients
 and Your own texts as rows; the extras stay as two cards at the foot. The

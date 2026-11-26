@@ -44,6 +44,7 @@
 
 import { createLeadFromCall, markCallStepDone, markCallTest } from "@/actions/aiPhoneCalls";
 import { callTestWords } from "@/lib/aiDesk/callsReport";
+import { qualityWords } from "@/lib/aiDesk/callQuality";
 import { staggerIn } from "@/components/v3/blueprint-shell/list-motion";
 import { CALLS_SEED, type Call, type PhoneStats } from "./phone-data";
 
@@ -524,6 +525,40 @@ export function initPhoneContent(
       "</span></button></div>"
     );
   }
+  /** THE QUALITY CHECK (2026-11-26, lib/aiDesk/callQuality): the checks that apply to this call, a row each — a
+   *  tick when passed, a cross and what to do when missed. Worked out as the call ended. */
+  function qualityHtml(c: Call) {
+    const q = c.desk?.quality;
+    if (!q || !q.total) return "";
+    return (
+      '<div class="sh-sec" data-sheet-quality data-quality-missed="' +
+      (q.total - q.passed) +
+      '"><div class="kpi-lbl">Quality check · ' +
+      esc(qualityWords(q)) +
+      '</div><dl class="sh-cap">' +
+      q.checks
+        .map(
+          (k) =>
+            '<div class="sh-cap-row sh-q-row" data-quality="' +
+            esc(k.key) +
+            '" data-ok="' +
+            (k.ok ? "1" : "0") +
+            '"><dt>' +
+            (k.ok ? "Passed" : "Missed") +
+            "</dt><dd><b>" +
+            esc(k.label) +
+            "</b>" +
+            (k.words ? '<span class="sh-q-words">' + esc(k.words) + "</span>" : "") +
+            "</dd>" +
+            (k.ok
+              ? '<svg class="sh-cap-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+              : '<svg class="sh-q-cross" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>') +
+            "</div>",
+        )
+        .join("") +
+      "</dl></div>"
+    );
+  }
   /** What the desk took down on the call, a row each with its tick (2026-11-21) — the job, who, where, how soon,
    *  the visit — so the call reads as a filled-in lead, not one summary line and a transcript to dig through. */
   function capturedHtml(c: Call) {
@@ -602,6 +637,7 @@ export function initPhoneContent(
           "</span></div></div>"
         : "") +
       deskHtml(c) +
+      qualityHtml(c) +
       capturedHtml(c) +
       '<div class="sh-sec"><div class="kpi-lbl">Call summary</div>' +
       (c.summary

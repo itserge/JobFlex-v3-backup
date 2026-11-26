@@ -1429,6 +1429,12 @@
 /* A test call (2026-11-26, lib/aiDesk/callsReport): a plain dashed tag in the log and the sheet — it is a note about
    the call, not a status — and under the desk's section the reason with the one button that flips the mark. */
 .bp :global(.content .test-flag) { border-style: dashed; border-color: var(--ink); color: var(--ink); background: transparent; margin-left: 7px; }
+/* The quality check (2026-11-26): the captured-details frame — "Passed" / "Missed" in annotation type, the check in
+   ink with what to do under a missed one, a drawn tick or cross at the row's end. The cross takes the danger tone. */
+.bp :global(.content .sh-q-row dd) { display: grid; gap: 2px; }
+.bp :global(.content .sh-q-row[data-ok="0"] dt) { color: var(--danger); }
+.bp :global(.content .sh-q-words) { font-size: 12.5px; font-weight: 500; line-height: 1.45; color: var(--muted); }
+.bp :global(.content .sh-q-cross) { width: 16px; height: 16px; margin-top: 1px; fill: none; stroke: var(--danger); stroke-width: 3; stroke-linecap: round; }
 .bp :global(.content .sh-test) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--hair-soft); }
 
 /* transcript panel

@@ -239,6 +239,8 @@ export function buildReportCsv(r: ReportsRollup, range: RangeKey, excluded: stri
             { result: "Calls the desk placed", count: desk.placed },
             { result: "Of those, reached", count: desk.reached },
             { result: "Minutes on the line", count: desk.minutes },
+            { result: "Calls with a quality check", count: desk.checked },
+            { result: "Of those, missed something", count: desk.flagged },
             { result: "Test calls left out", count: desk.tests },
           ],
           ["result", "count"],

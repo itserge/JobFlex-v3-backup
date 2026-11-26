@@ -586,7 +586,7 @@ export async function leadCallMessage(t: CallToken, input: { name: string; phone
 /** The call is over: the desk's usual bookkeeping onto this lead's row, then the lead's own state. */
 export async function finishLeadCall(
   t: CallToken,
-  input: { outcome: CallOutcome["outcome"]; transcript: Array<{ role: string; text: string }>; seconds: number; booked: { appointmentId: string } | null; messageTaken: boolean; error?: string | null },
+  input: { outcome: CallOutcome["outcome"]; transcript: Array<{ role: string; text: string }>; seconds: number; booked: { appointmentId: string } | null; messageTaken: boolean; error?: string | null; heard?: unknown },
 ): Promise<void> {
   const leadId = t.ref ?? "";
   // The transcript and summary go on the call's own row — a lead call never makes a new lead.

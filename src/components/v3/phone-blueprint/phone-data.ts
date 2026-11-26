@@ -15,6 +15,7 @@ import type { CallsGo, DeskMode, DeskOutcomeWord, DeskVoice } from "@/lib/aiDesk
 import type { CapturedRow } from "@/lib/aiDesk/intakeNotes";
 import type { CallResultView } from "@/lib/aiDesk/callResult";
 import type { CallTest } from "@/lib/aiDesk/callsReport";
+import type { CallQuality } from "@/lib/aiDesk/callQuality";
 
 /** One transcript line: [who, text], where `who` is 'caller', 'agent' or
  *  'desk' (the AI desk's side of a call it answered). */
@@ -77,6 +78,9 @@ export type CallDesk = {
   /** A TEST call (2026-11-26, lib/aiDesk/callsReport): from the team's own number, or marked by hand — tagged here
    *  and left out of Reports; nothing else about the call changes. Absent on a fixture row. */
   test?: CallTest;
+  /** The call's quality check, worked out as it ended (2026-11-26, lib/aiDesk/callQuality): the checks that apply,
+   *  each passed or missed with what to do. Absent on calls from before it was kept. */
+  quality?: CallQuality | null;
 };
 
 /** Stat-strip figures, counted server-side over the whole table rather than
