@@ -88,6 +88,11 @@ async function main() {
     check("the lead's trail says why it exists", (await db.activityEvent.findMany({ where: { organizationId: id, leadId: rows[0]?.id }, select: { summary: true } })).some((e) => /asked the AI desk about a visit \(\+14255550151\) — none was booked/.test(e.summary ?? "")));
     let c = await card(sid);
     check("the card: wanted a visit — not booked, the team calls to set a time", c?.kind === "no-time" && c.owed && c.next === "Call them and set a time for the visit." && /Thursday, November 26 at 2:00 PM — not open/.test(c.why ?? ""), c);
+    // The quality check (2026-11-26, lib/aiDesk/callQuality), worked out as the call ended: the hello said "recorded";
+    // with no model the lead is named by its number and has no job or address; nothing promised; the voice server
+    // sent no counts here, so "short answers" is not checked.
+    const q1 = o?.quality;
+    check("its quality check is kept beside it: the hello passed; name, job and address missed", q1?.total === 5 && q1.passed === 2 && q1.checks.map((k) => `${k.key}:${k.ok ? 1 : 0}`).join(" ") === "recorded:1 name:0 job:0 address:0 next:1", q1 && q1.checks.map((k) => `${k.key}:${k.ok ? 1 : 0}`));
 
     // ── the same person rings again and asks again: their lead, never a second ──
     sid = await call(A);
@@ -144,6 +149,11 @@ async function main() {
     o = await readCallOutcome(sid);
     c = await card(sid);
     check("a plain question: answered, nothing asked of the calendar, no lead with no model", (o?.asks ?? null) === null && o?.spoke === true && c?.kind === "answered" && !c.owed && (await leads(C)).length === 0, [o, c?.kind]);
+    sid = await call(C);
+    await finishCall({ callSid: sid, organizationId: id }, { outcome: "done", transcript: [{ role: "desk", text: "Hi, Cedar Ridge." }, { role: "caller", text: "Are you open Sunday?" }, { role: "desk", text: "No, Monday to Saturday." }], seconds: 30, booked: null, messageTaken: false, heard: { interruptions: 4, nudges: 0, late: 1, ignored: 2 } });
+    o = await readCallOutcome(sid);
+    check("the voice server's counts are kept, and a caller who cut in 4 times fails 'short answers'", o?.heard?.interruptions === 4 && o.quality?.checks.find((k) => k.key === "listened")?.ok === false, o?.heard);
+    check("…a hello without 'recorded' is missed; a question needs no name or address", o?.quality?.checks.map((k) => `${k.key}:${k.ok ? 1 : 0}`).join(" ") === "recorded:0 next:1 listened:0", o?.quality?.checks.map((k) => `${k.key}:${k.ok ? 1 : 0}`));
     sid = await call(C);
     await finishCall({ callSid: sid, organizationId: id }, { outcome: "voicemail", transcript: [{ role: "desk", text: "Hello, it's Cedar Ridge. How can I help you?" }], seconds: 6, booked: null, messageTaken: false });
     o = await readCallOutcome(sid);

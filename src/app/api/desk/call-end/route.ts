@@ -23,7 +23,9 @@ export async function POST(req: Request) {
     return json({ ok: true });
   }
   const booked = r.body.booked && typeof r.body.booked === "object" ? { appointmentId: str((r.body.booked as Record<string, unknown>).appointmentId, 60) } : null;
-  const input = { outcome, transcript, seconds: Number(r.body.seconds) || 0, booked: booked?.appointmentId ? booked : null, messageTaken: r.body.messageTaken === true, error: str(r.body.error, 300) || null, fellBack: str(r.body.fellBack, 300) || null };
+  // `heard`: the voice server's counts for the call (how often the caller cut in…) — kept for its quality check
+  // (2026-11-26, lib/aiDesk/callQuality; the server has sent them since build 2 and they were dropped here).
+  const input = { outcome, transcript, seconds: Number(r.body.seconds) || 0, booked: booked?.appointmentId ? booked : null, messageTaken: r.body.messageTaken === true, error: str(r.body.error, 300) || null, fellBack: str(r.body.fellBack, 300) || null, heard: r.body.heard };
   // The desk's own call to a lead: onto that lead (never a new one), and the lead marked reached when they talked.
   if (r.token.kind === "lead") {
     await finishLeadCall(r.token, input);

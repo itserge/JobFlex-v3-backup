@@ -36,7 +36,7 @@ export function callTestWords(t: CallTest): string {
 /* ── The tally ────────────────────────────────────────────────────────── */
 
 /** One call the desk took (or placed), as Reports reads it. */
-export type ReportCall = { startedAt: Date; direction: "INBOUND" | "OUTBOUND"; seconds: number; kind: CallResultKind; leadId: string | null; test: boolean };
+export type ReportCall = { startedAt: Date; direction: "INBOUND" | "OUTBOUND"; seconds: number; kind: CallResultKind; leadId: string | null; test: boolean; quality?: { passed: number; total: number } | null };
 
 export type DeskCallsReport = {
   /** Calls the desk answered — test calls left out. */
@@ -61,9 +61,12 @@ export type DeskCallsReport = {
   minutes: number;
   /** Test calls in the range — in none of the numbers above. */
   tests: number;
+  /** Answered calls with a quality check (2026-11-26, lib/aiDesk/callQuality), and how many missed something. */
+  checked: number;
+  flagged: number;
 };
 
-export const EMPTY_DESK_REPORT: DeskCallsReport = { calls: 0, booked: 0, message: 0, wanted: 0, callBack: 0, answered: 0, none: 0, leads: 0, placed: 0, reached: 0, minutes: 0, tests: 0 };
+export const EMPTY_DESK_REPORT: DeskCallsReport = { calls: 0, booked: 0, message: 0, wanted: 0, callBack: 0, answered: 0, none: 0, leads: 0, placed: 0, reached: 0, minutes: 0, tests: 0, checked: 0, flagged: 0 };
 
 type Bucket = "booked" | "message" | "wanted" | "callBack" | "answered" | "none";
 /** Which line of the breakdown an answered call is on. Every kind is on exactly one. */
@@ -102,6 +105,10 @@ export function tallyDeskCalls(calls: readonly ReportCall[], from: Date): DeskCa
     r.calls++;
     r[BUCKET[c.kind]]++;
     if (c.leadId) leads.add(c.leadId);
+    if (c.quality && c.quality.total > 0) {
+      r.checked++;
+      if (c.quality.passed < c.quality.total) r.flagged++;
+    }
   }
   r.leads = leads.size;
   r.minutes = Math.round(seconds / 60);
@@ -127,6 +134,7 @@ export function deskReportNotes(r: DeskCallsReport): string[] {
     r.calls ? `${n(r.leads, "lead")} from these calls` : "",
     r.placed ? `The desk placed ${n(r.placed, "call")} itself and reached ${r.reached}` : "",
     r.calls || r.placed ? `${n(r.minutes, "minute")} on the line` : "",
+    r.checked ? (r.flagged ? `Quality: ${r.flagged} of ${n(r.checked, "call")} checked missed something` : `Quality: all ${n(r.checked, "call")} checked passed`) : "",
     r.tests ? `${n(r.tests, "test call")} left out` : "",
   ].filter(Boolean);
 }

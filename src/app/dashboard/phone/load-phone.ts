@@ -24,6 +24,7 @@ import type { Call, CallDesk, CallScriptLine } from "@/components/v3/phone-bluep
 import { zoneName } from "@/lib/companyClock";
 import { callCards, type CallCard } from "@/lib/aiDesk/callSteps";
 import { callTests } from "@/lib/aiDesk/callsReportServer";
+import { cleanQuality } from "@/lib/aiDesk/callQuality";
 import type { CallTest } from "@/lib/aiDesk/callsReport";
 
 export type PhoneProps = PhoneContentProps;
@@ -163,6 +164,7 @@ export async function loadPhoneProps(nextPath: string): Promise<PhoneProps> {
       appointment: a ? { id: a.id, when: `${a.startsAt.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz })} · ${zoneName(tz)}`, date: localDate(a.startsAt, tz), with: withOf(a) } : null,
       error: typeof o.error === "string" && o.error ? o.error : null,
       test: tests.get(c.callSid) ?? { on: false, by: null },
+      quality: cleanQuality(o.quality),
     };
   };
 

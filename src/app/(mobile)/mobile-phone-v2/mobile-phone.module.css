@@ -821,6 +821,12 @@
   color: var(--ink);
 }
 .isDesk { border-color: var(--blueprint); background: var(--blueprint-soft); color: var(--blueprint); }
+/* The quality check (2026-11-26): the captured-details rows — "Missed" and its cross in the danger tone, what to do
+   under the check in muted type. */
+.qRow dd { display: grid; gap: 3px; }
+.capLbl.qMissed { color: var(--danger); }
+.capTick.qCross { color: var(--danger); }
+.qWords { font-size: 13px; font-weight: 500; line-height: 1.45; color: var(--muted); }
 /* A test call (2026-11-26): a dashed plain tag — a note about the call, not a status. */
 .isTest { border-style: dashed; border-color: var(--ink); color: var(--ink); }
 /* WHAT THE DESK TOOK DOWN — rows in one frame: the label in annotation type, the answer in ink, a tick at the end. */

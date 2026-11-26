@@ -17,6 +17,7 @@ import { toE164 } from "@/lib/phone";
 import type { CallOutcome } from "./liveCall";
 import { callResult, cleanAsks } from "./callResult";
 import { callTest, parseTestMark, tallyDeskCalls, type CallTest, type DeskCallsReport, type ReportCall } from "./callsReport";
+import { cleanQuality } from "./callQuality";
 
 const testKey = (callSid: string) => `calltest:${callSid}`;
 const chunks = <T,>(xs: readonly T[], n: number): T[][] => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
@@ -101,7 +102,8 @@ export async function deskCallsRollup<K extends string>(organizationId: string, 
       { direction, outcome: o.outcome, at: c.endedAt ?? c.startedAt, booked: o.appointmentId ? { startsAt: null, with: null } : null, messageTaken: o.messageTaken, callBackAt: o.callBackAt ? new Date(o.callBackAt) : null, promised: o.promised === true, asks: cleanAsks(o.asks), spoke: typeof o.spoke === "boolean" ? o.spoke : null, error: null, owner: null },
       tz,
     ).kind;
-    return { startedAt: c.startedAt, direction, seconds: o.seconds ?? c.durationSeconds ?? 0, kind, leadId: c.leadId, test: tests.get(c.callSid)?.on === true };
+    const q = cleanQuality(o.quality);
+    return { startedAt: c.startedAt, direction, seconds: o.seconds ?? c.durationSeconds ?? 0, kind, leadId: c.leadId, test: tests.get(c.callSid)?.on === true, quality: q ? { passed: q.passed, total: q.total } : null };
   });
   const out = {} as Record<K, DeskCallsReport>;
   for (const key of Object.keys(starts) as K[]) out[key] = tallyDeskCalls(calls, starts[key]);
