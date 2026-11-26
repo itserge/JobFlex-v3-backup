@@ -196,6 +196,8 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
     // given the company's own words — a shorter wait after the last word, and each turn timed for the readout.
     serverEarsAlways: earsFast,
     quick: earsFast,
+    // …and its streaming ears, when they're on (api/assistant/ears answers 404 when they're not).
+    streamEarsUrl: earsFast ? "/api/assistant/ears" : undefined,
     onHandOn: noteHandOn,
     onVoiceStart: noteVoiceStart,
   });

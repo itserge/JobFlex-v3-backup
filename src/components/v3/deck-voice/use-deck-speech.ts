@@ -69,6 +69,8 @@
 
 import * as React from "react";
 import { holdMic } from "@/lib/micOwner";
+import { cleanHeard } from "@/lib/assistant/heard";
+import { openStreamEars, type StreamEars } from "./stream-ears";
 
 /** What another voice tool is told when this one is listening (lib/micOwner). */
 const MIC_NAME = "JobFlex voice (the AI Operator or Deck Studio)";
@@ -353,6 +355,10 @@ export interface SpeechHandlers {
   serverEarsAlways?: boolean;
   /** The Operator's new engine: hand a finished sentence on sooner (QUICK_* above). */
   quick?: boolean;
+  /** The Operator's new engine (2026-11-16): where to ask for the streaming ears' pass (api/assistant/ears). Live
+   *  listening streams the microphone to them when the route says they're on (stream-ears): the words come back
+   *  while they're said and the speech model says when a sentence is finished. Off, or failing, the server's ears. */
+  streamEarsUrl?: string;
   /** Server's ears: a request is being handed on — how long since their voice was last heard (null where no level
    *  could be read: the takes were timed), how long the last piece took to be written down, and whether the words
    *  sounded unfinished and were waited on (the admin's speed readout). */
@@ -436,6 +442,22 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   const natural = React.useRef(true);
   const streamFails = React.useRef(0);
 
+  /** The streaming ears (stream-ears): the session and its microphone; whether they're off for this visit (the route
+   *  said so, or a session never began); one being opened; and words being said on them right now. */
+  const streamEars = React.useRef<{ ears: StreamEars; stream: MediaStream } | null>(null);
+  const streamOff = React.useRef(false);
+  const streamOpening = React.useRef(false);
+  const streamSpeaking = React.useRef(false);
+  /** The streaming ears' session ends (billing stops) and their microphone goes. */
+  const stopStream = React.useCallback(() => {
+    const s = streamEars.current;
+    streamSpeaking.current = false;
+    if (!s) return;
+    streamEars.current = null;
+    s.ears.close();
+    s.stream.getTracks().forEach((t) => t.stop());
+  }, []);
+
   const off = React.useCallback(() => {
     want.current = null;
     flushOnEnd.current = null;
@@ -446,9 +468,10 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     window.clearTimeout(graceTimer.current);
     window.clearTimeout(restartTimer.current);
     window.clearTimeout(startWatch.current);
+    stopStream();
     setHearing("off");
     setMic("off");
-  }, []);
+  }, [stopStream]);
 
   /** Hold and live: hand on what was heard as one request (the finals, and the words still being said unless told not to). */
   const flush = React.useCallback((keepInterim: boolean) => {
@@ -992,6 +1015,117 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     startRecordingRef.current = startRecording;
   }, [startRecording]);
 
+  /** Live on the streaming ears: a finished sentence goes at once — unless it stops mid-way ("send it to…"); then it
+   *  waits up to QUICK_UNFINISHED_WAIT_MS for the rest, as on the server's ears. Words that go on clear the wait. */
+  const decideStreamRef = React.useRef<() => void>(() => {});
+  const decideStream = React.useCallback(() => {
+    window.clearTimeout(decideTimer.current);
+    if (want.current !== "live") return;
+    const said = livePending.current.trim();
+    if (!said) return;
+    const unfinished = soundsUnfinished(said);
+    if (unfinished) {
+      if (!unfinishedAt.current) unfinishedAt.current = Date.now();
+      const left = QUICK_UNFINISHED_WAIT_MS - (Date.now() - unfinishedAt.current);
+      if (left > 0) {
+        decideTimer.current = window.setTimeout(() => decideStreamRef.current(), left);
+        return;
+      }
+    }
+    livePending.current = "";
+    unfinishedAt.current = 0;
+    thinking.current = true;
+    lastHeardMs.current = null;
+    h.current.onInterim("");
+    handingOn(unfinished);
+    h.current.onFinal([said]);
+  }, [handingOn]);
+  React.useEffect(() => {
+    decideStreamRef.current = decideStream;
+  }, [decideStream]);
+
+  /** Live on the streaming ears (the Operator's new engine, api/assistant/ears): true when they're listening. Anything
+   *  that doesn't work — the route says they're off, the pass, the microphone, the audio context — and false: the
+   *  caller listens the way it did (and, when the ears are off or never began, for the rest of the visit). */
+  const startStream = React.useCallback(async (): Promise<boolean> => {
+    const url = h.current.streamEarsUrl;
+    if (!url || streamOff.current || streamOpening.current) return false;
+    if (streamEars.current) return true;
+    streamOpening.current = true;
+    try {
+      const res = await fetch(`${url}?lang=${encodeURIComponent((h.current.lang ?? "en-US").slice(0, 2).toLowerCase())}`, { cache: "no-store" });
+      const pass = res.ok ? ((await res.json().catch(() => ({}))) as { url?: unknown }) : {};
+      if (typeof pass.url !== "string" || !pass.url) {
+        streamOff.current = true;
+        return false;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const ctx = earsContext();
+      if (ctx && ctx.state !== "running") await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => window.setTimeout(r, 400))]);
+      if (!ctx || ctx.state !== "running") {
+        stream.getTracks().forEach((t) => t.stop());
+        streamOff.current = true;
+        return false;
+      }
+      // Ended, or a reply began, while the microphone came on: let it go.
+      if (want.current !== "live" || talking.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      const ears = openStreamEars(pass.url, stream, ctx, {
+        onPartial: (text) => {
+          if (want.current !== "live" || talking.current) return;
+          // They're still talking: a sentence that stopped mid-way isn't waiting on its own any more.
+          window.clearTimeout(decideTimer.current);
+          unfinishedAt.current = 0;
+          streamSpeaking.current = true;
+          lastVoiceAt.current = Date.now();
+          setVoiced(true);
+          h.current.onInterim(`${livePending.current} ${text}`.replace(/\s+/g, " ").trim());
+        },
+        onFinal: (text) => {
+          streamSpeaking.current = false;
+          setVoiced(false);
+          if (want.current !== "live") return;
+          const heard = cleanHeard(text);
+          if (!heard) return;
+          livePending.current = `${livePending.current} ${heard}`.replace(/\s+/g, " ").trim();
+          landedAt.current = Date.now();
+          if (!lastVoiceAt.current) lastVoiceAt.current = Date.now();
+          h.current.onInterim(livePending.current);
+          decideStreamRef.current();
+        },
+        onClosed: (early) => {
+          const s = streamEars.current;
+          streamEars.current = null;
+          streamSpeaking.current = false;
+          s?.stream.getTracks().forEach((t) => t.stop());
+          if (early) streamOff.current = true;
+          // Still listening: the server's ears take over from here.
+          if (want.current === "live" && !talking.current && !media.current) void startRecordingRef.current?.();
+        },
+      });
+      streamEars.current = { ears, stream };
+      setMic("recording");
+      return true;
+    } catch {
+      return false;
+    } finally {
+      streamOpening.current = false;
+    }
+  }, []);
+
+  /** Live on the record path: the streaming ears when the Operator has them and they're on, the server's otherwise. */
+  const listenLive = React.useCallback(() => {
+    if (!h.current.streamEarsUrl || streamOff.current) {
+      void startRecording();
+      return;
+    }
+    void startStream().then((on) => {
+      if (!on && want.current === "live" && !talking.current && !media.current && !streamEars.current) void startRecording();
+    });
+  }, [startStream, startRecording]);
+
   /** Start listening — once, free, hold or live (see the head of the file); `true` is free and `false` once. */
   const start = React.useCallback(
     (how: boolean | HearHow) => {
@@ -1017,10 +1151,12 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       else if (mode === "record") {
         // A take still open (another way of listening) is thrown away; this one opens its own.
         stopRecording(false);
-        void startRecording();
+        stopStream();
+        if (w === "live") listenLive();
+        else void startRecording();
       }
     },
-    [mode, startNative, startRecording, stopRecording],
+    [mode, startNative, startRecording, stopRecording, stopStream, listenLive],
   );
 
   /** Stop listening. Held: the finger lifted — what was heard is handed on as one request. Live: ended — a finished
@@ -1068,8 +1204,9 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     // Held, and the microphone never came on (a quick lift, or the question whether it may): say so.
     if (mode === "record" && w === "hold" && !media.current) h.current.onNothing?.();
     stopRecording(true);
+    stopStream();
     setMic((m) => (m === "sending" ? m : "off"));
-  }, [mode, stopRecording, flush, off]);
+  }, [mode, stopRecording, stopStream, flush, off]);
 
   /** Stop listening and throw away what was heard (a slide off the dial, a cancel). */
   const cancel = React.useCallback(() => {
@@ -1084,8 +1221,9 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       /* already stopped */
     }
     stopRecording(false);
+    stopStream();
     h.current.onInterim("");
-  }, [stopRecording, off]);
+  }, [stopRecording, stopStream, off]);
 
   /** Listen again after a reply (free and live): a fresh session, unless a reply is being said. The Operator calls it
    *  when a turn ends with nothing to say (muted, or it didn't go through). */
@@ -1099,8 +1237,15 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     if (talking.current || !w || w === "once" || w === "hold") return;
     thinking.current = false;
     if (mode === "native") startNative();
-    else if (mode === "record" && !media.current) void startRecording();
-  }, [mode, startNative, startRecording]);
+    else if (mode === "record" && streamEars.current) {
+      // The streaming ears rested while the reply was said: they listen again on the same session.
+      streamEars.current.ears.resume();
+      setMic("recording");
+    } else if (mode === "record" && !media.current) {
+      if (w === "live") listenLive();
+      else void startRecording();
+    }
+  }, [mode, startNative, startRecording, listenLive]);
 
   /** Read a reply out — the natural voice, else the browser's; the microphone pauses for it and comes back after
    *  (free and live).
@@ -1119,7 +1264,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       // waiting to go: the reply stays on the screen, not read out over them; the ears stay on (the next request
       // goes when they're done). A timed piece the meter heard no speech in doesn't hold a reply back (where no
       // level could be read one was on its way one second in six, and that reply was never said).
-      if (mode === "record" && want.current === "live" && (media.current?.take?.spoke || inFlightVoiced.current > 0 || livePending.current)) {
+      if (mode === "record" && want.current === "live" && (media.current?.take?.spoke || inFlightVoiced.current > 0 || livePending.current || streamSpeaking.current)) {
         thinking.current = false;
         return;
       }
@@ -1146,7 +1291,11 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
           /* not listening */
         }
       }
-      if (listening && mode === "record") stopRecording(false);
+      if (listening && mode === "record") {
+        stopRecording(false);
+        // The streaming ears rest while it talks (the session stays open; resume() picks it up).
+        streamEars.current?.ears.pause();
+      }
       let finished = false;
       const done = () => {
         if (finished || run !== sayRun.current) return;
@@ -1313,11 +1462,12 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         /* gone */
       }
       stopRecording(false);
+      stopStream();
       runs.current++;
       playing.current?.pause();
       if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     };
-  }, [stopRecording]);
+  }, [stopRecording, stopStream]);
 
   // One microphone at a time (lib/micOwner, 2026-11-23): while this hook listens — by the browser's own recogniser or
   // by recording — it says so, and lets go the moment it stops. It only announces; nothing here waits on anyone.

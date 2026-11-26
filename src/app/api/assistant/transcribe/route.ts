@@ -23,6 +23,7 @@ import { getOpenAI, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { rateLimitShared, HOUR } from "@/lib/rateLimit";
 import { takeTrialCap } from "@/lib/trialMeter";
 import { tidySpokenAddress } from "@/lib/assistant/address";
+import { MADE_UP } from "@/lib/assistant/heard";
 import { operatorEngine, operatorKeywords } from "@/lib/assistant/speed";
 import { newEarsParams, NEW_EARS_MODEL } from "@/lib/assistant/words";
 
@@ -35,9 +36,6 @@ const MAX_BYTES = 2 * 1024 * 1024;
 /** The model that writes it down, and the one used when that one is not there for this key. */
 const MODEL = "gpt-4o-mini-transcribe";
 const FALLBACK_MODEL = "whisper-1";
-/** What a speech model says to a room with nobody talking in it — never a request. ("Okay" and "bye" are left
- *  alone: one says yes to a read-back, the other ends a live conversation.) */
-const MADE_UP = /^(thank you( (so much|very much))?|thanks( for watching)?|thank you for watching|you|hmm+|uh+|um+|please subscribe|subtitles by .*|\.+|♪+)[.!?\s]*$/i;
 /** Biases the decoder toward the words it will hear. Not a transcript — Whisper takes it as style. */
 const WORDS = "JobFlex words: proposal, estimate, schedule, crew, invoice, payment reminder, roof, fence, deck, HVAC, gutters, tomorrow, Thursday, send it, yes, no.";
 /** How addresses are written (2026-11-07: "12103 202nd Street Southeast" came back "12103 200 seconds. Creed
