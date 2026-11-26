@@ -17,7 +17,9 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { readFocus, readGrowth, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeProgress, type ShownReport } from "@/lib/advisor/server";
+import { readFocus, readGrowth, readHistory, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeHistory, writeProgress, type ShownReport } from "@/lib/advisor/server";
+import { guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
+import { ImportFileError, tablesOf } from "@/lib/import/server";
 import { applyPace, applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
 import { doneFor, tick } from "@/lib/advisor/today";
 import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
@@ -114,6 +116,85 @@ export async function saveAdvisorPace(pace: string): Promise<GrowthResult> {
   } catch (err) {
     logServerError("advisor:pace", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not save the pace. Try again." };
+  }
+}
+
+// ── stage 16: past records from a file ──────────────────────────────────────
+
+/** The most sample rows shown beside the columns, and the most of each cell shown: enough to recognise a column. */
+const SAMPLE_ROWS = 5;
+const SAMPLE_CELL = 40;
+export type HistoryRead =
+  | { ok: true; step: "columns"; file: string; sheets: { name: string; rows: number; more: boolean }[]; sheet: number; headers: string[]; guesses: Guess[]; sample: string[][] }
+  | { ok: true; step: "summary"; file: string; summary: HistSummary }
+  | { ok: true; step: "kept"; record: HistoryRecord }
+  | { ok: false; error: string };
+
+/**
+ * A past file, read (stage 16; the founder's choices: CSV and Excel, only confirmed monthly sums kept). One action,
+ * three steps, the file sent each time and never stored: "columns" — its sheets and, for the one picked, each column's
+ * header, a guess and a few cells; "summary" — with the columns as the owner set them, the months and what was left
+ * out; "keep" — the same, kept as monthly sums in one SyncState row. The lock first. No model, no company record.
+ */
+export async function readAdvisorHistory(form: FormData): Promise<HistoryRead> {
+  const g = await gate();
+  if (!g.ok) return g;
+  const file = form.get("file");
+  if (!(file instanceof File) || !file.size) return { ok: false, error: "Pick a CSV or Excel file first." };
+  const sheetAt = Number(form.get("sheet") ?? 0);
+  const step = String(form.get("step") ?? "columns");
+  try {
+    const tables = await tablesOf(file);
+    if (!tables.length) return { ok: false, error: `${file.name.replace(/\.gz$/i, "")} has no table I can read.` };
+    const at = Number.isInteger(sheetAt) && sheetAt >= 0 && sheetAt < tables.length ? sheetAt : 0;
+    const { name, table } = tables[at];
+    if (step === "columns") {
+      const guesses = table.headers.map((h, i) => guessColumn(h, table.rows.slice(0, 50).map((r) => r[i] ?? "")));
+      return { ok: true, step: "columns", file: name, sheets: tables.map((t) => ({ name: t.name, rows: t.table.rows.length, more: Boolean(t.table.more) })), sheet: at, headers: table.headers.map((h) => h.slice(0, 80)), guesses, sample: table.rows.slice(0, SAMPLE_ROWS).map((r) => table.headers.map((_, i) => (r[i] ?? "").slice(0, SAMPLE_CELL))) };
+    }
+    let mapping: unknown;
+    try {
+      mapping = JSON.parse(String(form.get("mapping") ?? "[]"));
+    } catch {
+      mapping = null;
+    }
+    if (!Array.isArray(mapping) || mapping.length !== table.headers.length || !mapping.every(isUse)) return { ok: false, error: "Set what each column is, then try again." };
+    const done = summarize(table.headers, table.rows, mapping);
+    if (!done.ok) return done;
+    if (step !== "keep") return { ok: true, step: "summary", file: name, summary: done.summary };
+    const now = new Date().toISOString();
+    const record = keepImport(await readHistory(g.org), done.summary, name, g.who, now, `h${Date.now().toString(36)}`);
+    await writeHistory(g.org, record);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, step: "kept", record };
+  } catch (err) {
+    if (err instanceof ImportFileError) return { ok: false, error: err.message };
+    logServerError("advisor:history", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "I could not read that file. Save it as CSV and try again." };
+  }
+}
+
+/** Takes one kept file's sums away. The lock first; the one row. */
+export async function removeAdvisorHistory(id: string): Promise<{ ok: true; record: HistoryRecord } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const next = removeImport(await readHistory(g.org), String(id ?? ""));
+    if (!next) return { ok: false, error: "That file's sums are not there any more." };
+    await writeHistory(g.org, next);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, record: next };
+  } catch (err) {
+    logServerError("advisor:history-remove", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not take those sums away. Try again." };
   }
 }
 

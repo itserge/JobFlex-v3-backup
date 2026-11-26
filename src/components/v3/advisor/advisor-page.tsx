@@ -23,6 +23,7 @@ import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voi
 import { AdvisorAsk } from "./advisor-ask";
 import { AdvisorHealth } from "./advisor-health";
 import { AdvisorGrowth } from "./advisor-growth";
+import { AdvisorHistory } from "./advisor-history";
 import s from "./advisor.module.css";
 import { useAdvisorMic } from "./use-advisor-mic";
 
@@ -944,6 +945,9 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
               ) : null}
             </div>
           </section>
+
+          {/* Stage 16: past records from a file, on My business — only the confirmed monthly sums are kept. */}
+          <AdvisorHistory view={view.history} hidden={tab !== "business"} />
 
           {/* Stage 15: Ready to grow? lives on the Growth tab, under the target and its three paces — for every owner. */}
           <AdvisorGrowth input={view.growth} answers={answers} pace={view.pace} hidden={tab !== "growth"} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
