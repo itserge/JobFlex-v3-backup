@@ -22,7 +22,7 @@ import { nextUp } from "@/lib/advisor/today";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import { AdvisorAsk } from "./advisor-ask";
 import { AdvisorHealth } from "./advisor-health";
-import { AdvisorReady } from "./advisor-ready";
+import { AdvisorGrowth } from "./advisor-growth";
 import s from "./advisor.module.css";
 import { useAdvisorMic } from "./use-advisor-mic";
 
@@ -98,13 +98,14 @@ const GROUPS: KnownGroup[] = ["Company", "Team", "Records in JobFlex"];
 
 type Step = "welcome" | "focus" | "home";
 /** The parts of the home screen: the four of the approved preview, and the Business Health Report (stage 14). A returning owner lands on Today. */
-type Tab = "today" | "talk" | "business" | "plan" | "health";
+type Tab = "today" | "talk" | "business" | "plan" | "health" | "growth";
 const TABS: { id: Tab; label: string }[] = [
   { id: "today", label: "Today" },
   { id: "talk", label: "Talk" },
   { id: "business", label: "My business" },
   { id: "plan", label: "My plan" },
   { id: "health", label: "Health report" },
+  { id: "growth", label: "Growth" },
 ];
 
 export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null }: { initial: AdvisorView; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; tab?: Tab | null }) {
@@ -944,11 +945,8 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
             </div>
           </section>
 
-          {focus.primary === "scale" || focus.also.includes("scale") ? (
-            <div className={s.tabPart} hidden={tab !== "business"}>
-              <AdvisorReady answers={answers} pace={view.pace} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
-            </div>
-          ) : null}
+          {/* Stage 15: Ready to grow? lives on the Growth tab, under the target and its three paces — for every owner. */}
+          <AdvisorGrowth input={view.growth} answers={answers} pace={view.pace} hidden={tab !== "growth"} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
 
           <section className={s.card} data-advisor-numbers data-window={view.numbers.windowDays} hidden={tab !== "business"}>
             <div className={s.cardHead}>

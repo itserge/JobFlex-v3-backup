@@ -165,9 +165,9 @@ function main() {
     ok(/^import "server-only";/.test(server), "the reads are server-only");
     const reads = [...server.matchAll(/db\.(\w+)\.(findMany|findFirst|findUnique|count)\(\{ where: ([^\n]+)/g)];
     ok(reads.length >= 11, `every read is seen by this check (${reads.length})`);
-    for (const m of reads) ok(m[1] === "syncState" ? /key: (focusKey|progressKey)\(org\)/.test(m[3]) : /^(by\b|\{ \.\.\.by\b|\{ id: org, deletedAt: null \})/.test(m[3]), `db.${m[1]}.${m[2]} is asked for this company only`);
-    eq([...server.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => `${m[1]}.${m[2]}`), ["syncState.upsert", "syncState.upsert"], "the two writes are the Advisor's own rows: the focus, and the ticks on Today");
-    ok([...server.matchAll(/db\.syncState\.upsert\(\{ where: \{ key: (\w+)\(org\) \}/g)].map((m) => m[1]).join(",") === "focusKey,progressKey", "…keyed by the company: advisor:focus:<org> and advisor:progress:<org>");
+    for (const m of reads) ok(m[1] === "syncState" ? /key: (focusKey|progressKey|growthKey)\(org\)/.test(m[3]) : /^(by\b|\{ \.\.\.by\b|\{ id: org, deletedAt: null \})/.test(m[3]), `db.${m[1]}.${m[2]} is asked for this company only`);
+    eq([...server.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => `${m[1]}.${m[2]}`), ["syncState.upsert", "syncState.upsert", "syncState.upsert"], "the three writes are the Advisor's own rows: the focus, the growth target, and the ticks on Today");
+    ok([...server.matchAll(/db\.syncState\.upsert\(\{ where: \{ key: (\w+)\(org\) \}/g)].map((m) => m[1]).join(",") === "focusKey,growthKey,progressKey", "…keyed by the company: advisor:focus:<org>, advisor:growth:<org> and advisor:progress:<org>");
     ok(/const focusKey = \(org: string\) => `advisor:focus:\$\{org\}`;/.test(server), "the focus is kept per company");
     const code = server.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     ok(!/amount|subtotal|netAmount|billedAmount|taxTotal/i.test(code), "the company card reads counts only: every amount of money is the numbers' own file (numbersServer)");

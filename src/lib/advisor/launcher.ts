@@ -55,7 +55,7 @@ export const dayOf = (d: Date): string => `${d.getFullYear()}-${String(d.getMont
 export const draftKey = (scope: string): string => `jf-advisor-draft:${scope}`;
 
 /** The tabs of the full page; the floating button opens it on Talk, where the same answer is. "health" is the Business Health Report (stage 14). */
-export const ADVISOR_TABS = ["today", "talk", "business", "plan", "health"] as const;
+export const ADVISOR_TABS = ["today", "talk", "business", "plan", "health", "growth"] as const;
 export type AdvisorTab = (typeof ADVISOR_TABS)[number];
 export const cleanTab = (v: unknown): AdvisorTab | null => (typeof v === "string" && (ADVISOR_TABS as readonly string[]).includes(v) ? (v as AdvisorTab) : null);
 export const FULL_ADVISOR_HREF = `${ADVISOR_HREF}?tab=talk#advisor-ask`;

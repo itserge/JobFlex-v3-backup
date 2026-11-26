@@ -63,7 +63,7 @@ function main() {
     eq(dayOf(new Date(2026, 10, 24, 23, 59)), "2026-11-24", "the day on the person's own clock");
     eq(hideKey("2026-11-24"), "jf-advisor-hidden:2026-11-24", "hidden for one day only: the key carries the day");
     eq(draftKey("org1:user1"), "jf-advisor-draft:org1:user1", "what was typed is kept per company and person");
-    eq([...ADVISOR_TABS], ["today", "talk", "business", "plan", "health"], "the full page's tabs: the four of the preview, and the health report");
+    eq([...ADVISOR_TABS], ["today", "talk", "business", "plan", "health", "growth"], "the full page's tabs: the four of the preview, the health report, and growth");
     ok(cleanTab("talk") === "talk" && cleanTab("admin") === null && cleanTab(undefined) === null, "only those four open from a link");
     eq(FULL_ADVISOR_HREF, "/dashboard/advisor?tab=talk#advisor-ask", "Open full Advisor lands on Talk, at the same conversation");
     ok(/can't read this page yet/.test(NO_PAGE_CONTEXT) && /general question/.test(NO_PAGE_CONTEXT), "FLOAT-08: it says it reads no page yet");

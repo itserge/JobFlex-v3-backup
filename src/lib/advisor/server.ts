@@ -16,6 +16,7 @@ import { healthView, trendsOf, type HealthView, type Trends } from "./health";
 import { latestDecision, latestSnapshot, readDraft, recentReports, savedFacts, toldAsOf, toldFacts, type SavedFact } from "./profile";
 import { reportHistory, type PastReport, type ReportCompare } from "./reportHistory";
 import { reportView, type KeptReport, type ReportView } from "./report";
+import { cleanGrowth, type GrowthRecord } from "./growth";
 import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
 import { paceOf, type Pace } from "./readiness";
@@ -68,6 +69,31 @@ export async function readKnown(org: string, now = new Date()): Promise<KnownRaw
     counts: { clients, leads, proposals, proposalsSent, proposalsAccepted, jobs, projects, invoices, paymentsReceived },
   };
 }
+
+// ── stage 15: the growth target, one row per company ──────────────────────────────────────────────────────────────
+const growthKey = (org: string) => `advisor:growth:${org}`;
+
+export async function readGrowth(org: string): Promise<GrowthRecord> {
+  const row = await db.syncState.findUnique({ where: { key: growthKey(org) }, select: { cursor: true } }).catch(() => null);
+  if (!row?.cursor) return cleanGrowth(null);
+  try {
+    return cleanGrowth(JSON.parse(row.cursor));
+  } catch {
+    return cleanGrowth(null);
+  }
+}
+
+export async function writeGrowth(org: string, rec: GrowthRecord): Promise<void> {
+  const cursor = JSON.stringify(cleanGrowth(rec));
+  await db.syncState.upsert({ where: { key: growthKey(org) }, create: { key: growthKey(org), cursor }, update: { cursor } });
+}
+
+/**
+ * What the Growth tab works its figures out from (stage 15): the target, the last 90 days of records, what the owner
+ * told it, and whether two of their figures disagree. The page runs ./growth growthView on it, so a tapped answer
+ * shows at once — the same way Ready to grow does.
+ */
+export type GrowthInput = { record: GrowthRecord; nums: NumbersRaw; told: ToldFact[]; disagree: boolean };
 
 // ── stage 11: Today — the owner's ticks on their priorities, one row per company ──────────────────────────────────
 const progressKey = (org: string) => `advisor:progress:${org}`;
@@ -128,6 +154,8 @@ export type AdvisorView = {
   health: HealthView | null;
   /** The newest reading of the report (stage 14 part 2), with when it was written and when to look again; null when none was written. */
   report: ShownReport | null;
+  /** Stage 15: what the Growth tab works its figures out from. */
+  growth: GrowthInput | null;
 };
 
 export type ShownReport = ReportView & {
@@ -197,12 +225,12 @@ export function shownSnapshot(kept: KeptSnapshot, told: ToldFact[], raw: Pick<Kn
   return { ...view, advice, madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }) };
 }
 
-export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY, health: HealthView | null = null, reports: readonly KeptReport[] = []): AdvisorView {
+export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY, health: HealthView | null = null, reports: readonly KeptReport[] = [], growth: GrowthInput | null = null): AdvisorView {
   const answers = all.flatMap((t) => {
     const topic = t.key.startsWith("q.") ? t.key.slice(2) : "";
     return isTopic(topic) ? [{ topic, ask: TOPICS[topic].ask, text: t.text }] : [];
   });
-  return { health, report: reports[0] ? shownReport(reports[0], all, raw, reports.slice(1)) : null, answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
+  return { growth, health, report: reports[0] ? shownReport(reports[0], all, raw, reports.slice(1)) : null, answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */
@@ -210,7 +238,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   const now = new Date();
   const [focus, raw] = await Promise.all([readFocus(org), readKnown(org, now)]);
   if (!raw) return null;
-  const [nums, told, draft, all, kept, asked, progress, reports] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org), latestDecision(org), readProgress(org).catch(() => EMPTY_PROGRESS), recentReports(org).catch(() => [])]);
+  const [nums, told, draft, all, kept, asked, progress, reports, target] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org), latestDecision(org), readProgress(org).catch(() => EMPTY_PROGRESS), recentReports(org).catch(() => []), readGrowth(org)]);
   // Today's approved sources are looked up only when the advice or the answer on screen attached one.
   const approved = kept?.snapshot.sources.length || asked?.decision.sources.length ? await sourcesForAdvice() : null;
   // The advice's 90 days, read once: what changed since the advice, and the health report's facts, both stand on it.
@@ -225,7 +253,8 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
     past: pastPlans(progress, madeAt).map((p) => ({ label: dayLabel(p.madeAt, raw.company.timezone), done: p.done, of: p.of })),
     changes,
   };
-  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health, reports);
+  const growth: GrowthInput = { record: target, nums: nums90, told: all, disagree: facts90.some((f) => f.id === "c.jobSizeGap") };
+  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health, reports, growth);
 }
 
 const DAY = 86_400_000;
