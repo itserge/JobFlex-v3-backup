@@ -5,10 +5,11 @@ import "server-only";
 // wrote, what its checks threw out, the automatic verdict, what it cost, and the founder's scores. No company's
 // record is read (the cases are made up) and nothing but those rows is written.
 import { db } from "@/lib/db";
-import { adviseFrom, decideFrom } from "./advise";
+import { adviseFrom, decideFrom, reportFrom } from "./advise";
 import { routeCase } from "./decision";
 import { sourcesForAdvice } from "./evidenceServer";
 import { BENCH_CASES, benchCase, benchFacts, cleanRun, cleanScores, judge, judgeAnswer, type BenchRun, type Scores } from "./bench";
+import { REPORT_CASES, cleanReportRun, judgeReport, reportCase, reportCaseFacts, type ReportRun } from "./reportBench";
 
 const key = (caseId: string) => `advisor:bench:${caseId}`;
 
@@ -70,4 +71,38 @@ export async function scoreBench(caseId: string, scores: Scores, note: string): 
   const next: BenchRun = { ...run, scores: { ...run.scores, ...cleanScores(scores) }, note: typeof note === "string" ? note.trim().slice(0, 1000) : run.note };
   await keep(next);
   return next;
+}
+
+// ── stage 14 part 2b: the health report's own cases, kept apart from the thirty ──────────────────────────────────────
+const reportKey = (caseId: string) => `advisor:benchreport:${caseId}`;
+
+/** The newest run of each report case that has been run. */
+export async function readReportBench(): Promise<ReportRun[]> {
+  const rows = await db.syncState.findMany({ where: { key: { in: REPORT_CASES.map((c) => reportKey(c.id)) } }, select: { cursor: true } });
+  const out: ReportRun[] = [];
+  for (const r of rows) {
+    if (!r.cursor) continue;
+    try {
+      const run = cleanReportRun(JSON.parse(r.cursor));
+      if (run) out.push(run);
+    } catch {
+      /* a row that cannot be read is a case not run */
+    }
+  }
+  return out;
+}
+
+/** Runs one report case through ./advise reportFrom — the one path a tester's "Write my health report" takes. */
+export async function runReportBench(caseId: string, by: string | null): Promise<ReportRun | null> {
+  const c = reportCase(caseId);
+  const base = c ? benchCase(c.from) : null;
+  if (!c || !base) return null;
+  const written = await reportFrom(reportCaseFacts(c), base.goal);
+  const report = written.ok ? written.report : null;
+  const run: ReportRun = { caseId: c.id, at: new Date().toISOString(), by, model: written.model, cents: written.cents, tries: written.tries, error: written.ok ? null : written.error, report, dropped: written.dropped.slice(0, 60), verdict: judgeReport(c, { report, dropped: written.dropped, critical: written.critical }) };
+  // The day's limit stopped it before any call: nothing new to keep, the last run stays.
+  if (run.error === "limit") return run;
+  const cursor = JSON.stringify(run);
+  await db.syncState.upsert({ where: { key: reportKey(c.id) }, create: { key: reportKey(c.id), cursor }, update: { cursor } });
+  return run;
 }

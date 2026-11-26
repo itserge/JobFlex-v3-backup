@@ -11,7 +11,8 @@ import { requirePlatformAdmin } from "@/lib/orgContext";
 import { logServerError } from "@/lib/server-events";
 import { readAdvisorGate } from "@/lib/advisor/access";
 import { BENCH_NOT_RUN, benchCase, cleanScores, type BenchRun } from "@/lib/advisor/bench";
-import { runBench, scoreBench } from "@/lib/advisor/benchServer";
+import { runBench, runReportBench, scoreBench } from "@/lib/advisor/benchServer";
+import { reportCase, type ReportRun } from "@/lib/advisor/reportBench";
 import { ADVISOR_ADMIN_HREF } from "@/lib/advisor/gate";
 import { LIMIT_REACHED_ADVICE } from "@/lib/advisor/meter";
 
@@ -50,6 +51,26 @@ export async function runAdvisorBenchCase(caseId: string): Promise<BenchResult> 
     return { ok: true, run };
   } catch (err) {
     logServerError("advisor-bench:run", err, { kind: "action" });
+    return { ok: false, error: BENCH_NOT_RUN };
+  }
+}
+
+export type ReportBenchResult = { ok: true; run: ReportRun } | { ok: false; error: string };
+
+/** Puts one health-report case through the Advisor (stage 14 part 2b), exactly as a tester's own report would go. Uses the AI. */
+export async function runAdvisorReportCase(caseId: string): Promise<ReportBenchResult> {
+  const a = await admin();
+  if (!a.ok) return a;
+  if (!reportCase(caseId)) return { ok: false, error: "That is not one of the cases." };
+  try {
+    if (!(await readAdvisorGate()).on) return { ok: false, error: "The Advisor's switch is off, and off stops every AI call of the Advisor. Turn it on in Admin → Business Advisor to run the bench." };
+    const run = await runReportBench(caseId, a.by);
+    if (!run) return { ok: false, error: "That is not one of the cases." };
+    if (run.error === "limit") return { ok: false, error: LIMIT_REACHED_ADVICE };
+    refresh();
+    return { ok: true, run };
+  } catch (err) {
+    logServerError("advisor-bench:report", err, { kind: "action" });
     return { ok: false, error: BENCH_NOT_RUN };
   }
 }

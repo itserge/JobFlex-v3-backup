@@ -113,7 +113,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
   "An AI reads only what you tell it and the facts listed on the page, inside a daily spending limit set in Admin.",
   "Where a point of the advice is supported by a source approved in Admin’s evidence library, the advice shows that source: its exact quotation, its link and its limits.",
-  "In Admin there is a test round — every blocking test of your prompt, step by step, with Passed / Failed and the QA report — a test bench of thirty made-up contractors (first advices and the questions above), and the evidence library, where each source is checked against its page and approved by a person.",
+  "In Admin there is a test round — every blocking test of your prompt, step by step, with Passed / Failed and the QA report — a test bench of thirty made-up contractors (first advices and the questions above) and seven health-report cases, and the evidence library, where each source is checked against its page and approved by a person.",
 ];
 
 export const ADVISOR_NOT_YET: readonly string[] = [
