@@ -200,7 +200,7 @@ function main() {
     ok(/answerAdvisorQuestion\(topic, option\)/.test(card) && /topicOptions\(next\)/.test(card) && /data-ready-question=\{next\}/.test(card), "the next question is one tap, with the fixed choices and “I'm not sure”");
     ok(/not by AI/.test(card) && /gives no score/.test(card) && /not at your JobFlex records yet/.test(card), "it says it is plain code, gives no score, and reads only the answers");
     const page = code("src/components/v3/advisor/advisor-page.tsx");
-    ok(/focus\.primary === "scale" \|\| focus\.also\.includes\("scale"\) \? \(\s*<div className=\{s\.tabPart\} hidden=\{tab !== "business"\}>\s*<AdvisorReady answers=\{answers\} pace=\{view\.pace\}/.test(page), "shown only when growing is one of the company's goals, from the same answers the rest of the page holds");
+    ok(/<AdvisorGrowth input=\{view\.growth\} answers=\{answers\} pace=\{view\.pace\} hidden=\{tab !== "growth"\}/.test(page) && /<AdvisorReady answers=\{answers\} pace=\{pace\} onAnswered=\{onAnswered\} \/>/.test(read("src/components/v3/advisor/advisor-growth.tsx")), "stage 15: on the Growth tab, for every owner, under the target — from the same answers the rest of the page holds");
     ok(/router\.refresh\(\)/.test(page), "after a Save the server's pace is read again");
     ok(/pace: paceOf\(all\)/.test(code("src/lib/advisor/server.ts")), "the server hands the page the owner's two figures");
     ok(/const facts = \[\.\.\.factsForCase\(def, snapshotFacts\(focus, raw, nums, told\), told\), \.\.\.\(pageFacts \?\? \[\]\)\];/.test(code("src/actions/advisor.ts")), "askAdvisor adds the verdict before the one shared path");
@@ -211,7 +211,7 @@ function main() {
   // ── what the page says about itself ──────────────────────────────────────────
   ok(ADVISOR_STAGE.now >= 10 && ADVISOR_STAGE.of === 25, "stage 10 or later, of 25");
   ok(ADVISOR_TODAY.some((l) => /goes deep on six/.test(l) && /ready to grow/.test(l)) && ADVISOR_TODAY.some((l) => /“Ready to grow\?” card/.test(l) && /no score/.test(l)), "what works today says: six questions, and the Ready to grow? card with no score");
-  ok(ADVISOR_NOT_YET.some((l) => /reads only your answers/.test(l) && /Scaling Readiness Report/.test(l)), "what is not there yet: JobFlex records and the full report");
+  ok(ADVISOR_NOT_YET.some((l) => /reads only your answers/.test(l) && /no 30, 60 and 90-day roadmap yet/.test(l)), "what is not there yet: JobFlex records, and the Growth tab's roadmap");
 
   console.log(failed.length ? `advisor-readiness: ${failed.length} of ${n} FAILED` : `advisor-readiness: ${n} checks ok`);
   if (failed.length) process.exit(1);

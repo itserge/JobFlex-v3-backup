@@ -401,6 +401,35 @@
   .root[data-nest] .hArea > summary small { margin-left: 0; flex-basis: 100%; }
   .root[data-nest] .hActions .btn { flex: 1 1 100%; }
 }
+/* The Growth tab (stage 15): the target, what it takes, three paces. */
+.root[data-nest] .chipOn { background: var(--ink); color: var(--paper); }
+.root[data-nest] .gForm { display: grid; gap: 10px; padding: 12px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .gAmount { display: grid; gap: 4px; }
+.root[data-nest] .gForm > button { justify-self: start; min-width: 220px; }
+.root[data-nest] .gMoney { display: flex; align-items: center; gap: 8px; max-width: 360px; }
+.root[data-nest] .gMoney b { font: 900 20px/1 var(--font-sans); }
+.root[data-nest] .gMoney input { flex: 1 1 auto; min-width: 0; min-height: 48px; padding: 8px 12px; border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink); font: 800 18px/1.2 var(--font-sans); }
+.root[data-nest] .gMoney small { color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .gRow { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 8px 10px; border: 1.5px solid var(--ink-line); background: var(--paper); font-size: 14.5px; }
+.root[data-nest] .gRow b { font: 800 9.5px/1.6 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.root[data-nest] .gRow[data-src="told"] b { color: var(--emerald); }
+.root[data-nest] .gRow small, .root[data-nest] .gNeeds small { display: block; color: var(--ink-muted); font-size: 12px; }
+.root[data-nest] .gNeeds { display: grid; gap: 6px; margin: 4px 0 0; padding: 0; list-style: none; }
+.root[data-nest] .gNeeds li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px; align-items: baseline; padding: 6px 8px; border: 1.5px solid var(--ink-line); background: var(--paper); font-size: 14px; }
+.root[data-nest] .gNeeds li > span { font-weight: 800; }
+.root[data-nest] .gNeeds li > span small { font-weight: 400; }
+.root[data-nest] .gPaces { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+.root[data-nest] .gPace { display: grid; gap: 8px; align-content: start; min-width: 0; padding: 12px; border: 2px solid var(--ink); background: var(--paper); }
+.root[data-nest] .gPace[data-advised="no"] { border-style: dashed; }
+.root[data-nest] .gPace .gNeeds li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.root[data-nest] .gPaceHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.root[data-nest] .gPaceHead b { font-size: 17px; font-weight: 900; }
+.root[data-nest] .gPaceHead small { color: var(--ink-muted); font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+@media (max-width: 760px) {
+  .root[data-nest] .gPaces { grid-template-columns: minmax(0, 1fr); }
+  .root[data-nest] .gForm > button { justify-self: stretch; min-width: 0; }
+  .root[data-nest] .gRow, .root[data-nest] .gNeeds li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
 .root[data-nest] .todayFocus { font-size: 15px; }
 .root[data-nest] .sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 2px solid var(--ink); }
 .root[data-nest] .sum > div { display: grid; gap: 2px; padding: 10px 12px; border-left: 2px solid var(--ink); background: var(--paper-deep); }

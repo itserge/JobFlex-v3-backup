@@ -17,7 +17,8 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { readFocus, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeProgress, type ShownReport } from "@/lib/advisor/server";
+import { readFocus, readGrowth, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeProgress, type ShownReport } from "@/lib/advisor/server";
+import { applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
 import { doneFor, tick } from "@/lib/advisor/today";
 import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
 import { readPageFacts } from "@/lib/advisor/pageServer";
@@ -68,6 +69,31 @@ export async function saveAdvisorFocus(input: { primary: string; also?: string[]
   } catch (err) {
     logServerError("advisor:focus", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not save your focus. Try again." };
+  }
+}
+
+export type GrowthResult = { ok: true; record: GrowthRecord } | { ok: false; error: string };
+
+/**
+ * The owner's growth target (stage 15): what it counts, and how much a month. The lock first; one SyncState row is
+ * written, and the target it replaces goes to that row's dated history. No model, no company record.
+ */
+export async function saveAdvisorGrowth(input: { measure: string; amount: string | number }): Promise<GrowthResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const next = applyTarget(await readGrowth(g.org), { measure: input?.measure, amount: input?.amount }, g.who, new Date().toISOString());
+    if (!next.ok) return next;
+    if (next.changed) await writeGrowth(g.org, next.record);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, record: next.record };
+  } catch (err) {
+    logServerError("advisor:growth", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not save your target. Try again." };
   }
 }
 
