@@ -119,7 +119,7 @@ function main() {
   {
     const server = code("src/lib/advisor/server.ts");
     ok(/const progressKey = \(org: string\) => `advisor:progress:\$\{org\}`;/.test(server), "one row per company: advisor:progress:<org>");
-    ok(/changes = whatChanged\(kept\.facts, snapshotFacts\(focus, raw, nums90, all\)\);/.test(server) && /windowDays === DEFAULT_WINDOW \? nums : await readNumbers\(org, DEFAULT_WINDOW, now\)/.test(server), "what changed: the advice's own facts against the same 90 days today");
+    ok(/const facts90 = snapshotFacts\(focus, raw, nums90, all\);/.test(server) && /const changes: Change\[\] \| null = kept \? whatChanged\(kept\.facts, facts90\) : null;/.test(server) && /windowDays === DEFAULT_WINDOW \? nums : await readNumbers\(org, DEFAULT_WINDOW, now\)/.test(server), "what changed: the advice's own facts against the same 90 days today");
     ok(/readProgress\(org\)\.catch\(\(\) => EMPTY_PROGRESS\)/.test(server), "an unreadable progress row never stops the page");
     const action = code("src/actions/advisor.ts");
     const body = action.split("export async function markAdvisorDone")[1]?.split("\nexport ")[0] ?? "";
