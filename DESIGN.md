@@ -127,6 +127,13 @@ framed switch, the open tab filled with ink. The setup is a checklist card —
 a full-width row per step (numbered square, name, status stamp, an
 "Open"/"Close" control with a chevron), the open step's part unfolding under
 its own row. Every step starts closed unless a link names one (2026-10-17).
+Above the checklist sits **On a call right now** (2026-11-26, the desk audit's
+"readiness per task"): a framed card, one row per thing the desk does on a
+call — a status stamp that SAYS the state (Ready in the ok tone, Not now in the
+warning tone, Off in the plain frame; the colour only repeats the word), the
+task in ink, the reason under it, and a button to the setup step that fixes it
+at the row's end (under the text, 44px tall, on a phone). "N of 7 ready" in
+the head. The setup counter stays about setup. No new colours.
 The desk's greeting (owner, 2026-11-21: "hello, it's Smart Space Closet, how
 can I help you") has its ready versions under its box as rows — the words in
 bold, what the version is for under them, "Use this" on the right ("In use",

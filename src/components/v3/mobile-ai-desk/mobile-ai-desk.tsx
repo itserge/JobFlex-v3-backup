@@ -72,7 +72,7 @@ import {
 import { deskStripWords, type Call } from "@/components/v3/phone-blueprint/phone-data";
 import { DESK_COPY as C } from "@/components/v3/settings-blueprint/settings-data";
 import type { DeskFaq } from "@/lib/aiDesk/profile";
-import { deskOverview, SETUP_TABS, type DeskTab, type TabState } from "@/components/v3/ai-desk/desk-overview";
+import { deskOverview, deskTasks, SETUP_TABS, type DeskTab, type TabState } from "@/components/v3/ai-desk/desk-overview";
 import { DeskNumbers } from "@/components/v3/ai-desk/desk-numbers";
 import { useDeskNumber } from "@/components/v3/ai-desk/use-desk-number";
 import { DeskBrief } from "@/components/v3/ai-desk/desk-brief";
@@ -294,6 +294,8 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
   const [toCheck, setToCheck] = useState(desk?.profile ? desk.review.length : 0);
   const clockAsk = useClockAsk(desk?.clock);
   const o = desk ? deskOverview(desk, number, toCheck, written, clockAsk) : null;
+  // The lights (2026-11-26): what the desk can do on a call right now, each with why not.
+  const tasks = desk ? deskTasks(desk, number, clockAsk) : [];
   const phone = desk?.businessPhone ?? "";
   const b = desk?.minutes.balance ?? null;
   const minutesLeft = b ? Math.max(0, Math.floor(b.remainingSeconds / 60)) : 0;
@@ -711,6 +713,26 @@ export function MobileAiDesk({ entries, stats, webhookUrl, twilioConfigured, des
                   <ChevronRight size={20} strokeWidth={2.4} aria-hidden className="mad-step-go" />
                 </button>
                 {nextAction}
+                {/* THE LIGHTS (2026-11-26, the desk audit's "readiness per task"): ready, not now or off — said in
+                    words on the stamp — with the reason under each. */}
+                {tasks.length ? (
+                  <section className="mad-tasks" aria-label={C.tasksTitle} data-desk-tasks>
+                    <b className="mad-label">{C.tasksTitle}</b>
+                    <ul className="mad-task-list">
+                      {tasks.map((t) => (
+                        <li key={t.key} className="mad-task" data-task={t.key} data-light={t.light}>
+                          <span className="mad-chip" data-tone={t.light === "ok" ? "done" : t.light === "warn" ? "check" : "todo"} data-task-light>
+                            {t.light === "ok" ? "Ready" : t.light === "warn" ? "Not now" : "Off"}
+                          </span>
+                          <span className="mad-task-text">
+                            <b>{t.label}</b>
+                            <span>{t.words}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
               </>
             ) : (
               <p className="mad-empty">{deskSettings ? C.managersOnly : LOG.deskSettingsFail}</p>

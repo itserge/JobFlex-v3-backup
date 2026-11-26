@@ -1182,6 +1182,11 @@ export const DESK_COPY = {
   statCalls: 'Calls this month',
   statVoice: 'Voice',
   progressWords: (n: number) => `${n} of 4 set up`,
+  // what the desk can do on a call right now (2026-11-26, the desk audit's "readiness per task")
+  tasksTitle: 'On a call right now',
+  tasksSub: 'What the desk can do if someone calls this minute — and why not, where it can\'t.',
+  tasksOpen: (t: string) => `Open ${t}`,
+  tasksCount: (ok: number, n: number) => `${ok} of ${n} ready`,
   // the setup as a checklist (owner, 2026-10-16): every step a row that says it opens
   checklistTitle: 'Set up the desk',
   stepOpen: 'Open',
@@ -1682,6 +1687,23 @@ export interface DeskSettingsData {
   /** Call backs (2026-11-23, lib/aiDesk/callBack): the desk calls a caller back itself when they ask — the switch,
    *  and whether the desk could dial now (the same test as Call new leads). */
   callBacks: { on: boolean; ready: boolean; why: string | null };
+  /** What the desk can do on a call RIGHT NOW (2026-11-26, the desk audit's "readiness per task instead of 4 of 4" —
+   *  components/v3/ai-desk/desk-overview deskTasks): the live desk is connected, where it books from and whether a
+   *  time is open at all, and whether the company's number may text a caller. Absent on a fixture. */
+  tasks?: DeskTaskFacts;
+}
+
+export interface DeskTaskFacts {
+  /** The voice server is connected: the desk talks. False = callers are asked to leave a recording. */
+  live: boolean;
+  /** Where the desk books from (lib/deskHours): the weekly open hours, or only hours someone reserved. */
+  hoursMode: "open-hours" | "reserved";
+  /** How many reservations there are — "Only hours we reserve" with none books nothing. */
+  reserved: number;
+  /** Open times the desk could offer in the next 14 days (up to six are looked for); null = not looked (booking off). */
+  openTimes: number | null;
+  /** The company's number may text a caller (a registered number, on the plan): the booking's text confirmation. */
+  canText: boolean;
 }
 
 export interface DeskMinutesData {

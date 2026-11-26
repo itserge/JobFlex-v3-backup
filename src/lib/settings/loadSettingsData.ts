@@ -58,7 +58,7 @@ import {
   parseMetaSettings,
   parsePaymentSettings,
 } from "@/lib/settings";
-import type { Badge, BillingData, DeskSettingsData, SettingsData, SmsRosterRow, SmsSettingsData } from "@/components/v3/settings-blueprint/settings-data";
+import type { Badge, BillingData, DeskSettingsData, DeskTaskFacts, SettingsData, SmsRosterRow, SmsSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 
 /** Emails allowed to use the Gmail connector while the Google app is still in
  *  Testing — GMAIL_OAUTH_TEST_USERS, comma-separated, case-insensitive. */
@@ -651,6 +651,22 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     companyClockView(organizationId).catch(() => null),
   ]);
   const bookingSettings = orgRow ? settingsOf(orgRow) : null;
+  // WHAT THE DESK CAN DO ON A CALL RIGHT NOW (2026-11-26, the desk audit: "readiness per task instead of 4 of 4").
+  // The four setup steps said "Booking: done" the moment booking was switched on — also with "Only hours we reserve"
+  // and nothing reserved, or a calendar with no open time. Asked here the way a call asks: the same open_times.
+  const [{ readDeskHours }, { openTimes, canTextCallers }, { voiceServerConfigured, voiceStreamUrl }] = await Promise.all([import("@/lib/bookingBook"), import("@/lib/aiDesk/liveCall"), import("@/lib/aiDesk/voiceToken")]);
+  const [deskHours, open, canText] = await Promise.all([
+    readDeskHours(organizationId).catch(() => null),
+    bookingSettings?.enabled ? openTimes(organizationId, null, 14).catch(() => null) : Promise.resolve(null),
+    canTextCallers(organizationId).catch(() => false),
+  ]);
+  const tasks: DeskTaskFacts = {
+    live: voiceServerConfigured() && !!voiceStreamUrl(),
+    hoursMode: deskHours?.mode === "reserved" ? "reserved" : "open-hours",
+    reserved: deskHours?.windows.length ?? 0,
+    openTimes: !bookingSettings?.enabled || !open ? null : open.ok ? open.times.length : 0,
+    canText,
+  };
   const { callsGo, parseDeskSettings, prettyPhone } = await import("@/lib/aiDesk/shared");
   const d = settings ?? parseDeskSettings(null);
   // A line JobFlex assigned to this company on /admin/health: its number for calls, with no registration of its own.
@@ -697,6 +713,7 @@ async function loadDeskSettings(organizationId: string, role: string): Promise<D
     facts: facts ?? factsFor({ name: "", phone: null, address: null, website: null, trades: [], hours: [], services: [], bookingUrl: null, timezone: null }),
     leadCalls: { ...d.leadCalls, ready: leadCallsReady.ok, why: leadCallsReady.ok ? null : leadCallsReady.why },
     callBacks: { on: d.callBacks.on, ready: leadCallsReady.ok, why: leadCallsReady.ok ? null : leadCallsReady.why },
+    tasks,
   };
 }
 
