@@ -29,7 +29,7 @@
 // it is mounted inside. Custom properties inherit, so a page declaring them on
 // its `.app` is enough. See mobile-nav.module.css for the full list.
 
-import Image from "next/image";
+import { BrandMark } from "@/components/brand/BrandMark";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -362,21 +362,8 @@ export function MobileNav() {
         >
           <Icon id="i-menu" />
         </button>
-        {/* The real product mark, not a drawn glyph. Only ~42.5% of the asset is
-            ink; the rest is transparent margin, so an oversized <img> is cropped
-            by its box to keep that margin out of the layout.
-            brightness(0) invert(1) makes the black asset paper-white for the ink
-            plate without a second colourway. */}
-        <span className={styles.tbarMarkBox}>
-          <Image
-            className={styles.tbarMarkImg}
-            src="/jobflex-mark.png"
-            alt=""
-            width={108}
-            height={108}
-            priority
-          />
-        </span>
+        {/* The JobFlex mark (components/brand/BrandMark) in the box the old mark held. */}
+        <BrandMark tone="paper" className={styles.tbarMarkBox} />
         <span className={styles.tbarTxt}>
           <span className={styles.tbarName}>JOBFLEX</span>
           <span className={styles.tbarSub}>Contractor OS</span>
@@ -446,9 +433,7 @@ export function MobileNav() {
         onClick={press}
       >
         <div className={styles.sbHead}>
-          <span className={styles.sbMarkBox}>
-            <Image className={styles.sbMarkImg} src="/jobflex-mark.png" alt="" width={108} height={108} />
-          </span>
+          <BrandMark tone="paper" className={styles.sbMarkBox} />
           <div className={styles.sbHeadTxt}>
             <div className={styles.sbHeadName}>JOBFLEX</div>
             <div className={styles.sbHeadSub}>Contractor OS</div>

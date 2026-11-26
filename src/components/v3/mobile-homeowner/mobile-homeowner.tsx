@@ -70,6 +70,7 @@
 // owner rather than silently localised — see the report.
 
 import "./mobile-homeowner.css";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { MobileHomeownerSprite } from "./mobile-homeowner-sprite";
@@ -164,17 +165,6 @@ const PLATES: Array<{ height: number; src: string; label: string }> = [
   { height: 129, src: "https://images.unsplash.com/photo-1513694203232-719a280e022f?w=400&q=62&auto=format&fit=crop", label: "Basement" },
 ];
 
-/* The shared house mark (/jobflex-mark.png), clipped the way landing-e does it
-   — the "JF" plate was the donor's placeholder, not the brand. Sized and inset
-   by mobile-homeowner.css (.brand-mark / .brand-mark-img). */
-function BrandMark() {
-  return (
-    <span className="brand-mark" aria-hidden="true">
-      {/* eslint-disable-next-line @next/next/no-img-element -- static brand asset, sized by CSS */}
-      <img className="brand-mark-img" src="/jobflex-mark.png" alt="" />
-    </span>
-  );
-}
 
 function Plate({ height, src, label }: { height: number; src: string; label: string }) {
   const [dead, setDead] = useState(false);
@@ -221,7 +211,7 @@ export function MobileHomeowner({ prefill = null, house = false }: { prefill?: W
 
       <nav className="nav">
         <a className="brand" href="#jfmh-top" aria-label="JobFlex home">
-          <BrandMark />
+          <BrandMark tone="paper" className="brand-mark" />
           <span className="nav-txt">
             <span className="brand-txt">JOBFLEX</span>
             <span className="nav-tag">Homeowner Portal</span>
@@ -578,7 +568,7 @@ export function MobileHomeowner({ prefill = null, house = false }: { prefill?: W
 
       <footer className="foot">
         <div className="foot-b">
-          <BrandMark />
+          <BrandMark tone="paper" className="brand-mark" />
           <span>JobFlex</span>
         </div>
         <div className="foot-links">

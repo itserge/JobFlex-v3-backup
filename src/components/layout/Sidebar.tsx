@@ -1,8 +1,8 @@
 "use client";
 import { isCustomBlockedPath } from "@/lib/customPlan";
+import { BrandMark } from "@/components/brand/BrandMark";
 import * as React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -230,14 +230,8 @@ export function Sidebar({
         href="/dashboard"
         className="flex items-center gap-1.5 px-6 h-16 border-b border-[color:var(--ink-line)]"
       >
-        <Image
-          src="/jobflex-mark.png"
-          alt="JobFlex"
-          width={52}
-          height={52}
-          priority
-          className="h-[52px] w-[52px] -ml-1.5 object-contain"
-        />
+        {/* The JobFlex mark in the old 52 px slot, the glyph in the old J's ink area (18 × 22). */}
+        <BrandMark label="JobFlex" className="-ml-1.5 grid h-[52px] w-[52px] place-items-center [&>svg]:h-[22px] [&>svg]:w-[18px]" />
         <div className="flex flex-col leading-none">
           <span className="font-display text-[20px] tracking-[-0.015em]">JobFlex</span>
           <span className="text-[10px] text-[color:var(--ink-muted)] mt-0.5 tracking-[0.14em] uppercase">

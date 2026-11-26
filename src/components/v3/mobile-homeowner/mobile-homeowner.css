@@ -1718,9 +1718,10 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
 .jf-mobile-homeowner .consent-box:checked { background: var(--blueprint); border-color: var(--blueprint); }
 .jf-mobile-homeowner .consent-box:checked::after { opacity: 1; }
 
-/* ── Brand mark: the shared house asset (/jobflex-mark.png), replacing the
-   donor's "JF" plate — same clip geometry as landing-d.css .lp-mark-box.
-   Inverted to paper: the sticky nav and the footer band are both ink. */
+/* ── Brand mark: the JobFlex mark (components/brand/BrandMark, owner 2026-11-26)
+   in the box the old mark held; the glyph fills the old mark's own ink area
+   (--mki), centred, so neither the nav nor the footer moves. White: the nav
+   bar and the footer are ink. Scales with --s like everything. */
 .jf-mobile-homeowner .brand-mark {
   --mk: calc(72px * var(--s)); /* the lockup box — the nav plate keeps its original size */
   --mki: calc(52px * var(--s)); /* the mark itself, scaled down independently */
@@ -1728,19 +1729,14 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   height: calc(var(--mk) * 0.4253 + 1px);
   position: relative;
   overflow: hidden;
-  display: block;
+  display: grid;
+  place-items: center;
   background: transparent;
   border-radius: 0;
 }
-.jf-mobile-homeowner .brand-mark-img {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--mki);
-  height: var(--mki);
-  transform: translate(-50%, -50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
+.jf-mobile-homeowner .brand-mark > svg {
+  width: calc(var(--mki) * 0.3462);
+  height: calc(var(--mki) * 0.4253);
 }
 
 /* Press and speak, under the description (2026-09-21): a thumb-sized microphone. Hidden where the browser cannot listen. */

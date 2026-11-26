@@ -39,7 +39,7 @@
 .brand { display: flex; align-items: center; gap: calc(var(--u) * 1.2); min-width: 0; }
 .brand b { display: block; font-size: calc(var(--u) * 2.4); font-weight: 900; letter-spacing: 0.02em; }
 .brand span { display: block; font-size: calc(var(--u) * 1.6); color: var(--soft); }
-.mark { width: calc(var(--u) * 3.2); height: calc(var(--u) * 3.2); border: 2px solid var(--blue); background: linear-gradient(135deg, transparent 45%, var(--blue) 45% 55%, transparent 55%); flex: none; }
+.mark { width: calc(var(--u) * 3.2); height: calc(var(--u) * 3.2); flex: none; } /* the JobFlex mark (BrandMark), white on the night ground */
 .clock { font-size: calc(var(--u) * 6.2); font-weight: 900; letter-spacing: -0.02em; line-height: 1; }
 .status { display: flex; flex-direction: column; align-items: flex-end; gap: calc(var(--u) * 0.5); }
 .live, .sys { display: inline-flex; align-items: center; gap: calc(var(--u) * 0.8); font-family: var(--font-mono, ui-monospace, monospace); font-size: calc(var(--u) * 1.35); letter-spacing: 0.08em; text-transform: uppercase; color: var(--soft); }

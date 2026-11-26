@@ -10,7 +10,7 @@
 // "Contractor OS" is. The icon sprite comes along, because MobileNav was the
 // one that rendered it.
 
-import Image from "next/image";
+import { BrandMark } from "@/components/brand/BrandMark";
 import Link from "next/link";
 import type { Route } from "next";
 import styles from "./mobile-nav.module.css";
@@ -34,9 +34,7 @@ export function PortalBar({
             <use href="#i-chevl" />
           </svg>
         </Link>
-        <span className={styles.tbarMarkBox}>
-          <Image className={styles.tbarMarkImg} src="/jobflex-mark.png" alt="" width={108} height={108} priority />
-        </span>
+        <BrandMark tone="paper" className={styles.tbarMarkBox} />
         <span className={styles.tbarTxt}>
           <span className={styles.tbarName}>{workerName}</span>
           <span className={styles.tbarSub}>{orgName ? `${orgName} · crew` : "Crew portal"}</span>

@@ -212,13 +212,10 @@
   overflow: hidden;
   flex-shrink: 0;
 }
-/* The product mark is the real asset (/jobflex-mark.png), not a drawn glyph.
-   Rendered LARGER than its crop window on purpose: only ~42.5% of that
-   square is ink, so 108px lands the mark itself at ~45.9 × 37.3px.
-   Fourth enlargement (owner, 66 → 78 → 92 → 108px). The mark now clearly LEADS
-   the lockup rather than matching the 28px JOBFLEX / CONTRACTOR OS block
-   (16 + 3 + 9). brightness(0) invert(1) turns the black mark paper-white for
-   the ink plate without a second colourway.
+/* The JobFlex mark (components/brand/BrandMark, owner 2026-11-26), white,
+   fitted inside the box the old raster mark's ink held (--mark-size keeps the
+   old numbers, so nothing in the bar moved). The mark LEADS the lockup rather
+   than matching the 28px JOBFLEX / CONTRACTOR OS block (16 + 3 + 9).
 
    The 320px budget still closes: burger 44 + --tbar-gap 6 + box 46 +
    --lockup-gap 3.2 + --tbar-gap 6 + search/bell 94 + 2 × 12.16 padding =
@@ -227,22 +224,9 @@
 
    KEEP IN STEP with components/v3/mobile-shell/mobile-nav.module.css (this
    page is the last one still carrying a private copy of the bar instead of
-   mounting the shared MobileNav) AND with .sb-mark-img in
+   mounting the shared MobileNav) AND with .sb-mark-box in
    dashboard-blueprint/blueprint.module.css, which is the desktop sidebar's
    copy of the same lockup. Three places, one number. */
-.tbarMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
 /* Flex `gap` is uniform, so the only way to tighten JUST the mark→wordmark pair
    is to pull the text back over it — burger→mark and wordmark→controls have to
    stay at --tbar-space. Always negative (--lockup-gap is the smaller of the two),
@@ -1611,19 +1595,6 @@
   height: calc(var(--mark-size) * 0.4253 + 1px);
   overflow: hidden;
   flex-shrink: 0;
-}
-.sbMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
 }
 .sbHeadTxt {
   display: flex;

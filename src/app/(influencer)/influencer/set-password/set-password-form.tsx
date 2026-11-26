@@ -13,6 +13,7 @@
 // this form only shows what it is given.
 
 import * as React from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import Link from "next/link";
 import type { Route } from "next";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -96,7 +97,7 @@ function SetPasswordInner() {
       <main className={styles.field}>
         <section className={styles.frame}>
           <div className={styles.brand}>
-            <span className={styles.mark}>J</span>
+            <BrandMark tone="tile" className={styles.mark} />
             <span className={styles.brandName}>JobFlex</span>
           </div>
 

@@ -34,7 +34,7 @@ import { roleLabel } from "@/lib/prismaEnums";
 import { isRedirectError } from "@/lib/redirectError";
 import { WorkerInviteSprite } from "./worker-invite-sprite";
 import "./worker-invite.css";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandMark } from "@/components/brand/BrandMark";
 
 interface WorkerInviteContentProps {
   token: string;
@@ -143,7 +143,7 @@ export function WorkerInviteContent({
       <main className="auth">
         <section className="auth-form">
           <Link className="brand" href="/">
-            <ProductMark />
+            <BrandMark />
             <span className="brand-name">JobFlex</span>
           </Link>
 

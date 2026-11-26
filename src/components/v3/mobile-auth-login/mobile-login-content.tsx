@@ -64,7 +64,7 @@ import type { Route } from "next";
 import { useSearchParams } from "next/navigation";
 import { LoginForm } from "@/components/auth/login-form";
 import "./mobile-auth-login.css";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandMark } from "@/components/brand/BrandMark";
 
 /** NextAuth's ?error= codes, in the product's words. */
 function authErrorMessage(code: string | null): string | null {
@@ -111,7 +111,7 @@ export function MobileLoginContent() {
         <div className="hero-wash" />
         <div className="hero-inner">
           <Link className="brand rv rv-1" href="/">
-            <ProductMark tone="paper" />
+            <BrandMark tone="paper" />
             <span className="brand-name">JobFlex</span>
           </Link>
 

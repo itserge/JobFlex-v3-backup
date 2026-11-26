@@ -10,7 +10,7 @@
 //
 // The visitor's name appears in it as they type it (app-preview-live.tsx fills the [data-pv-*] slots).
 import { Fragment } from "react";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandMark } from "@/components/brand/BrandMark";
 import type { TradeType } from "@/lib/tradeTypes";
 import { previewCalendar, previewMoney, previewPackFor, type PreviewIcon } from "@/lib/signupPreview";
 import css from "./app-preview.module.css";
@@ -154,7 +154,7 @@ export function SignupAppPreview({ trade, name = null, now = new Date() }: { tra
       <div className={css.desk}>
         <aside className={css.side}>
           <div className={css.brand}>
-            <ProductMark tone="paper" className={css.mark} />
+            <BrandMark tone="paper" className={css.mark} />
             <span className={css.brandName}>
               JobFlex<small>Contractor OS</small>
             </span>
@@ -352,7 +352,7 @@ export function SignupAppPreview({ trade, name = null, now = new Date() }: { tra
           <span className={css.pBtn}>
             <Ic id="menu" />
           </span>
-          <ProductMark tone="paper" className={css.pMark} />
+          <BrandMark tone="paper" className={css.pMark} />
           <span className={css.pBrand}>
             JobFlex<small>Contractor OS</small>
           </span>

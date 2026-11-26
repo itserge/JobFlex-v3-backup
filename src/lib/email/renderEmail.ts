@@ -6,7 +6,12 @@ import { type BoxRow, type EmailDoc, type Lockup, TONE_COLOR } from "./doc";
 import { fitAnchor, fitHeadline, fitOrgName } from "./fit";
 import { emailLogoSrc } from "@/lib/orgLogo";
 import { SITE_URL } from "@/lib/siteUrl";
+import { PUBLIC_ORIGIN } from "@/lib/publicUrl";
 import { HELP_SLOT } from "./senders";
+
+/** The JobFlex mark in the header of JobFlex's own letters (public/brand, scripts/brand-icons.mts): always the live
+    site's absolute address — a letter is read long after it leaves, from any inbox. */
+export const MARK_EMAIL_SRC = `${PUBLIC_ORIGIN}/brand/jf-mark-email.png`;
 
 const C = {
   canvas: "#ebe8e1",
@@ -206,10 +211,14 @@ function lockupHtml(lockup: Lockup): string {
   const s = fitOrgName(name);
   // Linked, never the stored data URL (doc.ts Lockup): that one mail-sized picture is what made Gmail clip the mail.
   const logo = lockup.kind === "org" ? emailLogoSrc(lockup.logoUrl, lockup.orgId, SITE_URL) : null;
-  const markBg = lockup.kind === "platform" ? C.accent : C.ink;
-  const mark = logo
+  // JobFlex's own letters: the JobFlex mark (owner, 2026-11-26) — the white JF on its black square, a picture at the
+  // live site's address (mail clients take no SVG and no inline vector), the same square in a light or a dark inbox.
+  // A company without a logo keeps its own initial on ink.
+  const mark = lockup.kind === "platform"
+    ? `<img class="mark" src="${MARK_EMAIL_SRC}" width="38" height="38" alt="JobFlex" style="display:block;width:38px;height:38px;border:0;border-radius:2px;background:${C.ink};color:#ffffff;font-family:${SANS};font-size:9px;font-weight:800;line-height:38px;text-align:center;">`
+    : logo
     ? `<img src="${esc(logo)}" width="38" height="38" alt="" style="display:block;width:38px;height:38px;border-radius:2px;object-fit:cover;">`
-    : `<div class="mark" style="width:38px;height:38px;border-radius:2px;background:${markBg};color:${C.paper};font-family:${SANS};font-size:19px;font-weight:800;text-align:center;line-height:38px;">${esc(
+    : `<div class="mark" style="width:38px;height:38px;border-radius:2px;background:${C.ink};color:${C.paper};font-family:${SANS};font-size:19px;font-weight:800;text-align:center;line-height:38px;">${esc(
         (name.trim()[0] ?? "J").toUpperCase(),
       )}</div>`;
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
@@ -320,6 +329,7 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
   .rowpad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .pad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .mark { width:46px !important; height:46px !important; line-height:46px !important; font-size:23px !important; }
+  img.mark { font-size:11px !important; }
 }
 </style>
 </head>

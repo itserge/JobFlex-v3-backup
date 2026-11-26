@@ -1,6 +1,6 @@
 "use client";
 
-import { LogoMark } from "./logo";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { useCountUp, useInView } from "./use-in-view";
 
 /* The hero's product shot, drawn in the blueprint language the real app uses:
@@ -167,7 +167,7 @@ export function BlueprintShell({
             The list clips at the floor exactly as the app's does. */}
         <div className="lp-bp-sb-inner">
         <div className="lp-bp-sb-head">
-          <LogoMark tone="paper" className="lp-mark-box--xs" />
+          <BrandMark tone="paper" className="lp-mark-box lp-mark-box--xs" />
           <span className="lp-bp-sb-brand">
             <span className="lp-bp-sb-name">JOBFLEX</span>
             <span className="lp-bp-sb-sub">Contractor OS</span>

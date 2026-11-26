@@ -151,18 +151,11 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* .sb-mark is the retired drawn "J" sketch. The live shell no longer renders
-   it, but /v3/proposals-v2 and /v3/proposals-v3 still do, so the rule stays. */
-.bp :global(.sb-mark) { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: square; flex-shrink: 0; }
-/* The real product mark, carried over from the handheld shell (owner's call,
-   2026-07-30) so desktop and mobile show the same logo. The .sb-head is an ink
-   plate on both, so the treatment transfers unchanged: an unframed crop window
-   over an oversized image, because only ~42.5% of /jobflex-mark.png is ink and
-   the rest is transparent margin that must stay out of the layout.
-   At --mark-size 116px the ink lands at ~40.2 x 49.3px against the 28.5px
-   JOBFLEX / CONTRACTOR OS block (16 + 3 + 9.5) — the mark leads the lockup
-   rather than matching the type. brightness(0) invert(1) makes the black asset
-   paper-white for the plate, so one asset serves both colourways.
+/* The JobFlex mark (components/brand/BrandMark, owner 2026-11-26), the same
+   on desktop and handheld, white on the ink .sb-head. The box is the one the
+   old raster mark's ink held (40.2 x 49.3px at --mark-size 116px), so the
+   lockup did not move; the new glyph is fitted inside it. The mark leads the
+   28.5px JOBFLEX / CONTRACTOR OS block (16 + 3 + 9.5) rather than matching it.
 
    The box no longer hardcodes pixels; it derives from --mark-size, and it is
    TOP-ANCHORED so a size change extends the bottom only. Two earlier bugs this
@@ -184,19 +177,6 @@
   height: calc(var(--mark-size) * 0.4253 + 1px);
   overflow: hidden;
   flex-shrink: 0;
-}
-.bp :global(.sb-mark-img) {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
 }
 .bp :global(.sb-head-txt) {
   display: flex; flex-direction: column; justify-content: center; gap: 3px;

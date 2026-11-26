@@ -83,7 +83,7 @@ import {
   customPriceCents,
 } from "@/lib/customPlan";
 import styles from "./auth-register.module.css";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { ToolsCardPage } from "./tools-card-page";
 import { CARD_DECLINED_LINE, CARD_HOLD_NOTICE } from "@/lib/signupCardHoldWords";
 import { isStripeEmailCode, prettyUsPhone, STRIPE_EMAIL_LINES } from "@/lib/phoneLoginShared";
@@ -1431,7 +1431,7 @@ export function RegisterContent({
 
   const brand = (
     <Link className="brand" href={"/" as Route}>
-      <ProductMark />
+      <BrandMark />
       <span className="brand-name">JobFlex</span>
     </Link>
   );

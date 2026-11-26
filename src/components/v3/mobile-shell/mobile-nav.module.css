@@ -67,17 +67,16 @@
   border-bottom: var(--border);
   z-index: 30;
 }
-/* The real product mark: an unframed crop window over an oversized image,
-   because only ~42.5% of /jobflex-mark.png is ink and the rest is transparent
-   margin that must stay out of the layout. brightness(0) invert(1) makes the
-   black asset paper-white for the ink plate, so one asset serves both.
-   This replaces the drawn `i-logo` sketch J so every mobile bar carries the
+/* The JobFlex mark (components/brand/BrandMark, owner 2026-11-26), white on
+   the ink plate, fitted inside the box the old raster mark's ink held — so the
+   box sizes below are the old ink's and the lockup did not move.
+   The old mark replaced the drawn `i-logo` sketch J so every mobile bar carries the
    actual logo (owner's call, 2026-07-29).
 
    108px lands the ink at ~45.9 × 37.3px. Fourth enlargement (66 → 78 → 92 →
    108) at the owner's request, 2026-07-30. The mark now clearly LEADS the
    lockup rather than matching the 28px JOBFLEX / CONTRACTOR OS block beside it.
-   Same number as the desktop shell's .sb-mark-img, so the two shells show one
+   Same number as the desktop shell's .sb-mark-box, so the two shells show one
    logo at one size — see dashboard-blueprint/blueprint.module.css.
 
    BOX = 39 x 47, which is the ink plus a hair. The previous 46 x 45 had the two
@@ -105,19 +104,6 @@
   height: calc(var(--mark-size) * 0.4253 + 1px);
   overflow: hidden;
   flex-shrink: 0;
-}
-.tbarMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
 }
 /* nowrap + ellipsis is the guard, not the plan — the block is measured to fit
    to 320px. A substituted wider font clips rather than wrapping, because a
@@ -227,19 +213,6 @@
   height: calc(var(--mark-size) * 0.4253 + 1px);
   overflow: hidden;
   flex-shrink: 0;
-}
-.sbMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
 }
 .sbHeadTxt { display: flex; flex-direction: column; justify-content: center; gap: 3px; }
 .sbHeadName { font-size: 16px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }

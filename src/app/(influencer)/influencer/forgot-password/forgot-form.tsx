@@ -8,6 +8,7 @@
 // list partner emails; the only other answer is the brake's ("too many").
 
 import * as React from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import Link from "next/link";
 import type { Route } from "next";
 import { requestInfluencerPasswordReset } from "@/actions/influencer-auth";
@@ -46,7 +47,7 @@ export function PartnerForgotPassword() {
       <main className={styles.field}>
         <section className={styles.frame}>
           <div className={styles.brand}>
-            <span className={styles.mark}>J</span>
+            <BrandMark tone="tile" className={styles.mark} />
             <span className={styles.brandName}>JobFlex</span>
           </div>
 

@@ -28,6 +28,7 @@
 // /api/checkout/[provider] contracts as the page this replaces.
 
 import type { Metadata } from "next";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { fireTextRules, proposalContext } from "@/lib/sms/rulesEngine";
 import { afterResponse } from "@/lib/server-events";
 import { alertProposalOpened } from "@/lib/assistant/alerts";
@@ -468,7 +469,7 @@ export default async function PublicProposalPortal({
         ) : null}
 
         <footer className="pv-foot rv">
-          <i>JF</i>{`Prepared by ${org.name} on JobFlex`}
+          <BrandMark tone="tile" />{`Prepared by ${org.name} on JobFlex`}
         </footer>
 
       </div>

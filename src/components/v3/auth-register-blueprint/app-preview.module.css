@@ -21,7 +21,7 @@
 .side { display: flex; flex-direction: column; min-height: 0; background: var(--paper); border-right: 1px solid var(--ink); }
 /* The brand and the top bar keep one height, as in the app; both give a little on a short screen. */
 .brand { display: flex; align-items: center; gap: 11px; height: clamp(44px, 6vh, 54px); flex: 0 0 auto; padding: 0 22px; background: var(--ink); color: #fff; }
-.mark { --pmark-h: 20px; }
+.mark { --jf-mark-h: 20px; }
 .brandName { font-size: 15px; font-weight: 900; line-height: 1; letter-spacing: 0.02em; text-transform: uppercase; }
 .brandName small, .pBrand small { display: block; margin-top: 4px; font-family: var(--mono); font-size: 8.5px; font-weight: 700; letter-spacing: 0.28em; color: var(--sky); }
 /* THE WHOLE SIDEBAR IN VIEW (owner, 2026-10-22). The app's sidebar scrolls; this picture shows every row at once: the
@@ -150,7 +150,7 @@
   .scrim { background: rgba(10, 12, 16, 0.42); }
 }
 .pTop { display: flex; align-items: center; gap: 10px; height: 64px; flex: 0 0 auto; padding: 0 14px; background: var(--ink); color: #fff; }
-.pMark { --pmark-h: 22px; }
+.pMark { --jf-mark-h: 22px; }
 .pBtn { position: relative; display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; border: 1.5px solid rgba(255, 255, 255, 0.92); }
 .pBtn em { border-color: var(--ink); }
 .pBrand { margin-right: auto; font-size: 18px; font-weight: 900; line-height: 1; letter-spacing: 0.01em; text-transform: uppercase; }

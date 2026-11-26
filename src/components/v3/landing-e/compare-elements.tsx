@@ -1,11 +1,11 @@
 import Image from "next/image";
 import { Check, X, ListChecks } from "lucide-react";
-import { LogoMark } from "./logo";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { CAVEAT_LABEL, COMPARE_COMPETITORS, type CompareCell, type CompetitorId } from "./landing-compare";
 export function CompareBrand({ id }: { id: CompetitorId | "jobflex" }) {
   const name = id === "jobflex" ? "JobFlex" : COMPARE_COMPETITORS.find((brand) => brand.id === id)!.name;
   return <span className="lp-compare-brand">
-    {id === "jobflex" ? <LogoMark /> : <Image src={'/brands/' + id + '.png'} alt="" width={32} height={32} />}
+    {id === "jobflex" ? <BrandMark className="lp-mark-box" /> : <Image src={'/brands/' + id + '.png'} alt="" width={32} height={32} />}
     <span>{name}</span>
   </span>;
 }

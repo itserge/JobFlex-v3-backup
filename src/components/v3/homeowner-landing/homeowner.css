@@ -803,11 +803,10 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 .jf-homeowner-landing .consent-box:checked::after { opacity: 1; }
 .jf-homeowner-landing .consent-box:focus-visible { outline: calc(2px * var(--s)) solid var(--blueprint); outline-offset: calc(2px * var(--s)); }
 
-/* ── Brand mark: the shared house asset (/jobflex-mark.png), replacing the
-   donor's "JF" plate. Same clip geometry as landing-d.css .lp-mark-box /
-   .lp-mark-img (the asset carries a wide transparent margin, so the box crops
-   it and the image is pulled up by the asset's own inset). Inverted to paper —
-   both the nav bar and the footer are ink. Scales with --s like everything. */
+/* ── Brand mark: the JobFlex mark (components/brand/BrandMark, owner 2026-11-26)
+   in the box the old mark held; the glyph fills the old mark's own ink area
+   (--mki), centred, so neither the nav nor the footer moves. White: the nav
+   bar and the footer are ink. Scales with --s like everything. */
 .jf-homeowner-landing .brand-mark,
 .jf-homeowner-landing .nav .brand-mark,
 .jf-homeowner-landing .foot span.brand-mark {
@@ -817,19 +816,14 @@ body:has(.jf-homeowner-landing)::before { content: none; }
   height: calc(var(--mk) * 0.4253 + 1px);
   position: relative;
   overflow: hidden;
-  display: block;
+  display: grid;
+  place-items: center;
   background: transparent;
   border-radius: 0;
 }
-.jf-homeowner-landing .brand-mark-img {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--mki);
-  height: var(--mki);
-  transform: translate(-50%, -50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
+.jf-homeowner-landing .brand-mark > svg {
+  width: calc(var(--mki) * 0.3462);
+  height: calc(var(--mki) * 0.4253);
 }
 
 /* Press and speak (2026-09-21) — the Smart Proposal's microphone in this page's kit. Hidden where the browser cannot

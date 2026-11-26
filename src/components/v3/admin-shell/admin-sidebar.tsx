@@ -15,8 +15,8 @@
 // admin-shell. Folded, each row's name shows as a hover plate beside the rail.
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { unreadSupportCount } from "@/actions/support";
-import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -114,9 +114,7 @@ export function AdminSidebar({
   return (
     <aside className="sb" ref={sbRef}>
       <div className="sb-head">
-        <span className="sb-mark-box">
-          <Image className="sb-mark-img" src="/jobflex-mark.png" alt="" width={108} height={108} priority />
-        </span>
+        <BrandMark tone="paper" className="sb-mark-box" />
         <div className="sb-head-txt">
           <div className="sb-head-name">JOBFLEX</div>
           <div className="sb-head-sub">Platform admin</div>

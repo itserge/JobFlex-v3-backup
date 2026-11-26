@@ -2,6 +2,7 @@
 
 // Handheld proposal: required typed acceptance and the shared payment center.
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { useRouter } from "next/navigation";
 import { toast } from "@/components/ui/Toast";
 import { lockScroll } from "@/lib/scrollLock";
@@ -587,7 +588,7 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
         ) : null}
 
         <footer className="mpc-foot rv">
-          <i aria-hidden="true">JF</i>
+          <BrandMark tone="tile" />
           <span>{`Prepared by ${view.orgName} on JobFlex`}</span>
         </footer>
       </div>

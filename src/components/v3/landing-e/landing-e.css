@@ -82,10 +82,9 @@
 .jf-lp .rounded-full { border-radius: 9999px; }
 
 /* ── Brand lockup ─────────────────────────────────────────
-   The blueprint shell's logo, not the donor's rounded-square glyph. The mark
-   asset carries a wide transparent margin, so the box clips it and the image is
-   pulled up by that inset — same ratios as blueprint.module.css, scaled by
-   --lp-mark-size. */
+   The JobFlex mark (components/brand/BrandMark, owner 2026-11-26) in the box
+   the old mark held, so no lockup moved: the same ratios as blueprint.module.css,
+   scaled by --lp-mark-size. The glyph is fitted inside the box. */
 .jf-lp .lp-mark-box {
   --lp-mark-size: 84px;
   position: relative;
@@ -95,17 +94,6 @@
   overflow: hidden;
   flex-shrink: 0;
 }
-.jf-lp .lp-mark-img {
-  position: absolute;
-  left: 50%;
-  top: calc(var(--lp-mark-size) * -0.2876 + 0.5px);
-  width: var(--lp-mark-size);
-  height: var(--lp-mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0);
-}
-.jf-lp .lp-mark-img--paper { filter: brightness(0) invert(1); }
 .jf-lp .lp-mark-box--xs { --lp-mark-size: 46px; }
 
 /* Nav lockup, one step up (owner, 2026-08-25). The wordmark was reading as a
@@ -1901,7 +1889,6 @@ html[data-lp-entrance] .jf-lp .lp-enter { visibility: hidden; }
 .jf-lp .lp-compare-table-mobile .lp-compare-answer { min-width: 0; padding: 6px; gap: 4px; font-size: 13px; }
 @media (max-width: 768px) { .jf-lp .lp-compare-section { padding: 56px 20px; } }
 
-.jf-lp .lp-compare-brand .lp-mark-img { max-width: none; }
 /* Keep the server-rendered table readable while the handheld chunk loads. */
 @media (max-width: 768px) {
   .jf-lp .lp-cmp-body > .lp-compare-plate { overflow-x: auto; }

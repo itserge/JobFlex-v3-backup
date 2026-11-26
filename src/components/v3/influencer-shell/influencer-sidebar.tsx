@@ -10,7 +10,7 @@
 // in one place, the same choice the admin shell made.
 
 import { Fragment } from "react";
-import Image from "next/image";
+import { BrandMark } from "@/components/brand/BrandMark";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -32,9 +32,7 @@ export function InfluencerSidebar({ partnerName }: { partnerName: string }) {
   return (
     <aside className="sb">
       <div className="sb-head">
-        <span className="sb-mark-box">
-          <Image className="sb-mark-img" src="/jobflex-mark.png" alt="" width={108} height={108} priority />
-        </span>
+        <BrandMark tone="paper" className="sb-mark-box" />
         <div className="sb-head-txt">
           <div className="sb-head-name">JOBFLEX</div>
           <div className="sb-head-sub">Partners</div>

@@ -256,11 +256,24 @@ row has as many columns as cards, each capped, centred. On a desk the signup
 plan step fits the window from 800px tall without a scroll, and the sheet is
 the row's width: logo, steps, head, cards and terms share one left and one
 right edge.
+The JobFlex mark (owner, 2026-11-26) is the white "JF" on a black square:
+two forms, an L with a round foot over a stem that runs into the arc. It is
+one vector, [lib/brand/mark.ts](src/lib/brand/mark.ts), drawn in the app by one
+component, [BrandMark](src/components/brand/BrandMark.tsx) (`tone` ink on
+light, paper = pure white on dark, tile = white on the ink square), and written
+to `public/brand/` (the glyph white / ink, the tile, the rounded app tile, the
+email picture, every icon) by `node scripts/brand-icons.mts`. No raster of the
+mark and no drawn letter "J" or "JF" stands in for it anywhere: the sidebars,
+top bars, landing lockups, sign-in pages, portals, app previews, the email
+header of JobFlex's own letters and the favicons all use it. Its colours are
+`--mark-ink` / `--mark-paper`. Each placement keeps the box the old mark held,
+so the glyph is fitted inside it and nothing beside it moves. The text beside
+it ("JOBFLEX", "CONTRACTOR OS") is unchanged. Only the 16 and 32 px icons open
+the gap between the forms a little. A new icon file takes a new name, because
+browsers and mail clients cache an icon by its address.
 The sign-in pages (register, login, forgot, reset, invite, worker invite,
-phone login) carry the real product mark ([ProductMark](src/components/brand/ProductMark.tsx),
-the sidebar's and the landing's `/jobflex-mark.png`), not a drawn "J" square:
-24px of ink beside a 20px "JobFlex" (22px on a phone), 8px apart, centred on
-the letters. The custom plan is a card in the row on the plan step and the
+phone login) carry that mark, not a drawn "J" square: 24px of box beside a
+20px "JobFlex" (22px on a phone), 8px apart, centred on the letters. The custom plan is a card in the row on the plan step and the
 upgrade page; on the landing and /pricing it stays the wide "Build your plan"
 plate under the row.
 The signup plan step on a phone (≤768px, owner 2026-10-14; it replaced the

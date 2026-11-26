@@ -16,6 +16,7 @@
 // What it may read about a contractor's proposals: lib/requestPortal.
 
 import type { Metadata } from "next";
+import { BrandMark } from "@/components/brand/BrandMark";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { loadRequestPortal, type PortalProposal, type ProposalStage } from "@/lib/requestPortal";
@@ -127,9 +128,7 @@ export default async function RequestPage({ params }: { params: Promise<{ token:
       <div className={s.wrap}>
         <header className={s.top}>
           <Link href="/" className={s.brand}>
-            <span className={s.mark} aria-hidden="true">
-              J
-            </span>
+            <BrandMark tone="tile" className={s.mark} />
             JobFlex
           </Link>
           <div className={s.topRight}>

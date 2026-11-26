@@ -4,6 +4,7 @@ import localFont from "next/font/local";
 import Script from "next/script";
 import "./globals.css";
 import { publicOrigin } from "@/lib/publicUrl";
+import { BRAND_ICON_V, MARK_INK } from "@/lib/brand/mark";
 import { ToastHostLazy } from "@/components/ui/toast-host-lazy";
 import { AttributionCapture } from "@/components/attribution-capture";
 import { FirstTouchCapture } from "@/components/first-touch-capture";
@@ -45,9 +46,20 @@ export const metadata: Metadata = {
   description:
     "The modern operating system for contractors. AI-powered proposals, lead pipelines, scheduling, and client portals.",
   metadataBase: new URL(publicOrigin()),
-  // The icons are files (2026-10-01, scripts/brand-icons.mjs): app/favicon.ico,
-  // app/icon.png 512², app/icon1.png 192², app/apple-icon.png 180² — Next writes their <link>s
-  // with type and sizes; app/manifest.ts lists the home-screen set.
+  // The JobFlex mark's icons (owner, 2026-11-26; scripts/brand-icons.mts writes them from lib/brand/mark): the white
+  // JF on the black square, which reads in a light and a dark tab alike. New names (and ?v= on /favicon.ico, whose
+  // name is fixed), so no browser keeps the old J from its cache. The 16 and 32 px draw the gap a little wider.
+  // 192 px for Google (a multiple of 48); app/manifest.ts lists the home-screen set; mask-icon for Safari's pinned tab.
+  icons: {
+    icon: [
+      { url: `/favicon.ico?v=${BRAND_ICON_V}`, sizes: "16x16 32x32 48x48", type: "image/x-icon" },
+      { url: "/brand/jf-icon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/brand/jf-icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/brand/jf-icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/brand/jf-apple-touch-180.png", sizes: "180x180", type: "image/png" }],
+    other: [{ rel: "mask-icon", url: "/brand/jf-mark-ink.svg", color: MARK_INK }],
+  },
 };
 
 export const viewport: Viewport = {

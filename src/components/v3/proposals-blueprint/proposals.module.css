@@ -146,9 +146,6 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* .sb-mark is the retired drawn "J" sketch. The live shell no longer renders
-   it, but /v3/proposals-v2 and /v3/proposals-v3 still do, so the rule stays. */
-.bp :global(.sb-mark) { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: square; flex-shrink: 0; }
 /* The real product mark — see the twin of this block in
    dashboard-blueprint/blueprint.module.css for the full rationale. Both .bp
    classes are always applied to the shell root, so these two must agree. */
@@ -163,19 +160,6 @@
   height: calc(var(--mark-size) * 0.4253 + 1px);
   overflow: hidden;
   flex-shrink: 0;
-}
-.bp :global(.sb-mark-img) {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
 }
 .bp :global(.sb-head-txt) {
   display: flex; flex-direction: column; justify-content: center; gap: 3px;

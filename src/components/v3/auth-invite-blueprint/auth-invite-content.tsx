@@ -54,7 +54,7 @@ import Link from "next/link";
 import { acceptInvite, declineInvite } from "@/actions/team";
 import { AuthInviteSprite } from "./auth-invite-sprite";
 import "./auth-invite.css";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandMark } from "@/components/brand/BrandMark";
 
 interface AuthInviteContentProps {
   token: string;
@@ -135,7 +135,7 @@ export function AuthInviteContent({
 
       <main className="auth">
         <section className="auth-form">
-          <Link className="brand" href="/"><ProductMark /><span className="brand-name">JobFlex</span></Link>
+          <Link className="brand" href="/"><BrandMark /><span className="brand-name">JobFlex</span></Link>
 
           <div className={stage === "accept" ? "state" : "state is-hidden"} id="acceptState">
             {/* &apos; is the lint-required spelling of the donor's straight

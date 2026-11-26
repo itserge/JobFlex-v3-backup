@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { CookieSettingsLink } from "@/components/consent/cookie-settings-link";
 import s from "./cost.module.css";
 
@@ -13,7 +13,7 @@ export function CostChrome({ children, footPro }: { children: ReactNode; footPro
       <header className={s.top}>
         <div className={s.topIn}>
           <Link className={s.brand} href="/" prefetch={false} aria-label="JobFlex home">
-            <ProductMark />
+            <BrandMark />
             JobFlex
           </Link>
           <span style={{ display: "inline-flex", gap: 16 }}>

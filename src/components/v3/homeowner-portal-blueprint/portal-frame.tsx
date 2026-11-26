@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import type { Route } from "next";
 import Link from "next/link";
 import { Sprite } from "@/components/v3/blueprint-shell/sprite";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { LiveRefresh } from "@/components/portal/live-time";
 import { AnchorTabs } from "./anchor-tabs";
 import { STEPS, homeHref, newProjectHref } from "./view";
@@ -44,7 +44,7 @@ export function PortalFrame({ homeKey, house, tab, onePage = false, live = true,
         <div className={s.barIn}>
           {/* Through `string`: the two Routes joined in one conditional passed TypeScript's union limit (TS2590, 2026-11-05). */}
           <Link className={s.brand} href={(homeKey ? (homeHref(homeKey) as string) : "/") as Route} aria-label="JobFlex Home">
-            <ProductMark tone="paper" />
+            <BrandMark tone="paper" />
             <span className={s.brandText}>
               <span className={s.brandWord}>JobFlex</span>
               <span className={s.brandTag}>Homeowner portal</span>
