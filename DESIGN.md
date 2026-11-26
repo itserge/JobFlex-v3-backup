@@ -139,9 +139,16 @@ can I help you") has its ready versions under its box as rows — the words in
 bold, what the version is for under them, "Use this" on the right ("In use",
 a green frame, for the one in the box) — and a note in the warning tone only
 when the words in the box leave out that the line is recorded or run long.
-"Have a website? Start from it" is a dashed-frame row over the description box:
-the address, "Read my website", and one line under them that becomes the
-result. "How it listens" is a select like the voice's, each choice saying in
+A website is read in ONE place (2026-11-26, the desk audit's "one path with
+preview + Apply"): Quick setup's address and its one primary button, "Read my
+website". What comes back is a **preview panel** under it — a frame in the
+warning tone with a 6px left rule while it is only a preview, the source
+("From yoursite.com · 3 pages read") and the stamp "Not on your calls yet";
+then a row per part: its name in mono annotation type, what the desk WOULD say
+in ink, and "It says now …" muted under it. Three buttons: Apply to the desk
+(the one primary), Only add the description to my box, Discard — stacked,
+44px tall, on a phone. "Have a website? Start from it" stays as a dashed-frame
+row over the description box, and only leads to Quick setup. "How it listens" is a select like the voice's, each choice saying in
 words how long it waits. No new colours; the note's line "Not legal advice"
 is always there.
 The desk's hours (owner, 2026-11-22: "can't find where to set … from what time

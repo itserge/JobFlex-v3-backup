@@ -26,7 +26,7 @@ import { friendlyAIError, getOpenAI, isOpenAIEnabled, resolveOpenAIModel, sampli
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { notePaidCall } from "@/lib/trialMeter";
 import { readDeskSettings, saveDeskSettings } from "@/lib/aiDesk/numbers";
-import { cleanWebsiteRead, pageWords, siteName, sitePages, WEBSITE_SYSTEM, websitePrompt } from "@/lib/aiDesk/website";
+import { cleanWebsiteRead, pageWords, siteName, sitePages, WEBSITE_PREVIEW_MS, WEBSITE_SYSTEM, websitePreviewRows, websitePrompt, type WebsitePreview } from "@/lib/aiDesk/website";
 import { siteUrl } from "@/lib/subFinder/email";
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
@@ -88,21 +88,6 @@ async function askJson(system: string, user: string, temperature: number): Promi
 }
 
 const uniq = (xs: string[]) => Array.from(new Set(xs.map((x) => x.trim()).filter(Boolean)));
-
-/**
- * "READ MY WEBSITE" (2026-11-21 — lib/aiDesk/website): the company's own site → the description for the box. The home
- * page and up to three of its own pages (services, about, FAQ, prices, area) are opened the narrow way a stranger's
- * address is opened from the server (lib/subFinder/emailServer pageText), and the model writes down only what they
- * state. Nothing is saved and nothing reaches the desk: the owner reads it in the box and presses Write it
- * professionally. `websiteRaw` is the address typed on the screen; without one, the company's own (Company settings).
- */
-export async function readDeskWebsite(websiteRaw?: string): Promise<DeskActionResult<{ text: string; site: string; pages: number }>> {
-  const { organizationId, user } = await requireManager();
-  const facts = await companyFacts(organizationId);
-  if (!facts) return { ok: false, error: "Not found." };
-  const r = await readSite(organizationId, user.id, facts, websiteRaw);
-  return r.ok ? { ok: true, text: r.text, site: r.site, pages: r.pages } : r;
-}
 
 /** The company's site, opened and read: its description, and its name and kind of business when the pages state them. */
 async function readSite(organizationId: string, actorId: string, facts: CompanyFacts, websiteRaw?: string): Promise<DeskActionResult<{ text: string; name: string; kind: string; site: string; pages: number }>> {
@@ -263,14 +248,38 @@ export async function setDeskName(nameRaw: string): Promise<DeskActionResult<{ n
   return { ok: true, name, sayName, profile, helloFollows: follows, note: follows ? `Callers now hear "${spokenName(name)}".` : `The name is saved, but your hello is in your own words and doesn't say it. Press "Use the standard hello" above.` };
 }
 
-/**
- * "SET UP MY DESK FROM MY WEBSITE" (owner, 2026-11-22: "when applying link of the web side let option to read from web
- * side and pre fill smart ai desk whats needed to unsfer call to bring more bussines"). One press: the site is read
- * (readSite), the name callers hear is taken from it when the desk has none of its own, the desk is preset for the
- * kind of business the site shows, and the site's own words are written up on top — saved, with the sensitive parts
- * marked to check, like any preset. Nothing the pages do not state is added.
+/* ── "READ MY WEBSITE" — ONE PATH, WITH A PREVIEW (2026-11-26) ───────────────────────────────────────────────────────
+ * The AI desk audit of 2026-11-24: "one company-knowledge path with preview + Apply"; the owner: "do it". There were
+ * two website buttons. "Read my website" (2026-11-21) only filled the description box. "Set up my desk from my
+ * website" (owner, 2026-11-22: "when applying link of the web side let option to read from web side and pre fill smart
+ * ai desk whats needed") read the site, preset the desk for its kind of business, wrote it up and SAVED — on the
+ * company's calls that minute, with nothing shown first and a question asked only when a desk was already written.
+ *
+ * Now one button. previewDeskFromWebsite does all of that work and saves nothing: the draft waits beside the company
+ * (SyncState `deskweb:<org>`, two hours) and the screen shows what the desk says now against what it would say.
+ * applyDeskWebsite puts exactly that draft on the calls — never words sent back by the browser — onto the settings as
+ * they are at that moment (a voice or an hours change made meanwhile stays). discardDeskWebsite drops it. The site's
+ * own description comes back with the preview, for "only add it to my box".
  */
-export async function setupDeskFromWebsite(websiteRaw?: string): Promise<DeskActionResult<{ profile: DeskProfile; review: DeskReviewItem[]; questions: string[]; samples: DeskFaq[]; business: string; brief: string; name: string; sayName: string; site: string; pages: number }>> {
+
+type WebsiteDraft = { at: string; site: string; pages: number; sayName: string; name: string; business: string; brief: string; profile: DeskProfile; review: DeskReviewItem[]; questions: string[]; samples: DeskFaq[] };
+const websiteDraftKey = (organizationId: string) => `deskweb:${organizationId}`;
+
+async function readWebsiteDraft(organizationId: string, now = new Date()): Promise<WebsiteDraft | null> {
+  const row = await db.syncState.findUnique({ where: { key: websiteDraftKey(organizationId) }, select: { cursor: true } }).catch(() => null);
+  if (!row) return null;
+  try {
+    const d = JSON.parse(row.cursor) as WebsiteDraft;
+    const at = Date.parse(d.at);
+    if (!d.profile || !Number.isFinite(at) || now.getTime() - at > WEBSITE_PREVIEW_MS) return null;
+    return d;
+  } catch {
+    return null;
+  }
+}
+
+/** The site, read and written up for the desk — shown, not saved. */
+export async function previewDeskFromWebsite(websiteRaw?: string): Promise<DeskActionResult<{ preview: WebsitePreview; text: string }>> {
   const { organizationId, user } = await requireManager();
   const onFile = await companyFacts(organizationId);
   if (!onFile) return { ok: false, error: "Not found." };
@@ -302,11 +311,39 @@ export async function setupDeskFromWebsite(websiteRaw?: string): Promise<DeskAct
   profile = { ...profile, greeting: helloFor(facts) };
   const review = reviewAfterCompose(preset.profile, profile, preset.review);
   questions = uniq([...questions, ...gapQuestions(profile, new Set(review.map((r) => r.key)))]).slice(0, 6);
+  const draft: WebsiteDraft = { at: new Date().toISOString(), site: site.site, pages: site.pages, sayName, name: facts.name, business, brief, profile, review, questions, samples };
+  const key = websiteDraftKey(organizationId);
+  await db.syncState.upsert({ where: { key }, create: { key, cursor: JSON.stringify(draft) }, update: { cursor: JSON.stringify(draft) } });
+  const preview: WebsitePreview = {
+    site: site.site,
+    pages: site.pages,
+    rows: websitePreviewRows({ name: onFile.name, business: read.profile ? read.business : "", profile: read.profile }, { name: facts.name, business, profile }),
+    toCheck: review.length,
+    replaces: Boolean(read.profile),
+  };
+  return { ok: true, preview, text: site.text };
+}
+
+/** "Apply to the desk": the draft the owner was shown goes on the calls. */
+export async function applyDeskWebsite(): Promise<DeskActionResult<{ profile: DeskProfile; review: DeskReviewItem[]; questions: string[]; samples: DeskFaq[]; business: string; brief: string; name: string; sayName: string; site: string; pages: number }>> {
+  const { organizationId, user } = await requireManager();
+  const draft = await readWebsiteDraft(organizationId);
+  if (!draft) return { ok: false, error: "That preview is no longer here — read your website again." };
+  const read = await readDeskSettings(organizationId);
+  const { sayName, business, brief, profile, review, questions, samples } = draft;
   await saveDeskSettings(organizationId, { ...read, sayName, business, brief, profile, review, questions, profileUpdatedAt: new Date().toISOString() });
-  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Set the AI desk up from ${site.site} (${business})` });
+  await db.syncState.deleteMany({ where: { key: websiteDraftKey(organizationId) } }).catch(() => null);
+  await logActivity({ organizationId, actorId: user.id, kind: TRAIL_KINDS.SETTINGS, summary: `Set the AI desk up from ${draft.site} (${business})` });
   revalidatePath(SETTINGS_PATH);
-  const named = spokenName(facts.name);
-  return { ok: true, profile, review, questions, samples, business, brief, name: facts.name, sayName, site: site.site, pages: site.pages, note: `Set up from ${site.site}: the desk answers as ${named} (${business.toLowerCase()}) and is on your calls now. ${review.length ? `${review.length} part${review.length === 1 ? " is" : "s are"} highlighted below to look over when you have a minute.` : "Nothing left to check."}` };
+  const named = spokenName(draft.name);
+  return { ok: true, profile, review, questions, samples, business, brief, name: draft.name, sayName, site: draft.site, pages: draft.pages, note: `Applied from ${draft.site}: the desk answers as ${named} (${business.toLowerCase()}) and is on your calls now. ${review.length ? `${review.length} part${review.length === 1 ? " is" : "s are"} highlighted below to look over when you have a minute.` : "Nothing left to check."}` };
+}
+
+/** "Discard": the draft is dropped; the desk is as it was. */
+export async function discardDeskWebsite(): Promise<DeskActionResult> {
+  const { organizationId } = await requireManager();
+  await db.syncState.deleteMany({ where: { key: websiteDraftKey(organizationId) } }).catch(() => null);
+  return { ok: true };
 }
 
 /**

@@ -5,9 +5,11 @@
 //
 //   · the screen opens with Quick setup: the name callers hear (warned about while it is "d"), the website, and what
 //     is on the calls now
-//   · "Set up my desk from my website" — asked first, because a desk is already set up — reads the site, names the
-//     desk from it, presets it for the site's kind of business and writes the site's words up: saved, and nothing of
-//     the flooring desk left
+//   · "Read my website" (ONE path since 2026-11-26, the desk audit: "one company-knowledge path with preview + Apply")
+//     reads the site and SAVES NOTHING: a preview shows what the desk would say against what it says now, marked "Not
+//     on your calls yet". "Only add the description to my box" and "Discard" leave the desk as it was; "Apply to the
+//     desk" names the desk from the site, presets it for the site's kind of business and writes the site's words up:
+//     saved, and nothing of the flooring desk left
 //   · "The name callers hear" changes the hello at once; the account's own name is not touched — also a ready hello
 //     that still carries a name the company dropped before (the owner's screenshot, 2026-11-22: "It's still not
 //     saying hello, it's smart space"); a hello in the owner's own words is kept, and the card says so
@@ -146,19 +148,62 @@ async function main() {
     // ── the screen opens with the quick setup ──
     const quick = page.locator("[data-desk-quick]");
     const text = async (sel: string) => ((await page.locator(sel).first().textContent().catch(() => "")) ?? "").replace(/\s+/g, " ").trim();
-    check("Quick setup is the first thing on the screen: the name callers hear, the website, one button", (await quick.isVisible()) && (await page.locator("#desk-name").isVisible()) && /Set up my desk from my website/.test(await text("[data-desk-setup-site]")));
+    check("Quick setup is the first thing on the screen: the name callers hear, the website, one button", (await quick.isVisible()) && (await page.locator("#desk-name").isVisible()) && /Read my website/.test(await text("[data-desk-site-read]")));
     check("it says what is on the calls now", /On your calls now: flooring/.test(await text("[data-desk-on-calls]")), await text("[data-desk-on-calls]"));
     check("an account named 'd' is said plainly not to be a name to answer the phone with", /business name is “d”/.test(await text("[data-desk-name-note]")) && /Type the name callers should hear/.test(await text("[data-desk-name-note]")), await text("[data-desk-name-note]"));
     await shot(page, "1-quick-before", "[data-desk-quick]");
 
-    // ── the whole desk from the website, in one press ──
-    await page.locator("#desk-quick-site").fill(`http://127.0.0.1:${FAKE_PORT}/site/`);
-    await page.locator("[data-desk-setup-site]").click();
-    check("a desk that is already set up asks before the website replaces it", (await page.locator("[data-desk-setup-ask]").isVisible()) && (await saved())?.business === "flooring");
-    await page.locator("[data-desk-setup-yes]").click();
-    await page.locator("[data-desk-quick-note]").waitFor({ timeout: 120_000 });
+    // ── the website: read, PREVIEWED, and only then applied ──
+    const readSite = async () => {
+      // A page the dev stand has only just built takes a typed address only once it is alive: type until the button
+      // answers to it.
+      for (let i = 0; i < 20; i++) {
+        await page.locator("#desk-quick-site").fill("");
+        await page.locator("#desk-quick-site").fill(`http://127.0.0.1:${FAKE_PORT}/site/`);
+        if (await page.locator("[data-desk-site-read]").isEnabled()) break;
+        await page.waitForTimeout(1500);
+      }
+      await page.locator("[data-desk-site-read]").click();
+      await page.locator("[data-desk-web-preview]").waitFor({ timeout: 120_000 });
+    };
+    await readSite();
+    const s0 = await saved();
+    check("reading the site saves nothing: the desk is still the flooring one, unnamed", s0?.business === "flooring" && !s0?.sayName && /hardwood/.test(s0?.profile?.knowledge ?? ""), { business: s0?.business, sayName: s0?.sayName });
+    const preview = await text("[data-desk-web-preview]");
+    check("the preview says where it came from and that it is not on the calls yet", /From 127\.0\.0\.1\S* · \d pages? read/.test(preview) && /Not on your calls yet/i.test(await text("[data-desk-web-stamp]")), preview.slice(0, 160));
+    const rowOf = async (k: string) => text(`[data-web-row="${k}"]`);
+    check("it shows the name callers would hear, against the one they hear now", /Hartwell Closets/.test(await rowOf("name")) && /It says now\s*d\b/i.test(await rowOf("name")), await rowOf("name"));
+    check("…the kind of business, against the one on the calls now", /custom closets/.test(await rowOf("business")) && /flooring/.test(await rowOf("business")), await rowOf("business"));
+    check("…and the hello it would say, word for word", (await rowOf("greeting")).includes(defaultGreeting("Hartwell Closets")), await rowOf("greeting"));
+    check("it says applying replaces what the desk knows, and how much is left to check", /replaces what the desk knows now/.test(await text("[data-desk-web-check]")) && /(marked|Nothing will be left to check)/.test(await text("[data-desk-web-check]")), await text("[data-desk-web-check]"));
+    await shot(page, "1b-web-preview", "[data-desk-quick]");
+
+    // "Only add the description to my box": the site's words under the owner's, and the desk untouched.
+    await page.locator("[data-desk-web-box]").click();
+    await page.locator("[data-desk-web-preview]").waitFor({ state: "detached", timeout: 15_000 });
+    check("only the description: it is in the box, and nothing changed on the calls", (await page.locator("#desk-brief").inputValue()).includes(SITE_WORDS) && (await saved())?.business === "flooring" && /in the box below/.test(await text("[data-desk-quick-note]")) && /Nothing changed on your calls/.test(await text("[data-desk-quick-note]")), await text("[data-desk-quick-note]"));
+
+    // "Discard": the desk is as it was.
+    await readSite();
+    await page.locator("[data-desk-web-discard]").click();
+    await page.locator("[data-desk-web-preview]").waitFor({ state: "detached", timeout: 15_000 });
+    check("discard: the preview is gone and the desk is as it was", /Discarded/.test(await text("[data-desk-quick-note]")) && (await saved())?.business === "flooring" && !(await saved())?.sayName, await text("[data-desk-quick-note]"));
+    // (The screen does not wait for the server to drop it — look for a few seconds.)
+    let dropped = false;
+    for (let i = 0; i < 20 && !dropped; i++) {
+      dropped = (await db.syncState.findUnique({ where: { key: `deskweb:${mem.organizationId}` } })) === null;
+      if (!dropped) await page.waitForTimeout(500);
+    }
+    check("…and the draft no longer waits on the server", dropped);
+
+    // "Apply to the desk".
+    await readSite();
+    check("a draft waits on the server while the preview is open", (await db.syncState.findUnique({ where: { key: `deskweb:${mem.organizationId}` } })) !== null);
+    await page.locator("[data-desk-web-apply]").click();
+    await page.waitForFunction(() => /^Applied from/.test((document.querySelector("[data-desk-quick-note]")?.textContent ?? "").trim()), null, { timeout: 120_000 });
     const done = await text("[data-desk-quick-note]");
-    check("it says what it did: read the site, who the desk answers as, what kind of business", /^Set up from 127\.0\.0\.1/.test(done) && /answers as Hartwell Closets \(custom closets\)/.test(done), done);
+    check("it says what it did: applied from the site, who the desk answers as, what kind of business", /^Applied from 127\.0\.0\.1/.test(done) && /answers as Hartwell Closets \(custom closets\)/.test(done) && /on your calls now/.test(done), done);
+    check("the preview is gone and its draft with it", (await page.locator("[data-desk-web-preview]").count()) === 0 && (await db.syncState.findUnique({ where: { key: `deskweb:${mem.organizationId}` } })) === null);
     const s1 = await saved();
     check("saved: the desk is named from the site — the account's 'd' was no name", s1?.sayName === "Hartwell Closets", s1?.sayName);
     check("saved: preset for the site's kind of business, the site's words as the description", s1?.business === "custom closets" && s1?.brief === SITE_WORDS, { business: s1?.business, brief: s1?.brief?.slice(0, 60) });
