@@ -79,6 +79,12 @@ export async function lastOwnerMessageId(org: string, threadId: string): Promise
   return m?.id ?? null;
 }
 
+/** When the owner last told the Advisor something and confirmed it — the "as of" of everything labelled told. Null when nothing was. */
+export async function toldAsOf(org: string): Promise<string | null> {
+  const r = await db.advisorFact.findFirst({ where: { organizationId: org, status: "CONFIRMED" }, orderBy: { confirmedAt: "desc" }, select: { confirmedAt: true } });
+  return r ? r.confirmedAt.toISOString() : null;
+}
+
 // ── stage 7: what the first advice is made from, and where it is kept ────────
 
 /**

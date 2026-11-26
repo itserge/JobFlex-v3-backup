@@ -12,7 +12,8 @@ import { WINDOW_LABEL, aging, metrics, money, type Aging, type Metric, type Numb
 import { readNumbers } from "./numbersServer";
 import { sourcesForAdvice } from "./evidenceServer";
 import { decisionView, type DecisionView, type KeptDecision } from "./decision";
-import { latestDecision, latestSnapshot, readDraft, savedFacts, toldFacts, type SavedFact } from "./profile";
+import { healthView, trendsOf, type HealthView } from "./health";
+import { latestDecision, latestSnapshot, readDraft, savedFacts, toldAsOf, toldFacts, type SavedFact } from "./profile";
 import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
 import { paceOf, type Pace } from "./readiness";
@@ -121,6 +122,8 @@ export type AdvisorView = {
   pace: Pace;
   /** Today (stage 11). */
   today: TodayView;
+  /** The Business Health Report's frame (stage 14 part 1): the facts by area, always over the last 90 days. Null when it could not be read. */
+  health: HealthView | null;
 };
 
 /** A kept answer as the page shows it: what was answered since is not asked again; dates are written out here. */
@@ -165,12 +168,12 @@ export function shownSnapshot(kept: KeptSnapshot, told: ToldFact[], raw: Pick<Kn
   return { ...view, advice, madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }) };
 }
 
-export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY): AdvisorView {
+export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY, health: HealthView | null = null): AdvisorView {
   const answers = all.flatMap((t) => {
     const topic = t.key.startsWith("q.") ? t.key.slice(2) : "";
     return isTopic(topic) ? [{ topic, ask: TOPICS[topic].ask, text: t.text }] : [];
   });
-  return { answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
+  return { health, answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */
@@ -181,17 +184,28 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   const [nums, told, draft, all, kept, asked, progress] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org), latestDecision(org), readProgress(org).catch(() => EMPTY_PROGRESS)]);
   // Today's approved sources are looked up only when the advice or the answer on screen attached one.
   const approved = kept?.snapshot.sources.length || asked?.decision.sources.length ? await sourcesForAdvice() : null;
+  // The advice's 90 days, read once: what changed since the advice, and the health report's facts, both stand on it.
+  const nums90 = windowDays === DEFAULT_WINDOW ? nums : await readNumbers(org, DEFAULT_WINDOW, now);
+  const facts90 = snapshotFacts(focus, raw, nums90, all);
   // What changed is the advice's own facts against the same facts today — always over the advice's 90 days.
-  let changes: Change[] | null = null;
-  if (kept) {
-    const nums90 = windowDays === DEFAULT_WINDOW ? nums : await readNumbers(org, DEFAULT_WINDOW, now);
-    changes = whatChanged(kept.facts, snapshotFacts(focus, raw, nums90, all));
-  }
+  const changes: Change[] | null = kept ? whatChanged(kept.facts, facts90) : null;
+  const health = await loadHealth(org, raw, nums90, facts90, now).catch(() => null);
   const madeAt = kept?.madeAt ?? null;
   const today: TodayView = {
     done: doneFor(progress, madeAt),
     past: pastPlans(progress, madeAt).map((p) => ({ label: dayLabel(p.madeAt, raw.company.timezone), done: p.done, of: p.of })),
     changes,
   };
-  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today);
+  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health);
+}
+
+const DAY = 86_400_000;
+
+/**
+ * The Business Health Report's frame for one company: today's facts sorted by area, and the last 90 days set beside
+ * the 90 days before them. The earlier period is the same read at an earlier moment — records only, nothing written.
+ */
+export async function loadHealth(org: string, raw: KnownRaw, nums90: NumbersRaw, facts90: SnapFact[], now: Date): Promise<HealthView> {
+  const [before, saidAt] = await Promise.all([readNumbers(org, DEFAULT_WINDOW, new Date(now.getTime() - DEFAULT_WINDOW * DAY)), toldAsOf(org)]);
+  return healthView(facts90, trendsOf(nums90, before, raw.company.createdAt), asOfLabel(raw), saidAt ? dayLabel(saidAt, raw.company.timezone) : null);
 }

@@ -21,6 +21,7 @@ import { FIELD_GROUPS, FIELD_IDS, TEXT_MAX, type DraftRow } from "@/lib/advisor/
 import { nextUp } from "@/lib/advisor/today";
 import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voice";
 import { AdvisorAsk } from "./advisor-ask";
+import { AdvisorHealth } from "./advisor-health";
 import { AdvisorReady } from "./advisor-ready";
 import s from "./advisor.module.css";
 import { useAdvisorMic } from "./use-advisor-mic";
@@ -96,13 +97,14 @@ const GROUP_ICON: Record<KnownGroup, string> = { Company: "company", Team: "team
 const GROUPS: KnownGroup[] = ["Company", "Team", "Records in JobFlex"];
 
 type Step = "welcome" | "focus" | "home";
-/** The four parts of the home screen, as in the approved preview. A returning owner lands on Today. */
-type Tab = "today" | "talk" | "business" | "plan";
+/** The parts of the home screen: the four of the approved preview, and the Business Health Report (stage 14). A returning owner lands on Today. */
+type Tab = "today" | "talk" | "business" | "plan" | "health";
 const TABS: { id: Tab; label: string }[] = [
   { id: "today", label: "Today" },
   { id: "talk", label: "Talk" },
   { id: "business", label: "My business" },
   { id: "plan", label: "My plan" },
+  { id: "health", label: "Health report" },
 ];
 
 export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null }: { initial: AdvisorView; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; tab?: Tab | null }) {
@@ -1008,6 +1010,8 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
               {view.numbers.windowLabel}, read from JobFlex on {view.asOfLabel}. Counted by plain code, not by AI. Nothing was changed.
             </p>
           </section>
+
+          <AdvisorHealth health={view.health} answered={Object.fromEntries(answers.map((a) => [a.topic, a.text]))} busy={making} error={tab === "health" ? adviceError : null} hidden={tab !== "health"} onAnswer={answerQuestion} onTell={() => go("talk", "advisor-tell")} onAsk={() => go("talk", "advisor-ask")} />
 
           <section className={s.card} id="advisor-tell" data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"} hidden={tab !== "talk"}>
             <div className={s.cardHead}>
