@@ -189,7 +189,7 @@ function main() {
     const profile = code("src/lib/advisor/profile.ts");
     ok(/addMessage\(org, threadId, "advisor", `Health report\. \$\{said\}`, \{ keptReport: kept, \.\.\.cost \}, "report"\)/.test(profile) && /where: \{ organizationId: org, role: "advisor", kind: "report" \}, orderBy: \{ createdAt: "desc" \}/.test(profile), "BHA-03: each report is added beside the earlier ones with its own date — none is rewritten — and the newest is read by the company's id");
     const server = code("src/lib/advisor/server.ts");
-    ok(/latestReport\(org\)\.catch\(\(\) => null\)/.test(server) && /report: report \? shownReport\(report, all, raw\) : null/.test(server) && /reviewLabel: dayLabel\(view\.reviewOn, raw\.company\.timezone\)/.test(server), "the page is handed the newest report with its dates written out on the company's clock");
+    ok(/recentReports\(org\)\.catch\(\(\) => \[\]\)/.test(server) && /report: reports\[0\] \? shownReport\(reports\[0\], all, raw, reports\.slice\(1\)\) : null/.test(server) && /reviewLabel: dayLabel\(view\.reviewOn, tz\)/.test(server) && /const tz = raw\.company\.timezone;/.test(server), "the page is handed the newest report with its dates written out on the company's clock");
     const page = code("src/components/v3/advisor/advisor-page.tsx");
     ok(/const res = await makeAdvisorReport\(\);/.test(page) && /setReport\(res\.report\)/.test(page) && /report=\{report\} ready=\{view\.snapshotReady\}/.test(page), "the page asks for it on a press, and shows what comes back");
     const ui = code("src/components/v3/advisor/advisor-health.tsx");
@@ -197,7 +197,7 @@ function main() {
     ok(/Where your business stands today/.test(ui) && /The top three, most important first/.test(ui) && /data-report-priority=\{p\.n\}/.test(ui) && /<BasedOn based=\{p\.based\} \/>/.test(ui), "a one-screen summary and the top three first, each with the facts it stands on");
     ok(/The Advisor&apos;s reading/.test(ui) && /data-kind="strength"/.test(ui) && /data-kind="weakness"/.test(ui) && /data-report-urgency=\{reading\.urgency\}/.test(ui) && /<b>Next:<\/b>/.test(ui), "inside each area: what is working, what is a risk, how soon it matters and what to do next");
     ok(/The next 7 days/.test(ui) && /The 30 days after/.test(ui) && /By 90 days/.test(ui) && /If the top three are left as they are/.test(ui) && /Answers that would sharpen this report/.test(ui) && /Look again on \{report\.reviewLabel\}/.test(ui) && /\{REPORT_VIEW\}/.test(ui), "then what it costs to leave things, the plan for 7, 30 and 90 days, the questions that would sharpen it, the day to look again, and what the reading is");
-    ok(ADVISOR_TODAY.some((l) => /“Write my health report” has the Advisor read those facts/.test(l) && /Each report is kept with its date/.test(l)) && ADVISOR_NOT_YET.some((l) => /not yet set beside the one before it, and it attaches no outside source/.test(l)), "what works today says the reading; what is not there yet says the comparison with an earlier report");
+    ok(ADVISOR_TODAY.some((l) => /“Write my health report” has the Advisor read those facts/.test(l) && /Each report is kept with its date/.test(l)) && ADVISOR_NOT_YET.some((l) => /A health report attaches no outside source yet/.test(l)), "what works today says the reading; what is not there yet says it attaches no source");
   }
 
   console.log(failed.length ? `advisor-report: ${failed.length} of ${n} FAILED` : `advisor-report: ${n} checks ok`);

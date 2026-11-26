@@ -383,6 +383,14 @@
 .root[data-nest] .hTopHead i { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: var(--paper); font: 900 13px/1 var(--font-sans); font-style: normal; }
 .root[data-nest] .hTopHead b { flex: 1 1 200px; font-size: 15.5px; font-weight: 900; line-height: 1.25; }
 .root[data-nest] .hPlan { display: grid; gap: 14px; }
+.root[data-nest] .hSince { display: grid; gap: 8px; margin: 10px 0 14px; padding: 12px; border: 1.5px dashed var(--ink); background: var(--paper); }
+.root[data-nest] .hChanges { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.root[data-nest] .hChanges li { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 2fr); gap: 8px; align-items: baseline; }
+.root[data-nest] .hChanges i { font-style: normal; font-weight: 800; }
+.root[data-nest] .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 600px) {
+  .root[data-nest] .hChanges li { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
 .root[data-nest] .hRules { border: 1.5px solid var(--ink-line); background: var(--paper-deep); font-size: 13.5px; }
 .root[data-nest] .hRules > summary { min-height: 44px; padding: 10px 12px; cursor: pointer; font-weight: 700; }
 .root[data-nest] .hActions { display: flex; flex-wrap: wrap; gap: 8px; }
