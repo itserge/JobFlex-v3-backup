@@ -18,7 +18,7 @@ import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
 import { readFocus, readGrowth, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeProgress, type ShownReport } from "@/lib/advisor/server";
-import { applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
+import { applyPace, applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
 import { doneFor, tick } from "@/lib/advisor/today";
 import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
 import { readPageFacts } from "@/lib/advisor/pageServer";
@@ -94,6 +94,26 @@ export async function saveAdvisorGrowth(input: { measure: string; amount: string
   } catch (err) {
     logServerError("advisor:growth", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not save your target. Try again." };
+  }
+}
+
+/** The pace the owner chose for the roadmap (stage 15 part 2). The lock first; the same one row. No model. */
+export async function saveAdvisorPace(pace: string): Promise<GrowthResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const next = applyPace(await readGrowth(g.org), pace, new Date().toISOString());
+    if (!next.ok) return next;
+    if (next.changed) await writeGrowth(g.org, next.record);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, record: next.record };
+  } catch (err) {
+    logServerError("advisor:pace", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not save the pace. Try again." };
   }
 }
 

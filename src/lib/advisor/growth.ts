@@ -39,8 +39,9 @@ export const TARGET_MAX = 50_000_000;
 export const HISTORY_MAX = 20;
 
 export type TargetChange = { at: string; by: string | null; measure: MeasureId; amount: number };
-export type GrowthRecord = { v: 1; measure: MeasureId | null; amount: number | null; setAt: string | null; by: string | null; history: TargetChange[] };
-export const EMPTY_GROWTH: GrowthRecord = { v: 1, measure: null, amount: null, setAt: null, by: null, history: [] };
+/** `pace`: the pace the owner chose for the roadmap (stage 15 part 2), and when; none until they choose — the roadmap then follows the careful one. */
+export type GrowthRecord = { v: 1; measure: MeasureId | null; amount: number | null; setAt: string | null; by: string | null; history: TargetChange[]; pace: PaceId | null; paceAt: string | null };
+export const EMPTY_GROWTH: GrowthRecord = { v: 1, measure: null, amount: null, setAt: null, by: null, history: [], pace: null, paceAt: null };
 
 export function cleanGrowth(raw: unknown): GrowthRecord {
   if (!raw || typeof raw !== "object") return { ...EMPTY_GROWTH, history: [] };
@@ -53,7 +54,8 @@ export function cleanGrowth(raw: unknown): GrowthRecord {
     })
     .slice(0, HISTORY_MAX);
   const whole = isMeasure(r.measure) && amountOk(r.amount);
-  return { v: 1, measure: whole ? (r.measure as MeasureId) : null, amount: whole ? (r.amount as number) : null, setAt: whole && typeof r.setAt === "string" ? r.setAt : null, by: whole && typeof r.by === "string" ? r.by : null, history };
+  const pace = isPace(r.pace) ? r.pace : null;
+  return { v: 1, measure: whole ? (r.measure as MeasureId) : null, amount: whole ? (r.amount as number) : null, setAt: whole && typeof r.setAt === "string" ? r.setAt : null, by: whole && typeof r.by === "string" ? r.by : null, history, pace, paceAt: pace && typeof r.paceAt === "string" ? r.paceAt : null };
 }
 
 export type TargetResult = { ok: true; record: GrowthRecord; changed: boolean } | { ok: false; error: string };
@@ -66,12 +68,20 @@ export function applyTarget(rec: GrowthRecord, input: { measure: unknown; amount
   const rounded = Math.round(amount);
   if (rec.measure === input.measure && rec.amount === rounded) return { ok: true, record: rec, changed: false };
   const history = rec.measure && rec.amount !== null && rec.setAt ? [{ at: rec.setAt, by: rec.by, measure: rec.measure, amount: rec.amount }, ...rec.history].slice(0, HISTORY_MAX) : rec.history;
-  return { ok: true, record: { v: 1, measure: input.measure, amount: rounded, setAt: now, by: who, history }, changed: true };
+  return { ok: true, record: { ...rec, v: 1, measure: input.measure, amount: rounded, setAt: now, by: who, history }, changed: true };
+}
+
+/** The pace the owner chose for the roadmap. Its date starts the roadmap's days; choosing the same one again changes nothing. */
+export function applyPace(rec: GrowthRecord, pace: unknown, now: string): TargetResult {
+  if (!isPace(pace)) return { ok: false, error: "Pick one of the three paces." };
+  if (!rec.measure) return { ok: false, error: "Set a target first." };
+  if (rec.pace === pace) return { ok: true, record: rec, changed: false };
+  return { ok: true, record: { ...rec, pace, paceAt: now }, changed: true };
 }
 
 // ── where the business is now, in the same measure ──────────────────────────
 
-type Range = { min: number; max: number };
+export type Range = { min: number; max: number };
 export type Figure = { range: Range; how: string; source: "recorded" | "told" };
 /** The fewest records of a kind in 90 days before a month is worked out from them. */
 export const BASE_MIN = 3;
@@ -136,6 +146,7 @@ export const PACES = [
   { id: "bold", name: "Bold", months: 3 },
 ] as const;
 export type PaceId = (typeof PACES)[number]["id"];
+export const isPace = (v: unknown): v is PaceId => typeof v === "string" && PACES.some((p) => p.id === v);
 
 export type Need = { what: string; value: string; how: string };
 export type PaceView = { id: PaceId; name: string; months: number; advised: boolean; why: string; perMonth: Need[] };
@@ -152,11 +163,14 @@ export type GrowthView = {
   unknown: string[];
   cash: string | null;
   paces: PaceView[];
+  /** The figures under the words, for the roadmap (./roadmap): more jobs a month, and crews' worth of work. */
+  jobs: Range | null;
+  crewsWorth: Range | null;
 };
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const whole = (n: number) => (n >= 10 ? Math.round(n) : r1(n));
-const spanN = (r: Range) => (whole(r.min) === whole(r.max) ? `about ${whole(r.min)}` : `about ${whole(r.min)}–${whole(r.max)}`);
+export const spanN = (r: Range) => (whole(r.min) === whole(r.max) ? `about ${whole(r.min)}` : `about ${whole(r.min)}–${whole(r.max)}`);
 const spanM = (r: Range) => (Math.round(r.min) === Math.round(r.max) ? `about ${money(r.min)}` : `about ${money(r.min)}–${money(r.max)}`);
 const div = (a: Range, b: Range): Range => ({ min: Math.max(0, a.min / b.max), max: Math.max(0, a.max / b.min) });
 
@@ -167,7 +181,7 @@ export const PACE_RULE = "Each pace is the same target reached in a different ti
  * from the owner's answers (./readiness), which decides which pace is advised.
  */
 export function growthView(rec: GrowthRecord, nums: NumbersRaw, list: readonly ToldFact[], readiness: Readiness, figuresDisagree = false): GrowthView {
-  const empty: Omit<GrowthView, "record"> = { target: null, baseline: null, baselineNote: null, stop: null, gap: null, needs: [], unknown: [], cash: null, paces: [] };
+  const empty: Omit<GrowthView, "record"> = { target: null, baseline: null, baselineNote: null, stop: null, gap: null, needs: [], unknown: [], cash: null, paces: [], jobs: null, crewsWorth: null };
   if (!rec.measure || rec.amount === null) return { record: rec, ...empty, stop: "Set a target first: what it counts, and how much a month." };
   const target = { measure: rec.measure, measureName: measureName(rec.measure), amount: money(rec.amount) };
   const base = baselineFor(rec.measure, nums, list);
@@ -233,7 +247,7 @@ export function growthView(rec: GrowthRecord, nums: NumbersRaw, list: readonly T
     perMonth.push({ what: "More each month", value: spanM({ min: gapClamped.min / p.months, max: gapClamped.max / p.months }), how: `the gap to your target, over ${p.months} months` });
     return { id: p.id, name: p.name, months: p.months, advised, why, perMonth };
   });
-  return { record: rec, target, baseline, baselineNote: base.note, stop: null, gap, needs, unknown, cash, paces };
+  return { record: rec, target, baseline, baselineNote: base.note, stop: null, gap, needs, unknown, cash, paces, jobs, crewsWorth: jobs && perCrew && perCrew.min > 0 ? div(jobs, perCrew) : null };
 }
 
 export const GROWTH_INTRO = "Set where you want to be in a month, and what that counts. Plain code works out what it takes from your own figures and JobFlex's records, at three paces. No AI, no score, and no figure of JobFlex's own.";
