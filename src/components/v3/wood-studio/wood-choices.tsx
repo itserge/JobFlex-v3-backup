@@ -125,6 +125,9 @@ export function FinishChooser({ design, update }: { design: WoodDesign; update: 
   return (
     <div className={s.finishChooser} data-wood-finish-chooser="">
       <p className={s.heardLine} data-wood-finish-advice="">{advice.headline}</p>
+      {/* the cards side by side are one tap away (2026-11-25, the owner's design: a short properties panel) */}
+      <details className={s.more} data-wood-finish-more="">
+      <summary>Compare the {advice.rows.length} finishes side by side</summary>
       <div className={s.finishGrid}>
         {rows.map((r) => {
           const on = design.finish === r.finish.id;
@@ -148,6 +151,7 @@ export function FinishChooser({ design, update }: { design: WoodDesign; update: 
       </div>
       {advice.rows.length > rows.length || all ? <div><button type="button" className={s.quiet} onClick={() => setAll((v) => !v)} data-wood-finish-all="">{all ? "Show the best four" : `Show all ${advice.rows.length} finishes`}</button></div> : null}
       <p className={s.hint}>The swatch is {speciesName(design.species).toLowerCase()} under that finish, as a guide — the 3D shows it too. Coats and times are each maker’s own; the ratings (protection, ease, repair) are the trade’s usual judgement of that kind of finish. Always try a finish on an offcut of the same wood first.</p>
+      </details>
     </div>
   );
 }

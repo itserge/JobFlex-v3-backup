@@ -12,9 +12,10 @@ import { REF_PRICE_SOURCE, SPECIES, WOOD_DATA_SOURCE, densityLbFt3, hardnessWord
 import type { Inventory, StockItem, StockKind } from "@/lib/wood/inventory";
 import { cleanItem, freeQty, itemBf, itemWords } from "@/lib/wood/inventory";
 import { planProject } from "@/lib/wood/plan";
-import { QUARTERS, fmtIn, money, roundTo, shortId } from "@/lib/wood/units";
+import { QUARTERS, fmtIn, money, pctWords, roundTo, shortId } from "@/lib/wood/units";
 import type { WoodDesign } from "@/lib/wood/design";
-import { Check, LenField, NumField, Pick, Seg, WoodPick, Note } from "./wood-fields";
+import { ArrowRight, Plus, Ruler } from "lucide-react";
+import { Check, LenField, NumField, Pick, Seg, WoodPick, Note, SectionHead, SubTabs } from "./wood-fields";
 import type { Update } from "./wood-studio";
 import type { WoodProject } from "@/lib/wood/store";
 import s from "./wood-studio.module.css";
@@ -23,7 +24,7 @@ type Plan = ReturnType<typeof planProject>;
 
 // ── My woodshop ──────────────────────────────────────────────────────────────────────────────────────────────
 
-export function ShopTab({ shop, setShop, status, plan }: { shop: ShopProfile; setShop: (s: ShopProfile) => void; status: string; plan: Plan }) {
+export function ShopTab({ shop, setShop, status, plan, goBuild }: { shop: ShopProfile; setShop: (s: ShopProfile) => void; status: string; plan: Plan; goBuild: () => void }) {
   const [q, setQ] = React.useState("");
   const [kind, setKind] = React.useState<MachineKind | "">("");
   const found = q.trim() || kind ? searchCatalog(q, kind || null, 10) : [];
@@ -31,10 +32,16 @@ export function ShopTab({ shop, setShop, status, plan }: { shop: ShopProfile; se
   const toCheck = unconfirmed(shop);
   const setMachine = (id: string, fn: (m: Machine) => Machine) => setShop({ ...shop, machines: shop.machines.map((m) => (m.id === id ? fn(m) : m)) });
   const addMachine = (m: Machine) => setShop({ ...shop, machines: [...shop.machines, m] });
+  // three views of one shop (2026-11-25, the owner's design): its machines, its people, its money
+  const [view, setView] = React.useState<"equipment" | "team" | "overhead">("equipment");
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <section className={s.card} data-wood-shop="">
-        <div className={s.cardHead}><h2>My virtual woodshop</h2><span className={s.hint}>{status}</span></div>
+    <div className={s.section} data-wood-shop-tab="">
+      <SectionHead title="My woodshop" sub="Equipment, people and rates shared across all your designs."><span className={s.hint}>{status}</span></SectionHead>
+      <SubTabs value={view} onChange={setView} label="My woodshop" name="shop" options={[{ id: "equipment", label: `Equipment (${shop.machines.length})` }, { id: "team", label: `Team (${shop.workers.length})` }, { id: "overhead", label: "Overhead & prices" }]} />
+      {view === "equipment" ? (
+        <>
+          <section className={s.card} data-wood-shop="">
+            <div className={s.cardHead}><h2>My virtual woodshop</h2></div>
         <div className={s.row2}>
           <label className={s.field}><span>Shop name</span><input className={s.input} value={shop.name} onChange={(e) => setShop({ ...shop, name: e.target.value })} /></label>
           <Seg label="Your experience" name="skill" value={shop.skill} options={SKILLS.map((x) => ({ id: x.id, label: x.label }))} onChange={(v) => setShop({ ...shop, skill: v })} />
@@ -42,10 +49,10 @@ export function ShopTab({ shop, setShop, status, plan }: { shop: ShopProfile; se
         <p className={s.hint}>{SKILLS.find((x) => x.id === shop.skill)?.note} Every plan is checked against the machines below: a limit you have not entered is never assumed — the plan says what to fill in.</p>
         {missing.length ? <Note tone="warn" title={`${missing.length} limit${missing.length === 1 ? "" : "s"} to fill in first`}>{missing.slice(0, 6).map((x) => `${machineName(x.machine)}: ${x.field.label.toLowerCase()}`).join(" · ")}</Note> : null}
         {toCheck.length ? <Note tone="info" title={`${toCheck.length} figure${toCheck.length === 1 ? "" : "s"} from the catalog to check on your machines`}>Picked from the makers’ published figures — check each against your own machine and press Confirm.</Note> : null}
-      </section>
-
-      <section className={s.card} data-wood-catalog="">
-        <div className={s.cardHead}><h2>Add a machine</h2><span className={s.label}>catalog checked {CATALOG_CHECKED}</span></div>
+          </section>
+          <div className={`${s.cols} ${s.colsEven}`}>
+            <section className={s.card} data-wood-catalog="">
+              <div className={s.cardHead}><h2>Equipment catalogue</h2><span className={s.label}>checked {CATALOG_CHECKED}</span></div>
         <div className={s.row2}>
           <label className={s.field}><span>Maker or model</span><input className={s.input} value={q} placeholder="e.g. DW735, SawStop, Festool" data-wood-catalog-q="" onChange={(e) => setQ(e.target.value)} /></label>
           <Pick label="Kind" value={kind} options={[{ id: "" as const, label: "Any kind" }, ...MACHINE_KINDS.map((k) => ({ id: k.kind, label: k.label }))]} onChange={(v) => setKind(v)} />
@@ -59,7 +66,7 @@ export function ShopTab({ shop, setShop, status, plan }: { shop: ShopProfile; se
               </button>
             ))}
           </div>
-        ) : q.trim() ? <p className={s.hint}>Not in the catalog — add it by hand below and type its figures from its manual.</p> : null}
+        ) : q.trim() ? <p className={s.hint}>Not in the catalog — add it by hand below and type its figures from its manual.</p> : !kind ? <p className={s.hint}>Type a maker or a model, or pick a kind, to see the catalogue.</p> : null}
         <div className={s.headActions}>
           <select className={s.select} style={{ width: "auto" }} value="" data-wood-add-kind="" aria-label="Add a machine by hand" onChange={(e) => {
             const k = e.target.value as MachineKind;
@@ -73,19 +80,25 @@ export function ShopTab({ shop, setShop, status, plan }: { shop: ShopProfile; se
             {MACHINE_GROUPS.map((g) => <optgroup key={g} label={g}>{MACHINE_KINDS.filter((k) => k.group === g).map((k) => <option key={k.kind} value={k.kind}>{k.label}</option>)}</optgroup>)}
           </select>
         </div>
-      </section>
-
-      {MACHINE_GROUPS.map((g) => {
-        const ms = shop.machines.filter((m) => kindDef(m.kind).group === g);
-        if (!ms.length) return null;
-        return (
-          <section key={g} className={s.card}>
-            <div className={s.cardHead}><h2>{g}</h2><span className={s.label}>{ms.length}</span></div>
+            </section>
+            <section className={s.card} data-wood-machines="">
+              <div className={s.cardHead}><h2>Equipment in your shop</h2><span className={s.label}>{shop.machines.length}</span></div>
+              {shop.machines.length ? MACHINE_GROUPS.map((g) => {
+                const ms = shop.machines.filter((m) => kindDef(m.kind).group === g);
+                if (!ms.length) return null;
+                return (
+                  <div key={g} className={s.colStack} style={{ gap: 10 }}>
+                    <div className={s.groupTitle}><span>{g}</span><span>{ms.length}</span></div>
             {ms.map((m) => <MachineCard key={m.id} m={m} set={(fn) => setMachine(m.id, fn)} remove={() => setShop({ ...shop, machines: shop.machines.filter((x) => x.id !== m.id) })} />)}
-          </section>
-        );
-      })}
-
+                  </div>
+                );
+              }) : <p className={s.soft}>Your equipment list is empty. Add a machine from the catalogue and every plan is made for it.</p>}
+              <div><button type="button" className={s.btn} onClick={goBuild} data-wood-review-build=""><ArrowRight aria-hidden="true" />Review build requirements</button></div>
+            </section>
+          </div>
+        </>
+      ) : null}
+      {view === "team" ? (
       <section className={s.card} data-wood-people="">
         <div className={s.cardHead}><h2>People</h2></div>
         {shop.workers.map((w, i) => (
@@ -102,7 +115,9 @@ export function ShopTab({ shop, setShop, status, plan }: { shop: ShopProfile; se
         <div><button type="button" className={`${s.btn} ${s.small}`} onClick={() => setShop({ ...shop, workers: [...shop.workers, { id: shortId("w"), name: `Worker ${shop.workers.length + 1}`, rate: null, skill: "intermediate", hoursPerDay: 8 }] })}>Add a person</button></div>
         <p className={s.hint}>Each person’s own rate prices their own hours. A step needing two pairs of hands counts both people’s time.</p>
       </section>
-
+      ) : null}
+      {view === "overhead" ? (
+        <>
       <section className={s.card} data-wood-money="">
         <div className={s.cardHead}><h2>Money</h2></div>
         <div className={s.row3}>
@@ -138,6 +153,8 @@ export function ShopTab({ shop, setShop, status, plan }: { shop: ShopProfile; se
         <LumberPrice shop={shop} setShop={setShop} />
         <p className={s.hint}>Used in this plan: {plan.money.lines.filter((l) => l.key).length} priced lines; {plan.money.missing.length} without a price.</p>
       </section>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -228,7 +245,7 @@ function MachineCard({ m, set, remove }: { m: Machine; set: (fn: (m: Machine) =>
 
 const blankItem = (): Partial<StockItem> => ({ kind: "lumber", species: "walnut", t: 1, surfaced: false, w: 6, l: 96, qty: 1, cost: null, supplier: "", location: "", defects: [], measured: true, note: "", reserved: [], mcPct: null, sawn: null });
 
-export function InventoryTab({ inv, setInv, status, plan, meta }: { inv: Inventory; setInv: (i: Inventory) => void; status: string; plan: Plan; meta: { id: string | null; title: string } }) {
+export function InventoryTab({ inv, setInv, status, plan, meta, goCut }: { inv: Inventory; setInv: (i: Inventory) => void; status: string; plan: Plan; meta: { id: string | null; title: string }; goCut: () => void }) {
   const [draft, setDraft] = React.useState<Partial<StockItem>>(blankItem());
   const [editing, setEditing] = React.useState<string | null>(null);
   const [cost, setCost] = React.useState<{ amount: number | null; per: "bf" | "piece" | "sheet" }>({ amount: null, per: "bf" });
@@ -246,10 +263,22 @@ export function InventoryTab({ inv, setInv, status, plan, meta }: { inv: Invento
   const totalBf = inv.items.reduce((a, it) => a + itemBf(it) * it.qty, 0);
   const qOpts = [...QUARTERS.map((q) => ({ id: String(q.roughIn), label: `${q.label} rough (${q.roughIn} in.)` })), { id: "other", label: "Other / surfaced…" }];
   const tIsQuarter = QUARTERS.some((q) => q.roughIn === draft.t) && !draft.surfaced;
+  // two views (2026-11-25, the owner's design): what is on the racks, and what this piece still needs bought
+  const [view, setView] = React.useState<"hand" | "buy">("hand");
+  const [adding, setAdding] = React.useState(false);
+  const formOpen = adding || editing !== null || !inv.items.length;
+  const buyBf = plan.cut.buy.reduce((a, b) => a + b.bf, 0);
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <section className={s.card} data-wood-inv-form="">
-        <div className={s.cardHead}><h2>{editing ? "Edit a board" : "Add wood"}</h2><span className={s.hint}>{status}</span></div>
+    <div className={s.section} data-wood-inventory-tab="">
+      <SectionHead title="Wood inventory" sub="Measured stock, offcuts and the wood still needed for this piece."><span className={s.hint}>{status}</span></SectionHead>
+      <SubTabs value={view} onChange={setView} label="Wood inventory" name="inventory" options={[{ id: "hand", label: `On hand (${inv.items.length})` }, { id: "buy", label: `To buy (${plan.cut.buy.length})` }]} />
+      <div className={s.cols}>
+        <div className={s.colStack}>
+          {view === "hand" ? (
+            <>
+              {formOpen ? (
+                <section className={s.card} data-wood-inv-form="">
+                  <div className={s.cardHead}><h2>{editing ? "Edit a board" : "Add wood"}</h2>{adding && !editing && inv.items.length ? <button type="button" className={s.quiet} onClick={() => setAdding(false)}>Close</button> : null}</div>
         <div className={s.row3}>
           <Pick label="Kind" value={(draft.kind ?? "lumber") as StockKind} options={[{ id: "lumber", label: "Lumber" }, { id: "slab", label: "Slab" }, { id: "plywood", label: "Plywood" }, { id: "offcut", label: "Offcut" }]} onChange={(v) => setDraft({ ...draft, kind: v })} />
           <WoodPick label="Wood" name="inv-species" value={draft.species ?? "walnut"} onChange={(v) => v && setDraft({ ...draft, species: v })} />
@@ -285,10 +314,16 @@ export function InventoryTab({ inv, setInv, status, plan, meta }: { inv: Invento
           <button type="button" className={`${s.btn} ${s.primary}`} onClick={save} data-wood-inv-add="">{editing ? "Save the board" : "Add to inventory"}</button>
           {editing ? <button type="button" className={s.quiet} onClick={() => { setEditing(null); setDraft(blankItem()); }}>Cancel</button> : null}
         </div>
-      </section>
-
-      <section className={s.card} data-wood-inv-list="">
-        <div className={s.cardHead}><h2>My wood inventory</h2><span className={s.label}>{inv.items.length} lines · {roundTo(totalBf, 1)} bd ft</span></div>
+                </section>
+              ) : null}
+              <section className={s.card} data-wood-inv-list="">
+                <div className={s.cardHead}>
+                  <h2>Available stock</h2>
+                  <div className={s.headActions}>
+                    <span className={s.label}>{inv.items.length} lines · {roundTo(totalBf, 1)} bd ft</span>
+                    {!formOpen ? <button type="button" className={`${s.btn} ${s.small} ${s.primary}`} onClick={() => setAdding(true)} data-wood-inv-open=""><Plus aria-hidden="true" />Add stock</button> : null}
+                  </div>
+                </div>
         {inv.items.length ? (
           <div className={s.tableWrap}>
             <table className={s.t}>
@@ -312,8 +347,7 @@ export function InventoryTab({ inv, setInv, status, plan, meta }: { inv: Invento
             </table>
           </div>
         ) : <p className={s.hint}>No wood yet. Add your boards and the cut list lays parts out on them first, around their defects.</p>}
-      </section>
-
+              </section>
       {offcuts.length ? (
         <section className={s.card} data-wood-offcuts="">
           <div className={s.cardHead}><h2>Offcuts this project leaves</h2><span className={s.label}>{offcuts.length}</span></div>
@@ -331,6 +365,30 @@ export function InventoryTab({ inv, setInv, status, plan, meta }: { inv: Invento
           </div>
         </section>
       ) : null}
+            </>
+          ) : (
+            <section className={s.card} data-wood-inv-buy="">
+              <div className={s.cardHead}><h2>To buy for this piece</h2><span className={s.label}>{roundTo(buyBf, 1)} bd ft</span></div>
+              <div className={s.list}>
+                {plan.cut.buy.length ? plan.cut.buy.map((b) => (
+                  <span key={`${b.species}-${b.quarter}`}><b>{b.what}</b> · {b.boards} board{b.boards === 1 ? "" : "s"} · {b.bf} bd ft · {b.pay !== null ? `about ${money(b.pay)} at the yard (reference)${b.cost !== null && b.cost < b.pay ? `; this job carries ${money(b.cost)}` : ""}` : "price needed"}<br /><span className={s.hint}>{b.note}</span></span>
+                )) : <span className={s.hint}>Nothing — it all comes from your boards.</span>}
+              </div>
+            </section>
+          )}
+        </div>
+        <section className={s.card} data-wood-inv-summary="">
+          <div className={s.cardHead}><h2>{meta.title || plan.design.title}</h2></div>
+          <p className={s.soft}>{speciesName(plan.design.species)} · rough lumber volume</p>
+          <div className={s.kvs}>
+            <div className={s.kv}><span>Design requirement</span><b>{roundTo(plan.cut.chargedBf, 1)} bd ft</b></div>
+            <div className={s.kv}><span>On your racks</span><b>{roundTo(totalBf, 1)} bd ft</b></div>
+            <div className={s.kv}><span>To buy, in whole boards</span><b>{roundTo(buyBf, 1)} bd ft</b></div>
+          </div>
+          <p className={s.hint}>The requirement carries the cut plan’s waste ({pctWords(plan.cut.wastePct, 0)}). Check board sizes, grain and defects against the cut list.</p>
+          <div><button type="button" className={s.btn} onClick={goCut} data-wood-open-cut=""><Ruler aria-hidden="true" />Open cut list</button></div>
+        </section>
+      </div>
     </div>
   );
 }
@@ -347,7 +405,8 @@ export function LibraryTab({ design, update, shop, inv }: { design: WoodDesign; 
     return { id, p };
   }), [cmp, design, shop, inv]);
   return (
-    <div style={{ display: "grid", gap: 16 }}>
+    <div className={s.section} data-wood-library-tab="">
+      <SectionHead title="Wood library" sub="The woods the studio knows, with the handbook’s figures — and this design worked out in each." />
       <section className={s.card} data-wood-compare="">
         <div className={s.cardHead}><h2>This design in other woods</h2><span className={s.label}>the whole plan, worked out for each</span></div>
         <div className={s.tableWrap}>
@@ -377,7 +436,7 @@ export function LibraryTab({ design, update, shop, inv }: { design: WoodDesign; 
       </section>
 
       <section className={s.card} data-wood-library="">
-        <div className={s.cardHead}><h2>Wood library</h2><span className={s.label}>{SPECIES.length} woods</span></div>
+        <div className={s.cardHead}><h2>Every wood</h2><span className={s.label}>{SPECIES.length} woods</span></div>
         <label className={s.field}><span>Find</span><input className={s.input} value={q} placeholder="walnut, outdoor, cutting board…" onChange={(e) => setQ(e.target.value)} /></label>
         <div className={s.tableWrap}>
           <table className={s.t}>

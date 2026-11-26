@@ -30,6 +30,8 @@ import { Check, LenField, Note, NumField, Pick, Seg, WoodPick, download } from "
 import { BuildTab, CutTab, ProfitTab } from "./wood-sections";
 import { FinishChooser, JointChooser } from "./wood-choices";
 import { InventoryTab, LibraryTab, ShopTab } from "./wood-shop";
+import { ArrowRight, BookOpen, Box, Camera, ChevronDown, CircleCheck, Clock, DollarSign, Download, Expand, FolderOpen, ImagePlus, Layers, ListChecks, Mic, MousePointer2, Move3d, Pencil, Plus, Redo2, RotateCcw, Ruler, Save, SlidersHorizontal, Sparkles, TrendingUp, TriangleAlert, Undo2, Wrench, type LucideIcon } from "lucide-react";
+import { cutRows } from "@/lib/wood/cutlist";
 import s from "./wood-studio.module.css";
 
 type Tab = "design" | "cut" | "build" | "profit" | "shop" | "inventory" | "library";
@@ -53,15 +55,19 @@ function useSaver<T>(initial: T, save: (v: T) => Promise<{ ok: boolean; error?: 
   return [value, set, status];
 }
 
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: "design", label: "Design" },
-  { id: "cut", label: "Cut list & drawings" },
-  { id: "build", label: "Build plan" },
-  { id: "profit", label: "Profit" },
-  { id: "shop", label: "My woodshop" },
-  { id: "inventory", label: "Wood inventory" },
-  { id: "library", label: "Wood library" },
+const TABS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = [
+  { id: "design", label: "Design", Icon: Box },
+  { id: "cut", label: "Cut list & drawings", Icon: Ruler },
+  { id: "build", label: "Build plan", Icon: ListChecks },
+  { id: "profit", label: "Profit", Icon: TrendingUp },
+  { id: "shop", label: "My woodshop", Icon: Wrench },
+  { id: "inventory", label: "Wood inventory", Icon: Layers },
+  { id: "library", label: "Wood library", Icon: BookOpen },
 ];
+
+/** The four parts of the Design section's properties panel (2026-11-25, the owner's design): which are open is kept
+ *  for the whole visit, so coming back from another section finds them as they were left. */
+type PartId = "size" | "wood" | "shape" | "price";
 
 /** The design being worked on is kept in this tab's session storage: the dashboard rebuilds the page when the window
  *  crosses the phone width (or on a refresh), and unsaved work must come back with it. Per browser tab, never shared. */
@@ -90,6 +96,18 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
   const [saving, setSaving] = React.useState(false);
   const [msg, setMsg] = React.useState<{ tone: "ok" | "risk"; text: string } | null>(null);
   const [showProjects, setShowProjects] = React.useState(false);
+  const [parts, setParts] = React.useState<Record<PartId, boolean>>({ size: true, wood: true, shape: false, price: false });
+  const togglePart = React.useCallback((id: PartId) => setParts((o) => ({ ...o, [id]: !o[id] })), []);
+  /** The pencil beside the title: the Design section, its Dimensions part open, the cursor in the Name field. */
+  const renameIt = () => {
+    setTab("design");
+    setParts((o) => ({ ...o, size: true }));
+    window.setTimeout(() => {
+      const el = document.querySelector<HTMLInputElement>("[data-wood-studio] [data-wood-title]");
+      el?.focus();
+      el?.select();
+    }, 80);
+  };
   const plan = React.useMemo(() => planProject(design, shop, inv, meta.id), [design, shop, inv, meta.id]);
   const labels = React.useMemo(() => {
     const m = new Map<string, string>();
@@ -216,30 +234,48 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
   return (
     <div className={s.root} data-nest="" data-wood-studio="">
       <header className={s.head}>
-        <div className={s.brand}>
-          <span className={s.mark} aria-hidden="true">
-            <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="1.5" /><path d="M3 10.5c3.2 0 4.6-1.6 7.6-1.6S16 11.6 21 10.8" /><path d="M3 14.6c2.6 0 5-1 8-1s5.2 1.6 10 1" /></svg>
-          </span>
-          <div style={{ minWidth: 0 }}>
-            <span className={s.kicker}>Wood Studio · {meta.id ? `revision ${meta.rev}` : "new design"} {dirty ? "· not saved" : ""}</span>
+        <div className={s.headLeft}>
+          <span className={s.kicker}>Wood Studio</span>
+          <div className={s.titleRow}>
             <h1 className={s.title}>{meta.title || design.title}</h1>
+            {/* a saved project keeps the name it was first saved under, so the pencil is only on a design not saved yet */}
+            {!meta.id ? (
+              <button type="button" className={s.iconBtn} aria-label="Rename the design" title="Rename" data-wood-rename="" onClick={renameIt}>
+                <Pencil size={16} aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
-          <span className={`${s.stamp} ${s.stampTest}`}>Admin test</span>
+          <div className={s.meta} data-wood-meta="">
+            <span>{design.kind === "table" ? "Table" : design.kind === "board" ? BOARD_USE_LABEL[design.board.use] : "Box"}</span>
+            <i aria-hidden="true">/</i>
+            <span>{speciesName(design.species)}</span>
+            <i aria-hidden="true">/</i>
+            <span data-wood-save-state={meta.id && !dirty ? "saved" : "unsaved"}>
+              <span className={s.saveDot} data-saved={meta.id && !dirty ? "" : undefined} aria-hidden="true" />
+              {meta.id ? (dirty ? `Revision ${meta.rev} · changes not saved` : `Saved · revision ${meta.rev}`) : "Unsaved design"}
+            </span>
+            <span className={`${s.stamp} ${s.stampTest}`}>Admin test</span>
+          </div>
         </div>
         <div className={s.headActions}>
           <button type="button" className={s.btn} onClick={() => setShowProjects((v) => !v)} aria-expanded={showProjects} data-wood-projects-toggle="">
+            <FolderOpen aria-hidden="true" />
             Projects ({projects.length})
           </button>
-          <select className={s.select} style={{ width: "auto", maxWidth: 230 }} value="" aria-label="New design from a template" data-wood-new="" onChange={(e) => e.target.value && startNew(e.target.value)}>
-            <option value="">New design…</option>
-            {TEMPLATES.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+          <span className={s.newPick}>
+            <Plus aria-hidden="true" />
+            <select className={s.select} value="" aria-label="New design from a template" data-wood-new="" onChange={(e) => e.target.value && startNew(e.target.value)}>
+              <option value="">New design…</option>
+              {TEMPLATES.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </span>
           <button type="button" className={`${s.btn} ${s.primary}`} disabled={saving || (!dirty && !!meta.id)} onClick={() => save()} data-wood-save="">
-            {saving ? "Saving…" : meta.id && !dirty ? "Saved" : "Save"}
+            <Save aria-hidden="true" />
+            {saving ? "Saving…" : meta.id && !dirty ? "Saved" : "Save design"}
           </button>
         </div>
       </header>
@@ -252,6 +288,7 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
       <nav className={s.tabs} role="tablist" aria-label="Wood Studio sections" data-wood-tabs="">
         {TABS.map((t) => (
           <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} data-wood-tab={t.id} onClick={() => setTab(t.id)}>
+            <t.Icon aria-hidden="true" />
             {t.label}
             {t.id === "build" && (blocked || confirm) ? <span className={`${s.count} ${blocked ? s.warn : ""}`}>{blocked ? `${blocked} blocked` : `${confirm} to confirm`}</span> : null}
             {t.id === "profit" && plan.money.profit !== null ? <span className={`${s.count} ${plan.money.profit < 0 ? s.warn : ""}`}>{plan.money.margin !== null ? pctWords(plan.money.margin, 0) : money(plan.money.profit)}</span> : null}
@@ -259,12 +296,12 @@ export function WoodStudio({ initialShop, initialInventory, initialProjects, ope
         ))}
       </nav>
 
-      {tab === "design" ? <DesignTab design={design} update={update} plan={plan} labels={labels} shop={shop} setShop={setShop} inv={inv} meta={meta} setMeta={setMeta} setDesign={setDesignKept} goShop={() => setTab("shop")} history={history} goBuild={() => setTab("build")} /> : null}
-      {tab === "cut" ? <CutTab plan={plan} inv={inv} setInv={setInv} meta={meta} invStatus={invStatus} /> : null}
-      {tab === "build" ? <BuildTab plan={plan} shop={shop} labels={labels} projectId={meta.id} /> : null}
+      {tab === "design" ? <DesignTab design={design} update={update} plan={plan} labels={labels} shop={shop} setShop={setShop} inv={inv} meta={meta} setMeta={setMeta} setDesign={setDesignKept} goShop={() => setTab("shop")} history={history} goBuild={() => setTab("build")} parts={parts} togglePart={togglePart} /> : null}
+      {tab === "cut" ? <CutTab plan={plan} inv={inv} setInv={setInv} meta={meta} invStatus={invStatus} goInventory={() => setTab("inventory")} /> : null}
+      {tab === "build" ? <BuildTab plan={plan} shop={shop} labels={labels} projectId={meta.id} goDesign={() => setTab("design")} goShop={() => setTab("shop")} /> : null}
       {tab === "profit" ? <ProfitTab plan={plan} shop={shop} setShop={setShop} inv={inv} update={update} meta={meta} setMeta={setMeta} shopStatus={shopStatus} /> : null}
-      {tab === "shop" ? <ShopTab shop={shop} setShop={setShop} status={shopStatus} plan={plan} /> : null}
-      {tab === "inventory" ? <InventoryTab inv={inv} setInv={setInv} status={invStatus} plan={plan} meta={meta} /> : null}
+      {tab === "shop" ? <ShopTab shop={shop} setShop={setShop} status={shopStatus} plan={plan} goBuild={() => setTab("build")} /> : null}
+      {tab === "inventory" ? <InventoryTab inv={inv} setInv={setInv} status={invStatus} plan={plan} meta={meta} goCut={() => setTab("cut")} /> : null}
       {tab === "library" ? <LibraryTab design={design} update={update} shop={shop} inv={inv} /> : null}
     </div>
   );
@@ -359,7 +396,7 @@ export function revisionDiff(a: WoodDesign, b: WoodDesign): string {
 // ── Design ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 type History = { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean; remember: (d: WoodDesign, coalesce?: boolean) => void; setRaw: (d: WoodDesign) => void };
-type DesignProps = { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject>; labels: Map<string, string>; shop: ShopProfile; setShop: (s: ShopProfile) => void; inv: Inventory; meta: Meta; setMeta: React.Dispatch<React.SetStateAction<Meta>>; setDesign: (d: WoodDesign) => void; goShop: () => void; history: History; goBuild: () => void };
+type DesignProps = { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject>; labels: Map<string, string>; shop: ShopProfile; setShop: (s: ShopProfile) => void; inv: Inventory; meta: Meta; setMeta: React.Dispatch<React.SetStateAction<Meta>>; setDesign: (d: WoodDesign) => void; goShop: () => void; history: History; goBuild: () => void; parts: Record<PartId, boolean>; togglePart: (id: PartId) => void };
 
 /** The photo a design was copied from, shown beside the 3D to compare (an object URL in this tab only). */
 type Ref = { url: string; name: string } | null;
@@ -404,6 +441,11 @@ function DesignTab(p: DesignProps) {
   const removal = removeFor(design, picked);
   const options = React.useMemo(() => addOptions(design), [design]);
   const pickedName = pickedPart ? `${labels.get(pickedPart.id) ? `${labels.get(pickedPart.id)} · ` : ""}${pickedPart.name}` : picked === "river" ? "Epoxy river" : picked ? "The top" : null;
+  const cutGroups = React.useMemo(() => cutRows(plan.cut, plan.model), [plan.cut, plan.model]);
+  const cutParts = cutGroups.reduce((a, r) => a + r.qty, 0);
+  const blockedN = plan.ready.blocked.length;
+  const confirmN = plan.ready.confirm.length;
+  const shapeWords = design.kind === "table" ? `${design.table.base.style.replace(/^metal-/, "steel ")} base · ${plan.joints.length} joint${plan.joints.length === 1 ? "" : "s"}` : design.kind === "board" ? `${design.board.grain} grain · ${design.board.pattern}` : design.box.corner === "auto" ? "corners: best for my shop" : design.box.corner.replace("-", " ");
   return (
     <div className={s.studio}>
       <div className={s.form}>
@@ -418,16 +460,40 @@ function DesignTab(p: DesignProps) {
             </div>
           </section>
         ) : null}
-        <PieceCard design={design} update={update} />
-        {design.kind === "table" ? <TableCards design={design} update={update} plan={plan} /> : null}
-        {design.kind === "board" ? <BoardCard design={design} update={update} /> : null}
-        {design.kind === "box" ? <BoxCard design={design} update={update} /> : null}
-        <JointCard plan={plan} design={design} update={update} shop={p.shop} />
-        <WoodCard design={design} update={update} plan={plan} />
-        <PriceCard design={design} update={update} plan={plan} />
+        <section className={s.inspector} data-wood-inspector="">
+          <div className={s.inspHead}><h2>Design properties</h2><SlidersHorizontal size={16} aria-hidden="true" /></div>
+          <Part id="size" title="Dimensions" summary={size} open={p.parts.size} toggle={p.togglePart}>
+            <PieceFields design={design} update={update} />
+            {design.kind === "table" ? <TableSize design={design} update={update} /> : null}
+            {design.kind === "board" ? <BoardSize design={design} update={update} /> : null}
+            {design.kind === "box" ? <BoxSize design={design} update={update} /> : null}
+          </Part>
+          <Part id="wood" title="Material & finish" summary={`${speciesName(design.species)} · ${finishOf(design.finish).name.split(" (")[0]}`} open={p.parts.wood} toggle={p.togglePart}>
+            <WoodBlock design={design} update={update} plan={plan} />
+          </Part>
+          <Part id="shape" title="Shape & construction" summary={shapeWords} open={p.parts.shape} toggle={p.togglePart}>
+            {design.kind === "table" ? <TableShape design={design} update={update} plan={plan} /> : null}
+            {design.kind === "board" ? <BoardShape design={design} update={update} /> : null}
+            {design.kind === "box" ? <BoxShape design={design} update={update} /> : null}
+            <JointBlock plan={plan} design={design} update={update} shop={p.shop} />
+          </Part>
+          <Part id="price" title="Pricing" summary={design.sell.price !== null ? `${money(design.sell.price)}${design.sell.qty > 1 ? ` × ${design.sell.qty}` : ""}` : "no price yet"} open={p.parts.price} toggle={p.togglePart}>
+            <PriceBlock design={design} update={update} plan={plan} />
+          </Part>
+        </section>
       </div>
       <div className={s.viewer}>
-        <div style={{ position: "relative" }}>
+        <section className={s.stageCard} data-wood-stage-card="">
+          <div className={s.stageHead}>
+            <h2>Model view</h2>
+            <button type="button" className={`${s.btn} ${s.small} ${s.primary}`} onClick={p.goBuild} data-wood-go-build="">Show me how to build it <ArrowRight aria-hidden="true" /></button>
+            {photo ? (
+              <div className={s.seg} role="group" aria-label="The picture's backdrop" data-wood-backdrops="">
+                {(["white", "studio", "warm", "dark"] as Backdrop[]).map((b) => <button key={b} type="button" aria-pressed={backdrop === b} onClick={() => setBackdrop(b)}>{b}</button>)}
+              </div>
+            ) : null}
+          </div>
+          <div className={s.stageWrap}>
           <Wood3D ref={view} model={plan.model} design={plan.design} labels={labels} explode={explode} backdrop={backdrop} quality={photo ? "photo" : "work"} onPick={(id) => { setPicked(id); setAddOpen(false); }} ariaLabel={`${design.title} in 3D`} selected={picked} handles={photo ? [] : handles} onHandle={onHandle} draft={live !== null} />
           {ref ? (
             <button type="button" className={`${s.refPhoto} ${refBig ? s.refBig : ""}`} onClick={() => setRefBig((v) => !v)} aria-label={refBig ? "Make your photo small" : "Make your photo bigger"} data-wood-ref-photo="">
@@ -452,31 +518,27 @@ function DesignTab(p: DesignProps) {
               ))}
             </div>
           ) : null}
-          <div className={s.stageTop}>
-            <button type="button" className={s.stageBtn} aria-pressed={addOpen} data-wood-add-open="" onClick={() => setAddOpen((v) => !v)}>+ Add</button>
-            <button type="button" className={s.stageBtn} disabled={!history.canUndo} onClick={history.undo} data-wood-undo="" aria-label="Undo">↶ Undo</button>
-            <button type="button" className={s.stageBtn} disabled={!history.canRedo} onClick={history.redo} data-wood-redo="" aria-label="Redo">↷ Redo</button>
-            <button type="button" className={s.stageBtn} aria-pressed={handlesOn} onClick={() => setHandlesOn((v) => !v)} data-wood-handles="">Handles</button>
-          </div>
-          <div className={s.stageBar}>
-            <button type="button" className={s.stageBtn} aria-pressed={explode > 0} data-wood-explode="" onClick={() => setExplode((v) => (v > 0 ? 0 : 1))}>{explode > 0 ? "Put together" : "Pull apart"}</button>
-            <button type="button" className={s.stageBtn} aria-pressed={photo} data-wood-photo-mode="" onClick={() => { setBackdrop(photo ? "studio" : "white"); setPhoto((v) => !v); }}>Photo mode</button>
-            {photo ? (["white", "studio", "warm", "dark"] as Backdrop[]).map((b) => <button key={b} type="button" className={s.stageBtn} aria-pressed={backdrop === b} onClick={() => setBackdrop(b)}>{b}</button>) : null}
-            <button type="button" className={s.stageBtn} onClick={() => view.current?.reset()}>Reset view</button>
-            <button type="button" className={s.stageBtn} data-wood-snap="" onClick={() => {
+            <button type="button" className={`${s.stageBtn} ${s.stageAdd}`} aria-pressed={addOpen} data-wood-add-open="" onClick={() => setAddOpen((v) => !v)}><Plus aria-hidden="true" />Add</button>
+            <div className={s.toolbar} role="group" aria-label="The model's tools">
+              <button type="button" disabled={!history.canUndo} onClick={history.undo} data-wood-undo="" aria-label="Undo" title="Undo"><Undo2 aria-hidden="true" /></button>
+              <button type="button" disabled={!history.canRedo} onClick={history.redo} data-wood-redo="" aria-label="Redo" title="Redo"><Redo2 aria-hidden="true" /></button>
+              <button type="button" onClick={() => view.current?.reset()} data-wood-reset-view="" aria-label="Reset the view" title="Reset the view"><RotateCcw aria-hidden="true" /></button>
+              <button type="button" data-wood-snap="" aria-label="Save a picture" title="Save a picture" onClick={() => {
               const url = view.current?.photo(photo ? 3 : 2);
               if (url) download(`${(design.title || "wood-studio").replace(/[^\w-]+/g, "-").toLowerCase()}.png`, url);
-            }}>Save picture</button>
-            <button type="button" className={`${s.stageBtn} ${s.stageGo}`} onClick={p.goBuild} data-wood-go-build="">Show me how to build it →</button>
+              }}><Download aria-hidden="true" /></button>
+            </div>
           </div>
-        </div>
+          <div className={s.stageFoot}>
+            <span><MousePointer2 aria-hidden="true" />Drag to turn it · click a part to pick it</span>
+            <div className={s.toggles}>
+              <button type="button" className={s.toggle} aria-pressed={handlesOn} onClick={() => setHandlesOn((v) => !v)} data-wood-handles=""><Move3d aria-hidden="true" />Handles</button>
+              <button type="button" className={s.toggle} aria-pressed={explode > 0} data-wood-explode="" onClick={() => setExplode((v) => (v > 0 ? 0 : 1))}><Expand aria-hidden="true" />{explode > 0 ? "Put together" : "Pull apart"}</button>
+              <button type="button" className={s.toggle} aria-pressed={photo} data-wood-photo-mode="" onClick={() => { setBackdrop(photo ? "studio" : "white"); setPhoto((v) => !v); }}><Camera aria-hidden="true" />Photo mode</button>
+            </div>
+          </div>
+        </section>
         <p className={s.hint} data-wood-3d-help="">{handlesOn ? `Click any part, then drag its coloured handles: blue stretches, purple moves, orange bends, green rounds, red makes it thicker. ${picked ? "Click empty space to let go of the part." : ""}` : "Handles are off: turn them on to stretch, move and bend the parts."}</p>
-        <div className={s.facts} data-wood-facts="">
-          <div className={s.fact}><span>Size</span><b>{size}</b></div>
-          <div className={s.fact}><span>Wood</span><b>{roundTo(plan.cut.chargedBf, 1)} bd ft</b><span>{[own ? `${own} of your boards` : plan.cut.boards.length ? "all to buy" : "", plan.cut.unplaced.some((u) => u.piece.fromSlab) ? `${plan.cut.unplaced.filter((u) => u.piece.fromSlab).length} slab${plan.cut.unplaced.filter((u) => u.piece.fromSlab).length === 1 ? "" : "s"} to buy` : ""].filter(Boolean).join(" · ")}</span></div>
-          <div className={s.fact}><span>Labor · elapsed</span><b>{roundTo(m.laborHours, 1)} h</b><span>{plan.sched.days} days</span></div>
-          <div className={s.fact}><span>Cost · margin</span><b data-wood-cost="">{money(m.totalCost)}</b><span className={m.profit !== null && m.profit < 0 ? s.tRisk : undefined}>{m.margin !== null ? `margin ${pctWords(m.margin)}` : "no price yet"}{m.complete ? "" : " · incomplete"}</span></div>
-        </div>
         {picked ? (
           <div className={s.card} style={{ gap: 8 }} data-wood-picked="">
             <div className={s.cardHead}><h3>{pickedName}</h3><button type="button" className={s.quiet} onClick={() => setPicked(null)}>Done</button></div>
@@ -498,6 +560,23 @@ function DesignTab(p: DesignProps) {
             {removal ? <div><button type="button" className={`${s.btn} ${s.small} ${s.danger}`} data-wood-remove="" onClick={() => { update(removal.apply); setPicked(null); }}>{removal.label}</button></div> : null}
           </div>
         ) : null}
+        <section className={s.overview} data-wood-overview="">
+          <h2>Project overview</h2>
+          <div className={s.facts} data-wood-facts="">
+            <div className={s.fact}><span><Ruler aria-hidden="true" />Cut list</span><b>{cutParts}</b><span>wood part{cutParts === 1 ? "" : "s"} across {cutGroups.length} group{cutGroups.length === 1 ? "" : "s"}</span></div>
+            <div className={s.fact}><span><Layers aria-hidden="true" />Rough lumber</span><b>{roundTo(plan.cut.chargedBf, 1)} bd ft</b><span>{[own ? `${own} of your boards` : plan.cut.boards.length ? "all to buy" : "", plan.cut.unplaced.some((u) => u.piece.fromSlab) ? `${plan.cut.unplaced.filter((u) => u.piece.fromSlab).length} slab${plan.cut.unplaced.filter((u) => u.piece.fromSlab).length === 1 ? "" : "s"} to buy` : ""].filter(Boolean).join(" · ")}</span></div>
+            <div className={s.fact}><span><Clock aria-hidden="true" />Labor · elapsed</span><b>{roundTo(m.laborHours, 1)} h</b><span>{plan.sched.days} days</span></div>
+            <div className={s.fact}><span><DollarSign aria-hidden="true" />Estimated cost</span><b data-wood-cost="">{money(m.totalCost)}</b><span className={m.profit !== null && m.profit < 0 ? s.tRisk : undefined}>{m.margin !== null ? `margin ${pctWords(m.margin)}` : "no price yet"}{m.complete ? "" : " · incomplete"}</span></div>
+          </div>
+          <div className={s.readiness} data-tone={blockedN || confirmN ? "warn" : "ok"} data-wood-readiness={blockedN ? "blocked" : confirmN ? "confirm" : "ready"}>
+            {blockedN || confirmN ? <TriangleAlert aria-hidden="true" /> : <CircleCheck aria-hidden="true" />}
+            <div>
+              <b>{blockedN ? `${blockedN} build step${blockedN === 1 ? " needs" : "s need"} a tool you don't have` : confirmN ? `${confirmN} figure${confirmN === 1 ? "" : "s"} to confirm on your machines` : "Your shop can build it"}</b>
+              <span>{blockedN ? "See what each step needs before you start." : confirmN ? "They come from the makers' sheets: check them against your own machines." : "Every step has a way in your shop."}</span>
+            </div>
+            <button type="button" className={s.go} onClick={p.goBuild} data-wood-review-plan="">Review plan <ArrowRight aria-hidden="true" /></button>
+          </div>
+        </section>
         {plan.model.notes.map((n) => <p key={n} className={s.hint}>{n}</p>)}
         {risks.map((c) => <Note key={c.id} tone={c.tone === "risk" ? "risk" : "warn"} title={c.title}>{c.text}</Note>)}
         <p className={s.hint}>The picture is drawn from the same parts the cut list cuts. Real wood varies: the grain and colour of the finished piece will differ from the picture.</p>
@@ -561,6 +640,7 @@ function BriefCard({ shop, setShop, inv, meta, setDesign, design, onPhoto }: Des
   const fileRef = React.useRef<HTMLInputElement>(null);
   const mic = useDictation(text, setText);
   const run = React.useRef(0);
+  const [more, setMore] = React.useState(false);
   React.useEffect(() => () => { if (pic) URL.revokeObjectURL(pic.url); }, [pic]);
   const pick = async (file: File | null | undefined) => {
     if (!file) return;
@@ -621,11 +701,11 @@ function BriefCard({ shop, setShop, inv, meta, setDesign, design, onPhoto }: Des
   const notes = brief ? describeNotes(brief) : [];
   return (
     <section className={`${s.card} ${s.startCard}`} data-wood-brief="">
-      <div className={s.cardHead}>
-        <h2><span className={s.num}>AI</span>What do you want to make?</h2>
-        <span className={s.label}>{brief ? reader : "say it · type it · show a photo"}</span>
+      <div className={s.briefHead}>
+        <span className={s.aiBug}><Sparkles aria-hidden="true" />AI</span>
+        <h2>What do you want to make?</h2>
+        {brief ? <span className={s.label} style={{ marginLeft: "auto" }}>{reader}</span> : null}
       </div>
-      <p className={s.soft}>Describe it the way you would to a woodworker — <i>“a walnut coffee table with curved legs and a shelf”</i>, <i>“an end-grain butcher block, maple and walnut”</i> — or show a photo of one you like. The studio draws it, then plans every cut and every step.</p>
       <label className={s.field}>
         <span>In your words</span>
         <textarea className={s.textarea} value={text} data-wood-brief-text="" placeholder="A walnut dining table for six with curved legs swept to the corners and breadboard ends. I want to sell it for $2,400; my labor costs $45 an hour." onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) read(); }} />
@@ -633,16 +713,16 @@ function BriefCard({ shop, setShop, inv, meta, setDesign, design, onPhoto }: Des
       <div className={s.startActions}>
         {mic.supported ? (
           <button type="button" className={`${s.btn} ${mic.listening ? s.listening : ""}`} aria-pressed={mic.listening} onClick={mic.toggle} data-wood-mic="">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" /></svg>
+            <Mic aria-hidden="true" />
             {mic.listening ? "Listening… tap to stop" : "Say it"}
           </button>
         ) : null}
         <button type="button" className={s.btn} onClick={() => fileRef.current?.click()} data-wood-photo-pick="">
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="2" /><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M8 6l1.5-2h5L16 6" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+          <ImagePlus aria-hidden="true" />
           {pic ? "Another photo" : "Add a photo"}
         </button>
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} data-wood-photo-input="" />
-        <button type="button" className={`${s.btn} ${s.primary}`} disabled={!!busy || (!text.trim() && !pic)} onClick={read} data-wood-brief-go="">{busy ?? (pic ? "Copy it from the photo" : "Design it")}</button>
+        <button type="button" className={`${s.btn} ${s.primary}`} disabled={!!busy || (!text.trim() && !pic)} onClick={read} data-wood-brief-go=""><Sparkles aria-hidden="true" />{busy ?? (pic ? "Copy it from the photo" : "Design it")}</button>
       </div>
       {mic.error ? <p className={s.tRisk} style={{ fontSize: 12.5 }}>{mic.error}</p> : null}
       {pic ? (
@@ -654,8 +734,11 @@ function BriefCard({ shop, setShop, inv, meta, setDesign, design, onPhoto }: Des
         </div>
       ) : null}
       {!brief && !pic ? (
-        <div className={s.chips} data-wood-ideas="">
-          {IDEAS.map((x) => <button key={x.label} type="button" className={s.idea} onClick={() => setText(x.words)}>{x.label}</button>)}
+        <div className={s.examples}>
+          <button type="button" className={s.examplesMore} aria-expanded={more} onClick={() => setMore((v) => !v)} data-wood-ideas-more="">Try an example <span>{IDEAS.length}</span><ChevronDown aria-hidden="true" /></button>
+          <div className={s.chips} data-wood-ideas="">
+            {(more ? IDEAS : IDEAS.slice(0, 2)).map((x) => <button key={x.label} type="button" className={s.idea} onClick={() => setText(x.words)}>{x.label}</button>)}
+          </div>
         </div>
       ) : null}
       {error ? <Note tone="risk" title={error} /> : null}
@@ -702,26 +785,48 @@ function BriefCard({ shop, setShop, inv, meta, setDesign, design, onPhoto }: Des
   );
 }
 
-function PieceCard({ design, update }: { design: WoodDesign; update: Update }) {
+/** One part of the properties panel: its name is a button that opens and closes it; closed, it says what is inside. */
+function Part({ id, title, summary, open, toggle, children }: { id: PartId; title: string; summary?: string; open: boolean; toggle: (id: PartId) => void; children: React.ReactNode }) {
   return (
-    <section className={s.card}>
-      <div className={s.cardHead}><h2><span className={s.num}>1</span>The piece</h2></div>
-      <Seg label="What it is" name="kind" value={design.kind} options={[{ id: "table", label: "Table" }, { id: "board", label: "Board · butcher block" }, { id: "box", label: "Box" }]} onChange={(v) => update((d) => { d.kind = v; d.title = v === "table" ? USE_SIZES[d.table.use].label : v === "board" ? "Cutting board" : "Keepsake box"; if (v === "board") { d.finish = "howard-bbc"; d.glue = "titebond-3"; } })} />
-      <label className={s.field}>
-        <span>Name</span>
-        <input className={s.input} value={design.title} data-wood-title="" onChange={(e) => update((d) => { d.title = e.target.value; })} />
-      </label>
+    <section className={s.part} data-wood-part={id} data-open={open ? "" : undefined}>
+      <h3>
+        <button type="button" className={s.partHead} aria-expanded={open} aria-controls={open ? `wood-part-${id}` : undefined} onClick={() => toggle(id)} data-wood-part-toggle={id}>
+          {title}
+          <small>{open ? "" : summary}</small>
+          <ChevronDown aria-hidden="true" />
+        </button>
+      </h3>
+      {open ? <div className={s.partBody} id={`wood-part-${id}`}>{children}</div> : null}
     </section>
   );
 }
 
-function TableCards({ design, update, plan }: { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject> }) {
-  const t = design.table;
-  const leg = t.base.style === "legs";
+/** The piece's name. The design keeps a name trimmed, so the box shows what is being typed while the cursor is in it
+ *  (a space typed at the end was swallowed before the next letter came) and the design's own name the rest of the time. */
+function NameField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [text, setText] = React.useState(value);
+  const [editing, setEditing] = React.useState(false);
   return (
-    <>
-      <section className={s.card} data-wood-card="size">
-        <div className={s.cardHead}><h2><span className={s.num}>2</span>Size and top</h2></div>
+    <label className={s.field}>
+      <span>Name</span>
+      <input className={s.input} value={editing ? text : value} data-wood-title="" onFocus={() => { setText(value); setEditing(true); }} onBlur={() => setEditing(false)} onChange={(e) => { setText(e.target.value); onChange(e.target.value); }} />
+    </label>
+  );
+}
+
+function PieceFields({ design, update }: { design: WoodDesign; update: Update }) {
+  return (
+    <div className={s.block} data-wood-card="piece">
+      <Seg label="What it is" name="kind" value={design.kind} options={[{ id: "table", label: "Table" }, { id: "board", label: "Board · butcher block" }, { id: "box", label: "Box" }]} onChange={(v) => update((d) => { d.kind = v; d.title = v === "table" ? USE_SIZES[d.table.use].label : v === "board" ? "Cutting board" : "Keepsake box"; if (v === "board") { d.finish = "howard-bbc"; d.glue = "titebond-3"; } })} />
+      <NameField value={design.title} onChange={(v) => update((d) => { d.title = v; })} />
+    </div>
+  );
+}
+
+function TableSize({ design, update }: { design: WoodDesign; update: Update }) {
+  const t = design.table;
+  return (
+    <div className={s.block} data-wood-card="size">
         <Pick label="Kind of table" name="use" value={t.use} options={(Object.keys(USE_SIZES) as TableUse[]).map((u) => ({ id: u, label: USE_SIZES[u].label }))} onChange={(v) => update((d) => {
           const z = USE_SIZES[v];
           d.table.use = v;
@@ -729,16 +834,27 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
           d.table.legs.sizeIn = z.legIn; d.table.legs.taperToIn = z.taperIn; d.table.legs.insetIn = z.insetIn; d.table.aprons.heightIn = z.apronIn;
           d.title = z.label;
         })} />
-        <div className={s.row3}>
+      <div className={s.row2}>
           <LenField label={t.top.shape === "round" ? "Diameter" : "Length"} name="length" value={t.lengthIn} min={12} max={144} onChange={(v) => update((d) => { d.table.lengthIn = v; })} />
           {t.top.shape !== "round" ? <LenField label="Width" name="width" value={t.widthIn} min={10} max={60} onChange={(v) => update((d) => { d.table.widthIn = v; })} /> : <span />}
+      </div>
+      <div className={s.row2}>
           <LenField label="Height" name="height" value={t.heightIn} min={12} max={44} onChange={(v) => update((d) => { d.table.heightIn = v; })} />
-        </div>
-        <Seg label="The top" name="top-kind" value={t.top.kind} options={[{ id: "boards", label: "Glued boards" }, { id: "slab", label: "Live-edge slab" }, { id: "river", label: "River (epoxy)" }]} onChange={(v) => update((d) => { d.table.top.kind = v; if (v !== "boards") d.table.top.shape = "rect"; if (v === "river" && d.table.top.thickIn < 1.25) d.table.top.thickIn = 1.5; })} />
-        <div className={s.row2}>
           <LenField label="Top thickness" name="top-thick" value={t.top.thickIn} min={0.5} max={4} onChange={(v) => update((d) => { d.table.top.thickIn = v; })} />
+      </div>
+    </div>
+  );
+}
+
+function TableShape({ design, update, plan }: { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject> }) {
+  const t = design.table;
+  const leg = t.base.style === "legs";
+  return (
+    <>
+      <div className={s.block} data-wood-card="top">
+        <span className={s.blockTitle}>The top</span>
+        <Seg label="The top" name="top-kind" value={t.top.kind} options={[{ id: "boards", label: "Glued boards" }, { id: "slab", label: "Live-edge slab" }, { id: "river", label: "River (epoxy)" }]} onChange={(v) => update((d) => { d.table.top.kind = v; if (v !== "boards") d.table.top.shape = "rect"; if (v === "river" && d.table.top.thickIn < 1.25) d.table.top.thickIn = 1.5; })} />
           <Pick label="Edge" name="edge" value={t.top.edge} options={[{ id: "square", label: "Square" }, { id: "eased", label: "Eased" }, { id: "roundover", label: "Round-over" }, { id: "chamfer", label: "Chamfer" }, { id: "underbevel", label: "Bevel underneath" }]} onChange={(v) => update((d) => { d.table.top.edge = v; })} />
-        </div>
         {t.top.kind === "boards" ? (
           <>
             <Seg label="Shape" name="shape" value={t.top.shape} options={[{ id: "rect", label: "Square corners" }, { id: "rounded", label: "Rounded" }, { id: "oval", label: "Oval" }, { id: "round", label: "Round" }]} onChange={(v) => update((d) => { d.table.top.shape = v; if (v === "round") d.table.widthIn = d.table.lengthIn; })} />
@@ -767,9 +883,9 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
           </>
         ) : null}
         {t.top.kind === "slab" ? <div><button type="button" className={s.btn} onClick={() => update((d) => { d.table.top.slabSeed = (d.table.top.slabSeed * 7 + 5) % 9973; })}>Another slab outline</button></div> : null}
-      </section>
-      <section className={s.card} data-wood-card="base">
-        <div className={s.cardHead}><h2><span className={s.num}>3</span>Base</h2></div>
+      </div>
+      <div className={s.block} data-wood-card="base">
+        <span className={s.blockTitle}>Base</span>
         <Seg label="Base" name="base" value={t.base.style} options={[{ id: "legs", label: "Legs" }, { id: "waterfall", label: "Waterfall" }, { id: "trestle", label: "Trestle" }, { id: "pedestal", label: "Pedestal" }, { id: "hairpin", label: "Hairpin" }, { id: "metal-u", label: "Steel U" }, { id: "metal-x", label: "Steel X" }, { id: "metal-spider", label: "Steel spider" }, { id: "metal-hourglass", label: "Steel hourglass" }]} onChange={(v) => update((d) => { d.table.base.style = v; if (v === "pedestal" || v === "waterfall" || v === "hairpin" || v.startsWith("metal")) d.table.aprons.on = false; if (v === "legs" && !d.table.aprons.on) d.table.aprons.on = true; if (v === "waterfall") { d.table.top.kind = "boards"; d.table.top.shape = "rect"; } })} />
         {t.base.style === "waterfall" ? <p className={s.hint}>The top folds down both ends: one long panel of boards is glued, then cut in three at 45° and folded up, so the grain runs on unbroken over each corner.</p> : null}
         {leg ? (
@@ -835,23 +951,31 @@ function TableCards({ design, update, plan }: { design: WoodDesign; update: Upda
           </div>
         ) : null}
         <WoodPick label="Base wood (if not the top's)" value={t.base.species} allowNone onChange={(v) => update((d) => { d.table.base.species = v; })} />
-      </section>
+      </div>
     </>
   );
 }
 
-function BoardCard({ design, update }: { design: WoodDesign; update: Update }) {
+function BoardSize({ design, update }: { design: WoodDesign; update: Update }) {
   const b = design.board;
   return (
-    <section className={s.card} data-wood-card="board">
-      <div className={s.cardHead}><h2><span className={s.num}>2</span>{BOARD_USE_LABEL[b.use]}</h2></div>
+    <div className={s.block} data-wood-card="board">
       <Seg label="Kind" name="board-use" value={b.use} options={(["cutting", "block", "counter"] as BoardUse[]).map((id) => ({ id, label: id === "cutting" ? "Cutting board" : id === "block" ? "Butcher block" : "Countertop / island" }))} onChange={(v) => update((d) => { const woods = d.board.woods; d.board = { ...defaultBoard(v === "block" ? "end" : d.board.grain === "face" ? "edge" : d.board.grain, v), woods }; d.title = BOARD_USE_LABEL[v]; })} />
-      <Seg label="Grain" name="grain" value={b.grain} options={[{ id: "edge", label: "Edge grain" }, { id: "end", label: "End grain" }, { id: "face", label: "Face grain" }]} onChange={(v) => update((d) => { d.board.grain = v; if (v === "end") { d.board.pattern = "checker"; d.board.stripIn = 1.5; d.board.thickIn = Math.max(1.5, d.board.thickIn); } if (v === "face") { d.board.stripIn = 5; d.board.thickIn = 1; } })} />
       <div className={s.row3}>
         <LenField label="Length" name="b-length" value={b.lengthIn} min={6} max={b.use === "counter" ? 144 : 48} onChange={(v) => update((d) => { d.board.lengthIn = v; })} />
         <LenField label="Width" name="b-width" value={b.widthIn} min={4} max={b.use === "counter" ? 48 : 30} onChange={(v) => update((d) => { d.board.widthIn = v; })} />
         <LenField label="Thickness" name="b-thick" value={b.thickIn} min={0.5} max={6} onChange={(v) => update((d) => { d.board.thickIn = v; })} />
       </div>
+    </div>
+  );
+}
+
+function BoardShape({ design, update }: { design: WoodDesign; update: Update }) {
+  const b = design.board;
+  return (
+    <div className={s.block} data-wood-card="board-shape">
+      <span className={s.blockTitle}>{BOARD_USE_LABEL[b.use]}</span>
+      <Seg label="Grain" name="grain" value={b.grain} options={[{ id: "edge", label: "Edge grain" }, { id: "end", label: "End grain" }, { id: "face", label: "Face grain" }]} onChange={(v) => update((d) => { d.board.grain = v; if (v === "end") { d.board.pattern = "checker"; d.board.stripIn = 1.5; d.board.thickIn = Math.max(1.5, d.board.thickIn); } if (v === "face") { d.board.stripIn = 5; d.board.thickIn = 1; } })} />
       <Seg label="Pattern" name="pattern" value={b.pattern} options={(b.grain === "end" ? [{ id: "checker", label: "Checkerboard" }, { id: "brick", label: "Brick" }, { id: "stripes", label: "Stripes" }, { id: "random", label: "Random" }, { id: "solid", label: "One wood" }] : b.grain === "edge" ? [{ id: "stripes", label: "Stripes" }, { id: "random", label: "Random strips" }, { id: "solid", label: "One wood" }] : [{ id: "stripes", label: "Stripes" }, { id: "solid", label: "One wood" }]) as Array<{ id: typeof b.pattern; label: string }>} onChange={(v) => update((d) => { d.board.pattern = v; if (v === "random" && d.board.woods.length < 3) d.board.woods = [...d.board.woods, "cherry", "white-oak"].slice(0, 4); })} />
       {b.pattern === "random" ? <div className={s.headActions}><button type="button" className={`${s.btn} ${s.small}`} data-wood-shuffle="" onClick={() => update((d) => { d.board.seed = (d.board.seed * 7 + 13) % 9973; })}>Shuffle the strips</button><span className={s.hint}>Mixed widths from about half to one and a half times the strip width, never the same wood twice side by side.</span></div> : null}
       <div className={s.field}>
@@ -873,38 +997,44 @@ function BoardCard({ design, update }: { design: WoodDesign; update: Update }) {
         <Check label="Finger recesses" checked={b.handles === "finger"} onChange={(v) => update((d) => { d.board.handles = v ? "finger" : "none"; })} />
         <Check label="Rubber feet" checked={b.feet} onChange={(v) => update((d) => { d.board.feet = v; })} />
       </div>
-    </section>
+    </div>
   );
 }
 
-function BoxCard({ design, update }: { design: WoodDesign; update: Update }) {
+function BoxSize({ design, update }: { design: WoodDesign; update: Update }) {
   const x = design.box;
   return (
-    <section className={s.card} data-wood-card="box">
-      <div className={s.cardHead}><h2><span className={s.num}>2</span>The box</h2></div>
+    <div className={s.block} data-wood-card="box">
       <div className={s.row3}>
         <LenField label="Length" value={x.lengthIn} min={3} max={48} onChange={(v) => update((d) => { d.box.lengthIn = v; })} />
         <LenField label="Width" value={x.widthIn} min={2} max={36} onChange={(v) => update((d) => { d.box.widthIn = v; })} />
         <LenField label="Height" value={x.heightIn} min={1} max={24} onChange={(v) => update((d) => { d.box.heightIn = v; })} />
       </div>
-      <div className={s.row2}>
         <LenField label="Wall" value={x.wallIn} min={0.25} max={1.5} onChange={(v) => update((d) => { d.box.wallIn = v; })} />
+    </div>
+  );
+}
+
+function BoxShape({ design, update }: { design: WoodDesign; update: Update }) {
+  const x = design.box;
+  return (
+    <div className={s.block} data-wood-card="box-shape">
+      <span className={s.blockTitle}>The box</span>
         <Pick label="Corners" value={x.corner} options={[{ id: "auto", label: "Best for my shop" }, { id: "miter-spline", label: "Mitre with splines" }, { id: "miter", label: "Mitre" }, { id: "box-joint", label: "Box joints" }, { id: "dovetail", label: "Dovetails" }, { id: "rabbet", label: "Rabbet" }, { id: "butt", label: "Butt" }]} onChange={(v) => update((d) => { d.box.corner = v; })} />
-      </div>
       <div className={s.row2}>
         <Pick label="Bottom" value={x.bottom} options={[{ id: "plywood", label: "Plywood in a groove" }, { id: "solid", label: "Solid, floating" }]} onChange={(v) => update((d) => { d.box.bottom = v; })} />
         <Pick label="Lid" value={x.lid} options={[{ id: "lift-off", label: "Lift-off" }, { id: "hinged", label: "Hinged" }, { id: "sliding", label: "Sliding" }, { id: "none", label: "No lid" }]} onChange={(v) => update((d) => { d.box.lid = v; })} />
       </div>
       <NumField label="Dividers" value={x.dividers} min={0} max={6} onChange={(v) => update((d) => { d.box.dividers = v ?? 0; })} />
       <WoodPick label="Lid and splines (accent wood)" value={design.accent} allowNone onChange={(v) => update((d) => { d.accent = v; })} />
-    </section>
+    </div>
   );
 }
 
-function JointCard({ plan, design, update, shop }: { plan: ReturnType<typeof planProject>; design: WoodDesign; update: Update; shop: ShopProfile }) {
+function JointBlock({ plan, design, update, shop }: { plan: ReturnType<typeof planProject>; design: WoodDesign; update: Update; shop: ShopProfile }) {
   return (
-    <section className={s.card} data-wood-card="joints">
-      <div className={s.cardHead}><h2><span className={s.num}>4</span>Connections</h2><span className={s.label}>see each joint · choose yours</span></div>
+    <div className={s.block} data-wood-card="joints">
+      <span className={s.blockTitle}>Connections · see each joint, choose yours</span>
       <JointChooser plan={plan} design={design} update={update} shop={shop} />
       {plan.joints.length ? (
         <details data-wood-joint-list="">
@@ -922,17 +1052,16 @@ function JointCard({ plan, design, update, shop }: { plan: ReturnType<typeof pla
           </div>
         </details>
       ) : <p className={s.hint}>Glue only.</p>}
-    </section>
+    </div>
   );
 }
 
-function WoodCard({ design, update, plan }: { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject> }) {
+function WoodBlock({ design, update, plan }: { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject> }) {
   const sp = speciesOf(design.species);
   const f = finishOf(design.finish);
   const move = plan.checks.find((c) => c.id === "move-top");
   return (
-    <section className={s.card} data-wood-card="wood">
-      <div className={s.cardHead}><h2><span className={s.num}>5</span>Wood and finish</h2></div>
+    <div className={s.block} data-wood-card="wood">
       <div className={s.row2}>
         <WoodPick label={design.kind === "board" ? "Main wood" : "Wood"} name="species" value={design.species} onChange={(v) => v && update((d) => { d.species = v; if (d.kind === "board" && d.board.woods.length) d.board.woods[0] = v; })} />
         {design.kind === "table" ? <WoodPick label="Accent (breadboards)" value={design.accent} allowNone onChange={(v) => update((d) => { d.accent = v; })} /> : <span />}
@@ -944,7 +1073,7 @@ function WoodCard({ design, update, plan }: { design: WoodDesign; update: Update
       ) : <p className={s.hint}>Not in the wood library: its movement and strength are not known, so the checks say so instead of guessing.</p>}
       {move ? <p className={s.hint}>{move.title}.</p> : null}
       <div className={s.rule} />
-      <h3>The finish: which one, and why</h3>
+      <span className={s.blockTitle}>The finish: which one, and why</span>
       <FinishChooser design={design} update={update} />
       <div className={s.row2}>
         <Pick label="Finish" name="finish" value={design.finish} options={FINISHES.map((x) => ({ id: x.id, label: x.name }))} onChange={(v) => update((d) => { d.finish = v; const fx = FINISHES.find((x) => x.id === v); if (fx && !fx.sheens.includes(d.sheen)) d.sheen = fx.sheens[0]; })} />
@@ -952,19 +1081,18 @@ function WoodCard({ design, update, plan }: { design: WoodDesign; update: Update
       </div>
       {!f.food && design.kind === "board" ? <Note tone="warn" title="This finish makes no food-contact claim">For a cutting board, pick a finish whose maker says it is food-safe (mineral oil and wax, for one).</Note> : null}
       <Pick label="Glue" value={design.glue} options={GLUES.map((g) => ({ id: g.id, label: `${g.name}${g.openMin ? ` — open ${g.openMin[0]}–${g.openMin[1]} min` : ""}` }))} onChange={(v) => update((d) => { d.glue = v; })} />
-    </section>
+    </div>
   );
 }
 
-function PriceCard({ design, update, plan }: { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject> }) {
+function PriceBlock({ design, update, plan }: { design: WoodDesign; update: Update; plan: ReturnType<typeof planProject> }) {
   const m = plan.money;
   const addExtra = (x: Extra) => update((d) => { d.extras.push(x); });
   const [name, setName] = React.useState("");
   const [cost, setCost] = React.useState<number | null>(null);
   const [kind, setKind] = React.useState<Extra["kind"]>(design.kind === "table" && design.table.base.style.startsWith("metal") ? "outsourced" : "hardware");
   return (
-    <section className={s.card} data-wood-card="price">
-      <div className={s.cardHead}><h2><span className={s.num}>6</span>Price</h2></div>
+    <div className={s.block} data-wood-card="price">
       <div className={s.row2}>
         <NumField label="Selling price, each" name="price" value={design.sell.price} allowEmpty prefix="$" min={0} max={1000000} step={0.01} onChange={(v) => update((d) => { d.sell.price = v; })} />
         <NumField label="How many at once" value={design.sell.qty} min={1} max={500} onChange={(v) => update((d) => { d.sell.qty = v ?? 1; })} />
@@ -990,6 +1118,6 @@ function PriceCard({ design, update, plan }: { design: WoodDesign; update: Updat
         </div>
         <div><button type="button" className={`${s.btn} ${s.small}`} disabled={!name.trim()} data-wood-extra-add="" onClick={() => { addExtra({ id: `x${Date.now().toString(36)}`, name: name.trim(), kind, cost: cost !== null && Number.isFinite(cost) ? cost : null, note: "" }); setName(""); setCost(null); }}>Add</button></div>
       </div>
-    </section>
+    </div>
   );
 }
