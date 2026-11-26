@@ -29,6 +29,7 @@ import { capabilityPrompt, modelTools, toolOff } from "@/lib/assistant/registry"
 import { chainOf, clearChain, noteWorkset, recallWorkset, setChain } from "@/lib/assistant/workset";
 import { checkPin } from "@/lib/assistant/pin";
 import { readPrefs } from "@/lib/assistant/prefs";
+import { earlyAsk, instantReply, mayAskMore } from "@/lib/assistant/quickAsks";
 import { reportProgress } from "@/lib/assistant/progress";
 import { newAssembler, type StepKind, type StreamChunk, type TurnEvent } from "@/lib/assistant/stream";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
@@ -398,6 +399,11 @@ async function planPick(actor: AssistantActor, pick: BriefPick, now: Date): Prom
 const HELP =
   'Ask me about your day, your schedule, money owed or your proposals — or tell me to build an estimate ("build a 12 by 12 deck with a roof for Sarah"), send a proposal, schedule a job, book a visit, add a client or a lead, text the crew, invoice a client, or remind you ("remind me at 3 to call the inspector"). I read every change back before I do it.';
 
+/** A look-up's data the turn can use: neither refused nor failed. */
+function lookedUp(data: unknown): data is object {
+  return !!data && typeof data === "object" && !("notAllowed" in data) && !("error" in data);
+}
+
 export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   const { actor } = input;
   const now = new Date();
@@ -451,12 +457,15 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   /** The engine this turn runs on and the model that answered (the new engine is platform admins' while it is tested). */
   let engine: OperatorEngine = "classic";
   let answeredBy: string | null = null;
+  /** The look-up an instant answer came from, with no model (lib/assistant/quickAsks). */
+  let instantFrom: string | null = null;
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
     await marked;
     await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId });
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
-    if (rounds) console.info(`[assistant] turn ${turnMs} ms · model ${modelMs} ms in ${rounds} round${rounds === 1 ? "" : "s"}${answeredBy ? ` · ${answeredBy}` : ""}${cachedPct === null ? "" : ` · cache ${cachedPct}% of ${promptTokens}`}${input.spoken ? " · spoken" : ""}`);
+    const how = instantFrom ? `instant from ${instantFrom}, no model` : `model ${modelMs} ms in ${rounds} round${rounds === 1 ? "" : "s"}`;
+    if (rounds || instantFrom) console.info(`[assistant] turn ${turnMs} ms · ${how}${answeredBy ? ` · ${answeredBy}` : ""}${cachedPct === null ? "" : ` · cache ${cachedPct}% of ${promptTokens}`}${input.spoken ? " · spoken" : ""}`);
     return { reply, proposed, speed: { turnMs, modelMs, rounds, model: answeredBy, engine, cachedPct, firstMs } };
   };
 
@@ -509,6 +518,11 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   }
 
   // ── the model's turn ──
+  const ctx: ToolContext = { actor, now };
+  // A plain common question's look-up starts now, beside the reads below (lib/assistant/quickAsks): the model is
+  // handed it as its own first call, or on the new engine it is the answer.
+  const hit = picked ? null : earlyAsk(ask, now, actor.timezone);
+  const lookup = hit ? callTool(toolNamed(hit.tool), JSON.stringify(hit.args), ctx).catch(() => null) : null;
   // The limit, and everything the model is given, read together.
   const [limit, history, built, workset, live, resolved, prefs] = await Promise.all([
     checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }),
@@ -538,6 +552,27 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   marked = Promise.all([db.assistantMessage.update({ where: { id: inbound.id }, data: { countsAsCommand: quick?.kind !== "digit" || picked } }), noteRequestOrg(actor.organizationId).catch(() => undefined)]);
   const records = worksetPrompt(workset);
   const fast = engine === "new";
+  // A look-up the registry has off this turn is not used, though it was started.
+  const early = hit && live.some((t) => t.name === hit.tool) ? lookup : null;
+  // THE INSTANT LANE (2026-11-16, the owner: "instant, but not mess with what I want to do"; OpenAI only for now,
+  // 2026-11-26): on the new engine the plainest English questions whose whole answer is that look-up ("what's on
+  // today", "which proposals aren't signed", "what's on tomorrow", "how much did we make") are answered from it in our
+  // own words, with no model — counted like any request, kept in the conversation, its records noted for "him" and "it"
+  // next time. Not while a read-back waits for a yes (the model reminds them of it); on the live voice line only when
+  // the second listener heard the very same plain question (else the model weighs the two); anything more than the
+  // plain question goes to the model.
+  const second = heard ? earlyAsk(heard, now, actor.timezone) : null;
+  const agreed = !heard || (second?.instant === hit?.instant && second?.label === hit?.label);
+  if (fast && hit?.instant && early && !awaiting && agreed) {
+    const data = (await early)?.data;
+    const style = input.spoken || actor.channel === "voice" ? "spoken" : actor.channel === "sms" ? "sms" : "text";
+    const reply = lookedUp(data) ? instantReply({ instant: hit.instant, label: hit.label }, data, style) : null;
+    if (reply) {
+      instantFrom = hit.tool;
+      void noteWorkset(actor, workItemsFrom(data, now.toISOString()));
+      return say(reply);
+    }
+  }
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: systemPrompt(actor, now, awaiting?.readback ?? null, built, live, records, input.spoken === true, fast ? { words: prefs?.words ?? [] } : null) },
     ...history.reverse().map((m): ChatCompletionMessageParam => (m.direction === "IN" ? { role: "user", content: m.body } : { role: "assistant", content: m.body })),
@@ -545,7 +580,6 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
     ...(heard ? [{ role: "system" as const, content: `NOTE-TAKER — this request came by voice, worded by a voice model from what it heard. A second listener wrote the same words down as: "${heard}". The two mishear numbers and names differently: where they differ on a number, an address or a name, do not pick one silently — use the one the records support, or ask which it is.` }] : []),
   ];
 
-  const ctx: ToolContext = { actor, now };
   let client;
   try {
     client = getOpenAI();
@@ -586,6 +620,21 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   /** One round's answer, asked whole or as a stream. */
   type Round = { message: { content: string | null; tool_calls: StreamedCallLike[]; indexes: number[] } | null; promptTokens: number; cachedTokens: number; firstMs: number | null };
   type StreamedCallLike = { id: string; type: "function"; function: { name: string; arguments: string } };
+
+  // The look-up a plain common question always opens with, handed to the model as its own first call: it answers in
+  // one round. Shown as a step like any look-up (a spoken turn hears its "One sec." while the model writes). A refused
+  // or failed look-up hands it nothing, and the model looks things up itself as before.
+  if (early && hit) {
+    const data = (await early)?.data;
+    if (lookedUp(data)) {
+      const id = `early_${hit.tool}`;
+      emit?.({ t: "step", id: "early", tool: hit.tool, label: TOOL_LABEL[hit.tool] ?? hit.tool, kind: "read" });
+      messages.push({ role: "assistant", content: null, tool_calls: [{ id, type: "function", function: { name: hit.tool, arguments: JSON.stringify(hit.args) } }] });
+      messages.push({ role: "tool", tool_call_id: id, content: JSON.stringify(data).slice(0, 12000) });
+      void noteWorkset(actor, workItemsFrom(data, now.toISOString()));
+      emit?.({ t: "stepDone", id: "early" });
+    }
+  }
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let message: NonNullable<Round["message"]> | null;
@@ -696,6 +745,8 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
     };
     // Several look-ups asked for at once are made at once (a change is planned in its turn, never beside another).
     const together = calls.length > 1 && calls.every((c) => toolNamed(c.function.name)?.kind === "read") ? await Promise.all(calls.map((_c, i) => runCall(i))) : null;
+    /** This round returned something the model must read (a look-up, a change that couldn't be planned), not only read-backs. */
+    let modelMustRead = false;
     for (const [i, call] of calls.entries()) {
       const result = together ? together[i] : await runCall(i);
       if (result.queued) {
@@ -718,10 +769,14 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ planned: true, step: chain.length, readback: result.proposed.readback, note: "Read back and waiting for the person's yes. If they asked for more, plan the next change now with its tool; if not, answer with a short sentence — the read-backs are shown to them." }) });
         continue;
       }
+      modelMustRead = true;
       // What this turn touched, for "him" and "it" next time (lib/assistant/workset).
       void noteWorkset(actor, workItemsFrom(result.data, now.toISOString()));
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result.data).slice(0, 12000) });
     }
+    // ONE ROUND SOONER (2026-11-16): this round only planned changes and the request asks for one thing — the
+    // read-back is the answer, without the round that only adds "anything else?" (its words were never shown).
+    if (chain.length && !modelMustRead && !mayAskMore(ask)) return finishChain(chain);
   }
   if (chain.length) return finishChain(chain);
   return say("That took too many steps. Try asking for one thing at a time.");
