@@ -17,7 +17,7 @@ import type { DeskFaq } from "@/lib/aiDesk/profile";
 import type { SmsRegistrationView } from "@/lib/sms/registrationShared";
 import { DESK_COPY as C, type DeskSettingsData } from "@/components/v3/settings-blueprint/settings-data";
 import { setDeskPaused } from "@/actions/aiDesk";
-import { deskOverview, firstTab, pausedTo, SETUP_TABS, type DeskTab, type TabState } from "./desk-overview";
+import { deskOverview, deskTasks, firstTab, pausedTo, SETUP_TABS, type DeskTab, type TabState } from "./desk-overview";
 import { DeskBooking } from "./desk-booking";
 import { CompanyClockNotice, useClockAsk } from "../company-clock/company-clock-notice";
 import { DeskBrief } from "./desk-brief";
@@ -137,6 +137,8 @@ export function DeskSteps({
   };
   const clockAsk = useClockAsk(desk.clock);
   const o = deskOverview({ ...desk, paused }, number, toCheck, written, clockAsk);
+  // The lights (2026-11-26): what the desk can do on a call right now, each with why not.
+  const tasks = deskTasks({ ...desk, paused }, number, clockAsk);
   // A rebuild of the page (another width) keeps the tab picked since it loaded; a fresh load reads the address.
   const [tab, setTab] = useState<DeskTab>(() => rememberedTab() ?? firstTab(o, typeof window !== "undefined" ? window.location.search : search ? `?${search.toString()}` : ""));
   // Every step starts closed (owner, 2026-10-17) unless the address names one (?step=, back from a minutes purchase).
@@ -329,6 +331,41 @@ export function DeskSteps({
           </dd>
         </div>
       </dl>
+
+      {/* THE LIGHTS (2026-11-26, the desk audit's "readiness per task instead of 4 of 4"): one row per thing the desk
+          does on a call — ready, not now, or off — with the reason, and the step that fixes it one press away. The
+          state is said in words on the stamp, never by colour alone. */}
+      {tasks.length ? (
+        <section className={s.tasks} aria-labelledby="desk-tasks-t" data-desk-tasks>
+          <header className={s.tasksHead}>
+            <div className={s.tasksTitles}>
+              <h3 id="desk-tasks-t">{C.tasksTitle}</h3>
+              <p className={s.note}>{C.tasksSub}</p>
+            </div>
+            <span className={s.count} data-desk-tasks-count>
+              {C.tasksCount(tasks.filter((t) => t.light === "ok").length, tasks.length)}
+            </span>
+          </header>
+          <ul className={s.taskList}>
+            {tasks.map((t) => (
+              <li key={t.key} className={s.task} data-task={t.key} data-light={t.light}>
+                <span className={s.chip} data-tone={t.light === "ok" ? "done" : t.light === "warn" ? "check" : undefined} data-task-light>
+                  {t.light === "ok" ? "Ready" : t.light === "warn" ? "Not now" : "Off"}
+                </span>
+                <span className={s.taskText}>
+                  <b className={s.taskName}>{t.label}</b>
+                  <span className={s.taskWords}>{t.words}</span>
+                </span>
+                {t.tab && t.light !== "ok" ? (
+                  <button type="button" className={`${s.btn} ${s.taskGo}`} onClick={() => go(t.tab!)} data-task-go={t.tab}>
+                    {C.tasksOpen(META[t.tab].title)}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {/* the setup: a checklist, every step a row that opens its part right under it */}
       <section className={s.setup} aria-labelledby="desk-setup-t" id="desk-panels">

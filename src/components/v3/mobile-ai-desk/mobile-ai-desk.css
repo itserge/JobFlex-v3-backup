@@ -1069,6 +1069,52 @@ body:has(.jf-mobile-ai-desk)::before {
   color: var(--paper-deep);
 }
 
+/* The lights (2026-11-26): what the desk can do on a call right now — a stamp that says the state, the task, the
+   reason under it. Rows in one frame. */
+.jf-mobile-ai-desk .mad-tasks {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 6px;
+}
+.jf-mobile-ai-desk .mad-task-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1.5px solid var(--hair);
+}
+.jf-mobile-ai-desk .mad-task {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 12px;
+  border-bottom: 1.5px solid var(--hair);
+}
+.jf-mobile-ai-desk .mad-task:last-child {
+  border-bottom: none;
+}
+.jf-mobile-ai-desk .mad-task .mad-chip {
+  justify-self: start;
+}
+.jf-mobile-ai-desk .mad-task-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.jf-mobile-ai-desk .mad-task-text b {
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.jf-mobile-ai-desk .mad-task-text span {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
 /* the call */
 .jf-mobile-ai-desk .mad-sec {
   display: grid;
