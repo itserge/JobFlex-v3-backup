@@ -15,21 +15,48 @@
 // map is already the single source of truth for what pages exist, and a palette
 // that lists pages the sidebar does not (or misses ones it has) is worse than no
 // palette. CREATE items are the two things you can make from anywhere.
+//
+// RECORDS (audit WORK-010, 2026-11-25): the field says "Search clients,
+// proposals, leads…", but this palette only ever searched page names — an
+// existing client's exact name came back "Nothing matches" while the Clients
+// list held it. The classic palette searched records (actions/search
+// globalSearch); this one does again, for the roles that may open those lists.
+// Strong page matches come first, then the records, each tagged with its kind,
+// then the loose letter-by-letter page matches.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
-import { canOpen, navSectionsFor, flattenNavItems } from "./nav-map";
+import { globalSearch, type SearchHit } from "@/actions/search";
+import { canOpen, isLimitedRole, navSectionsFor, flattenNavItems } from "./nav-map";
 import { useNavHidden, useNavLocked, useNavRole, useNavView, type NavView } from "./nav-role";
+
+type Group = "Go" | "Create" | "Clients" | "Proposals" | "Leads";
 
 type Item = {
   key: string;
-  group: "Go" | "Create";
+  group: Group;
   label: string;
   hint: string;
   icon: string;
   href: string;
+  /** A client, proposal or lead — its hint is the record's own words, not a mono section name. */
+  record?: boolean;
+  /** The kind's tag on a record row (CLIENT / PROPOSAL / LEAD); pages and CREATE rows use TAG. */
+  tag?: string;
 };
+
+/** Each record kind: its band, its tag, its icon (the sidebar's) and the list that has to be open to the account. */
+const RECORD: Record<SearchHit["type"], { group: Group; tag: string; icon: string; list: string }> = {
+  client: { group: "Clients", tag: "CLIENT", icon: "i-users", list: "/dashboard/clients" },
+  proposal: { group: "Proposals", tag: "PROPOSAL", icon: "i-file", list: "/dashboard/proposals" },
+  lead: { group: "Leads", tag: "LEAD", icon: "i-target", list: "/dashboard/leads" },
+};
+
+const TAG: Record<"Go" | "Create", string> = { Go: "GO", Create: "CREATE" };
+
+/** Below this a page match is a loose letter-by-letter one (score's subsequence rung). */
+const STRONG = 30;
 
 /** The two things worth making from anywhere. Everything else is navigation. */
 const CREATE: Item[] = [
@@ -104,23 +131,78 @@ export function CommandPalette() {
   const hidden = useNavHidden();
   const view = useNavView();
   const items = useMemo(() => buildItems(role, locked, hidden, view), [role, locked, hidden, view]);
+  // Records are searched for the office roles only — the same line the server
+  // draws (globalSearch asks requireManager); a crew or sales seat searches pages.
+  const searchesRecords = role !== null && !isLimitedRole(role);
+  const recordKinds = useMemo(
+    () => (Object.keys(RECORD) as SearchHit["type"][]).filter((k) => searchesRecords && canOpen(role, RECORD[k].list, locked)),
+    [searchesRecords, role, locked],
+  );
+  // The record search: debounced, and only the latest answer is kept (a slow
+  // reply for "meg" must not land on top of the one for "megan").
+  const [found, setFound] = useState<{ q: string; hits: SearchHit[] } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const askId = useRef(0);
+  const needleRaw = q.trim();
+  useEffect(() => {
+    if (!open || !recordKinds.length || needleRaw.length < 2) return;
+    const id = ++askId.current;
+    const t = setTimeout(() => {
+      globalSearch(needleRaw)
+        .then((hits) => {
+          if (id !== askId.current) return;
+          setFailed(false);
+          setFound({ q: needleRaw, hits });
+        })
+        .catch(() => {
+          if (id !== askId.current) return;
+          setFailed(true);
+          setFound({ q: needleRaw, hits: [] });
+        });
+    }, 180);
+    return () => clearTimeout(t);
+  }, [open, recordKinds, needleRaw]);
+  const searching = recordKinds.length > 0 && needleRaw.length >= 2 && found?.q !== needleRaw;
   // Rows carry their own "is this the first of its group" flag, computed here
   // rather than by mutating a cursor while mapping — a running variable read and
   // written during render is exactly the pattern React's rules forbid, and it
   // silently produces the wrong headers under a re-render that starts midway.
   const results = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const hits = items
+    const scored = items
       .map((it) => ({ it, s: score(it, needle) }))
       .filter((r) => r.s > 0)
-      .sort((a, b) => b.s - a.s)
-      .map((r) => r.it)
-      .slice(0, 12);
+      .sort((a, b) => b.s - a.s);
+    const records: Item[] =
+      found && found.q === q.trim()
+        ? found.hits
+            .filter((h) => recordKinds.includes(h.type))
+            .map((h) => ({
+              key: `${h.type}-${h.id}`,
+              group: RECORD[h.type].group,
+              label: h.title,
+              hint: h.subtitle ?? "",
+              icon: RECORD[h.type].icon,
+              href: h.href,
+              record: true,
+              tag: RECORD[h.type].tag,
+            }))
+        : [];
+    const strong = scored.filter((r) => r.s >= STRONG).map((r) => r.it);
+    const loose = scored.filter((r) => r.s < STRONG).map((r) => r.it);
+    // With records on screen the loose page matches step back — a client's name
+    // spelled out letter by letter is not a request for "Video estimator".
+    const hits = strong
+      .slice(0, 8)
+      .concat(records, loose.slice(0, Math.max(0, (records.length ? 4 : 12) - strong.length)));
     return hits.map((it, i) => ({
       it,
       header: i === 0 || hits[i - 1].group !== it.group ? it.group : null,
     }));
-  }, [items, q]);
+  }, [items, q, found, recordKinds]);
+  const scope = recordKinds.length
+    ? `your ${recordKinds.map((k) => RECORD[k].group.toLowerCase()).join(", ").replace(/, ([^,]*)$/, " and $1")} or the app's pages`
+    : "the app's pages";
 
   const close = useCallback(() => {
     if (exitTimer.current) clearTimeout(exitTimer.current);
@@ -208,7 +290,7 @@ export function CommandPalette() {
               setQ(e.target.value);
               setActive(0);
             }}
-            placeholder="Search clients, proposals, leads…"
+            placeholder={recordKinds.length ? "Search clients, proposals, leads…" : "Search pages and tools…"}
             aria-label="Search"
             autoComplete="off"
           />
@@ -237,15 +319,24 @@ export function CommandPalette() {
                   </svg>
                   <span className="cmdk-item-t">
                     <span className="cmdk-item-l">{it.label}</span>
-                    <span className="cmdk-item-h">{it.hint}</span>
+                    {it.hint && <span className={"cmdk-item-h" + (it.record ? " cmdk-item-h--rec" : "")}>{it.hint}</span>}
                   </span>
-                  <span className="cmdk-tag">{it.group === "Create" ? "CREATE" : "GO"}</span>
+                  <span className="cmdk-tag">{it.tag ?? TAG[it.group as "Go" | "Create"]}</span>
                 </button>
               </li>
             );
           })}
-          {results.length === 0 && (
-            <li className="cmdk-empty">Nothing matches “{q.trim()}”.</li>
+          {searching && (
+            <li className="cmdk-empty cmdk-empty--soft" aria-live="polite">
+              Searching your clients, proposals and leads…
+            </li>
+          )}
+          {!searching && results.length === 0 && (
+            <li className="cmdk-empty" aria-live="polite">
+              {failed
+                ? `Your clients, proposals and leads couldn't be searched just now — try again. No page matches “${q.trim()}”.`
+                : `Nothing matches “${q.trim()}” in ${scope}.`}
+            </li>
           )}
         </ul>
       </div>

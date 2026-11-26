@@ -4,8 +4,6 @@
 // first. Server-rendered; the forms bind server actions (actions/leadEstimate)
 // and only the estimate cards' busy state hydrates (estimate-card-button).
 
-import Link from "next/link";
-import type { Route } from "next";
 import { AirVent, Fence, FilePen, type LucideIcon } from "lucide-react";
 import { startEstimateFromLead, writeLeadScope } from "@/actions/leadEstimate";
 import { openWebLeadInEstimator } from "@/actions/webEstimator";
@@ -20,6 +18,7 @@ import { metaLeadPresentation } from "@/lib/meta/leadPresentation";
 import { leadSourceOf } from "@/lib/leads/sources";
 import { LeadSmartBook } from "@/components/v3/smartbook/lead-smartbook";
 import type { LeadSmartBook as SmartBookView } from "@/lib/smartbook/office";
+import { BackToLeads } from "./back-to-leads";
 
 const cx = (...names: Array<string | false | null | undefined>) =>
   names.filter(Boolean).map((n) => styles[n as string] ?? n).join(" ");
@@ -141,9 +140,7 @@ export function LeadDetailContent({ lead, canEstimate, scopeFailed, contactsLock
           <h1 className={cx("page-title")}>{lead.name}</h1>
         </div>
         <div className={cx("page-actions")}>
-          <Link className={cx("btn", "btn-ghost")} href={"/dashboard/leads" as Route}>
-            ‹ My leads
-          </Link>
+          <BackToLeads className={cx("btn", "btn-ghost")} />
         </div>
       </div>
 

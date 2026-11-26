@@ -123,7 +123,7 @@ export default async function LeadsPage() {
       <MarkNavSeen surface="leads" />
       {/* Why the Incoming tab is empty, when it is empty for a fixable reason. */}
       <LeadProfileNudge />
-      <LeadsContent leads={leads} offers={offers} />
+      <LeadsContent leads={leads} offers={offers} orgId={organizationId} />
     </>
   );
 }

@@ -805,6 +805,25 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
   })();
 
   // ================= CHART DROPDOWN =================
+  // THE RANGE SURVIVES BACK (audit WORK-011, 2026-11-25): Last 30 Days → Open
+  // leads → browser Back came back on Last 7 Days, a different chart that reads
+  // like a change in the business. The pick now rides in the address
+  // (`?range=30d`, written with replaceState the way the calendar keeps its
+  // week), so Back lands on the same range; a fresh Overview (the sidebar, a
+  // bookmark of /dashboard) still opens on the 7-day default.
+  const RANGES: readonly ChartRange[] = ["7d", "30d", "90d"];
+  const asRange = (v: string | null | undefined): ChartRange | null =>
+    RANGES.includes(v as ChartRange) ? (v as ChartRange) : null;
+  let startRange: ChartRange = asRange(new URLSearchParams(window.location.search).get("range")) ?? "7d";
+  function keepRangeInAddress(range: ChartRange) {
+    const url = new URL(window.location.href);
+    if (range === "7d") url.searchParams.delete("range");
+    else url.searchParams.set("range", range);
+    const next = url.pathname + url.search + url.hash;
+    if (next !== window.location.pathname + window.location.search + window.location.hash) {
+      window.history.replaceState(window.history.state, "", next);
+    }
+  }
   (function initDropdown() {
     const dd = $("#rangeDd");
     if (!dd) return;
@@ -816,31 +835,41 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
       dd.classList.toggle("open");
       btn.setAttribute("aria-expanded", String(dd.classList.contains("open")));
     });
+    /** Mark one range as the chosen one: the option, the button's words and the chart's spoken label. */
+    const mark = (item: HTMLElement) => {
+      // `aria-selected` moves with `.active`. The class is what the eye reads
+      // and the attribute is what a screen reader reads; they describe the
+      // same fact, so they are never set apart.
+      dd.querySelectorAll(".dd-item").forEach((i) => {
+        i.classList.remove("active");
+        i.setAttribute("aria-selected", "false");
+      });
+      item.classList.add("active");
+      item.setAttribute("aria-selected", "true");
+      const text = (item.textContent || "").trim();
+      label.textContent = text;
+      // The chart is `role="img"`: its label has to name the range it is
+      // actually drawing, or it keeps announcing the first one forever.
+      content
+        .querySelector("#revChart")
+        ?.setAttribute("aria-label", "Revenue trend for the " + text.toLowerCase());
+    };
     dd.querySelectorAll<HTMLElement>(".dd-item").forEach((item) => {
       item.addEventListener("click", () => {
-        // `aria-selected` moves with `.active`. The class is what the eye reads
-        // and the attribute is what a screen reader reads; they describe the
-        // same fact, so they are never set apart.
-        dd.querySelectorAll(".dd-item").forEach((i) => {
-          i.classList.remove("active");
-          i.setAttribute("aria-selected", "false");
-        });
-        item.classList.add("active");
-        item.setAttribute("aria-selected", "true");
-        const text = (item.textContent || "").trim();
-        label.textContent = text;
-        if (item.dataset.range) {
-          renderChart(item.dataset.range as ChartRange);
-          // The chart is `role="img"`: its label has to name the range it is
-          // actually drawing, or it keeps announcing the first one forever.
-          content
-            .querySelector("#revChart")
-            ?.setAttribute("aria-label", "Revenue trend for the " + text.toLowerCase());
+        mark(item);
+        const range = asRange(item.dataset.range);
+        if (range) {
+          renderChart(range);
+          keepRangeInAddress(range);
         }
         dd.classList.remove("open");
         btn.setAttribute("aria-expanded", "false");
       });
     });
+    // Coming back to a range picked earlier: the menu says it before the first draw.
+    const back = startRange !== "7d" ? dd.querySelector<HTMLElement>(`.dd-item[data-range="${startRange}"]`) : null;
+    if (back) mark(back);
+    else startRange = "7d";
     on(document, "click", () => {
       dd.classList.remove("open");
       btn.setAttribute("aria-expanded", "false");
@@ -853,7 +882,7 @@ export function initDashboardContent(content: HTMLElement, data: DashboardData):
   renderWeek(selectedIso);
   renderJobs();
   renderActivity();
-  renderChart("7d");
+  renderChart(startRange);
   renderBoard();
   layoutSync();
   on(window, "load", layoutSync);
