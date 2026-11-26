@@ -19,8 +19,10 @@ import { whenWords } from "@/lib/wood/schedule";
 import { saveWoodActuals } from "@/actions/woodStudio";
 import type { WoodProject } from "@/lib/wood/store";
 import { Wood3D } from "./wood-3d";
+import { ArrowLeft, Download, Layers } from "lucide-react";
+import { guideFor } from "@/lib/wood/guide";
 import { BuildGuide } from "./wood-guide";
-import { Note, NumField, download } from "./wood-fields";
+import { Note, NumField, SectionHead, download } from "./wood-fields";
 import type { Update } from "./wood-studio";
 import s from "./wood-studio.module.css";
 
@@ -31,7 +33,7 @@ const slug = (t: string) => (t || "wood-studio").replace(/[^\w-]+/g, "-").toLowe
 
 // ── Cut list & drawings ──────────────────────────────────────────────────────────────────────────────────────
 
-export function CutTab({ plan, inv, setInv, meta, invStatus }: { plan: Plan; inv: Inventory; setInv: (i: Inventory) => void; meta: Meta; invStatus: string }) {
+export function CutTab({ plan, inv, setInv, meta, invStatus, goInventory }: { plan: Plan; inv: Inventory; setInv: (i: Inventory) => void; meta: Meta; invStatus: string; goInventory: () => void }) {
   const rows = cutRows(plan.cut, plan.model);
   const vs = React.useMemo(() => views(plan.model), [plan.model]);
   const stockBoards = plan.cut.boards.filter((b) => b.source === "stock");
@@ -42,13 +44,33 @@ export function CutTab({ plan, inv, setInv, meta, invStatus }: { plan: Plan; inv
     setInv({ ...inv, items: inv.items.map((it): StockItem => (need.has(it.id) ? { ...it, reserved: [...it.reserved.filter((r) => r.projectId !== meta.id), { projectId: meta.id!, title: meta.title || plan.design.title, qty: need.get(it.id)! }] } : it)) });
   };
   const reserved = meta.id ? inv.items.some((it) => it.reserved.some((r) => r.projectId === meta.id)) : false;
+  // one panel, three views of the same cut plan (2026-11-25, the owner's design): the parts, the boards, the drawings
+  const [show, setShow] = React.useState<"parts" | "boards" | "drawings">("parts");
+  const buyBf = plan.cut.buy.reduce((a, b) => a + b.bf, 0);
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <section className={s.card} data-wood-cutlist="">
-        <div className={s.cardHead}>
-          <h2>Cut list</h2>
-          <span className={`${s.stamp} ${plan.cut.verified ? s.tOk : s.tWarn}`}>{plan.cut.verified ? "Laid out on your measured boards" : "Approximate layout"}</span>
-        </div>
+    <div className={s.section} data-wood-cut="">
+      <SectionHead title="Cut list & drawings" sub={`Finished dimensions for ${plan.design.title || "this piece"}.`}>
+        {show === "parts" ? <button type="button" className={s.btn} onClick={() => download(`${slug(plan.design.title)}-cut-list.csv`, cutListCsv(plan.cut, plan.model), "text/csv")}><Download aria-hidden="true" />Cut list · CSV</button> : null}
+        {show === "boards" ? (
+          <>
+            <button type="button" className={s.btn} onClick={() => download(`${slug(plan.design.title)}-boards.svg`, cutPlanSvg(plan.cut), "image/svg+xml")}><Download aria-hidden="true" />Diagrams · SVG</button>
+            <button type="button" className={s.btn} data-wood-dxf="" onClick={() => download(`${slug(plan.design.title)}-parts.dxf`, piecesDxf(plan.cut), "application/dxf")}><Download aria-hidden="true" />Part outlines · DXF</button>
+          </>
+        ) : null}
+        {show === "drawings" ? <button type="button" className={s.btn} onClick={() => download(`${slug(plan.design.title)}-drawings.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="${vs.length * 420}">${vs.map((v, i) => `<g transform="translate(0 ${i * 420})">${viewSvg(v, 600).replace(/^<svg[^>]*>|<\/svg>$/g, "")}</g>`).join("")}</svg>`, "image/svg+xml")}><Download aria-hidden="true" />Drawings · SVG</button> : null}
+      </SectionHead>
+      <div className={s.cols}>
+        <section className={s.card} data-wood-cutlist="">
+          <div className={s.cardHead}>
+            <h2>{show === "parts" ? "Part schedule" : show === "boards" ? "Cutting diagrams" : "Drawings"}</h2>
+            <div className={s.seg} role="group" aria-label="What to show" data-wood-cut-show="">
+              <button type="button" aria-pressed={show === "parts"} onClick={() => setShow("parts")} data-value="parts">Parts</button>
+              <button type="button" aria-pressed={show === "boards"} onClick={() => setShow("boards")} data-value="boards">Boards</button>
+              <button type="button" aria-pressed={show === "drawings"} onClick={() => setShow("drawings")} data-value="drawings">Drawings</button>
+            </div>
+          </div>
+          {show === "parts" ? (
+            <>
         <div className={s.tableWrap}>
           <table className={s.t}>
             <thead><tr><th>Part</th><th>Name</th><th>Wood</th><th className={s.r}>Qty</th><th className={s.r}>Finished T × W × L</th><th className={s.r}>Cut at</th><th>From</th><th>Note</th></tr></thead>
@@ -68,68 +90,69 @@ export function CutTab({ plan, inv, setInv, meta, invStatus }: { plan: Plan; inv
             </tbody>
           </table>
         </div>
+              <div><span className={`${s.stamp} ${plan.cut.verified ? s.tOk : s.tWarn}`}>{plan.cut.verified ? "Laid out on your measured boards" : "Approximate layout"}</span></div>
         {plan.model.parts.filter((p) => p.bought).length ? <p className={s.hint}>Bought, not cut: {plan.model.parts.filter((p) => p.bought).map((p) => `${p.qty} × ${p.name.toLowerCase()}`).join(", ")}.</p> : null}
         {plan.cut.unplaced.map((u) => <Note key={u.piece.id} tone="risk" title={`${u.piece.label} · ${u.piece.name}`}>{u.why}</Note>)}
         {plan.cut.assumptions.map((a) => <p key={a} className={s.hint}>{a}</p>)}
-      </section>
-
-      <section className={s.card} data-wood-buy="">
-        <div className={s.cardHead}><h2>Wood</h2><span className={s.label}>{roundTo(plan.cut.partsBf, 1)} bd ft in the finished parts · {pctWords(plan.cut.wastePct, 0)} waste</span></div>
-        <div className={s.grid2}>
-          <div style={{ display: "grid", gap: 6 }}>
+            </>
+          ) : null}
+          {show === "boards" ? (
+            <div className={s.colStack} data-wood-diagrams="">
+        <p className={s.hint}>Grey: the checked ends cut off. Red hatching: defects you marked. Each part is drawn at its cut size, its label as in the cut list. The DXF holds each part’s outline at full size for a CNC or laser program — outlines only, no tool paths.</p>
+        <div className={s.boards}>
+          {plan.cut.boards.map((b) => <div key={b.id} className={s.boardSvg} dangerouslySetInnerHTML={{ __html: boardSvg(b) }} />)}
+        </div>
+            </div>
+          ) : null}
+          {show === "drawings" ? (
+            <div className={s.grid3} data-wood-drawings="">
+          {vs.map((v) => <div key={v.name} className={s.boardSvg} dangerouslySetInnerHTML={{ __html: viewSvg(v, 560) }} />)}
+            </div>
+          ) : null}
+        </section>
+        <section className={s.card} data-wood-buy="">
+          <div className={s.cardHead}><h2>Lumber requirements</h2></div>
+          <div className={s.kvs}>
+            <div className={s.kv}><span>Finished volume</span><b>{roundTo(plan.cut.partsBf, 1)} bd ft</b></div>
+            <div className={s.kv}><span>Waste</span><b>{pctWords(plan.cut.wastePct, 0)}</b></div>
+            <div className={s.kv}><span>Rough with waste</span><b>{roundTo(plan.cut.chargedBf, 1)} bd ft</b></div>
+            <div className={s.kv}><span>To buy, in whole boards</span><b>{roundTo(buyBf, 1)} bd ft</b></div>
+          </div>
+          <div className={s.list}>
             <h3>From your inventory</h3>
             {stockBoards.length ? stockBoards.map((b) => <span key={b.id} className={s.soft}>{b.id} · {speciesName(b.species)} {b.label}</span>) : <span className={s.hint}>None of your boards fits — add yours under Wood inventory.</span>}
             {stockBoards.length && meta.id ? <div className={s.headActions}><button type="button" className={`${s.btn} ${s.small}`} disabled={reserved} onClick={reserve} data-wood-reserve="">{reserved ? "Set aside for this project" : "Set these boards aside for this project"}</button><span className={s.hint}>{invStatus}</span></div> : stockBoards.length ? <span className={s.hint}>Save the project to set its boards aside.</span> : null}
           </div>
-          <div style={{ display: "grid", gap: 6 }}>
+          <div className={s.list}>
             <h3>To buy</h3>
             {plan.cut.buy.length ? plan.cut.buy.map((b) => (
               <span key={`${b.species}-${b.quarter}`}><b>{b.what}</b> · {b.boards} board{b.boards === 1 ? "" : "s"} · {b.bf} bd ft · {b.pay !== null ? `about ${money(b.pay)} at the yard (reference)${b.cost !== null && b.cost < b.pay ? `; this job carries ${money(b.cost)}` : ""}` : "price needed"}<br /><span className={s.hint}>{b.note}</span></span>
             )) : <span className={s.hint}>Nothing — it all comes from your boards.</span>}
           </div>
-        </div>
-      </section>
-
-      <section className={s.card} data-wood-diagrams="">
-        <div className={s.cardHead}>
-          <h2>Cutting diagrams</h2>
-          <div className={s.headActions}>
-            <button type="button" className={`${s.btn} ${s.small}`} onClick={() => download(`${slug(plan.design.title)}-cut-list.csv`, cutListCsv(plan.cut, plan.model), "text/csv")}>Cut list · CSV</button>
-            <button type="button" className={`${s.btn} ${s.small}`} onClick={() => download(`${slug(plan.design.title)}-boards.svg`, cutPlanSvg(plan.cut), "image/svg+xml")}>Diagrams · SVG</button>
-            <button type="button" className={`${s.btn} ${s.small}`} data-wood-dxf="" onClick={() => download(`${slug(plan.design.title)}-parts.dxf`, piecesDxf(plan.cut), "application/dxf")}>Part outlines · DXF</button>
-          </div>
-        </div>
-        <p className={s.hint}>Grey: the checked ends cut off. Red hatching: defects you marked. Each part is drawn at its cut size, its label as in the cut list. The DXF holds each part’s outline at full size for a CNC or laser program — outlines only, no tool paths.</p>
-        <div className={s.boards}>
-          {plan.cut.boards.map((b) => <div key={b.id} className={s.boardSvg} dangerouslySetInnerHTML={{ __html: boardSvg(b) }} />)}
-        </div>
-      </section>
-
-      <section className={s.card} data-wood-drawings="">
-        <div className={s.cardHead}>
-          <h2>Drawings</h2>
-          <button type="button" className={`${s.btn} ${s.small}`} onClick={() => download(`${slug(plan.design.title)}-drawings.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="${vs.length * 420}">${vs.map((v, i) => `<g transform="translate(0 ${i * 420})">${viewSvg(v, 600).replace(/^<svg[^>]*>|<\/svg>$/g, "")}</g>`).join("")}</svg>`, "image/svg+xml")}>Drawings · SVG</button>
-        </div>
-        <div className={s.grid3}>
-          {vs.map((v) => <div key={v.name} className={s.boardSvg} dangerouslySetInnerHTML={{ __html: viewSvg(v, 560) }} />)}
-        </div>
-      </section>
+          <div><button type="button" className={s.btn} onClick={goInventory} data-wood-open-inventory=""><Layers aria-hidden="true" />Open the wood inventory</button></div>
+        </section>
+      </div>
     </div>
   );
 }
 
 // ── Build plan ───────────────────────────────────────────────────────────────────────────────────────────────
 
-export function BuildTab({ plan, shop, labels, projectId }: { plan: Plan; shop: ShopProfile; labels: Map<string, string>; projectId: string | null }) {
+export function BuildTab({ plan, shop, labels, projectId, goDesign, goShop }: { plan: Plan; shop: ShopProfile; labels: Map<string, string>; projectId: string | null; goDesign: () => void; goShop: () => void }) {
   // the guide first (2026-11-24): one step at a time, animated, in a beginner's words; the full plan one tap away
   const [view, setView] = React.useState<"guide" | "plan">("guide");
+  const guide = React.useMemo(() => guideFor(plan), [plan]);
+  const stages = guide.reduce((a, g) => a + g.stages.length, 0);
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <div className={s.seg} role="group" aria-label="How to show the plan" data-wood-build-view="" style={{ maxWidth: 520 }}>
+    <div className={s.section}>
+      <SectionHead title="How to build it" sub={`${plan.design.title || "This piece"} · ${guide.length} operation${guide.length === 1 ? "" : "s"} · ${stages} illustrated stage${stages === 1 ? "" : "s"}`}>
+        <button type="button" className={s.btn} onClick={goDesign} data-wood-back-design=""><ArrowLeft aria-hidden="true" />Back to design</button>
+      </SectionHead>
+      <div className={`${s.seg} ${s.segSolid}`} role="group" aria-label="How to show the plan" data-wood-build-view="">
         <button type="button" aria-pressed={view === "guide"} onClick={() => setView("guide")} data-wood-view="guide">Step by step (animated)</button>
         <button type="button" aria-pressed={view === "plan"} onClick={() => setView("plan")} data-wood-view="plan">Full plan &amp; schedule</button>
       </div>
-      {view === "guide" ? <BuildGuide plan={plan} labels={labels} projectId={projectId} /> : <FullPlan plan={plan} shop={shop} labels={labels} />}
+      {view === "guide" ? <BuildGuide plan={plan} guide={guide} labels={labels} projectId={projectId} goShop={goShop} /> : <FullPlan plan={plan} shop={shop} labels={labels} />}
     </div>
   );
 }
@@ -141,7 +164,7 @@ function FullPlan({ plan, shop, labels }: { plan: Plan; shop: ShopProfile; label
   const r = plan.ready;
   let n = 0;
   return (
-    <div style={{ display: "grid", gap: 16 }}>
+    <div className={s.section}>
       <section className={s.card} data-wood-ready="">
         <div className={s.cardHead}>
           <h2>Can your shop build it?</h2>
@@ -227,38 +250,13 @@ export function ProfitTab({ plan, shop, setShop, inv, update, meta, setMeta, sho
   const [saving, setSaving] = React.useState("");
   const cmp = meta.actuals ? compareActual(m, meta.actuals) : null;
   return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <section className={s.card} data-wood-profit="">
-        <div className={s.cardHead}><h2>Profit before production</h2><span className={`${s.stamp} ${m.complete ? s.tOk : s.tWarn}`}>{m.complete ? "Every cost priced" : `${m.missing.length} cost${m.missing.length === 1 ? "" : "s"} not priced`}</span></div>
-        <div className={s.facts}>
-          <div className={s.fact}><span>Selling price{m.qty > 1 ? ` · ${m.qty}` : ""}</span><b>{m.revenue !== null ? money(m.revenue) : "—"}</b></div>
-          <div className={s.fact}><span>Estimated cost</span><b data-wood-total="">{money(m.totalCost)}</b></div>
-          <div className={s.fact}><span>Profit</span><b className={m.profit !== null && m.profit < 0 ? s.tRisk : s.tOk} data-wood-profit-value="">{m.profit !== null ? money(m.profit) : "—"}</b></div>
-          <div className={s.fact}><span>Margin · markup</span><b data-wood-margin="">{m.margin !== null ? pctWords(m.margin) : "—"}</b><span>{m.markup !== null ? `markup ${pctWords(m.markup)}` : ""}</span></div>
-        </div>
-        <p className={s.hint}>Total estimated cost = materials + labor + equipment + consumables + hardware + overhead + outsourcing + contingency. Profit = selling price − cost. Gross project margin = profit ÷ selling price (shown only with a price). Markup = profit ÷ cost. This is the job’s gross margin, not the business’s net profit.</p>
-        <div className={s.row3}>
-          <NumField label="Selling price, each" value={plan.design.sell.price} allowEmpty prefix="$" min={0} max={1000000} step={0.01} onChange={(v) => update((d) => { d.sell.price = v; })} />
-          <NumField label="Target margin" name="target" value={shop.money.targetMarginPct} min={0} max={95} suffix="%" onChange={(v) => setShop({ ...shop, money: { ...shop.money, targetMarginPct: v ?? 30 } })} />
-          <div className={s.field}><span>Price for that margin</span><b style={{ fontSize: 20 }} data-wood-target-price="">{m.priceForTarget !== null ? money(m.priceForTarget) : "—"}</b><small>cost ÷ (1 − {roundTo(m.targetMargin, 2)}){m.qty > 1 ? ", each" : ""}</small></div>
-        </div>
-        {m.warnings.map((w) => <Note key={w.text} tone={w.tone === "rose" ? "risk" : "warn"} title={w.text} />)}
-      </section>
-
-      {sug.length ? (
-        <section className={s.card} data-wood-suggestions="">
-          <div className={s.cardHead}><h2>To improve the margin</h2><span className={s.label}>each worked out on the whole plan</span></div>
-          {sug.map((x) => (
-            <div key={x.id} className={s.machineHead}>
-              <div style={{ minWidth: 0 }}><b>{x.title}</b><div className={s.hint}>{x.text}</div></div>
-              <span style={{ display: "flex", gap: 10, alignItems: "center" }}>{x.gain !== null ? <b className={s.tOk}>+{money(x.gain)}</b> : null}<button type="button" className={`${s.btn} ${s.small}`} data-wood-apply={x.id} onClick={() => update((d) => { const next = x.patch(JSON.parse(JSON.stringify(d))); Object.assign(d, next); })}>Apply</button></span>
-            </div>
-          ))}
-        </section>
-      ) : null}
-
-      <section className={s.card} data-wood-lines="">
-        <div className={s.cardHead}><h2>Every cost</h2><span className={s.hint}>{shopStatus}</span></div>
+    <div className={s.section}>
+      <SectionHead title="Profit" sub="What the job costs against what it sells for, before production.">
+        <span className={`${s.stamp} ${m.complete ? s.tOk : s.tWarn}`}>{m.complete ? "Every cost priced" : `${m.missing.length} cost${m.missing.length === 1 ? "" : "s"} not priced`}</span>
+      </SectionHead>
+      <div className={s.cols}>
+        <section className={s.card} data-wood-lines="">
+          <div className={s.cardHead}><h2>Cost breakdown</h2><span className={s.hint}>{shopStatus}</span></div>
         <div className={s.tableWrap}>
           <table className={s.t}>
             <thead><tr><th>What</th><th>How much</th><th>Price from</th><th className={s.r}>Amount</th></tr></thead>
@@ -278,7 +276,37 @@ export function ProfitTab({ plan, shop, setShop, inv, update, meta, setMeta, sho
           </table>
         </div>
         <p className={s.hint}>Labor comes from the build plan’s hours at each person’s own rate (My woodshop → People). Overhead, contingency, waste and supplies are your own figures (My woodshop → Money). A price typed here is kept in your shop’s price book for every project.</p>
-      </section>
+        </section>
+        <div className={s.colStack}>
+          <section className={s.card} data-wood-profit="">
+            <div className={s.cardHead}><h2>Selling price</h2></div>
+            <div className={s.row2}>
+          <NumField label="Selling price, each" value={plan.design.sell.price} allowEmpty prefix="$" min={0} max={1000000} step={0.01} onChange={(v) => update((d) => { d.sell.price = v; })} />
+          <NumField label="Target margin" name="target" value={shop.money.targetMarginPct} min={0} max={95} suffix="%" onChange={(v) => setShop({ ...shop, money: { ...shop.money, targetMarginPct: v ?? 30 } })} />
+            </div>
+            <div className={s.kvs}>
+              <div className={s.kv}><span>Price for that margin{m.qty > 1 ? ", each" : ""}</span><b data-wood-target-price="">{m.priceForTarget !== null ? money(m.priceForTarget) : "—"}</b></div>
+              <div className={s.kv}><span>Selling price{m.qty > 1 ? ` · ${m.qty}` : ""}</span><b>{m.revenue !== null ? money(m.revenue) : "—"}</b></div>
+              <div className={s.kv}><span>Estimated cost</span><b data-wood-total="">{money(m.totalCost)}</b></div>
+              <div className={s.kv}><span>Profit</span><b className={m.profit !== null && m.profit < 0 ? s.tRisk : s.tOk} data-wood-profit-value="">{m.profit !== null ? money(m.profit) : "—"}</b></div>
+              <div className={s.kv}><span>Margin{m.markup !== null ? ` · markup ${pctWords(m.markup)}` : ""}</span><b data-wood-margin="">{m.margin !== null ? pctWords(m.margin) : "—"}</b></div>
+            </div>
+        {m.warnings.map((w) => <Note key={w.text} tone={w.tone === "rose" ? "risk" : "warn"} title={w.text} />)}
+            <p className={s.hint}>Price for that margin = cost ÷ (1 − {roundTo(m.targetMargin, 2)}). Total estimated cost = materials + labor + equipment + consumables + hardware + overhead + outsourcing + contingency. Profit = selling price − cost. Gross project margin = profit ÷ selling price (shown only with a price). Markup = profit ÷ cost. This is the job’s gross margin, not the business’s net profit.</p>
+          </section>
+      {sug.length ? (
+        <section className={s.card} data-wood-suggestions="">
+          <div className={s.cardHead}><h2>To improve the margin</h2><span className={s.label}>each worked out on the whole plan</span></div>
+          {sug.map((x) => (
+            <div key={x.id} className={s.machineHead}>
+              <div style={{ minWidth: 0 }}><b>{x.title}</b><div className={s.hint}>{x.text}</div></div>
+              <span style={{ display: "flex", gap: 10, alignItems: "center" }}>{x.gain !== null ? <b className={s.tOk}>+{money(x.gain)}</b> : null}<button type="button" className={`${s.btn} ${s.small}`} data-wood-apply={x.id} onClick={() => update((d) => { const next = x.patch(JSON.parse(JSON.stringify(d))); Object.assign(d, next); })}>Apply</button></span>
+            </div>
+          ))}
+        </section>
+      ) : null}
+        </div>
+      </div>
 
       <section className={s.card} data-wood-actuals="">
         <div className={s.cardHead}><h2>Estimated against actual</h2><span className={s.label}>after it is built</span></div>

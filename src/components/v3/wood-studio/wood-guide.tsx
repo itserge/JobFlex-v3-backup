@@ -11,9 +11,9 @@
 // picture, short. "Play the whole build" runs every step. Steps done are ticked and kept in this browser.
 
 import * as React from "react";
+import { ArrowLeft, ArrowRight, Pause, Play, RotateCcw } from "lucide-react";
 import type { planProject } from "@/lib/wood/plan";
-import { GLOSSARY, guideFor, progressOf, termsIn, type GuideStep } from "@/lib/wood/guide";
-import { PHASES } from "@/lib/wood/operations";
+import { GLOSSARY, progressOf, termsIn, type GuideStep } from "@/lib/wood/guide";
 import { patternSvg } from "@/lib/wood/shopSvg";
 import { minutesWords } from "@/lib/wood/units";
 import { Wood3D } from "./wood-3d";
@@ -66,8 +66,8 @@ function storeKey(projectId: string | null, plan: Plan): string {
   return `jobflex:wood-guide:${projectId ?? `${plan.design.kind}-${plan.design.title}`}`;
 }
 
-export function BuildGuide({ plan, labels, projectId }: { plan: Plan; labels: Map<string, string>; projectId: string | null }) {
-  const guide = React.useMemo(() => guideFor(plan), [plan]);
+/** The guide's steps are worked out once by the Build plan section (it counts them in its head) and handed in. */
+export function BuildGuide({ plan, guide, labels, projectId, goShop }: { plan: Plan; guide: GuideStep[]; labels: Map<string, string>; projectId: string | null; goShop: () => void }) {
   const [at, setAt] = React.useState(0);
   const [stageAt, setStageAt] = React.useState(0);
   /** The whole build is playing: every stage of every step, one after another. */
@@ -155,46 +155,39 @@ export function BuildGuide({ plan, labels, projectId }: { plan: Plan; labels: Ma
   const pattern = React.useMemo(() => (board ? patternSvg(board, 300) : null), [board]);
   if (!step || !sub) return <p className={s.hint}>No steps yet.</p>;
   const pct = Math.round(progressOf(guide, done) * 100);
-  const phases = PHASES.filter((ph) => guide.some((g) => g.phase === ph.id));
   const what = plan.design.kind === "table" ? "table" : plan.design.kind === "board" ? (plan.design.board.use === "counter" ? "countertop" : plan.design.board.use === "block" ? "butcher block" : "board") : "box";
   return (
     <section className={s.guide} data-wood-guide="">
-      <div className={s.guideTop}>
-        <div style={{ minWidth: 0 }}>
-          <span className={s.kicker}>Build it, step by step · step {i + 1} of {guide.length}</span>
-          <h2 className={s.guideTitle}>{step.title}</h2>
-        </div>
-        <div className={s.headActions}>
-          <button type="button" className={s.btn} onClick={() => go(i - 1)} disabled={i === 0} data-wood-guide-prev="">◀ Back</button>
-          <button type="button" className={`${s.btn} ${s.primary}`} onClick={() => { if (!playing && i >= guide.length - 1 && k >= stages.length - 1) go(0); setPlaying((v) => !v); }} data-wood-guide-play="" aria-pressed={playing}>{playing ? "❚❚ Pause" : "▶ Play the whole build"}</button>
-          <button type="button" className={s.btn} onClick={() => go(i + 1)} disabled={i >= guide.length - 1} data-wood-guide-next="">Next step ▶</button>
-        </div>
-      </div>
-      <div className={s.phaseBar} role="list" aria-label="The build's stages">
-        {phases.map((ph) => {
-          const list = guide.filter((g) => g.phase === ph.id);
-          const first = guide.indexOf(list[0]);
-          const on = step.phase === ph.id;
-          const all = list.every((g) => done.has(g.id));
-          return (
-            <button key={ph.id} type="button" role="listitem" className={s.phaseSeg} style={{ flexGrow: list.length }} data-on={on ? "" : undefined} data-done={all ? "" : undefined} onClick={() => { setPlaying(false); go(first); }}>
-              <span>{ph.label}</span>
-              <i style={{ width: `${(list.filter((g) => done.has(g.id)).length / list.length) * 100}%` }} />
-            </button>
-          );
-        })}
-      </div>
       <div className={s.guideGrid}>
-        <div className={s.guideLeft}>
+        <nav className={s.ops} aria-label="Every operation" data-wood-ops="">
+          <div className={s.opsHead}><span>Operations</span><span>{guide.length}</span></div>
+          <ol className={s.opsList}>
+            {guide.map((g, n) => (
+              <li key={g.id}>
+                <button type="button" aria-current={n === i ? "step" : undefined} data-done={done.has(g.id) ? "" : undefined} data-phase={g.phase} data-wood-op={n + 1} onClick={() => { setPlaying(false); go(n); }}>
+                  <i>{done.has(g.id) ? "✓" : String(g.n).padStart(2, "0")}</i>
+                  <span>{g.title}</span>
+                  {g.blocked ? <span className={s.opsTag}>Tool</span> : null}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </nav>
+        <article className={s.opPanel} data-wood-guide-step={step.id}>
+          <header className={s.opHead}>
+            <div className={s.opKicker}>
+              <span>Operation {i + 1} of {guide.length}</span>
+              <span className={s.phaseChip}>{step.phaseLabel}</span>
+              <Level n={step.level} />
+              <span>{minutesWords(step.laborMin)} of work{step.people > 1 ? " · 2 people" : ""}</span>
+            </div>
+            <h2 className={s.guideTitle}>{step.title}</h2>
+          </header>
           <div className={s.guideStage} data-wood-guide-view={sub.shot ? "shop" : "piece"}>
             {sub.shot
               ? <WoodShop3D shot={sub.shot} model={plan.model} design={plan.design} onLoop={advance} ariaLabel={`${step.title}: ${sub.title}`} />
               : <Wood3D model={plan.model} design={plan.design} labels={labels} explode={0} backdrop="studio" quality="work" stage={sub.piece ?? step.stage} ariaLabel={`${step.title}: ${sub.title}`} />}
             {sub.tool ? <div className={s.toolChip} data-wood-guide-tool=""><span>You’ll use</span>{sub.tool}</div> : null}
-            <div className={s.guideCaption} data-wood-guide-caption="">
-              <b>{k + 1}</b>
-              <div><strong>{sub.title}</strong><span><Glossed text={sub.text} open={term} setOpen={setTerm} /></span></div>
-            </div>
             {cheer ? (
               <div className={s.cheer} data-wood-cheer="">
                 {Array.from({ length: 28 }, (_, n) => <i key={n} style={{ left: `${(n * 37) % 100}%`, animationDelay: `${(n % 7) * 0.12}s` }} />)}
@@ -202,26 +195,28 @@ export function BuildGuide({ plan, labels, projectId }: { plan: Plan; labels: Ma
               </div>
             ) : null}
           </div>
+          <div className={s.guideCaption} data-wood-guide-caption="">
+            <b>Stage {k + 1} of {stages.length}</b>
+            <div><strong>{sub.title}</strong><span><Glossed text={sub.text} open={term} setOpen={setTerm} /></span></div>
+          </div>
           <ol className={s.stageStrip} aria-label="This step, stage by stage" data-wood-stages="">
             {stages.map((st, n) => (
               <li key={`${step.id}-${n}`}>
                 <button type="button" aria-current={n === k ? "step" : undefined} data-past={n < k ? "" : undefined} onClick={() => { setAuto(false); setPlaying(false); setStageAt(n); }} data-wood-stage={n + 1}>
-                  <b>{n + 1}</b>
+                  <b>{n + 1}.</b>
                   <span>{st.title}</span>
                 </button>
               </li>
             ))}
-            <li>
-              <button type="button" className={s.stageReplay} onClick={() => { setStageAt(0); setAuto(true); }} data-wood-stage-replay="" aria-label="Play this step's stages again">↻</button>
-            </li>
           </ol>
-        </div>
-        <article className={s.stepCard} data-wood-guide-step={step.id}>
-          <div className={s.stepMeta}>
-            <span className={s.phaseChip}>{step.phaseLabel}</span>
-            <Level n={step.level} />
-            <span className={s.label}>{minutesWords(step.laborMin)} of work{step.people > 1 ? " · 2 people" : ""}</span>
+          <div className={s.opNav}>
+            <button type="button" className={s.btn} onClick={() => go(i - 1)} disabled={i === 0} data-wood-guide-prev=""><ArrowLeft aria-hidden="true" />Back</button>
+            <button type="button" className={s.btn} onClick={() => { if (!playing && i >= guide.length - 1 && k >= stages.length - 1) go(0); setPlaying((v) => !v); }} data-wood-guide-play="" aria-pressed={playing}>{playing ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}{playing ? "Pause" : "Play the whole build"}</button>
+            <button type="button" className={s.btn} onClick={() => { setStageAt(0); setAuto(true); }} data-wood-stage-replay=""><RotateCcw aria-hidden="true" />Replay this step</button>
+            <button type="button" className={s.btn} onClick={() => go(i + 1)} disabled={i >= guide.length - 1} data-wood-guide-next="">Next step<ArrowRight aria-hidden="true" /></button>
           </div>
+          <div className={s.opBody}>
+            <div>
           {step.blocked ? <Note tone="risk" title="Your shop doesn't have a tool for this yet">{step.how}. See “Full plan” for what would unblock it.</Note> : (
             <div className={s.stepBlock}>
               <span className={s.label}>In your shop</span>
@@ -240,26 +235,26 @@ export function BuildGuide({ plan, labels, projectId }: { plan: Plan; labels: Ma
               <div className={s.patternPic} dangerouslySetInnerHTML={{ __html: pattern }} />
             </div>
           ) : null}
+            </div>
+            <div>
           {step.tip ? <div className={s.tipBox}><b>Pro tip</b><p><Glossed text={step.tip} open={term} setOpen={setTerm} /></p></div> : null}
           {step.mistake ? <div className={s.oopsBox}><b>Don’t</b><p>{step.mistake}</p></div> : null}
           {step.safety.map((x) => <div key={x} className={s.safeBox}><b>Safety</b><p>{x}</p></div>)}
           {step.waitMin ? <p className={s.waitLine}>Then wait {minutesWords(step.waitMin)}{step.waitWhy ? ` — ${step.waitWhy}` : ""}.</p> : null}
+            </div>
+          </div>
+          <footer className={s.opFoot}>
+            <div>
+              {step.blocked ? <><span className={s.tRisk} style={{ fontWeight: 700 }}>A tool is missing for this step.</span><button type="button" className={s.quiet} onClick={goShop} data-wood-review-equipment="">Review equipment</button></> : null}
+              <div className={s.progressLine}><i style={{ width: `${pct}%` }} /><span>{pct}% built</span></div>
+            </div>
           <label className={s.doneCheck}>
             <input type="checkbox" checked={done.has(step.id)} onChange={(e) => { const next = new Set(done); if (e.target.checked) next.add(step.id); else next.delete(step.id); keep(next); if (e.target.checked && i < guide.length - 1 && !playing) setTimeout(() => go(i + 1), 450); }} data-wood-guide-done="" />
             I did this step
           </label>
-          <div className={s.progressLine}><i style={{ width: `${pct}%` }} /><span>{pct}% built</span></div>
+          </footer>
         </article>
       </div>
-      <ol className={s.stepStrip} aria-label="Every step">
-        {guide.map((g, n) => (
-          <li key={g.id}>
-            <button type="button" aria-current={n === i ? "step" : undefined} data-done={done.has(g.id) ? "" : undefined} data-phase={g.phase} onClick={() => { setPlaying(false); go(n); }} title={g.title}>
-              {done.has(g.id) ? "✓" : g.n}
-            </button>
-          </li>
-        ))}
-      </ol>
       <p className={s.hint}>Drag the picture to look round it; scroll to zoom. Words with a dotted line explain themselves — tap one. The tools are drawn as likenesses; the sizes on the tags are your plan’s. Change the design or your machines and the steps change with it.</p>
     </section>
   );

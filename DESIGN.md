@@ -944,26 +944,49 @@ monthly" is one 12px line (weight 600) under the price.
   counts.
 - Wood Studio (owner, 2026-11-20 — "one more tool … go deep and let's build it
   for admin only to test"; [wood-studio](src/components/v3/wood-studio/wood-studio.tsx),
-  [styles](src/components/v3/wood-studio/wood-studio.module.css)). One page,
-  one layout tree: a head (the walnut `--tool-wood` mark, the project's name in
-  30px 900 caps, an "Admin test" stamp, Projects / New design… / Save), then the
-  sections as one framed tab strip (Design · Cut list & drawings · Build plan ·
-  Profit · My woodshop · Wood inventory · Wood library) — the open tab on paper
-  with a 3px walnut bar at its foot, a framed count beside Build plan (blocked /
-  to confirm, rose when blocked) and Profit (the margin). Design is the deck
-  studio's composition: the numbered white cards in a 470px left column (400px
-  under 1180px), the 3D a sticky block on the right with its buttons in white
-  1.5px-ink plates over the picture's foot (Pull apart, Photo mode and its
-  studio / warm / dark grounds, Reset view, Save picture) and a four-cell facts
-  strip under it (size, wood, labor · elapsed, cost · margin). The other
-  sections are full-width cards; the build plan is one framed list of steps
-  grouped under mono phase bands, each with a numbered square in its state's
-  tone (emerald ok, amber to confirm, rose blocked), its way, its minutes and a
-  thin bar of where it falls in the elapsed days (amber hatching for the wait).
-  Under 960px the 3D moves above the form; at <=768px it is 360px tall, the facts
-  two by two, every control 44px. The 3D's ground is a warm light grey studio
-  sweep; the wood is painted grain under physically based light, never a
-  photograph, and the page says real wood will differ.
+  [styles](src/components/v3/wood-studio/wood-studio.module.css)). Redrawn
+  2026-11-25 from the owner's own design file ("don't change any logic … just
+  the way it looks. So make it like this"): the arrangement is the design's, the
+  type and colours stay the shell's (Inter and the tokens — the design's narrow
+  headings are Inter 900). One page, one layout tree. The head: a walnut
+  `--tool-wood` caps line "Wood Studio", the piece's name in 30–46px 900 (as
+  typed, not caps) with a pencil while it is not saved yet, then one grey line
+  "Table / Black walnut / ● Unsaved design" (the dot amber, emerald once saved)
+  and the "Admin test" stamp; on the right Projects, New design…, and the blue
+  Save design, each with its sign. Under it the seven sections as one bar in a
+  1px ink frame (Design · Cut list & drawings · Build plan · Profit · My
+  woodshop · Wood inventory · Wood library), each with a sign, the open one in
+  ink with white letters over a 3px `--accent-bright` line; a framed count
+  beside Build plan (blocked / to confirm) and Profit (the margin). Panels are
+  white in a 1px ink frame with a ruled head (17px 900 caps); buttons are quiet
+  white 1px-ink plates in 13px 650, one blue per group; a choice of a few is a
+  grey track whose chosen key is white in an ink ring; a section's own views
+  are underlined words (My woodshop: Equipment · Team · Overhead & prices;
+  Wood inventory: On hand · To buy). Design: on the left the brief (a walnut
+  bar on its top edge, an "AI" bug, the words box, Say it / Add a photo, the
+  blue Design it on the right, two examples and "Try an example 6") over one
+  "Design properties" panel of four parts that open and close — Dimensions and
+  Material & finish open, Shape & construction and Pricing closed, each closed
+  part saying what is in it on its bar; on the right, sticky, the "Model view"
+  panel (the blue "Show me how to build it" in its head, + Add at the picture's
+  lower left, an icon bar at its lower right for undo, redo, reset view and
+  save picture, and under the picture the switches Handles / Pull apart / Photo
+  mode in blue words) and "Project overview": four tiles (cut list, rough
+  lumber, labor · elapsed, estimated cost) and one line saying whether the shop
+  can build it, amber when not, with "Review plan". Build plan: "How to build
+  it" with the count of operations and stages and "Back to design"; every
+  operation numbered in a list on the left (the open one on `--accent-soft`
+  behind a blue edge, a rose "Tool" where the shop lacks one), the open one in
+  a panel on the right — its number, phase and minutes, its name, the picture,
+  "Stage 1 of 3", the stages as buttons (the one on screen in ink), Back / Play
+  the whole build / Replay this step / Next step, then the words (in your shop,
+  why, pro tip, don't) and a foot with the progress and "I did this step". Cut
+  list and Profit are two columns, the table on the left and the figures on the
+  right as ruled name–figure lines. Under 960px everything is one column (the
+  brief, the model and its numbers, then the properties; the picture above the
+  list of operations); at <=768px every control is 44px. The 3D's ground is a
+  warm light grey studio sweep; the wood is painted grain under physically
+  based light, never a photograph, and the page says real wood will differ.
 - A lawn proposal opened again in the estimator (owner, 2026-11-17 — "when the
   proposal is already converted … give me the option to edit, to come back
   with the map"). Under the tabs, one soft-yellow bar with an 8px yellow left
