@@ -16,7 +16,7 @@
 import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { canOpen } from "./nav-map";
+import { canOpen, isLimitedRole } from "./nav-map";
 import { useNavIdentity, useNavLocked } from "./nav-role";
 import { ACTIVE_ENGINE_HREFS } from "@/components/v3/estimators-blueprint/estimators-data";
 import { NotificationBell } from "./notification-bell";
@@ -86,7 +86,9 @@ export function Topbar() {
         <svg className="ic">
           <use href="#i-search" />
         </svg>
-        <span className="search-ph">Search clients, proposals, leads…</span>
+        {/* The palette searches records for the office roles only (command-palette, audit WORK-010) — the field
+            promises no more than it finds. */}
+        <span className="search-ph">{role && !isLimitedRole(role) ? "Search clients, proposals, leads…" : "Search pages and tools…"}</span>
       </button>
 
       {/* Watch tutorials — in the middle of the bar's free room (its auto margin and the right group's split it), in

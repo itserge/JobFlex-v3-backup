@@ -34,7 +34,7 @@ import "@/components/v3/blueprint-shell/filter-bar.css";
  * The behavior module takes both as its starting state and then keeps itself in
  * step with the database through the lead server actions.
  */
-export function LeadsContent({ leads: allLeads, offers: allOffers }: { leads: Lead[]; offers: Offer[] }) {
+export function LeadsContent({ leads: allLeads, offers: allOffers, orgId }: { leads: Lead[]; offers: Offer[]; orgId?: string }) {
   const metaOnly = useSearchParams().get("imported") === "meta";
   const leads = useMemo(() => metaOnly ? allLeads.filter(isMetaImportedLead) : allLeads, [allLeads, metaOnly]);
   const offers = useMemo(() => metaOnly ? [] : allOffers, [allOffers, metaOnly]);
@@ -42,7 +42,7 @@ export function LeadsContent({ leads: allLeads, offers: allOffers }: { leads: Le
   // `useBlueprintContent` re-runs whenever `init` changes identity, and a re-run
   // tears the page down and replays the whole reveal cascade — so the init has
   // to stay referentially stable for the life of the mount.
-  const seedRef = useRef({ leads, offers });
+  const seedRef = useRef({ leads, offers, orgId });
   const handleRef = useRef<LeadsHandle | null>(null);
   const routerRef = useRef(useRouter());
   // The identity of the last props the behavior module has already seen. It
@@ -53,6 +53,7 @@ export function LeadsContent({ leads: allLeads, offers: allOffers }: { leads: Le
     const dispose = initLeadsContent(content, {
       leads: seedRef.current.leads,
       offers: seedRef.current.offers,
+      orgId: seedRef.current.orgId,
       refresh: () => routerRef.current.refresh(),
       navigate: (href) => routerRef.current.push(href as Route),
       onReady: (handle) => {
@@ -94,7 +95,14 @@ export function LeadsContent({ leads: allLeads, offers: allOffers }: { leads: Le
         <button className="ptab active" type="button" data-tab="all">
           My leads<span className="ptab-count" data-count="all">0</span>
         </button>
-        <button className="ptab" type="button" data-tab="incoming">
+        {/* "New" is a stage of My leads; Incoming is a decision still to make (audit WORK-001) — the tab says so
+            when it is pointed at. */}
+        <button
+          className="ptab"
+          type="button"
+          data-tab="incoming"
+          title="Leads the JobFlex Lead Center sent you, waiting for you to accept or decline"
+        >
           Incoming<span className="ptab-count" data-count="incoming">0</span>
           {/* Filled by the behavior module: anything in this queue arrived from
               the Lead Center, which is the one thing a bare count cannot say. */}
@@ -128,7 +136,9 @@ export function LeadsContent({ leads: allLeads, offers: allOffers }: { leads: Le
           </div>
           <div className="flt-drop" id="lSrcDd" hidden>
             <button className="flt-drop-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="lSrcMenu">
-              <span className="flt-key">Source:</span>
+              {/* "Your sources", not "Source": its count is the shop's own leads only, so "All 26" beside
+                  "Source: All 24" read as two different answers (audit WORK-001). */}
+              <span className="flt-key">Your sources:</span>
               <span className="flt-face"></span>
               <svg className="ic">
                 <use href="#i-chev" />
@@ -340,6 +350,10 @@ export function LeadsContent({ leads: allLeads, offers: allOffers }: { leads: Le
             <div className="mf-err mf-err--boxed is-hidden" id="impErr" role="alert"></div>
             <div className="staged-body">
               <div id="stagedList"></div>
+              {/* Audit WORK-007: say what happens to a staged batch on leaving — it stays (this tab only). */}
+              <p className="staged-keep is-hidden" id="stagedKeep">
+                Not imported yet. These stay here if you leave this page, until you import or remove them.
+              </p>
               <div className="staged-empty" id="stagedEmpty">
                 <svg className="ic"><use href="#i-userplus" /></svg>
                 <b>Nothing staged yet</b>

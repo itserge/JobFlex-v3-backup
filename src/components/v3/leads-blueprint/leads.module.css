@@ -1646,6 +1646,8 @@
 }
 .bp :global(.content .staged-empty .ic) { width: 22px; height: 22px; color: var(--muted-faint); }
 .bp :global(.content .staged-empty b) { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+/* Under the staged rows: they are kept on leaving (audit WORK-007). */
+.bp :global(.content .staged-keep) { margin: 0; padding: 10px 14px 12px; border-top: 1.5px solid var(--hair-soft); font-size: 11.5px; line-height: 1.4; color: var(--muted); }
 .bp :global(.content .staged-empty span) { max-width: 36ch; font-size: 12px; line-height: 1.5; color: var(--muted-light); }
 .bp :global(.content .st-row) { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1.5px solid var(--hair-soft); }
 .bp :global(.content .st-row:last-child) { border-bottom: none; }
