@@ -1210,3 +1210,22 @@
   .jf-deck-v1 .v1-pd-pip-btn { width: 44px; height: 44px; }
   .jf-deck-v1 .v1-pd-go { min-height: 44px; }
 }
+
+/* ── A structure on its own floor, seen from above (deck-v1-own-plan, 2026-11-27 — owner: "the gazebo on the slab away
+   from the house … moving toggles from the map, it doesn't react on a 3D"). Its outline on a 1-ft grid in the view
+   that shows the house and the deck when there is a deck: the posts, the sizes, blue handles that set them. ── */
+.jf-deck-v1 .v1-own-plan { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; background: var(--paper-deep); }
+.jf-deck-v1 .v1-own-plan-svg { display: block; flex: 1 1 auto; width: 100%; min-height: 0; touch-action: none; user-select: none; }
+.jf-deck-v1 .v1-own-plan-grid { stroke: var(--ink-line); }
+.jf-deck-v1 .v1-own-plan-grid.is-four { stroke: color-mix(in srgb, var(--ink) 20%, transparent); }
+.jf-deck-v1 .v1-own-plan-house { fill: color-mix(in srgb, var(--ink) 8%, var(--paper)); stroke: var(--ink); }
+.jf-deck-v1 .v1-own-plan-wall { stroke: var(--ink); }
+.jf-deck-v1 .v1-own-plan-shape { fill: color-mix(in srgb, var(--accent) 14%, var(--paper-deep)); stroke: var(--accent); stroke-linejoin: round; }
+.jf-deck-v1 .v1-own-plan-post { fill: var(--paper-deep); stroke: var(--ink); }
+.jf-deck-v1 .v1-own-plan-dim { stroke: var(--ink-muted); }
+.jf-deck-v1 .v1-own-plan-word { fill: var(--ink); font-family: var(--font-mono); font-weight: 700; }
+.jf-deck-v1 .v1-own-plan-size { fill: var(--accent-ink); font-family: var(--font-mono); font-weight: 600; }
+.jf-deck-v1 .v1-own-plan-handle { fill: var(--paper-deep); stroke: var(--accent); cursor: grab; }
+.jf-deck-v1 .v1-own-plan-handle:hover, .jf-deck-v1 .v1-own-plan-handle.is-on { fill: var(--accent); cursor: grabbing; }
+.jf-deck-v1 .v1-own-plan-handle:focus-visible { outline: none; stroke: var(--ink); }
+.jf-deck-v1 .v1-own-plan-hint { padding: 8px 12px; border-top: 1px solid var(--ink-line); color: var(--ink-soft); font-size: 13px; line-height: 1.45; }
