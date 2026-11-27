@@ -3,7 +3,7 @@
 // the switch between the five estimators (./cards) with "Describe it instead" for everything else. The picture
 // marks (Pic) are the cards' and the portal box's. Server-safe: plain anchors, no state.
 import Link from "next/link";
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { PORTAL_PATH, type PortalTrade } from "@/lib/home/portalPrice";
 import { priceCards, type PriceCardKey } from "./cards";
 import s from "./price.module.css";
@@ -66,8 +66,7 @@ export function PriceChrome({ at, house, children }: { at: PortalTrade; house: b
       <header className={s.top}>
         <div className={s.topIn}>
           <Link className={s.brand} href={PORTAL_PATH} prefetch={false} aria-label="JobFlex Homeowner portal">
-            <BrandMark />
-            JobFlex
+            <BrandLockup name="JobFlex" />
             <span className={s.portalTag}>Homeowner portal</span>
           </Link>
           <Link className={s.topLink} href={PORTAL_PATH} prefetch={false} data-portal-back>

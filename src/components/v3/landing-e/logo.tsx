@@ -1,10 +1,12 @@
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 
-/* The full lockup: the JobFlex mark (components/brand/BrandMark) in the box the
-   old mark held (.lp-mark-box, sized by --lp-mark-size in landing-e.css), the blueprint's flat ink plate, the JOBFLEX wordmark and the
-   CONTRACTOR OS kicker in sky. `dark` is for placement on an already-dark
-   surface, where the plate would disappear — there the mark goes to paper and
-   the plate is dropped. */
+/* The full lockup: the JobFlex mark beside JOBFLEX / CONTRACTOR OS
+   (components/brand/BrandLockup sizes the mark from the text: cap top of
+   JOBFLEX to the baseline of the kicker), on the blueprint's flat ink plate,
+   the kicker in sky. `dark` is for placement on an already-dark surface, where
+   the plate would disappear; there the plate is dropped. The plate keeps the
+   height the old, taller mark gave it (min-height in landing-e.css), so
+   nothing around a lockup moved. */
 export function Logo({
   dark = false,
   className = "",
@@ -12,24 +14,9 @@ export function Logo({
   dark?: boolean;
   className?: string;
 }) {
-  if (dark) {
-    return (
-      <span className={`lp-brand lp-brand--bare ${className}`}>
-        <BrandMark tone="paper" className="lp-mark-box" />
-        <span className="lp-brand-txt">
-          <span className="lp-brand-name">JOBFLEX</span>
-          <span className="lp-brand-sub">Contractor OS</span>
-        </span>
-      </span>
-    );
-  }
   return (
-    <span className={`lp-brand ${className}`}>
-      <BrandMark tone="paper" className="lp-mark-box" />
-      <span className="lp-brand-txt">
-        <span className="lp-brand-name">JOBFLEX</span>
-        <span className="lp-brand-sub">Contractor OS</span>
-      </span>
+    <span className={`lp-brand${dark ? " lp-brand--bare" : ""}${className ? ` ${className}` : ""}`}>
+      <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" textClassName="lp-brand-txt" nameClassName="lp-brand-name" subClassName="lp-brand-sub" />
     </span>
   );
 }

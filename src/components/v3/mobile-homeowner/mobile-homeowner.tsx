@@ -70,7 +70,7 @@
 // owner rather than silently localised — see the report.
 
 import "./mobile-homeowner.css";
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { MobileHomeownerSprite } from "./mobile-homeowner-sprite";
@@ -211,11 +211,7 @@ export function MobileHomeowner({ prefill = null, house = false }: { prefill?: W
 
       <nav className="nav">
         <a className="brand" href="#jfmh-top" aria-label="JobFlex home">
-          <BrandMark tone="paper" className="brand-mark" />
-          <span className="nav-txt">
-            <span className="brand-txt">JOBFLEX</span>
-            <span className="nav-tag">Homeowner Portal</span>
-          </span>
+          <BrandLockup tone="paper" name="JOBFLEX" sub="Homeowner Portal" textClassName="nav-txt" nameClassName="brand-txt" subClassName="nav-tag" />
         </a>
         <Link className="nav-cta" href="/">
           For contractors
@@ -568,8 +564,7 @@ export function MobileHomeowner({ prefill = null, house = false }: { prefill?: W
 
       <footer className="foot">
         <div className="foot-b">
-          <BrandMark tone="paper" className="brand-mark" />
-          <span>JobFlex</span>
+          <BrandLockup tone="paper" name="JobFlex" />
         </div>
         <div className="foot-links">
           <Link className="lead" href="/">

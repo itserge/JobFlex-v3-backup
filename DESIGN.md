@@ -266,14 +266,22 @@ email picture, every icon) by `node scripts/brand-icons.mts`. No raster of the
 mark and no drawn letter "J" or "JF" stands in for it anywhere: the sidebars,
 top bars, landing lockups, sign-in pages, portals, app previews, the email
 header of JobFlex's own letters and the favicons all use it. Its colours are
-`--mark-ink` / `--mark-paper`. Each placement keeps the box the old mark held,
-so the glyph is fitted inside it and nothing beside it moves. The text beside
-it ("JOBFLEX", "CONTRACTOR OS") is unchanged. Only the 16 and 32 px icons open
-the gap between the forms a little. A new icon file takes a new name, because
-browsers and mail clients cache an icon by its address.
+`--mark-ink` / `--mark-paper`.
+Beside words the mark is sized FROM the words (owner, 2026-11-26), always
+through [BrandLockup](src/components/brand/BrandLockup.tsx): beside two lines
+(JOBFLEX / CONTRACTOR OS) it runs from the cap top of the first line to the
+baseline of the second; beside one line ("JobFlex") it is 1.3 × the cap
+height, centred on the line; the gap to the words is a third of its height.
+A placement gives only the text sizes (`--lk-name`, `--lk-sub`, `--lk-lines`),
+never a size for the mark. Headers, bars, plates and footers keep the height
+(and, where something stands beside them, the width) the old, taller mark gave
+them, the lockup centred in it. The mark alone (a folded rail, a square tile
+on a sign-in page or a portal, an icon) keeps its size. Only the 16 and 32 px
+icons open the gap between the forms a little. A new icon file takes a new
+name, because browsers and mail clients cache an icon by its address.
 The sign-in pages (register, login, forgot, reset, invite, worker invite,
-phone login) carry that mark, not a drawn "J" square: 24px of box beside a
-20px "JobFlex" (22px on a phone), 8px apart, centred on the letters. The custom plan is a card in the row on the plan step and the
+phone login) carry that lockup, not a drawn "J" square: the mark 1.3 × the cap
+of a 20px "JobFlex". The custom plan is a card in the row on the plan step and the
 upgrade page; on the landing and /pricing it stays the wide "Build your plan"
 plate under the row.
 The signup plan step on a phone (≤768px, owner 2026-10-14; it replaced the

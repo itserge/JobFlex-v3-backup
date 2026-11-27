@@ -557,6 +557,16 @@ body:has(.jf-blueprint) {
 
   .jf-blueprint[data-sb="fold"] .sb-head { justify-content: center; padding: 0; }
   .jf-blueprint[data-sb="fold"] .sb-head-txt { display: none; }
+  /* The mark alone on the rail keeps the box and the top it had before the
+     lockup (BrandLockup) sized it from the text: the old ink's 0.3462 × 0.4253
+     of --mark-size, its top at --mark-top. */
+  .jf-blueprint[data-sb="fold"] .sb-head .jf-lockup { align-self: stretch; }
+  .jf-blueprint[data-sb="fold"] .sb-head .jf-lockup-mark.sb-mark-box {
+    align-self: flex-start;
+    margin-top: calc(var(--mark-top) - 0.5px);
+    width: calc(var(--mark-size) * 0.3462 + 1px);
+    height: calc(var(--mark-size) * 0.4253 + 1px);
+  }
 
   /* Section names become the rule between groups. */
   .jf-blueprint[data-sb="fold"] .sb-sec-label {

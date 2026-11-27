@@ -2,8 +2,7 @@ import { MARK_PATH, MARK_VIEWBOX } from "@/lib/brand/mark";
 import "./brand-mark.css";
 
 /* THE JOBFLEX MARK (owner, 2026-11-26). This is the one component that draws it
-   in the app: the sidebars and top bars, the landing and public pages, the
-   sign-in pages, the portals and the drawn app previews. The geometry lives in
+   in the app (BrandLockup draws it through this one too). The geometry lives in
    lib/brand/mark.ts, and the files (icons, email, avatars) in public/brand/ are
    written from it.
 
@@ -11,11 +10,12 @@ import "./brand-mark.css";
    `tone="ink"` for a light surface, `tone="paper"` for a dark one, or
    `tone="tile"` for the white mark on the black square (an avatar or app icon).
 
-   The box is the footprint the old J held, so nothing around it moves. A
-   placement sets the height through --jf-mark-h, or sizes the box with its
-   own class. The glyph sits centred inside the box at its own proportions.
-   Decorative, because the wordmark or the link's label names the brand; pass
-   `label` when the mark stands alone. */
+   This is the mark ALONE (a square tile, a folded rail, a preview): its box
+   is the old J's footprint, set through --jf-mark-h or the placement's own
+   class, the glyph centred in it at its own proportions. Beside words, use
+   BrandLockup, which sizes the mark from the text. Decorative, because the
+   wordmark or the link's label names the brand; pass `label` when the mark
+   stands alone. */
 export function BrandMark({
   tone = "ink",
   className = "",

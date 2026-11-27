@@ -20,10 +20,11 @@
 .desk { display: grid; grid-template-columns: 236px minmax(0, 1fr); height: 100%; }
 .side { display: flex; flex-direction: column; min-height: 0; background: var(--paper); border-right: 1px solid var(--ink); }
 /* The brand and the top bar keep one height, as in the app; both give a little on a short screen. */
-.brand { display: flex; align-items: center; gap: 11px; height: clamp(44px, 6vh, 54px); flex: 0 0 auto; padding: 0 22px; background: var(--ink); color: #fff; }
-.mark { --jf-mark-h: 20px; }
-.brandName { font-size: 15px; font-weight: 900; line-height: 1; letter-spacing: 0.02em; text-transform: uppercase; }
-.brandName small, .pBrand small { display: block; margin-top: 4px; font-family: var(--mono); font-size: 8.5px; font-weight: 700; letter-spacing: 0.28em; color: var(--sky); }
+/* The lockup as in the app's sidebar (components/brand/BrandLockup): the mark from the cap top of JOBFLEX to the
+   baseline of CONTRACTOR OS, from these text sizes. */
+.brand { --lk-name: 15px; --lk-sub: 8.5px; --lk-lines: 4px; display: flex; align-items: center; height: clamp(44px, 6vh, 54px); flex: 0 0 auto; padding: 0 22px; background: var(--ink); color: #fff; }
+.brandName { font-weight: 900; letter-spacing: 0.02em; text-transform: uppercase; }
+.brandSub { font-family: var(--mono); font-weight: 700; letter-spacing: 0.28em; text-transform: uppercase; color: var(--sky); }
 /* THE WHOLE SIDEBAR IN VIEW (owner, 2026-10-22). The app's sidebar scrolls; this picture shows every row at once: the
    rows share the height there is — up to the app's own row heights on a tall screen, tighter on a laptop — so all five
    sections, Work to Money, are always on screen. */
@@ -149,11 +150,11 @@
   .phone { position: relative; display: flex; flex-direction: column; height: 100%; }
   .scrim { background: rgba(10, 12, 16, 0.42); }
 }
-.pTop { display: flex; align-items: center; gap: 10px; height: 64px; flex: 0 0 auto; padding: 0 14px; background: var(--ink); color: #fff; }
-.pMark { --jf-mark-h: 22px; }
+.pTop { --lk-name: 18px; --lk-sub: 8.5px; --lk-lines: 4px; display: flex; align-items: center; gap: 10px; height: 64px; flex: 0 0 auto; padding: 0 14px; background: var(--ink); color: #fff; }
 .pBtn { position: relative; display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 auto; border: 1.5px solid rgba(255, 255, 255, 0.92); }
 .pBtn em { border-color: var(--ink); }
-.pBrand { margin-right: auto; font-size: 18px; font-weight: 900; line-height: 1; letter-spacing: 0.01em; text-transform: uppercase; }
+.pBrand { margin-right: auto; }
+.pName { font-weight: 900; letter-spacing: 0.01em; text-transform: uppercase; }
 .pBody { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 18px 16px 80px; }
 .pH1 { margin: 6px 0 14px; font-size: 40px; font-weight: 900; line-height: 0.95; letter-spacing: -0.035em; text-transform: uppercase; }
 .pRev { position: relative; padding: 14px 16px 16px; border: 2px solid var(--ink); background: var(--sheet); }

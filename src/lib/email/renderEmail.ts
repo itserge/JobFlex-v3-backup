@@ -13,6 +13,11 @@ import { HELP_SLOT } from "./senders";
     site's absolute address — a letter is read long after it leaves, from any inbox. */
 export const MARK_EMAIL_SRC = `${PUBLIC_ORIGIN}/brand/jf-mark-email.png`;
 
+/** The email mark's square, from the name beside it (fitOrgName("JobFlex"): 15.5px, 18px at ≥600px): the JF is
+    1.3 × the cap (0.727 em) and fills 71% of the square's width at 1.136 : 1, so the square is
+    1.3 × 0.727 × size × 1.136 / 0.71 ≈ 1.512 × size; the gap to the word is a third of the JF's height. */
+const MARK_EMAIL_PX = { m: 23, d: 27, gm: 5, gd: 6 } as const;
+
 const C = {
   canvas: "#ebe8e1",
   paper: "#f2f0eb",
@@ -213,17 +218,20 @@ function lockupHtml(lockup: Lockup): string {
   const logo = lockup.kind === "org" ? emailLogoSrc(lockup.logoUrl, lockup.orgId, SITE_URL) : null;
   // JobFlex's own letters: the JobFlex mark (owner, 2026-11-26) — the white JF on its black square, a picture at the
   // live site's address (mail clients take no SVG and no inline vector), the same square in a light or a dark inbox.
-  // A company without a logo keeps its own initial on ink.
-  const mark = lockup.kind === "platform"
-    ? `<img class="mark" src="${MARK_EMAIL_SRC}" width="38" height="38" alt="JobFlex" style="display:block;width:38px;height:38px;border:0;border-radius:2px;background:${C.ink};color:#ffffff;font-family:${SANS};font-size:9px;font-weight:800;line-height:38px;text-align:center;">`
+  // Sized from the name beside it, as every lockup is (components/brand/BrandLockup): the JF is 1.3 × the cap height
+  // of "JobFlex" (MARK_EMAIL_PX) and a third of that from the word. The row keeps its 38 / 46px, so the band does not
+  // move. A company without a logo keeps its own initial on ink.
+  const platform = lockup.kind === "platform";
+  const mark = platform
+    ? `<img class="jfmark" src="${MARK_EMAIL_SRC}" width="${MARK_EMAIL_PX.m}" height="${MARK_EMAIL_PX.m}" alt="JobFlex" style="display:block;width:${MARK_EMAIL_PX.m}px;height:${MARK_EMAIL_PX.m}px;border:0;border-radius:2px;background:${C.ink};color:#ffffff;font-family:${SANS};font-size:6px;font-weight:800;line-height:${MARK_EMAIL_PX.m}px;text-align:center;">`
     : logo
     ? `<img src="${esc(logo)}" width="38" height="38" alt="" style="display:block;width:38px;height:38px;border-radius:2px;object-fit:cover;">`
     : `<div class="mark" style="width:38px;height:38px;border-radius:2px;background:${C.ink};color:${C.paper};font-family:${SANS};font-size:19px;font-weight:800;text-align:center;line-height:38px;">${esc(
         (name.trim()[0] ?? "J").toUpperCase(),
       )}</div>`;
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-  <td valign="middle" style="width:1%;">${mark}</td>
-  <td valign="middle" class="orgname" style="padding-left:11px;font-family:${SANS};font-size:${s.m}px;font-weight:800;letter-spacing:-.015em;color:${C.ink};line-height:1.2;">${esc(name)}</td>
+  <td valign="middle" class="${platform ? "jfmarkcell" : ""}" style="width:1%;${platform ? "height:38px;" : ""}">${mark}</td>
+  <td valign="middle" class="orgname${platform ? " jfname" : ""}" style="padding-left:${platform ? MARK_EMAIL_PX.gm : 11}px;font-family:${SANS};font-size:${s.m}px;font-weight:800;letter-spacing:-.015em;color:${C.ink};line-height:1.2;">${esc(name)}</td>
 </tr></table>`;
 }
 
@@ -329,7 +337,9 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
   .rowpad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .pad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .mark { width:46px !important; height:46px !important; line-height:46px !important; font-size:23px !important; }
-  img.mark { font-size:11px !important; }
+  .jfmarkcell { height:46px !important; }
+  img.jfmark { width:${MARK_EMAIL_PX.d}px !important; height:${MARK_EMAIL_PX.d}px !important; line-height:${MARK_EMAIL_PX.d}px !important; }
+  .jfname { padding-left:${MARK_EMAIL_PX.gd}px !important; }
 }
 </style>
 </head>

@@ -39,7 +39,7 @@
 //     through the `getDashboardData` action.
 // There is no local seed left to fall back to.
 
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -871,11 +871,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
         >
           <Icon id="i-menu" />
         </button>
-        <BrandMark tone="paper" className={styles.tbarMarkBox} />
-        <span className={styles.tbarTxt}>
-          <span className={styles.tbarName}>JOBFLEX</span>
-          <span className={styles.tbarSub}>Contractor OS</span>
-        </span>
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
         {/* This bar carried a burger and a wordmark and nothing else, so the
             one surface an owner opens first on a phone had no notification
             surface at all — while the handheld shell used by every OTHER
@@ -1420,11 +1416,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
       />
       <aside className={`${styles.sb} ${navOpen ? styles.open : ""}`} aria-label="Main navigation" aria-hidden={!navOpen}>
         <div className={styles.sbHead}>
-          <BrandMark tone="paper" className={styles.sbMarkBox} />
-          <div className={styles.sbHeadTxt}>
-            <div className={styles.sbHeadName}>JOBFLEX</div>
-            <div className={styles.sbHeadSub}>Contractor OS</div>
-          </div>
+          <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.sbMarkBox} textClassName={styles.sbHeadTxt} nameClassName={styles.sbHeadName} subClassName={styles.sbHeadSub} />
           <button
             className={styles.sbClose}
             type="button"

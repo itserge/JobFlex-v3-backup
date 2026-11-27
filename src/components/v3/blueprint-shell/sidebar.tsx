@@ -11,7 +11,7 @@
 // between blueprint pages — no teardown, no re-running the entry cascade.
 
 import { Fragment, useCallback, useRef, useState } from "react";
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import type { Route } from "next";
@@ -288,13 +288,9 @@ export function Sidebar({
   return (
     <aside className="sb" ref={sbRef}>
       <div className="sb-head">
-        {/* The JobFlex mark (owner, 2026-11-26): components/brand/BrandMark, in the
-            box the old mark held (.sb-mark-box, dashboard-blueprint/blueprint.module.css). */}
-        <BrandMark tone="paper" className="sb-mark-box" />
-        <div className="sb-head-txt">
-          <div className="sb-head-name">JOBFLEX</div>
-          <div className="sb-head-sub">Contractor OS</div>
-        </div>
+        {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from the two lines beside it. Folded,
+            the mark alone keeps its old box (.sb-mark-box in blueprint-global.css). */}
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName="sb-mark-box" textClassName="sb-head-txt" nameClassName="sb-head-name" subClassName="sb-head-sub" />
       </div>
 
       <nav className="sb-scroll" onScroll={hideTip}>

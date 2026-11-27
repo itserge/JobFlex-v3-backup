@@ -136,6 +136,8 @@
 }
 
 .bp :global(.sb-head) {
+  /* The lockup's text sizes (components/brand/BrandLockup sizes the mark from them). */
+  --lk-name: 16px; --lk-sub: 9.5px; --lk-lines: 3px;
   display: flex;
   align-items: center;
   gap: var(--lockup-gap);
@@ -146,32 +148,18 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* The real product mark — see the twin of this block in
-   dashboard-blueprint/blueprint.module.css for the full rationale. Both .bp
-   classes are always applied to the shell root, so these two must agree. */
-.bp :global(.sb-mark-box) {
-  position: relative;
-  /* Top-anchored, not centred: --mark-top IS where the ink's top edge sits,
-     measured from the bar's top. The -0.5px is the hair of clearance the box
-     carries so antialiasing is not clipped. */
-  align-self: flex-start;
-  margin-top: calc(var(--mark-top) - 0.5px);
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.bp :global(.sb-head-txt) {
-  display: flex; flex-direction: column; justify-content: center; gap: 3px;
-}
+/* The mark beside JOBFLEX / CONTRACTOR OS is sized by BrandLockup from the
+   sizes above (cap top of JOBFLEX to the baseline of the second line). The
+   folded rail's mark alone keeps the old box (blueprint-global.css). Both .bp
+   classes are always applied to the shell root, so this and the twin in
+   dashboard-blueprint/blueprint.module.css must agree. */
 .bp :global(.sb-head-name) {
-  white-space: nowrap; font-size: 16px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+  white-space: nowrap; font-weight: 900; letter-spacing: 0.01em; }
 .bp :global(.sb-head-sub) {
   white-space: nowrap;
-  font-size: 9.5px; font-weight: 800;
+  font-weight: 800;
   letter-spacing: 0.26em; text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
 }
 
 .bp :global(.sb-scroll) {

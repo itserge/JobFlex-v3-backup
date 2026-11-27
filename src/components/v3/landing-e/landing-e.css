@@ -97,26 +97,20 @@
 .jf-lp .lp-mark-box--xs { --lp-mark-size: 46px; }
 
 /* Nav lockup, one step up (owner, 2026-08-25). The wordmark was reading as a
-   caption next to the links rather than as the brand. */
-.jf-lp .lp-brand--lg { gap: 13px; }
-.jf-lp .lp-brand--lg .lp-mark-box { --lp-mark-size: 104px; }
-.jf-lp .lp-brand--lg .lp-brand-name { font-size: 21px; }
-.jf-lp .lp-brand--lg .lp-brand-sub { font-size: 10.5px; letter-spacing: 0.24em; }
+   caption next to the links rather than as the brand. --lp-mark-size is now
+   only the height the plate keeps (the old mark's box; see .lp-brand). */
+.jf-lp .lp-brand.lp-brand--lg { --lk-name: 21px; --lk-sub: 10.5px; --lp-mark-size: 104px; }
+.jf-lp .lp-brand--lg .lp-brand-sub { letter-spacing: 0.24em; }
 @media (max-width: 640px) {
-  .jf-lp .lp-brand--lg .lp-mark-box { --lp-mark-size: 92px; }
-  .jf-lp .lp-brand--lg .lp-brand-name { font-size: 19px; }
-  .jf-lp .lp-brand--lg .lp-brand-sub { font-size: 9.5px; }
+  .jf-lp .lp-brand.lp-brand--lg { --lk-name: 19px; --lk-sub: 9.5px; --lp-mark-size: 92px; }
 }
-/* The nav mark, bigger (owner, 2026-09-10): the "J" alone — ×1.5 from
-   1024px, ×1.25 on a phone; the wordmark and kicker keep their size. The
-   lockup is a centred flex row, so the taller mark stays on the text's
-   axis. The bar itself came down to 80 / 64px on 2026-09-20; the mark box
-   is 67px at lg, which is what sets that floor. */
+/* The nav's plate keeps the height its bigger mark gave it (2026-09-10);
+   the bar is a fixed 80 / 64px and the lockup is centred in it. */
 @media (min-width: 1024px) {
-  .jf-lp .lp-nav .lp-brand--lg .lp-mark-box { --lp-mark-size: 156px; }
+  .jf-lp .lp-nav .lp-brand--lg { --lp-mark-size: 156px; }
 }
 @media (max-width: 640px) {
-  .jf-lp .lp-nav .lp-brand--lg .lp-mark-box { --lp-mark-size: 115px; }
+  .jf-lp .lp-nav .lp-brand--lg { --lp-mark-size: 115px; }
 }
 
 /* ── Hero CTAs ────────────────────────────────────────────
@@ -148,23 +142,29 @@
   .jf-lp .lp-cta { width: 100%; min-width: 0; }
 }
 
+/* The lockup's text sizes (components/brand/BrandLockup sizes the mark from
+   them). The plate keeps the height the old mark's box gave it
+   (--lp-mark-size x 0.4253 + 1px, plus its 8px top and bottom), the lockup
+   centred in it, so nothing beside or under a lockup moved. */
 .jf-lp .lp-brand {
+  --lk-name: 16px; --lk-sub: 9px; --lk-lines: 3px; --lp-mark-size: 84px;
   display: inline-flex;
   align-items: center;
-  gap: 11px;
+  min-height: calc(var(--lp-mark-size) * 0.4253 + 1px + 16px);
   background: var(--lp-ink-plate, #15171a);
   color: #fff;
   padding: 8px 14px 8px 12px;
   border-radius: var(--lp-r);
 }
-.jf-lp .lp-brand--bare { background: transparent; padding: 0; }
-.jf-lp .lp-brand-txt { display: flex; flex-direction: column; justify-content: center; gap: 3px; }
-.jf-lp .lp-brand-name { font-size: 16px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+.jf-lp .lp-brand--bare { background: transparent; padding: 0; min-height: calc(var(--lp-mark-size) * 0.4253 + 1px); }
+/* …and the width: the old mark's box and its 11px gap less the new mark and its gap
+   (1.136 + 1/3 of --lk-h), as room after the words, so a footer's links beside it stay put. */
+.jf-lp .lp-brand > .jf-lockup { margin-right: max(0px, calc(var(--lp-mark-size) * 0.3462 + 1px + 11px - var(--lk-h) * 1.4693)); }
+.jf-lp .lp-brand-name { font-weight: 900; letter-spacing: 0.01em; }
 .jf-lp .lp-brand-sub {
-  font-size: 9px; font-weight: 800;
+  font-weight: 800;
   letter-spacing: 0.26em; text-transform: uppercase;
   color: #4a9eff;
-  line-height: 1;
 }
 
 /* ── Blueprint product shot ───────────────────────────────
@@ -225,16 +225,16 @@
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .jf-lp .lp-bp-sb-head {
+  --lk-name: 11px; --lk-sub: 6.5px; --lk-lines: 2px;
   display: flex; align-items: center; gap: 9px;
   height: 56px; padding: 0 14px;
   background: var(--bp-ink); color: var(--bp-paper);
   border-bottom: 2px solid var(--bp-ink);
 }
-.jf-lp .lp-bp-sb-brand { display: flex; flex-direction: column; gap: 2px; }
-.jf-lp .lp-bp-sb-name { font-size: 11px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+.jf-lp .lp-bp-sb-name { font-weight: 900; letter-spacing: 0.01em; }
 .jf-lp .lp-bp-sb-sub {
-  font-size: 6.5px; font-weight: 800; letter-spacing: 0.24em;
-  text-transform: uppercase; color: var(--bp-sky); line-height: 1;
+  font-weight: 800; letter-spacing: 0.24em;
+  text-transform: uppercase; color: var(--bp-sky);
 }
 .jf-lp .lp-bp-sb-scroll { padding: 10px 0 8px; overflow: hidden; background: var(--bp-paper); }
 .jf-lp .lp-bp-sb-lbl {
@@ -1070,12 +1070,11 @@ html:has(.jf-lp) { scroll-behavior: smooth; scroll-padding-top: 80px; }
   border-radius: var(--bp-r-in);
   color: #fff;
 }
-.jf-lp .lp-ph-brand { display: flex; align-items: center; gap: 7px; margin-right: auto; }
-.jf-lp .lp-ph-brand-txt { display: flex; flex-direction: column; gap: 2px; }
-.jf-lp .lp-ph-name { font-size: 13px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+.jf-lp .lp-ph-brand { --lk-name: 13px; --lk-sub: 7px; --lk-lines: 2px; display: flex; align-items: center; margin-right: auto; }
+.jf-lp .lp-ph-name { font-weight: 900; letter-spacing: 0.01em; }
 .jf-lp .lp-ph-sub {
-  font-size: 7px; font-weight: 800; letter-spacing: 0.24em;
-  text-transform: uppercase; color: var(--bp-sky); line-height: 1;
+  font-weight: 800; letter-spacing: 0.24em;
+  text-transform: uppercase; color: var(--bp-sky);
 }
 .jf-lp .lp-ph-ic { width: 15px; height: 15px; }
 
@@ -1596,10 +1595,7 @@ html[data-lp-entrance] .jf-lp .lp-enter { visibility: hidden; }
 /* ── The Jobs phone mock's lockup (owner, 2026-09-14): 1.4× ───────
    Only the mock in Built for the field; the hero's phone shot keeps its own. */
 @media (max-width: 639px) {
-  .jf-lp #field .lp-ph-brand { gap: 10px; }
-  .jf-lp #field .lp-ph-brand .lp-mark-box--xs { --lp-mark-size: 64px; }
-  .jf-lp #field .lp-ph-name { font-size: 18px; }
-  .jf-lp #field .lp-ph-sub { font-size: 10px; }
+  .jf-lp #field .lp-ph-brand { --lk-name: 18px; --lk-sub: 10px; }
 }
 /* ── THE COMPARISON, inside the one-app section (#compare) ──────
    Rebuilt 2026-09-18. It used to be a neutral drafting sheet standing on its

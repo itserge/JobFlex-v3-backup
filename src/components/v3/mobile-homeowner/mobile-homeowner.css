@@ -310,6 +310,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   color: var(--paper);
 }
 .jf-mobile-homeowner .brand {
+  /* The lockup's text (components/brand/BrandLockup sizes the mark from it). */
+  --lk-name: calc(15px * var(--s)); --lk-sub: calc(7.6px * var(--s)); --lk-lines: calc(2px * var(--s));
   display: flex;
   align-items: center;
   gap: calc(8px * var(--s));
@@ -317,38 +319,18 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   flex: 1 1 auto;
   padding: calc(6px * var(--s)) calc(10px * var(--s)) calc(6px * var(--s)) 0;
 }
-.jf-mobile-homeowner .brand-mark {
-  flex-shrink: 0;
-  width: calc(24px * var(--s));
-  height: calc(24px * var(--s));
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius);
-  background: var(--paper);
-  color: var(--ink);
-  font-size: calc(12px * var(--s));
-  font-weight: 900;
-  letter-spacing: -0.04em;
-}
 .jf-mobile-homeowner .nav-txt { min-width: 0; overflow: hidden; }
 .jf-mobile-homeowner .brand-txt {
-  display: block;
-  font-size: calc(15px * var(--s));
   font-weight: 900;
   letter-spacing: -0.02em;
-  line-height: 1.1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .jf-mobile-homeowner .nav-tag {
-  display: block;
-  margin-top: calc(2px * var(--s));
   font-family: var(--font-mono);
-  font-size: calc(7.6px * var(--s));
   font-weight: 600;
   letter-spacing: 0.2em;
-  line-height: 1.1;
   text-transform: uppercase;
   color: var(--sky);
   white-space: nowrap;
@@ -376,6 +358,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
    the exit both have to survive intact. */
 @media (max-width: 359px) {
   .jf-mobile-homeowner .nav-tag { display: none; }
+  .jf-mobile-homeowner .brand { --lk-one: 1; }
+  .jf-mobile-homeowner .brand .jf-lockup { align-items: flex-start; }
   .jf-mobile-homeowner .nav-cta { padding: 0 calc(11px * var(--s)); letter-spacing: 0.06em; }
 }
 
@@ -1608,8 +1592,8 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
   padding: 22px var(--gutter) calc(26px + env(safe-area-inset-bottom, 0px));
   background: var(--ink);
 }
-.jf-mobile-homeowner .foot-b { display: flex; align-items: center; gap: calc(10px * var(--s)); }
-.jf-mobile-homeowner .foot-b span:not(.brand-mark) {
+.jf-mobile-homeowner .foot-b { --lk-name: calc(10.5px * var(--s)); --mk: calc(72px * var(--s)); display: flex; align-items: center; min-height: calc(var(--mk) * 0.4253 + 1px); gap: calc(10px * var(--s)); }
+.jf-mobile-homeowner .foot-b span {
   font-size: calc(10.5px * var(--s));
   font-weight: 700;
   letter-spacing: 0.18em;
@@ -1718,26 +1702,7 @@ body:has(.jf-mobile-homeowner)::before { content: none; }
 .jf-mobile-homeowner .consent-box:checked { background: var(--blueprint); border-color: var(--blueprint); }
 .jf-mobile-homeowner .consent-box:checked::after { opacity: 1; }
 
-/* ── Brand mark: the JobFlex mark (components/brand/BrandMark, owner 2026-11-26)
-   in the box the old mark held; the glyph fills the old mark's own ink area
-   (--mki), centred, so neither the nav nor the footer moves. White: the nav
-   bar and the footer are ink. Scales with --s like everything. */
-.jf-mobile-homeowner .brand-mark {
-  --mk: calc(72px * var(--s)); /* the lockup box — the nav plate keeps its original size */
-  --mki: calc(52px * var(--s)); /* the mark itself, scaled down independently */
-  width: calc(var(--mk) * 0.3462 + 1px);
-  height: calc(var(--mk) * 0.4253 + 1px);
-  position: relative;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  border-radius: 0;
-}
-.jf-mobile-homeowner .brand-mark > svg {
-  width: calc(var(--mki) * 0.3462);
-  height: calc(var(--mki) * 0.4253);
-}
+/* ── Brand mark: the JobFlex lockup (components/brand/BrandLockup) in .brand and .foot-b. */
 
 /* Press and speak, under the description (2026-09-21): a thumb-sized microphone. Hidden where the browser cannot listen. */
 .jf-mobile-homeowner .dictate { display: flex; align-items: center; flex-wrap: wrap; gap: calc(8px * var(--s)) calc(12px * var(--s)); margin: calc(6px * var(--s)) calc(16px * var(--s)) calc(10px * var(--s)); }

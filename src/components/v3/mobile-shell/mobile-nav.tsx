@@ -29,7 +29,7 @@
 // it is mounted inside. Custom properties inherit, so a page declaring them on
 // its `.app` is enough. See mobile-nav.module.css for the full list.
 
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -362,12 +362,8 @@ export function MobileNav() {
         >
           <Icon id="i-menu" />
         </button>
-        {/* The JobFlex mark (components/brand/BrandMark) in the box the old mark held. */}
-        <BrandMark tone="paper" className={styles.tbarMarkBox} />
-        <span className={styles.tbarTxt}>
-          <span className={styles.tbarName}>JOBFLEX</span>
-          <span className={styles.tbarSub}>Contractor OS</span>
-        </span>
+        {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from the two lines beside it. */}
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
         <div className={styles.tbarRight}>
           {/* New Estimate — the handheld twin of the desktop topbar's button,
               and the only way onto the estimator picker from a phone. An icon
@@ -433,11 +429,7 @@ export function MobileNav() {
         onClick={press}
       >
         <div className={styles.sbHead}>
-          <BrandMark tone="paper" className={styles.sbMarkBox} />
-          <div className={styles.sbHeadTxt}>
-            <div className={styles.sbHeadName}>JOBFLEX</div>
-            <div className={styles.sbHeadSub}>Contractor OS</div>
-          </div>
+          <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.sbMarkBox} textClassName={styles.sbHeadTxt} nameClassName={styles.sbHeadName} subClassName={styles.sbHeadSub} />
           <button
             className={styles.sbClose}
             type="button"

@@ -2,7 +2,7 @@
 
 import { Ic } from "./dashboard-mock";
 import type { PhoneJob, PhoneLane } from "./landing-groups";
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { useCountUp, useInView } from "./use-in-view";
 
 /* ============================================================
@@ -39,11 +39,7 @@ export function PhonePlate({
           </svg>
         </span>
         <span className="lp-ph-brand">
-          <BrandMark tone="paper" className="lp-mark-box lp-mark-box--xs" />
-          <span className="lp-ph-brand-txt">
-            <span className="lp-ph-name">JOBFLEX</span>
-            <span className="lp-ph-sub">Contractor OS</span>
-          </span>
+          <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" textClassName="lp-ph-brand-txt" nameClassName="lp-ph-name" subClassName="lp-ph-sub" />
         </span>
         <span className="lp-ph-sq">
           <Ic name="plus" className="lp-ph-ic" />

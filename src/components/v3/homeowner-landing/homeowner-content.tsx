@@ -41,7 +41,7 @@
 // progressive enhancement, and the wizard genuinely needs script.
 
 import "./homeowner.css";
-import { BrandMark } from "@/components/brand/BrandMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { HomeownerSprite } from "./homeowner-sprite";
 import { NetCount } from "./homeowner-net-count";
 import { StepsGrid } from "./homeowner-vignettes";
@@ -209,8 +209,7 @@ export function HomeownerContent({ prefill = null, house = false }: { prefill?: 
 
       <nav className="nav">
         <a className="brand" href="#top" aria-label="JobFlex home">
-          <BrandMark tone="paper" className="brand-mark" />
-          <span className="brand-txt">JOBFLEX</span>
+          <BrandLockup tone="paper" name="JOBFLEX" nameClassName="brand-txt" />
         </a>
         <div className="nav-tag">Homeowner Portal</div>
         <div className="nav-gap"></div>
@@ -578,8 +577,7 @@ export function HomeownerContent({ prefill = null, house = false }: { prefill?: 
 
       <footer className="foot">
         <div className="foot-b">
-          <BrandMark tone="paper" className="brand-mark" />
-          <span>JobFlex</span>
+          <BrandLockup tone="paper" name="JobFlex" />
         </div>
         <div className="foot-links">
           <Link className="lead" href="/">
