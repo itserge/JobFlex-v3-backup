@@ -276,7 +276,8 @@ A placement gives only the text sizes (`--lk-name`, `--lk-sub`, `--lk-lines`),
 never a size for the mark. Headers, bars, plates and footers keep the height
 (and, where something stands beside them, the width) the old, taller mark gave
 them, the lockup centred in it. The mark alone (a folded rail, a square tile
-on a sign-in page or a portal, an icon) keeps its size. Only the 16 and 32 px
+on a sign-in page or a portal, an icon, the 38 / 46px square in the header of
+JobFlex's letters) keeps its size. Only the 16 and 32 px
 icons open the gap between the forms a little. A new icon file takes a new
 name, because browsers and mail clients cache an icon by its address.
 The sign-in pages (register, login, forgot, reset, invite, worker invite,
