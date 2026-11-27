@@ -85,8 +85,8 @@ export function checkOf(measure: MeasureId | null, base: Measures | null, now: M
 export type FollowEntry = { state: FollowState; until: string | null; at: string; by: string | null; first: string | null; base: Measures | null; history: { state: FollowState; at: string }[] };
 export type FollowRecord = { v: 1; items: Record<string, FollowEntry> };
 export const EMPTY_FOLLOW: FollowRecord = { v: 1, items: {} };
-/** An item's key: where it came from, when that was written, and its place in it. */
-export const ITEM_KEY = /^[ar]:\d{4}-\d{2}-\d{2}T[\d:.]+Z:[1-9]$/;
+/** An item's key: where it came from (advice, report, or — part 2 — a step of the Growth roadmap), when that was written or began, and its place in it. */
+export const ITEM_KEY = /^(?:[ar]:\d{4}-\d{2}-\d{2}T[\d:.]+Z:[1-9]|g:\d{4}-\d{2}-\d{2}T[\d:.]+Z:[a-z0-9-]{2,20})$/;
 const ITEMS_MAX = 60;
 
 const isIso = (x: unknown): x is string => typeof x === "string" && x.length <= 40 && !Number.isNaN(Date.parse(x));
@@ -204,7 +204,8 @@ const dayLabel = (iso: string) => `${MONTHS[new Date(iso).getUTCMonth()]} ${new 
 /** A piece of advice already given, as the server hands it over. */
 export type Candidate = { key: string; source: "advice" | "report"; n: number; areaName: string; title: string; why: string; firstStep: string | null; basedOn: string[]; madeAt: string; ticked: boolean };
 export type WeekItem = { key: string; source: "advice" | "report"; sourceName: string; n: number; areaName: string; title: string; why: string; firstStep: string | null; state: ItemState; stateWord: string; since: string | null; until: string | null; first: boolean; check: Check; back: boolean };
-export type Goals = { focus: string | null; target: string | null; now: string | null; nowFrom: string | null; due: { title: string; due: string; late: boolean }[] };
+/** Stage 17 part 2: the roadmap's steps due this week or past due, each with its mark and the records' check; and whether the next step should wait. */
+export type Goals = { focus: string | null; target: string | null; now: string | null; nowFrom: string | null; due: { key: string; title: string; due: string; late: boolean; stateWord: string; check: string; checkKind: string }[]; followed: boolean; hold: { text: string; slower: string | null } | null };
 export type WeeklyView = {
   week: string;
   weekLabel: string;
@@ -237,6 +238,8 @@ export type WeeklyInput = {
   told: { label: string; at: string }[];
   /** How many questions about the business are still open. */
   uncertain: number;
+  /** Stage 17 part 2: the keys of the picked plan's steps — the only steps a mark may be made on. */
+  steps?: string[];
 };
 
 const own = (facts: readonly SnapFact[]) => facts.filter((f) => !f.id.startsWith("k.") && !f.id.startsWith("h.") && !f.id.startsWith("f."));
@@ -311,6 +314,6 @@ export function weekToKeep(input: WeeklyInput, view: WeeklyView, by: string | nu
   return { week: view.week, at: input.now, by, facts: own(input.facts).filter((f) => LABELS.has(f.label)), measures: measuresOf(input.nums), states };
 }
 
-export const goalsOf = (focus: GoalId | null, target: { amount: string; measureName: string } | null, now: { value: string; from: string } | null, due: Goals["due"]): Goals => ({ focus: (focus && goalName(focus)) || null, target: target ? `${target.amount} a month, counted as ${target.measureName.toLowerCase()}` : null, now: now?.value ?? null, nowFrom: now?.from ?? null, due });
+export const goalsOf = (focus: GoalId | null, target: { amount: string; measureName: string } | null, now: { value: string; from: string } | null, due: Goals["due"], plan: { followed: boolean; hold: Goals["hold"] } = { followed: false, hold: null }): Goals => ({ focus: (focus && goalName(focus)) || null, target: target ? `${target.amount} a month, counted as ${target.measureName.toLowerCase()}` : null, now: now?.value ?? null, nowFrom: now?.from ?? null, due, followed: plan.followed, hold: plan.hold });
 
 export const WEEKLY_INTRO = "Once a week: what changed, what needs a decision, what can wait, money at risk, your goal, and what happened to the advice you were given. Worked out by plain code from your records and your own marks — no AI. Nothing is sent to you: it is here when you come back.";
