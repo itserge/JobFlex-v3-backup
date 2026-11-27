@@ -581,6 +581,19 @@ const server = http.createServer((req, res) => {
       if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), answer: true, model, messages })}\n`);
       return send(200, { ...completion(model, withTrade(asked, a.content)), usage: { prompt_tokens: 3400, completion_tokens: 1900, total_tokens: 5300 } });
     }
+    // Stage 16 part 2: what a past file's unnamed columns are. Answers as a model might — right for a Spanish "Cobrado"
+    // or "Estado", and over-eager where the code must say no (a plain "Total", a date out of an address).
+    const columnsMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE COLUMNS:"))?.content;
+    if (columnsMessage) {
+      const cols = [...columnsMessage.matchAll(/^Column (\d+): header ("(?:[^"\\]|\\.)*")/gm)].map((m) => ({ i: Number(m[1]), header: String(JSON.parse(m[2])) }));
+      const useOf = (h: string) =>
+        /cobrad|pagad|rec'?d|received/i.test(h) ? "collected" : /estado|etapa/i.test(h) ? "status" : /factur|inv\b/i.test(h) ? "invoiced" : /vendid|contrato/i.test(h) ? "sold" : /^total$|^monto$/i.test(h) ? "sold" : /direcci/i.test(h) ? "date" : /gasto|costo/i.test(h) ? "cost" : "none";
+      const columns = cols.map((c) => ({ i: c.i, use: useOf(c.header) }));
+      console.log(`[fake-openai] advisor columns ← ${cols.length} columns: ${columns.map((c) => `${c.i}=${c.use}`).join(" ")}`);
+      if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), columns: true, model, messages })}\n`);
+      if (cols.some((c) => /FAKE-FAIL/.test(c.header))) return send(500, { error: { message: "upstream timed out", type: "server_error" } });
+      return send(200, { ...completion(model, JSON.stringify({ columns })), usage: { prompt_tokens: 420, completion_tokens: 60, total_tokens: 480 } });
+    }
     const reportMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE FACTS FOR THE HEALTH REPORT:"))?.content;
     if (reportMessage) {
       const a = advisorReport(reportMessage);
