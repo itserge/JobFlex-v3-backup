@@ -8,7 +8,7 @@
 // Every fact here is the product's own: lib/import/sources (steps), lib/import/requests (the promise), the import page
 // and its handbook entry. Change this page when those change.
 
-import Image from "next/image";
+import { BrandMark } from "@/components/brand/BrandMark";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { REGISTER } from "@/components/v3/landing-e/routes";
@@ -27,7 +27,7 @@ export function SwitchChrome({ children }: { children: ReactNode }) {
       <header className={s.bar}>
         <div className={s.barIn}>
           <Link href="/" className={s.brand} aria-label="JobFlex home">
-            <Image src="/jobflex-mark.png" alt="" width={36} height={36} className={s.mark} priority />
+            <BrandMark tone="tile" className={s.mark} />
             <span>JobFlex</span>
           </Link>
           <nav className={s.nav} aria-label="JobFlex">

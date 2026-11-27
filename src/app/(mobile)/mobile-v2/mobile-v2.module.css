@@ -168,6 +168,8 @@
      (mobile-shell/mobile-nav.module.css, THE BAR'S OWN GEOMETRY). */
   --tbar-edge: 12px;
   --tbar-space: 8px;
+  /* The lockup's text (components/brand/BrandLockup sizes the mark from it). */
+  --lk-name: 16px; --lk-sub: clamp(7.8px, 2.4vw, 9px); --lk-lines: 3px;
   display: flex;
   align-items: center;
   gap: var(--tbar-space);
@@ -193,68 +195,15 @@
    edge is what has to line up — and it has to line up with the bell's frame
    on the other side. */
 
-/* No longer a frame — purely a crop window. The asset carries ~29% dead
-   transparent margin per side, and this box is what keeps that margin out of
-   the LAYOUT: the oversized image below is clipped to exactly its ink.
-   46px = the ink width at 108px. The box had been left at 37px through the
-   92px step, which quietly clipped ~1px off each side of the mark. */
-.tbarMarkBox {
-  position: relative;
-  /* CENTRED, not top-anchored — same correction as the shared bar's own box in
-     mobile-shell/mobile-nav.module.css, and it has to be made in both places
-     because this surface draws its own copy of the topbar. --mark-top pinned
-     the ink's top edge at a flat 9px, which put ~50.3px of ink 8.5px down a
-     62px bar: ~2.7px BELOW the axis the wordmark beside it is centred on, and
-     that is the offset visible in the bar. */
-  align-self: center;
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-/* The product mark is the real asset (/jobflex-mark.png), not a drawn glyph.
-   Rendered LARGER than its crop window on purpose: only ~42.5% of that
-   square is ink, so 108px lands the mark itself at ~45.9 × 37.3px.
-   Fourth enlargement (owner, 66 → 78 → 92 → 108px). The mark now clearly LEADS
-   the lockup rather than matching the 28px JOBFLEX / CONTRACTOR OS block
-   (16 + 3 + 9). brightness(0) invert(1) turns the black mark paper-white for
-   the ink plate without a second colourway.
-
-   The 320px budget still closes: burger 44 + --tbar-gap 6 + box 46 +
-   --lockup-gap 3.2 + --tbar-gap 6 + search/bell 94 + 2 × 12.16 padding =
-   223.5px, against ~89.7px of wordmark — ~6.8px of slack. The gap tightening
-   is what pays for the wider box.
-
-   KEEP IN STEP with components/v3/mobile-shell/mobile-nav.module.css (this
-   page is the last one still carrying a private copy of the bar instead of
-   mounting the shared MobileNav) AND with .sb-mark-img in
-   dashboard-blueprint/blueprint.module.css, which is the desktop sidebar's
-   copy of the same lockup. Three places, one number. */
-.tbarMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-/* Flex `gap` is uniform, so the only way to tighten JUST the mark→wordmark pair
-   is to pull the text back over it — burger→mark and wordmark→controls have to
-   stay at --tbar-space. Always negative (--lockup-gap is the smaller of the two),
-   so it reclaims width rather than spending it. */
+/* The mark beside JOBFLEX / CONTRACTOR OS is sized by BrandLockup
+   (components/brand) from --lk-name / --lk-sub / --lk-lines on the bar: cap top
+   of JOBFLEX to the baseline of the second line, a third of that to the words.
+   Under 390px with the Complimentary plan's third control the words give way;
+   the mark then stands alone in the box it always had (the old ink's 0.3462 ×
+   0.4253 of --mark-size), centred in the bar. */
 .tbarTxt {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
   min-width: 0;
   overflow: hidden;
-  margin-left: calc(var(--lockup-gap) - var(--tbar-space));
 }
 /* nowrap + ellipsis is the guard, not the plan: the wordmark is measured to
    fit down to 320px. If a device font substitutes wider, it clips instead of
@@ -265,10 +214,8 @@
    2026-07-29: "nav bar stays the same all the time"). The topbar's old 15px
    was the only outlier in the set. */
 .tbarName {
-  font-size: 16px;
   font-weight: 900;
   letter-spacing: 0.01em;
-  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -279,12 +226,10 @@
    overflows by ~0.4px there. Above 375px nothing about this changed.
    The drawer head keeps a flat 9.5px; it has 288px to play with. */
 .tbarSub {
-  font-size: clamp(7.8px, 2.4vw, 9px);
   font-weight: 800;
   letter-spacing: 0.24em;
   text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -294,6 +239,8 @@
    width). Under 390px the wordmark gives way and the mark stands alone (390px phones and up keep it). Keep in step with mobile-shell/mobile-nav.module.css. */
 @media (max-width: 389px) {
   .tbar:has([data-comp-plan-cta]) .tbarTxt { display: none; }
+  .tbar:has([data-comp-plan-cta]) .jf-lockup { align-self: center; }
+  .tbar:has([data-comp-plan-cta]) .tbarMarkBox { margin-top: 0; width: calc(var(--mark-size) * 0.3462 + 1px); height: calc(var(--mark-size) * 0.4253 + 1px); }
 }
 .tbarRight {
   margin-left: auto;
@@ -1583,6 +1530,7 @@
   pointer-events: auto;
 }
 .sbHead {
+  --lk-name: 16px; --lk-sub: 9.5px; --lk-lines: 3px;
   display: flex;
   align-items: center;
   /* One lockup spacing with the topbar. The gap also lands between the wordmark
@@ -1596,54 +1544,16 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* One mark size across every masthead — this drawer, the topbar above, and the
-   desktop sidebar (2026-07-30). The drawer head used to run its own number
-   because its text block is 0.5px taller than the bar's; at this scale that is
-   invisible, and it was only ever one more thing to keep in step. */
-.sbMarkBox {
-  position: relative;
-  /* Top-anchored, not centred: --mark-top IS where the ink's top edge sits,
-     measured from the bar's top. The -0.5px is the hair of clearance the box
-     carries so antialiasing is not clipped. */
-  align-self: flex-start;
-  margin-top: calc(var(--mark-top) - 0.5px);
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.sbMarkImg {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-.sbHeadTxt {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-}
+/* The drawer's lockup: the same BrandLockup rule as the bar, from the sizes on .sbHead. */
 .sbHeadName {
-  font-size: 16px;
   font-weight: 900;
   letter-spacing: 0.01em;
-  line-height: 1;
 }
 .sbHeadSub {
-  font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.26em;
   text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
 }
 /* Framed to match the sibling mobile-proposals drawer head, which already
    carried the paper-white square — the two mastheads have to be the same bar

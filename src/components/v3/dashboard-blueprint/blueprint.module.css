@@ -141,6 +141,8 @@
 }
 
 .bp :global(.sb-head) {
+  /* The lockup's text sizes (components/brand/BrandLockup sizes the mark from them). */
+  --lk-name: 16px; --lk-sub: 9.5px; --lk-lines: 3px;
   display: flex;
   align-items: center;
   gap: var(--lockup-gap);
@@ -151,62 +153,16 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* .sb-mark is the retired drawn "J" sketch. The live shell no longer renders
-   it, but /v3/proposals-v2 and /v3/proposals-v3 still do, so the rule stays. */
-.bp :global(.sb-mark) { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: square; flex-shrink: 0; }
-/* The real product mark, carried over from the handheld shell (owner's call,
-   2026-07-30) so desktop and mobile show the same logo. The .sb-head is an ink
-   plate on both, so the treatment transfers unchanged: an unframed crop window
-   over an oversized image, because only ~42.5% of /jobflex-mark.png is ink and
-   the rest is transparent margin that must stay out of the layout.
-   At --mark-size 116px the ink lands at ~40.2 x 49.3px against the 28.5px
-   JOBFLEX / CONTRACTOR OS block (16 + 3 + 9.5) — the mark leads the lockup
-   rather than matching the type. brightness(0) invert(1) makes the black asset
-   paper-white for the plate, so one asset serves both colourways.
-
-   The box no longer hardcodes pixels; it derives from --mark-size, and it is
-   TOP-ANCHORED so a size change extends the bottom only. Two earlier bugs this
-   shape prevents: the box once read 46 x 45 with the axes transposed (46 is the
-   ink HEIGHT, so as a WIDTH it left 8.6px of dead air while the 45 height
-   clipped the J), and any hand-kept pair of numbers drifts from the token the
-   moment the size changes.
-   Shared with components/v3/mobile-shell/mobile-nav.module.css and with the
-   same rule in proposals-blueprint/proposals.module.css — both .bp classes are
-   always applied to the shell root, so the two MUST agree. */
-.bp :global(.sb-mark-box) {
-  position: relative;
-  /* Top-anchored, not centred: --mark-top IS where the ink's top edge sits,
-     measured from the bar's top. The -0.5px is the hair of clearance the box
-     carries so antialiasing is not clipped. */
-  align-self: flex-start;
-  margin-top: calc(var(--mark-top) - 0.5px);
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.bp :global(.sb-mark-img) {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-.bp :global(.sb-head-txt) {
-  display: flex; flex-direction: column; justify-content: center; gap: 3px;
-}
-.bp :global(.sb-head-name) { font-size: 16px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+/* The mark beside JOBFLEX / CONTRACTOR OS is sized by BrandLockup from the
+   sizes above (cap top of JOBFLEX to the baseline of the second line). The
+   folded rail's mark alone keeps the old box (blueprint-global.css). Both .bp
+   classes are always applied to the shell root, so this and the twin in
+   proposals-blueprint/proposals.module.css must agree. */
+.bp :global(.sb-head-name) { font-weight: 900; letter-spacing: 0.01em; }
 .bp :global(.sb-head-sub) {
-  font-size: 9.5px; font-weight: 800;
+  font-weight: 800;
   letter-spacing: 0.26em; text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
 }
 
 .bp :global(.sb-scroll) {

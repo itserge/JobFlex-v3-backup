@@ -21,6 +21,10 @@
   --ink-muted: #555555;
   --ink-faint: #888888;
   --ink-line: rgba(10, 10, 10, 0.12);
+  /* The JobFlex mark's two colours (owner, 2026-11-26; components/brand/BrandMark):
+     ink on a light surface, pure white on a dark one, as the old mark's filters drew it. */
+  --mark-ink: var(--ink);
+  --mark-paper: #ffffff;
   --accent: #1854a0;
   --accent-soft: rgba(24, 84, 160, 0.08);
   --accent-ink: #0e3d7a;

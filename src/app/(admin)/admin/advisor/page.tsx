@@ -9,8 +9,10 @@ import { db } from "@/lib/db";
 import { requireOrg, requirePlatformAdmin } from "@/lib/orgContext";
 import { ADVISOR_CHECKLIST, ADVISOR_NOT_YET, ADVISOR_STAGE, ADVISOR_TODAY } from "@/lib/advisor/gate";
 import { advisorTestersNamed, readAdvisorGate, readAdvisorLog } from "@/lib/advisor/access";
-import { readMeter } from "@/lib/advisor/meterServer";
+import { readCompanyCeiling, readMeter } from "@/lib/advisor/meterServer";
 import { AdvisorAdmin } from "@/components/v3/admin-advisor/advisor-admin";
+import { offerLines } from "@/lib/advisor/offer";
+import { readConsents, readOffer } from "@/lib/advisor/offerServer";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +23,7 @@ export const metadata: Metadata = {
 
 export default async function AdminAdvisorPage() {
   await requirePlatformAdmin();
-  const [gate, log, meter] = await Promise.all([readAdvisorGate(), readAdvisorLog(), readMeter()]);
+  const [gate, log, meter, offer, consents, companyCeilingCents] = await Promise.all([readAdvisorGate(), readAdvisorLog(), readMeter(), readOffer(), readConsents(), readCompanyCeiling()]);
   const testers = await advisorTestersNamed(gate.testers);
   // The dashboard account signed in on this browser: the one "Add this account" would put on the list.
   let here: { userId: string; organizationId: string; name: string; company: string } | null = null;
@@ -32,5 +34,7 @@ export default async function AdminAdvisorPage() {
   } catch {
     here = null;
   }
-  return <AdvisorAdmin meter={meter} on={gate.on} testers={testers} here={here} log={log.slice(0, 20)} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} checklist={ADVISOR_CHECKLIST.map((c) => ({ ...c }))} />;
+  // Stage 19: the price set for the test screen (the form's own values), and the test consents recorded on it.
+  const price = offer ? { monthly: (offer.monthlyCents / 100).toFixed(2), trialDays: String(offer.trialDays), included: offer.included.join("\n"), cancel: offer.cancel, words: offerLines(offer).price, setAt: offer.setAt } : null;
+  return <AdvisorAdmin companyCeilingCents={companyCeilingCents} price={price} consents={consents.slice(0, 10).map((c) => ({ at: c.at, by: c.by, price: c.shown.price, trial: c.shown.trial }))} meter={meter} on={gate.on} testers={testers} here={here} log={log.slice(0, 20)} stage={{ ...ADVISOR_STAGE }} today={[...ADVISOR_TODAY]} notYet={[...ADVISOR_NOT_YET]} checklist={ADVISOR_CHECKLIST.map((c) => ({ ...c }))} />;
 }

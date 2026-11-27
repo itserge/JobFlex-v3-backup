@@ -1,0 +1,32 @@
+/* The JobFlex mark (BrandMark.tsx). It is self-scoped. A placement sets
+   --jf-mark-h, the height of the box, or gives the box its own size with a
+   rule of its own: these defaults are :where(), so any class rule wins in any
+   order (the production build orders CSS differently from dev). The default box keeps the old J's
+   footprint (0.814 : 1, plus the hair of clearance it carried), so no
+   neighbour moves. The glyph (1.136 : 1) is fitted inside it, centred. */
+:where(.jf-mark) {
+  position: relative;
+  display: block;
+  flex-shrink: 0;
+  width: calc(var(--jf-mark-h, 24px) * 0.814 + 1px);
+  height: calc(var(--jf-mark-h, 24px) + 1px);
+}
+/* The colour is set on the drawing itself, so a box that inherits a text
+   colour (a letter tile, a nav bar) never tints the mark. */
+:where(.jf-mark) > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  color: var(--mark-ink);
+}
+:where(.jf-mark--paper) > svg { color: var(--mark-paper); }
+/* The white mark on the black square: a square box, with the glyph at the
+   owner's proportion (71% of the side). */
+:where(.jf-mark--tile) {
+  display: grid;
+  place-items: center;
+  width: calc(var(--jf-mark-h, 24px) + 1px);
+  background: var(--mark-ink);
+}
+:where(.jf-mark--tile) > svg { width: 71%; height: auto; color: var(--mark-paper); }

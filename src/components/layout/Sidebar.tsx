@@ -1,8 +1,8 @@
 "use client";
 import { isCustomBlockedPath } from "@/lib/customPlan";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import * as React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -230,20 +230,14 @@ export function Sidebar({
         href="/dashboard"
         className="flex items-center gap-1.5 px-6 h-16 border-b border-[color:var(--ink-line)]"
       >
-        <Image
-          src="/jobflex-mark.png"
-          alt="JobFlex"
-          width={52}
-          height={52}
-          priority
-          className="h-[52px] w-[52px] -ml-1.5 object-contain"
+        {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from JobFlex / CONTRACTOR OS. */}
+        <BrandLockup
+          name="JobFlex"
+          sub="Contractor OS"
+          className="[--lk-lines:2px] [--lk-name:20px] [--lk-sub:10px]"
+          nameClassName="font-display tracking-[-0.015em]"
+          subClassName="text-[color:var(--ink-muted)] tracking-[0.14em] uppercase"
         />
-        <div className="flex flex-col leading-none">
-          <span className="font-display text-[20px] tracking-[-0.015em]">JobFlex</span>
-          <span className="text-[10px] text-[color:var(--ink-muted)] mt-0.5 tracking-[0.14em] uppercase">
-            Contractor OS
-          </span>
-        </div>
       </Link>
 
       <nav className="flex-1 overflow-y-auto px-3 pb-5 pt-4 space-y-5">

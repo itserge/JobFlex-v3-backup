@@ -8,12 +8,14 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { requireOrg, requirePlatformAdmin } from "@/lib/orgContext";
+import { isLimitedRole, requireOrg, requirePlatformAdmin } from "@/lib/orgContext";
 import { logServerError } from "@/lib/server-events";
 import { ADVISOR_ADMIN_HREF } from "@/lib/advisor/gate";
-import { addAdvisorTester, removeAdvisorTester, setAdvisorSwitch, logAdvisorChange } from "@/lib/advisor/access";
+import { addAdvisorTester, readAdvisorGate, removeAdvisorTester, setAdvisorSwitch, logAdvisorChange } from "@/lib/advisor/access";
 import { CEILING_MAX_CENTS, dollars } from "@/lib/advisor/meter";
-import { setCeiling } from "@/lib/advisor/meterServer";
+import { setCeiling, setCompanyCeiling } from "@/lib/advisor/meterServer";
+import { applyOffer, recordConsent } from "@/lib/advisor/offer";
+import { readConsents, readOffer, writeConsents, writeOffer } from "@/lib/advisor/offerServer";
 
 type Res = { ok: true } | { ok: false; error: string };
 
@@ -101,3 +103,107 @@ export async function setAdvisorCeiling(amount: number): Promise<Res> {
     return fail(err, "set the limit");
   }
 }
+
+// ── stage 19: the price screen, in test mode ─────────────────────────────────
+
+/**
+ * The price and trial set in Admin (the founder's choice: the price is set here; how it is packaged is decided at
+ * launch). Every part is required. It is shown only on the admin preview; nothing is charged, billed or turned on.
+ */
+export async function saveAdvisorOffer(input: { monthly: string; trialDays: string; included: string; cancel: string }): Promise<Res> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const next = applyOffer(input, a.by, new Date().toISOString());
+  if (!next.ok) return next;
+  try {
+    await writeOffer(next.offer);
+    await logAdvisorChange(a.by, `Set the price for the test screen: ${dollars(next.offer.monthlyCents)} a month, ${next.offer.trialDays} free days`);
+    return done();
+  } catch (err) {
+    return fail(err, "save the price");
+  }
+}
+
+export type ConsentRes = { ok: true; at: string } | { ok: false; error: string };
+
+/**
+ * "Get started" on the admin preview (the founder's choice: the test records a consent and nothing else). Only a
+ * ticked box, only for the price set now; it keeps who, when and the exact lines shown. No card, no charge, no bill,
+ * and the Advisor's lock is not touched.
+ */
+export async function recordAdvisorTestConsent(input: { agreed: boolean; offerSetAt: string }): Promise<ConsentRes> {
+  const a = await admin();
+  if (!a.ok) return a;
+  try {
+    const ctx = await requireOrg().catch(() => null);
+    const next = recordConsent(await readConsents(), await readOffer(), input, { by: a.by, userId: ctx?.user.id ?? null }, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeConsents(next.consents);
+    await logAdvisorChange(a.by, `Recorded a test consent to ${next.consent.shown.price} (nothing charged)`);
+    done();
+    return { ok: true, at: next.consent.at };
+  } catch (err) {
+    logServerError("advisor-admin:consent", err, { kind: "action" });
+    return { ok: false, error: "Could not record the consent. Try again." };
+  }
+}
+
+// ── stage 20: the pilot — a contractor added by email, and each company's own daily AI limit ──────────────────────
+
+export type TesterLookup = { ok: true; person: { userId: string; name: string; email: string }; companies: { organizationId: string; company: string; role: string; already: boolean }[] } | { ok: false; error: string };
+
+/**
+ * A JobFlex account found by its email (the founder's choice: he adds pilot contractors himself, by email). It shows
+ * the person and each company they are an owner or a manager in — never a crew, sales or estimator seat, which the
+ * Advisor is not for. Reads only; nothing is added until a company is picked below.
+ */
+export async function lookUpAdvisorTester(email: string): Promise<TesterLookup> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const e = typeof email === "string" ? email.trim().toLowerCase().slice(0, 200) : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return { ok: false, error: "Type the contractor's JobFlex email." };
+  try {
+    const u = (await db.user.findFirst({ where: { email: e }, select: { id: true, name: true, email: true } })) ?? (await db.user.findFirst({ where: { email: email.trim() }, select: { id: true, name: true, email: true } }));
+    if (!u) return { ok: false, error: "No JobFlex account has that email." };
+    const [rows, gate] = await Promise.all([db.membership.findMany({ where: { userId: u.id }, select: { organizationId: true, role: true, organization: { select: { name: true, deletedAt: true } } } }), readAdvisorGate()]);
+    const companies = rows.filter((r) => !r.organization.deletedAt && !isLimitedRole(r.role)).map((r) => ({ organizationId: r.organizationId, company: r.organization.name, role: r.role, already: gate.testers.some((t) => t.userId === u.id && t.organizationId === r.organizationId) }));
+    if (!companies.length) return { ok: false, error: "That account is not an owner or a manager in any company." };
+    return { ok: true, person: { userId: u.id, name: u.name?.trim() || u.email || "An account", email: u.email ?? e }, companies };
+  } catch (err) {
+    logServerError("advisor-admin:lookup", err, { kind: "action" });
+    return { ok: false, error: "Could not look that up. Try again." };
+  }
+}
+
+/**
+ * Adds a pilot contractor — that person, in that company — after the lookup above. The server checks again that the
+ * person is an owner or a manager of that company; an id that does not fit is refused. They see the pilot terms first.
+ */
+export async function addAdvisorTesterByEmail(userId: string, organizationId: string): Promise<Res> {
+  const a = await admin();
+  if (!a.ok) return a;
+  try {
+    const m = await db.membership.findUnique({ where: { userId_organizationId: { userId: String(userId), organizationId: String(organizationId) } }, select: { role: true, user: { select: { name: true, email: true } }, organization: { select: { name: true, deletedAt: true } } } });
+    if (!m || m.organization.deletedAt) return { ok: false, error: "That person is not in that company." };
+    if (isLimitedRole(m.role)) return { ok: false, error: "The Advisor is for owners and managers, not this seat." };
+    const res = await addAdvisorTester({ userId: String(userId), organizationId: String(organizationId) }, { who: m.user.name?.trim() || m.user.email || "an account", company: m.organization.name }, a.by);
+    return res.ok ? done() : res;
+  } catch (err) {
+    return fail(err, "add the contractor");
+  }
+}
+
+/** Each pilot company's daily AI limit (the founder's choice), inside the overall one. */
+export async function setAdvisorCompanyCeiling(amount: number): Promise<Res> {
+  const a = await admin();
+  if (!a.ok) return a;
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0 || amount * 100 > CEILING_MAX_CENTS) return { ok: false, error: `Type a daily limit from $0 to ${dollars(CEILING_MAX_CENTS)}.` };
+  try {
+    const cents = await setCompanyCeiling(Math.round(amount * 100));
+    await logAdvisorChange(a.by, `Set each company's daily AI limit to ${dollars(cents)}`);
+    return done();
+  } catch (err) {
+    return fail(err, "set the company limit");
+  }
+}
+

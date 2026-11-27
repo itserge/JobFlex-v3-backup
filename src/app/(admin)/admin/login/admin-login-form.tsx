@@ -14,6 +14,7 @@
 // the error slot.
 
 import * as React from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { adminLogin } from "@/actions/adminAuth";
 import styles from "./admin-login.module.css";
 
@@ -41,7 +42,7 @@ export function AdminLoginForm() {
       <main className={styles.field}>
         <section className={styles.frame}>
           <div className={styles.brand}>
-            <span className={styles.mark}>J</span>
+            <BrandMark tone="tile" className={styles.mark} />
             <span className={styles.brandName}>JobFlex</span>
           </div>
 

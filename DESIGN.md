@@ -256,11 +256,33 @@ row has as many columns as cards, each capped, centred. On a desk the signup
 plan step fits the window from 800px tall without a scroll, and the sheet is
 the row's width: logo, steps, head, cards and terms share one left and one
 right edge.
+The JobFlex mark (owner, 2026-11-26) is the white "JF" on a black square:
+two forms, an L with a round foot over a stem that runs into the arc. It is
+one vector, [lib/brand/mark.ts](src/lib/brand/mark.ts), drawn in the app by one
+component, [BrandMark](src/components/brand/BrandMark.tsx) (`tone` ink on
+light, paper = pure white on dark, tile = white on the ink square), and written
+to `public/brand/` (the glyph white / ink, the tile, the rounded app tile, the
+email picture, every icon) by `node scripts/brand-icons.mts`. No raster of the
+mark and no drawn letter "J" or "JF" stands in for it anywhere: the sidebars,
+top bars, landing lockups, sign-in pages, portals, app previews, the email
+header of JobFlex's own letters and the favicons all use it. Its colours are
+`--mark-ink` / `--mark-paper`.
+Beside words the mark is sized FROM the words (owner, 2026-11-26), always
+through [BrandLockup](src/components/brand/BrandLockup.tsx): beside two lines
+(JOBFLEX / CONTRACTOR OS) it runs from the cap top of the first line to the
+baseline of the second; beside one line ("JobFlex") it is 1.3 × the cap
+height, centred on the line; the gap to the words is a third of its height.
+A placement gives only the text sizes (`--lk-name`, `--lk-sub`, `--lk-lines`),
+never a size for the mark. Headers, bars, plates and footers keep the height
+(and, where something stands beside them, the width) the old, taller mark gave
+them, the lockup centred in it. The mark alone (a folded rail, a square tile
+on a sign-in page or a portal, an icon, the 38 / 46px square in the header of
+JobFlex's letters) keeps its size. Only the 16 and 32 px
+icons open the gap between the forms a little. A new icon file takes a new
+name, because browsers and mail clients cache an icon by its address.
 The sign-in pages (register, login, forgot, reset, invite, worker invite,
-phone login) carry the real product mark ([ProductMark](src/components/brand/ProductMark.tsx),
-the sidebar's and the landing's `/jobflex-mark.png`), not a drawn "J" square:
-24px of ink beside a 20px "JobFlex" (22px on a phone), 8px apart, centred on
-the letters. The custom plan is a card in the row on the plan step and the
+phone login) carry that lockup, not a drawn "J" square: the mark 1.3 × the cap
+of a 20px "JobFlex". The custom plan is a card in the row on the plan step and the
 upgrade page; on the landing and /pricing it stays the wide "Build your plan"
 plate under the row.
 The signup plan step on a phone (≤768px, owner 2026-10-14; it replaced the
@@ -1741,6 +1763,30 @@ office's Client's page card uses the hub's row grammar: a mono link field
 with Copy / Open, files as lines with a "client sees it" tag that flips
 when pressed, and the photo picker as a portalled grid of square thumbs
 dimmed until ticked, the ticked ones outlined in accent.
+
+Deck Studio, the new look (owner, 2026-11-26, his design file "Deck Studio ·
+JobFlex": "new design for deck studio dont change logic but only design only
+for admin"; [deck-v1-studio](src/components/v3/deck-variant-1/deck-v1-studio.tsx)
+`newLook`, [styles](src/components/v3/deck-variant-1/deck-v2.css)). Platform
+admins only while it is tried; everyone else keeps the two-column studio. The
+same studio laid out as his design: the name and a grey line (the deck in
+words · "Changes save as a draft"), four sections in one framed bar (Design ·
+Checks with a count · Package & price · Deck inventory, the open one in ink),
+Drafts, Save draft and the blue Save as proposal. Under it seven numbered
+steps in one framed row (Choose structure · Size & shape · House & site ·
+Materials · Stairs & extras · Checks · Package & price); a step opens its
+settings in a framed panel over the model — "STEP 02 / 07" in mono, the
+section's question on the left, its fields beside it in two columns, Back /
+Done / Next · <next step>; tapping the open step again closes it. The model is
+one framed panel: "Deck design", the view switch (Plan + 3D · 3D only ·
+Framing plan), Send to client, Permit plans, Talk, Full view; in Plan + 3D the
+house plan sits on the left and the 3D on the right, each under a blue mono
+kicker; the tools in one row under them (Edit in 3D and the adds, the build
+slider, then X-ray · Connections · Night · Reset view as plain words); the
+facts along the foot as tiles, the last "Before tax" opening the package.
+Checks and Package & price are pages: the findings or the estimate on the
+left, the design under review or the price card on the right. Phone: one
+column, the bars scroll sideways, every control 44px.
 
 Deck Studio, the slab and the hardware (owner, 2026-11-06, from the live
 pergola: "more realistic concrete slab … hangers, bolts … better quality").

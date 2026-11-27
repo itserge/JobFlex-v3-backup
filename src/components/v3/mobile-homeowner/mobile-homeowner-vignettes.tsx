@@ -24,6 +24,7 @@
 // re-render the wizard sitting above it.
 
 import { useEffect, useState } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { useInViewOnce, useReducedMotion } from "../homeowner-landing/use-homeowner-behavior";
 import { storySteps } from "../homeowner-landing/homeowner-story";
 
@@ -156,7 +157,7 @@ function VNote({ started }: { started: boolean }) {
 
   return (
     <div className={on ? "v-note on" : "v-note"}>
-      <span className="v-mark">JF</span>
+      <BrandMark tone="tile" className="v-mark" />
       <div className="v-nbody">
         <div className="v-nt">
           <b>JobFlex</b>

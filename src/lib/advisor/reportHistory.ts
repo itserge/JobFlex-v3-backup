@@ -33,7 +33,7 @@ const place = (n: number) => (n === 1 ? "1st" : n === 2 ? "2nd" : "3rd");
  * comparisons of two periods (h.) and without the trade notes (k.): those are not facts about the company.
  */
 export function compareReports(prev: KeptReport, now: KeptReport): ReportCompare {
-  const own = (k: KeptReport) => k.facts.filter((f) => !f.id.startsWith("h.") && !f.id.startsWith("k."));
+  const own = (k: KeptReport) => k.facts.filter((f) => !f.id.startsWith("h.") && !f.id.startsWith("k.") && !f.id.startsWith("f."));
   const facts = whatChanged(own(prev), own(now), 10);
   const rankIn = (k: KeptReport, area: HealthAreaId) => {
     const i = k.report.priorities.findIndex((p) => p.area === area);

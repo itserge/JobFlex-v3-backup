@@ -39,7 +39,7 @@
 //     through the `getDashboardData` action.
 // There is no local seed left to fall back to.
 
-import Image from "next/image";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -871,20 +871,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
         >
           <Icon id="i-menu" />
         </button>
-        <span className={styles.tbarMarkBox}>
-          <Image
-            className={styles.tbarMarkImg}
-            src="/jobflex-mark.png"
-            alt=""
-            width={108}
-            height={108}
-            priority
-          />
-        </span>
-        <span className={styles.tbarTxt}>
-          <span className={styles.tbarName}>JOBFLEX</span>
-          <span className={styles.tbarSub}>Contractor OS</span>
-        </span>
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
         {/* This bar carried a burger and a wordmark and nothing else, so the
             one surface an owner opens first on a phone had no notification
             surface at all — while the handheld shell used by every OTHER
@@ -1429,13 +1416,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
       />
       <aside className={`${styles.sb} ${navOpen ? styles.open : ""}`} aria-label="Main navigation" aria-hidden={!navOpen}>
         <div className={styles.sbHead}>
-          <span className={styles.sbMarkBox}>
-            <Image className={styles.sbMarkImg} src="/jobflex-mark.png" alt="" width={108} height={108} />
-          </span>
-          <div className={styles.sbHeadTxt}>
-            <div className={styles.sbHeadName}>JOBFLEX</div>
-            <div className={styles.sbHeadSub}>Contractor OS</div>
-          </div>
+          <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.sbMarkBox} textClassName={styles.sbHeadTxt} nameClassName={styles.sbHeadName} subClassName={styles.sbHeadSub} />
           <button
             className={styles.sbClose}
             type="button"
@@ -1661,8 +1642,7 @@ function Sprite() {
   return (
     <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
       <defs>
-        {/* i-logo (the drawn "J" sketch) is gone — both mastheads now render the
-            real product mark from /jobflex-mark.png. */}
+        {/* i-logo (the drawn "J" sketch) is gone — both mastheads draw the JobFlex mark (BrandMark). */}
         <symbol id="i-search" viewBox="0 0 24 24">
           <circle cx="11" cy="11" r="7" />
           <path d="m21 21-4.3-4.3" />

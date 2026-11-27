@@ -23,6 +23,27 @@ const RECEIVED = ["PAID", "PARTIAL", "PARTIALLY_REFUNDED", "REFUNDED"];
 const COUNTED = [...EXPENSE_COUNTED];
 const sum = (rows: number[]) => Math.round(rows.reduce((s, n) => s + (Number.isFinite(n) ? n : 0), 0) * 100) / 100;
 
+/**
+ * Stage 17 part 2: one span of days, for following the Growth roadmap — the jobs started (Job.startsAt) and the money
+ * sold, invoiced and collected, by the same rules as readNumbers below. Reads only, every query by the company's id.
+ */
+export async function readSpan(org: string, from: Date, to: Date): Promise<{ jobs: number; sold: number; invoiced: number; collected: number }> {
+  const by = { organizationId: org };
+  const span = { gte: from, lte: to };
+  const [jobs, accepted, invoices, payments] = await Promise.all([
+    db.job.count({ where: { ...by, startsAt: span } }),
+    db.proposal.findMany({ where: { ...by, acceptedAt: span }, select: { total: true, taxTotal: true } }),
+    db.invoice.findMany({ where: { ...by, createdAt: span }, select: { amount: true, billedAmount: true } }),
+    db.payment.findMany({ where: { ...by, status: { in: RECEIVED }, livemode: true, paidAt: span }, select: { amount: true, refundedAmount: true } }),
+  ]);
+  return {
+    jobs,
+    sold: sum(accepted.map((p) => p.total - p.taxTotal)),
+    invoiced: sum(invoices.map((i) => i.billedAmount ?? i.amount)),
+    collected: sum(payments.map((p) => p.amount - Math.min(p.refundedAmount, p.amount))),
+  };
+}
+
 export async function readNumbers(org: string, windowDays: WindowDays, now = new Date()): Promise<NumbersRaw> {
   const from = new Date(now.getTime() - windowDays * DAY);
   const by = { organizationId: org };

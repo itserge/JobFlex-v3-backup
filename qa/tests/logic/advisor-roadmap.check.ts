@@ -125,7 +125,7 @@ function main() {
     ok(save.indexOf("await gate()") < save.indexOf("applyPace(") && /if \(next\.changed\) await writeGrowth\(g\.org, next\.record\);/.test(save) && !/getOpenAI|db\./.test(save), "the pace is saved after the lock, in the same one row, with no model");
     ok(/timezone: raw\.company\.timezone/.test(code("src/lib/advisor/server.ts")), "the page is handed the company's clock for the dates");
     const ui = code("src/components/v3/advisor/advisor-growth.tsx");
-    ok(/roadmapOf\(view, ready, input\.nums\.asOf\)/.test(ui), "the page works the roadmap out on the answers it holds, from the moment the records were read — so the server's render and the browser's agree");
+    ok(/roadmapOf\(view, ready, input\.nums\.asOf, quietRisk\(history, record\?\.measure \?\? null\)\)/.test(ui), "the page works the roadmap out on the answers it holds, from the moment the records were read — so the server's render and the browser's agree");
     ok(/saveAdvisorPace\(id\)/.test(ui) && /data-growth-choose=\{p\.id\}/.test(ui) && /"Your pace" : "Plan at this pace"/.test(ui), "each pace can be chosen for the roadmap");
     ok(/data-milestone=\{m\.id\}/.test(ui) && /<dt>Who<\/dt>/.test(ui) && /<dt>Done when<\/dt>/.test(ui) && /<dt>After<\/dt>/.test(ui) && /<dt>What it does<\/dt>/.test(ui) && /<dt>How sure<\/dt>/.test(ui) && /by \{dayOf\(m\.due, input\.timezone\)\}/.test(ui) && /Open \{m\.link\.name\}/.test(ui), "§63.6: each milestone shows who, when it is done, after what, what it does, how sure, by when, and where");
     ok(/Decision checkpoints/.test(ui) && /Risks, and what to do about each/.test(ui) && /\{ROADMAP_NOTE\}/.test(ui), "the checkpoints and the risks with their mitigations are on the page");
