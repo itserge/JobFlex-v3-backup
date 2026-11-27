@@ -1742,6 +1742,30 @@ with Copy / Open, files as lines with a "client sees it" tag that flips
 when pressed, and the photo picker as a portalled grid of square thumbs
 dimmed until ticked, the ticked ones outlined in accent.
 
+Deck Studio, the new look (owner, 2026-11-26, his design file "Deck Studio ·
+JobFlex": "new design for deck studio dont change logic but only design only
+for admin"; [deck-v1-studio](src/components/v3/deck-variant-1/deck-v1-studio.tsx)
+`newLook`, [styles](src/components/v3/deck-variant-1/deck-v2.css)). Platform
+admins only while it is tried; everyone else keeps the two-column studio. The
+same studio laid out as his design: the name and a grey line (the deck in
+words · "Changes save as a draft"), four sections in one framed bar (Design ·
+Checks with a count · Package & price · Deck inventory, the open one in ink),
+Drafts, Save draft and the blue Save as proposal. Under it seven numbered
+steps in one framed row (Choose structure · Size & shape · House & site ·
+Materials · Stairs & extras · Checks · Package & price); a step opens its
+settings in a framed panel over the model — "STEP 02 / 07" in mono, the
+section's question on the left, its fields beside it in two columns, Back /
+Done / Next · <next step>; tapping the open step again closes it. The model is
+one framed panel: "Deck design", the view switch (Plan + 3D · 3D only ·
+Framing plan), Send to client, Permit plans, Talk, Full view; in Plan + 3D the
+house plan sits on the left and the 3D on the right, each under a blue mono
+kicker; the tools in one row under them (Edit in 3D and the adds, the build
+slider, then X-ray · Connections · Night · Reset view as plain words); the
+facts along the foot as tiles, the last "Before tax" opening the package.
+Checks and Package & price are pages: the findings or the estimate on the
+left, the design under review or the price card on the right. Phone: one
+column, the bars scroll sideways, every control 44px.
+
 Deck Studio, the slab and the hardware (owner, 2026-11-06, from the live
 pergola: "more realistic concrete slab … hangers, bolts … better quality").
 The slab is a body, not a sheet: 4 in. of concrete with sides the light

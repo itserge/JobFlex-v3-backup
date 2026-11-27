@@ -118,5 +118,7 @@ export default async function DeckEstimatorPage({ searchParams }: { searchParams
   }
   // Keyed by what was opened: a client-side push to another draft or proposal (the studio's own Open links) mounts a
   // fresh studio on it, as the old studio's full page loads did.
-  return <DeckV1Studio key={opened ? `${opened.from}:${opened.draftId ?? proposalId}` : `new:${clientId ?? ""}`} initialBook={book} homeState={homeState} initialAddress={opened?.address ?? initialAddress} clientId={clientId} clientContact={clientContact} adminPreview={level === "full" && !viaEdition} opened={opened} preview={level === "preview"} trialEndsAt={trialEndsAt} addonInterval={addonInterval} photoToDeck={photoToDeck} photoReader={photoReader} />;
+  // THE NEW LOOK (owner, 2026-11-26: "new design for deck studio … only for admin"): platform admins only — the same
+  // rule as photoReader (lib/fullAccess); everyone else keeps the studio as it is.
+  return <DeckV1Studio key={opened ? `${opened.from}:${opened.draftId ?? proposalId}` : `new:${clientId ?? ""}`} initialBook={book} homeState={homeState} initialAddress={opened?.address ?? initialAddress} clientId={clientId} clientContact={clientContact} adminPreview={level === "full" && !viaEdition} opened={opened} preview={level === "preview"} trialEndsAt={trialEndsAt} addonInterval={addonInterval} photoToDeck={photoToDeck} photoReader={photoReader} newLook={photoReader} />;
 }
