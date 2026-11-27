@@ -13,6 +13,7 @@ import { REPORT_VIEW, type Based, type ReportView } from "@/lib/advisor/report";
 import { HISTORY_NOTE } from "@/lib/advisor/reportHistory";
 import type { ShownReport } from "@/lib/advisor/server";
 import { FACT_WORD, NOT_READY } from "@/lib/advisor/snapshot";
+import { AdvisorRate } from "./advisor-rate";
 import s from "./advisor.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -208,7 +209,7 @@ function Area({ a, reading, answered, busy, onAnswer, onTell }: { a: HealthAreaV
   );
 }
 
-export function AdvisorHealth({ health, report, ready, writing, reportError, answered, busy, error, hidden, onWrite, onAnswer, onTell, onAsk }: { health: HealthView | null; report: ShownReport | null; ready: boolean; writing: boolean; reportError: string | null; answered: Record<string, string>; busy: boolean; error: string | null; hidden: boolean; onWrite: () => void; onAnswer: (topic: string, answer: string) => void; onTell: () => void; onAsk: () => void }) {
+export function AdvisorHealth({ ratings, health, report, ready, writing, reportError, answered, busy, error, hidden, onWrite, onAnswer, onTell, onAsk }: { ratings: Record<string, { verdict: "up" | "down"; note: string }>; health: HealthView | null; report: ShownReport | null; ready: boolean; writing: boolean; reportError: string | null; answered: Record<string, string>; busy: boolean; error: string | null; hidden: boolean; onWrite: () => void; onAnswer: (topic: string, answer: string) => void; onTell: () => void; onAsk: () => void }) {
   const questions = report ? report.questions.filter((q) => !answered[q.topic]) : [];
   return (
     <section className={s.card} data-advisor-health data-health={health ? "yes" : "no"} data-report={report ? "yes" : "no"} hidden={hidden} aria-busy={busy || writing}>
@@ -451,6 +452,8 @@ export function AdvisorHealth({ health, report, ready, writing, reportError, ans
               <p className={s.note} data-report-what>
                 {REPORT_VIEW}
               </p>
+              {/* Stage 20 part 2: was this report useful? One rating per person per report. */}
+              <AdvisorRate key={`report:${report.madeAt}`} kind="report" itemKey={report.madeAt} initial={ratings[`report:${report.madeAt}`] ?? null} />
             </div>
           ) : null}
           {reportError ? (

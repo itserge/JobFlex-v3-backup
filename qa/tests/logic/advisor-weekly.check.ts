@@ -166,7 +166,7 @@ function main() {
     const ui = code("src/components/v3/advisor/advisor-weekly.tsx");
     ok(/data-week-decide/.test(ui) && /data-week-money/.test(ui) && /data-week-changed/.test(ui) && /data-week-goals/.test(ui) && /data-week-followed/.test(ui) && /data-week-wait/.test(ui) && /data-week-learned/.test(ui), "the page has the six sections and what it learned");
     ok(/Doing/.test(ui) && /Put off…/.test(ui) && /Not for me/.test(ui) && /Do this first/.test(ui) && /Done with this week/.test(ui) && /Verified in JobFlex: /.test(ui), "the marks, the owner's order, and keeping the week");
-    ok(/<AdvisorWeekly initial=\{view\.weekly\} done=\{done\} hidden=\{tab !== "today"\} onDone=\{setDone\} \/>/.test(code("src/components/v3/advisor/advisor-page.tsx")), "on Today, sharing the ticks with the Today list");
+    ok(/<AdvisorWeekly ratings=\{view\.ratings\} initial=\{view\.weekly\} done=\{done\} hidden=\{tab !== "today"\} onDone=\{setDone\} \/>/.test(code("src/components/v3/advisor/advisor-page.tsx")), "on Today, sharing the ticks with the Today list");
     ok(/no AI/.test(WEEKLY_INTRO) && /Nothing is sent to you/.test(WEEKLY_INTRO) && STATE_WORD.done === "You said done", "the page says: no AI, nothing sent, and a mark is the owner's word");
     ok(ADVISOR_STAGE.now >= 17 && ADVISOR_TODAY.some((l) => /a weekly review/.test(l) && /Done with this week/.test(l)) && ADVISOR_NOT_YET.some((l) => /no weekly email/.test(l)) && !ADVISOR_NOT_YET.some((l) => /A weekly review comes in Phase 2/.test(l)), "stage 17; what works today and what is not there yet say so");
   }

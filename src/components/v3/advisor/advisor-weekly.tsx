@@ -12,6 +12,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { firstAdvisorFollow, handAdvisorItem, keepAdvisorWeek, markAdvisorFollow, readAdvisorWeekly, type WeeklyResult } from "@/actions/advisor";
 import { openAssistant } from "@/components/v3/assistant/events";
 import { HANDOFF_NOTE } from "@/lib/advisor/handoff";
+import { AdvisorRate } from "./advisor-rate";
 import { LATER_DAYS, WEEKLY_INTRO, type WeekItem, type WeeklyView } from "@/lib/advisor/weekly";
 import s from "./advisor.module.css";
 
@@ -116,7 +117,7 @@ function Item({ x, busy, first, onMark, onFirst, onHand }: { x: WeekItem; busy: 
   );
 }
 
-export function AdvisorWeekly({ initial, done, hidden, onDone }: { initial: WeeklyView | null; done: number[]; hidden: boolean; onDone: (done: number[]) => void }) {
+export function AdvisorWeekly({ ratings, initial, done, hidden, onDone }: { ratings: Record<string, { verdict: "up" | "down"; note: string }>; initial: WeeklyView | null; done: number[]; hidden: boolean; onDone: (done: number[]) => void }) {
   const [view, setView] = useState<WeeklyView | null>(initial);
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -277,6 +278,8 @@ export function AdvisorWeekly({ initial, done, hidden, onDone }: { initial: Week
           {error}
         </p>
       ) : null}
+      {/* Stage 20 part 2: was this week's review useful? */}
+      <AdvisorRate key={`weekly:${view.week}`} kind="weekly" itemKey={view.week} initial={ratings[`weekly:${view.week}`] ?? null} />
       <div className={s.wKeep}>
         {view.keptAt ? (
           <p className={s.noteOk} role="status" data-week-kept>
