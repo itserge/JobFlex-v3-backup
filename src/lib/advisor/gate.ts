@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 19, of: 25, name: "The price screen, in test mode: set in Admin, a consent recorded, nothing charged" } as const;
+export const ADVISOR_STAGE = { now: 20, of: 25, name: "The pilot, part 1: contractors added by email, the pilot terms, a daily AI limit per company" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -119,6 +119,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "On that tab, “Write my health report” has the Advisor read those facts: where the business stands, what is working and what is a risk in each area, how soon each matters, the top three things to do, what it costs to leave them, and a plan for 7, 30 and 90 days — with the facts each part stands on shown under it. Code checks every line against your facts; money that is late comes first, and cash comes first when cash is your worry. Each report is kept with its date, and a new one is set beside the one before: what changed in the facts, where each area moved among the top three, and how soon each matters now.",
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
   "In Admin → Business Advisor, “Price & trial” sets what the screen before the Advisor shows a new customer — the monthly price, the free days, what is included and how to cancel — and “Preview as a new customer” shows that screen to platform admins: what the Advisor does, the price and its terms, a box to agree, and “Get started”. In this test, Get started only records the consent with the exact price and terms shown: no card is asked for, nothing is charged or billed, and nothing is turned on.",
+  "For a pilot with real contractors, Admin → Business Advisor adds a contractor by their JobFlex email: it shows the person and each company they own or manage, and one press adds them there — nobody else gets the Advisor. Before a first use, each person reads the pilot terms (it is a test, what is kept, that an AI reads what they tell it, how to leave) and ticks to agree; “Leave the pilot” at the foot of the page takes them off the list in one press. Each company also has its own daily AI limit, inside the overall one.",
   "An AI reads only what you tell it and the facts listed on the page, inside a daily spending limit set in Admin.",
   "Where a point of the advice is supported by a source approved in Admin’s evidence library, the advice shows that source: its exact quotation, its link and its limits.",
   "In Admin there is a test round — every blocking test of your prompt, step by step, with Passed / Failed and the QA report — a test bench of thirty made-up contractors (first advices and the questions above) and seven health-report cases, and the evidence library, where each source is checked against its page and approved by a person.",
@@ -134,6 +135,7 @@ export const ADVISOR_NOT_YET: readonly string[] = [
   "The Advisor never acts itself: it hands a question to the AI Operator only, and only for advice one of the Operator's look-ups fits — not, for example, advice about recording your costs. On a phone the Operator opens on its own page without the question filled in: the question is shown beside the button to ask it yourself.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
   "It does not talk back, and it hears English only for now. The floating button reads only a job or a proposal; on any other page it answers general questions and says so. JobFlex has no invoice page of its own yet for it to read.",
+  "The pilot asks for no rating yet, and Admin has no pilot numbers yet (time to a first advice, corrections, ratings): that is the pilot's second part. Nobody is added to the pilot until you add them.",
   "No price, no billing, no emails to anyone: no customer sees the price screen, and a consent there turns nothing on. How the Advisor is sold — a tool in the new plans, or an add-on on every plan — is decided at launch. Those stay off until you release it.",
 ];
 

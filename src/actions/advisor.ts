@@ -38,21 +38,71 @@ import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
 import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
 import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
 import { AI_OFF, readOwnerWords } from "@/lib/advisor/understandServer";
+import { PILOT_FIRST } from "@/lib/advisor/pilot";
+import { acceptPilot, readPilot } from "@/lib/advisor/pilotServer";
+import { logAdvisorChange, removeAdvisorTester } from "@/lib/advisor/access";
 
 export type AdvisorResult = { ok: true; focus: FocusRecord } | { ok: false; error: string };
 
 type Gate = { ok: true; org: string; userId: string; who: string | null } | { ok: false; error: string };
 
-async function gate(): Promise<Gate> {
+/** `terms`: stage 20 — everything but accepting the pilot terms (and leaving) needs them accepted first. */
+async function gate(terms = true): Promise<Gate> {
   try {
     const ctx = await requireOrg();
     // The same sentence for "off", "not a tester" and "not this company": nobody learns the Advisor exists from it.
     if (!(await canUseAdvisor(ctx.user, ctx.organizationId))) return { ok: false, error: "Not found." };
     if (isLimitedRole(ctx.role)) return { ok: false, error: "The Business Advisor is for the owner and managers." };
+    if (terms && !(await readPilot(ctx.organizationId, ctx.user.id))) return { ok: false, error: PILOT_FIRST };
     const who = await db.user.findUnique({ where: { id: ctx.user.id }, select: { name: true, email: true } }).catch(() => null);
     return { ok: true, org: ctx.organizationId, userId: ctx.user.id, who: who?.name?.trim() || who?.email || null };
   } catch {
     return { ok: false, error: "Sign in again to use the Business Advisor." };
+  }
+}
+
+// ── stage 20: the pilot terms, accepted — and leaving ────────────────────────
+
+/** The person accepts the pilot terms (./lib/advisor/pilot), for this company. Only the acceptance is written. */
+export async function acceptAdvisorPilot(agreed: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await gate(false);
+  if (!g.ok) return g;
+  if (agreed !== true) return { ok: false, error: "Tick the box to agree first." };
+  try {
+    await acceptPilot(g.org, g.userId, new Date());
+    await logAdvisorChange(g.who, "Accepted the pilot terms").catch(() => {});
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true };
+  } catch (err) {
+    logServerError("advisor:pilot", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/**
+ * "Leave the pilot": the person takes themselves off the testers list, for this company — one press, their own. What
+ * the Advisor kept stays until JobFlex is asked to delete it (the terms say so).
+ */
+export async function leaveAdvisorPilot(): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await gate(false);
+  if (!g.ok) return g;
+  try {
+    const res = await removeAdvisorTester(g.userId, g.org, g.who);
+    if (!res.ok) return res;
+    await logAdvisorChange(g.who, "Left the pilot").catch(() => {});
+    try {
+      revalidatePath("/dashboard", "layout");
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true };
+  } catch (err) {
+    logServerError("advisor:leave", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not go through. Try again." };
   }
 }
 
@@ -184,9 +234,9 @@ export async function readAdvisorHistory(form: FormData): Promise<HistoryRead> {
       const asked = askAbout(table.headers, table.rows.slice(0, 50), ruled);
       let guesses: Guess[] = ruled;
       let ai: number | null = null;
-      if (asked.length && (await readMeter()).open) {
+      if (asked.length && (await readMeter(new Date(), g.org)).open) {
         const read = await readColumns(asked);
-        if (read.cents > 0) await addSpend(read.cents).catch(() => {});
+        if (read.cents > 0) await addSpend(read.cents, new Date(), g.org).catch(() => {});
         if (read.ok) {
           guesses = applyAiGuesses(ruled, asked, read.raw);
           ai = guesses.filter((x, i) => x !== ruled[i]).length;
@@ -261,10 +311,10 @@ export async function tellAdvisor(text: string, how: "text" | "voice" = "text"):
   try {
     const thread = await threadOf(g.org, g.userId);
     await addMessage(g.org, thread.id, "owner", said, null, kind);
-    const meter = await readMeter();
+    const meter = await readMeter(new Date(), g.org);
     if (!meter.open) return { ok: false, error: LIMIT_REACHED };
     const read = await readOwnerWords(said, thread.draft, kind === "voice" ? "owner_voice" : "owner_text");
-    if (read.cents > 0) await addSpend(read.cents).catch(() => {});
+    if (read.cents > 0) await addSpend(read.cents, new Date(), g.org).catch(() => {});
     if (!read.ok) return { ok: false, error: read.error };
     const draft = mergeDraft(thread.draft, read.fields, new Date().toISOString());
     await writeDraft(g.org, thread.id, draft);
@@ -363,7 +413,7 @@ export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
     if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
     const facts = snapshotFacts(focus, raw, nums, told);
     const approved = await sourcesForAdvice();
-    const advised = await adviseFrom(facts, focus.primary, approved);
+    const advised = await adviseFrom(facts, focus.primary, approved, g.org);
     if (!advised.ok) {
       if (advised.error === "refused") console.warn(`[advisor] first advice refused by its own checks after ${advised.tries} ${advised.tries === 1 ? "try" : "tries"}: ${[...new Set(advised.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
       return { ok: false, error: advised.error === "limit" ? LIMIT_REACHED_ADVICE : advised.error === "off" ? AI_OFF : advised.error === "refused" ? SNAPSHOT_REFUSED : SNAPSHOT_FAILED };
@@ -402,7 +452,7 @@ export async function makeAdvisorReport(): Promise<ReportResult> {
     // Stage 16 part 2b: the kept monthly sums go in as "file" facts (the founder's choice) — inside the file only.
     const [trends, history] = await Promise.all([readTrends(g.org, raw, nums, now), readHistory(g.org)]);
     const facts = reportFacts(snapshotFacts(focus, raw, nums, told), trends, pastOf(history, now.toISOString())?.facts ?? []);
-    const written = await reportFrom(facts, focus.primary);
+    const written = await reportFrom(facts, focus.primary, g.org);
     if (!written.ok) {
       if (written.error === "refused") console.warn(`[advisor] health report refused by its own checks after ${written.tries} ${written.tries === 1 ? "try" : "tries"}: ${[...new Set(written.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
       return { ok: false, error: written.error === "limit" ? LIMIT_REACHED_ADVICE : written.error === "off" ? AI_OFF : written.error === "refused" ? REPORT_REFUSED : REPORT_FAILED };
@@ -659,7 +709,7 @@ export async function askAdvisor(question: string, how: "text" | "voice" = "text
     // A question about growing is handed code's own verdict on whether the business is ready (lib/advisor/readiness).
     const facts = [...factsForCase(def, snapshotFacts(focus, raw, nums, told), told), ...(pageFacts ?? [])];
     const approved = await sourcesForAdvice();
-    const decided = await decideFrom(asked, facts, focus.primary, def, approved);
+    const decided = await decideFrom(asked, facts, focus.primary, def, approved, g.org);
     if (!decided.ok) {
       if (decided.error === "refused") console.warn(`[advisor] answer refused by its own checks after ${decided.tries} ${decided.tries === 1 ? "try" : "tries"} (${def.id}): ${[...new Set(decided.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
       return { ok: false, error: decided.error === "limit" ? LIMIT_REACHED_ADVICE : decided.error === "off" ? AI_OFF : decided.error === "refused" ? DECISION_REFUSED : DECISION_FAILED };

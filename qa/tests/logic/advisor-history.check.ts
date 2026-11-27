@@ -161,7 +161,7 @@ function main() {
     ok(!/getOpenAI|adviseFrom|reportFrom/.test(readFn), "the action calls no model itself — only historyServer's readColumns");
     const cols = readFn.slice(0, readFn.indexOf("let mapping"));
     ok((readFn.match(/readColumns\(/g) ?? []).length === 1 && cols.includes("readColumns("), "part 2: the AI is asked only at the columns step — never for the months or for keep");
-    ok(/if \(asked\.length && \(await readMeter\(\)\)\.open\) \{/.test(cols) && cols.indexOf("askAbout(") < cols.indexOf("readColumns(") && /if \(read\.cents > 0\) await addSpend\(read\.cents\)/.test(cols), "only when the rules left a column unnamed, inside today's limit, and what it cost is counted");
+    ok(/if \(asked\.length && \(await readMeter\(new Date\(\), g\.org\)\)\.open\) \{/.test(cols) && cols.indexOf("askAbout(") < cols.indexOf("readColumns(") && /if \(read\.cents > 0\) await addSpend\(read\.cents, new Date\(\), g\.org\)/.test(cols), "only when the rules left a column unnamed, inside today's limit, and what it cost is counted");
     ok(/let guesses: Guess\[\] = ruled;/.test(cols) && /if \(read\.ok\) \{\s*guesses = applyAiGuesses\(ruled, asked, read\.raw\);/.test(cols), "an AI that fails or says nothing leaves the rules' guesses as they were");
     const hs = code("src/lib/advisor/historyServer.ts");
     ok(/^import "server-only";/.test(read("src/lib/advisor/historyServer.ts")) && !/from "@\/lib\/db"|db\.|organizationId|syncState/.test(hs), "the column reader is server-only and touches no database and no company");

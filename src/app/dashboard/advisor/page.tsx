@@ -16,6 +16,8 @@ import { cleanWindow } from "@/lib/advisor/numbers";
 import { loadAdvisor } from "@/lib/advisor/server";
 import { cleanTab } from "@/lib/advisor/launcher";
 import { AdvisorPage } from "@/components/v3/advisor/advisor-page";
+import { AdvisorPilot } from "@/components/v3/advisor/advisor-pilot";
+import { readPilot } from "@/lib/advisor/pilotServer";
 
 export const dynamic = "force-dynamic";
 // The page's server actions ask a model, sometimes twice (the one second try): the platform's default time limit is
@@ -47,6 +49,8 @@ export default async function BusinessAdvisorPage({ searchParams }: { searchPara
   if (!open) notFound();
   // A tester in a limited seat (crew, sales, estimator): the Advisor is the owner's and the managers'.
   if (limited) redirect("/dashboard?error=forbidden");
+  // Stage 20: before a first use, the pilot terms — nothing of the company is read until they are accepted.
+  if (!(await readPilot(org, userId))) return <AdvisorPilot />;
   const { w, tab } = await searchParams;
   const view = await loadAdvisor(org, userId, cleanWindow(Array.isArray(w) ? w[0] : w));
   if (!view) notFound();

@@ -7,7 +7,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Chip, Empty, Meta, cx, useReveal } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
-import { addThisAccountAsAdvisorTester, removeAdvisorTesterAction, saveAdvisorOffer, setAdvisorCeiling, setAdvisorEnabled } from "@/actions/advisorAdmin";
+import { addAdvisorTesterByEmail, addThisAccountAsAdvisorTester, lookUpAdvisorTester, removeAdvisorTesterAction, saveAdvisorOffer, setAdvisorCeiling, setAdvisorCompanyCeiling, setAdvisorEnabled, type TesterLookup } from "@/actions/advisorAdmin";
 import { dollars, spentWords } from "@/lib/advisor/meter";
 import type { MeterRead } from "@/lib/advisor/meterServer";
 import { ADVISOR_HREF, INTERNAL_TEST, type AdvisorLogRow } from "@/lib/advisor/gate";
@@ -23,7 +23,7 @@ const when = (iso: string) => {
 
 type Price = { monthly: string; trialDays: string; included: string; cancel: string; words: string; setAt: string } | null;
 
-export function AdvisorAdmin({ price, consents, meter, on, testers, here, log, stage, today, notYet, checklist }: { price: Price; consents: { at: string; by: string; price: string; trial: string | null }[]; meter: MeterRead; on: boolean; testers: TesterNamed[]; here: Here; log: AdvisorLogRow[]; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; checklist: { id: string; what: string; how: string }[] }) {
+export function AdvisorAdmin({ companyCeilingCents, price, consents, meter, on, testers, here, log, stage, today, notYet, checklist }: { companyCeilingCents: number; price: Price; consents: { at: string; by: string; price: string; trial: string | null }[]; meter: MeterRead; on: boolean; testers: TesterNamed[]; here: Here; log: AdvisorLogRow[]; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; checklist: { id: string; what: string; how: string }[] }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useReveal(rootRef);
   const router = useRouter();
@@ -31,6 +31,21 @@ export function AdvisorAdmin({ price, consents, meter, on, testers, here, log, s
   const [error, setError] = useState<string | null>(null);
   const [askOff, setAskOff] = useState(false);
   const [limit, setLimit] = useState(String(meter.ceilingCents / 100));
+  const [companyLimit, setCompanyLimit] = useState(String(companyCeilingCents / 100));
+  const [email, setEmail] = useState("");
+  const [found, setFound] = useState<Extract<TesterLookup, { ok: true }> | null>(null);
+  const lookUp = () =>
+    start(async () => {
+      setError(null);
+      setFound(null);
+      try {
+        const res = await lookUpAdvisorTester(email);
+        if (!res.ok) return setError(res.error);
+        setFound(res);
+      } catch {
+        setError("That did not go through. Check the connection and try again.");
+      }
+    });
   const [form, setForm] = useState({ monthly: price?.monthly ?? "", trialDays: price?.trialDays ?? "", included: price?.included ?? "", cancel: price?.cancel ?? "" });
 
   const run = (call: () => Promise<{ ok: true } | { ok: false; error: string }>) =>
@@ -178,6 +193,47 @@ export function AdvisorAdmin({ price, consents, meter, on, testers, here, log, s
             </span>
           )}
         </div>
+        <div className={s.actions} data-advisor-pilot-add>
+          <label className={s.limit}>
+            <span>Add a pilot contractor by their JobFlex email</span>
+            <input className={s.input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label="The contractor's JobFlex email" data-pilot-email style={{ width: "min(320px, 100%)" }} />
+          </label>
+          <button className="btn btn-ghost" type="button" disabled={busy || !email.trim()} onClick={lookUp} data-pilot-lookup>
+            Look up
+          </button>
+          <span className={s.hint}>You add each one yourself. They read the pilot terms before their first use, and can leave in one press.</span>
+        </div>
+        {found ? (
+          <div className={s.actions} data-pilot-found={found.person.userId}>
+            <span className={s.hint}>
+              <b>{found.person.name}</b> · {found.person.email}
+            </span>
+            {found.companies.map((c) => (
+              <span key={c.organizationId} className={s.hint} data-pilot-company={c.organizationId}>
+                {c.company} ({c.role.toLowerCase()}){" "}
+                {c.already ? (
+                  <Chip tone="ok">On the list</Chip>
+                ) : (
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      run(async () => {
+                        const res = await addAdvisorTesterByEmail(found.person.userId, c.organizationId);
+                        if (res.ok) setFound(null);
+                        return res;
+                      })
+                    }
+                    data-pilot-add={c.organizationId}
+                  >
+                    Add {found.person.name} at {c.company}
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+        ) : null}
       </section>
 
       <section className="card rv" data-advisor-meter data-meter-open={meter.open ? "yes" : "no"}>
@@ -220,6 +276,16 @@ export function AdvisorAdmin({ price, consents, meter, on, testers, here, log, s
             Save the limit
           </button>
           <span className={s.hint}>The limit is checked before each reading, and a reading&apos;s price is known only after it, so one reading can pass the line by its own cost. Never a second one.</span>
+        </div>
+        <div className={s.actions} data-company-limit>
+          <label className={s.limit}>
+            <span>Each company&apos;s daily limit, in dollars</span>
+            <input className={s.input} inputMode="decimal" value={companyLimit} onChange={(e) => setCompanyLimit(e.target.value.replace(/[^0-9.]/g, ""))} aria-label="Each company's daily limit in dollars" data-company-limit-input />
+          </label>
+          <button className="btn btn-ghost" type="button" disabled={busy || companyLimit.trim() === "" || Number(companyLimit) * 100 === companyCeilingCents} onClick={() => run(() => setAdvisorCompanyCeiling(Number(companyLimit)))} data-company-limit-save>
+            Save the company limit
+          </button>
+          <span className={s.hint}>For the pilot: no one company can use more than this in a day, inside the daily limit above ({dollars(companyCeilingCents)} now).</span>
         </div>
       </section>
 

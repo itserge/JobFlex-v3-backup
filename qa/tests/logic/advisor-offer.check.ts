@@ -81,7 +81,7 @@ function main() {
     const page = code("src/app/(admin)/admin/advisor/offer/page.tsx");
     ok(page.indexOf("await requirePlatformAdmin();") >= 0 && page.indexOf("await requirePlatformAdmin();") < page.indexOf("readOffer()") && /robots: \{ index: false, follow: false \}/.test(page), "the preview: platform admins only, guarded before it reads; never a search result");
     const actions = code("src/actions/advisorAdmin.ts");
-    const consent = actions.slice(actions.indexOf("export async function recordAdvisorTestConsent("));
+    const consent = actions.slice(actions.indexOf("export async function recordAdvisorTestConsent("), actions.indexOf("export type TesterLookup"));
     ok(/const a = await admin\(\);\s*if \(!a\.ok\) return a;/.test(consent) && /writeConsents\(next\.consents\)/.test(consent) && !/setAdvisorSwitch|addAdvisorTester|writeOffer|db\.|checkout|charge\(|invoice/i.test(consent), "Get started: a platform admin; only the consent is written — the lock, the price and every company's records are left as they are; no checkout, no charge");
     const save = actions.slice(actions.indexOf("export async function saveAdvisorOffer("), actions.indexOf("export type ConsentRes"));
     ok(/const a = await admin\(\);\s*if \(!a\.ok\) return a;/.test(save) && /logAdvisorChange\(a\.by, `Set the price for the test screen/.test(save), "the price: a platform admin, and the change is in the Advisor's log");

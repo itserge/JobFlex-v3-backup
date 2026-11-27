@@ -153,11 +153,14 @@ function main() {
   {
     const action = read("src/actions/advisor.ts");
     const exported = [...action.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]);
-    eq(exported[0], "saveAdvisorFocus", "the focus action");
-    for (const name of exported) ok(/^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/.test(action.slice(action.indexOf(`export async function ${name}(`))), `${name} asks the gate before anything else`);
+    ok(exported.includes("saveAdvisorFocus"), "the focus action");
+    // Stage 20: accepting the pilot terms and leaving are the two actions that may run before the terms are accepted.
+    for (const name of exported) ok((["acceptAdvisorPilot", "leaveAdvisorPilot"].includes(name) ? /^[^\n]*\n\s*const g = await gate\(false\);\n\s*if \(!g\.ok\) return g;/ : /^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/).test(action.slice(action.indexOf(`export async function ${name}(`))), `${name} asks the gate before anything else`);
+    eq((action.match(/await gate\(false\)/g) ?? []).length, 2, "only accepting the terms and leaving skip the terms — every other action needs them accepted");
     const body = action.slice(action.indexOf("export async function saveAdvisorFocus("));
     ok(/^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/.test(body), "it asks the gate before anything else");
-    const gate = action.slice(action.indexOf("async function gate()"), action.indexOf("export async function saveAdvisorFocus("));
+    const gate = action.slice(action.indexOf("async function gate("), action.indexOf("export async function acceptAdvisorPilot("));
+    ok(gate.indexOf("isLimitedRole(") < gate.indexOf("readPilot(") && gate.indexOf("readPilot(") < gate.indexOf("db.user") && /if \(terms && !\(await readPilot\(ctx\.organizationId, ctx\.user\.id\)\)\) return \{ ok: false, error: PILOT_FIRST \};/.test(gate), "stage 20: then the pilot terms, accepted by this person in this company — before any read");
     ok(gate.indexOf("canUseAdvisor(ctx.user, ctx.organizationId)") > 0 && gate.indexOf("canUseAdvisor(") < gate.indexOf("isLimitedRole(") && gate.indexOf("canUseAdvisor(") < gate.indexOf("db.user"), "the lock is the first question, before the role and before any read");
     ok(/return \{ ok: false, error: "Not found\." \};/.test(gate), "everyone the lock refuses gets the same 'Not found.'");
     ok(/if \(next\.changed\) await writeFocus\(g\.org, next\.record\);/.test(body), "only a real change is written, for the company the session is in");
