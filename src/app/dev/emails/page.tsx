@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { FIXTURES } from "@/lib/email/fixtures";
-import { renderEmail } from "@/lib/email/renderEmail";
+import { MARK_EMAIL_SRC, renderEmail } from "@/lib/email/renderEmail";
+import { PUBLIC_ORIGIN } from "@/lib/publicUrl";
 import { ACK_WORDS, SUPPORT_EMAIL, companyFrom, jobflexFrom, resolveSender, supportFrom, withHelpLine } from "@/lib/email/senders";
 import { conversationLetter } from "@/lib/supportReply";
 import { contractorLetter, topicDraft, type ContractorProfile } from "@/lib/adminMail/compose";
@@ -20,9 +21,14 @@ const PLUS = "app+t-<ticket>-<signature>@jobflex.app";
 
 type Shown = { id: string; label: string; note?: string; html: string; from: string; replyTo: string; help: boolean };
 
+// The letters link the JobFlex mark at the live site (renderEmail MARK_EMAIL_SRC). Here it is read from this server's
+// own public/brand, so the gallery shows the files of this checkout before they are deployed.
+const localBrand = (html: string) => html.replaceAll(MARK_EMAIL_SRC, MARK_EMAIL_SRC.replace(PUBLIC_ORIGIN, ""));
+
 function shown(id: string, label: string, note: string | undefined, html: string, who: { from?: string; replyTo?: string }): Shown {
   const s = resolveSender(who);
-  return { id, label, note, html: s.help ? withHelpLine({ html }).html : html, from: s.from, replyTo: s.replyTo, help: s.help };
+  const out = localBrand(html);
+  return { id, label, note, html: s.help ? withHelpLine({ html: out }).html : out, from: s.from, replyTo: s.replyTo, help: s.help };
 }
 
 export default function EmailGalleryPage() {

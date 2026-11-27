@@ -6,7 +6,17 @@ import { type BoxRow, type EmailDoc, type Lockup, TONE_COLOR } from "./doc";
 import { fitAnchor, fitHeadline, fitOrgName } from "./fit";
 import { emailLogoSrc } from "@/lib/orgLogo";
 import { SITE_URL } from "@/lib/siteUrl";
+import { PUBLIC_ORIGIN } from "@/lib/publicUrl";
 import { HELP_SLOT } from "./senders";
+
+/** The JobFlex mark in the header of JobFlex's own letters (public/brand, scripts/brand-icons.mts): always the live
+    site's absolute address — a letter is read long after it leaves, from any inbox. */
+export const MARK_EMAIL_SRC = `${PUBLIC_ORIGIN}/brand/jf-mark-email.png`;
+
+/** The email mark's square (owner, 2026-11-26): in a letter the mark stands as a square of its own, the same size as
+    a company's logo or initial beside it — 38px, 46px at ≥600px, 11px from the name. The text-height rule of the
+    lockups (components/brand/BrandLockup) does not apply here. */
+const MARK_EMAIL_PX = { m: 38, d: 46, gm: 11, gd: 11 } as const;
 
 const C = {
   canvas: "#ebe8e1",
@@ -206,15 +216,20 @@ function lockupHtml(lockup: Lockup): string {
   const s = fitOrgName(name);
   // Linked, never the stored data URL (doc.ts Lockup): that one mail-sized picture is what made Gmail clip the mail.
   const logo = lockup.kind === "org" ? emailLogoSrc(lockup.logoUrl, lockup.orgId, SITE_URL) : null;
-  const markBg = lockup.kind === "platform" ? C.accent : C.ink;
-  const mark = logo
+  // JobFlex's own letters: the JobFlex mark (owner, 2026-11-26) — the white JF on its black square, a picture at the
+  // live site's address (mail clients take no SVG and no inline vector), the same square in a light or a dark inbox.
+  // A square of its own (MARK_EMAIL_PX), not sized from the name. A company without a logo keeps its own initial on ink.
+  const platform = lockup.kind === "platform";
+  const mark = platform
+    ? `<img class="jfmark" src="${MARK_EMAIL_SRC}" width="${MARK_EMAIL_PX.m}" height="${MARK_EMAIL_PX.m}" alt="JobFlex" style="display:block;width:${MARK_EMAIL_PX.m}px;height:${MARK_EMAIL_PX.m}px;border:0;border-radius:2px;background:${C.ink};color:#ffffff;font-family:${SANS};font-size:9px;font-weight:800;line-height:${MARK_EMAIL_PX.m}px;text-align:center;">`
+    : logo
     ? `<img src="${esc(logo)}" width="38" height="38" alt="" style="display:block;width:38px;height:38px;border-radius:2px;object-fit:cover;">`
-    : `<div class="mark" style="width:38px;height:38px;border-radius:2px;background:${markBg};color:${C.paper};font-family:${SANS};font-size:19px;font-weight:800;text-align:center;line-height:38px;">${esc(
+    : `<div class="mark" style="width:38px;height:38px;border-radius:2px;background:${C.ink};color:${C.paper};font-family:${SANS};font-size:19px;font-weight:800;text-align:center;line-height:38px;">${esc(
         (name.trim()[0] ?? "J").toUpperCase(),
       )}</div>`;
   return `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-  <td valign="middle" style="width:1%;">${mark}</td>
-  <td valign="middle" class="orgname" style="padding-left:11px;font-family:${SANS};font-size:${s.m}px;font-weight:800;letter-spacing:-.015em;color:${C.ink};line-height:1.2;">${esc(name)}</td>
+  <td valign="middle" class="${platform ? "jfmarkcell" : ""}" style="width:1%;${platform ? "height:38px;" : ""}">${mark}</td>
+  <td valign="middle" class="orgname${platform ? " jfname" : ""}" style="padding-left:${platform ? MARK_EMAIL_PX.gm : 11}px;font-family:${SANS};font-size:${s.m}px;font-weight:800;letter-spacing:-.015em;color:${C.ink};line-height:1.2;">${esc(name)}</td>
 </tr></table>`;
 }
 
@@ -320,6 +335,9 @@ export function renderEmail(doc: EmailDoc): { subject: string; html: string; tex
   .rowpad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .pad { padding-left:${PAD_D}px !important; padding-right:${PAD_D}px !important; }
   .mark { width:46px !important; height:46px !important; line-height:46px !important; font-size:23px !important; }
+  .jfmarkcell { height:46px !important; }
+  img.jfmark { width:${MARK_EMAIL_PX.d}px !important; height:${MARK_EMAIL_PX.d}px !important; line-height:${MARK_EMAIL_PX.d}px !important; font-size:11px !important; }
+  .jfname { padding-left:${MARK_EMAIL_PX.gd}px !important; }
 }
 </style>
 </head>

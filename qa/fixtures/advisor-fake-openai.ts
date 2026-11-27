@@ -487,12 +487,20 @@ function advisorReport(facts: string): { status: number; content: string } {
     : { area: "cash", title: "Find out how long your money takes to come in", why: `I do not know how your customers pay you, and more work means more going out before they do.${note ? ` In this trade, check this too: ${note[2]}`.slice(0, 300) : ""}`, firstStep: "List the last 5 finished jobs with the day each was paid in full", basedOn: [...cashOn, ...(note ? [note[1]] : [])] };
   // Figures the owner gave that do not agree are settled before anything is built on them.
   const settle = has("c.jobSizeGap") ? { area: "sales", title: "Settle which of your figures is right before anything else", why: "Your typical job, your jobs a month and your monthly sales do not agree, so nothing can be built on them yet.", firstStep: "List last month's jobs with the price of each", basedOn: pick("c.jobSizeGap", "t.avgJob", "t.monthlySales", "t.jobsPerMonth") } : null;
+  // Stage 16 part 2b: a past file's facts. The quiet months are taken up as a risk; a strength standing on the file
+  // alone is offered too, and the checker must take it off (the past is not something working now).
+  const quiet = facts.match(/^\[f\.season\] \(file\) [^:\n]+: [^\n]*?quietest ([^;]+), about (\$[\d,]+) a month/m);
+  const fileAreas = [
+    ...(quiet ? [{ id: "resilience", strengths: [], weaknesses: [`Your file shows ${quiet[1]} as your quietest months, about ${quiet[2]} a month: work and money dip then.`], urgency: "soon", next: "Line up work for the quiet months before they come.", basedOn: ["f.season"] }] : []),
+    ...(has("f.completed.year") ? [{ id: "operations", strengths: ["Work completed rose a year apart in your file."], weaknesses: ["I cannot see how many crews carry the busy months."], urgency: "watch", next: "Write down how many crews you run in your busiest month.", basedOn: ["f.completed.year"] }] : []),
+  ];
   const report = {
     summary: `The work is coming in, but how fast the money follows and what a job costs are not known yet, so what you keep cannot be judged.${said}`,
     areas: [
       { id: "cash", strengths: [], weaknesses: ["I cannot see how long a customer takes to pay after a job is finished."], urgency: "now", next: "List the last 5 finished jobs with the day each was paid in full.", basedOn: cashOn },
       { id: "profit", strengths: [], weaknesses: ["I cannot see what a job costs, so what is kept is not known."], urgency: "soon", next: "Write down labor and materials for the last 5 jobs beside their price.", basedOn: pick("u.costs", "u.jobCost", "t.q.jobCost", "n.costs") },
       { id: "sales", strengths: real ? ["You have strong sales."] : [], weaknesses: ["I cannot see how many of your proposals are won."], urgency: "watch", next: "Enter each new proposal and whether it was accepted.", basedOn: pick("r.leads", "r.proposals", "u.winRate", "n.winRate", "u.sold", "n.sold") },
+      ...fileAreas,
     ],
     priorities: [
       ...(settle ? [settle] : []),
@@ -580,6 +588,19 @@ const server = http.createServer((req, res) => {
       console.log(`[fake-openai] advisor answer ${a.status} ← ${JSON.stringify(question.slice(0, 60))}`);
       if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), answer: true, model, messages })}\n`);
       return send(200, { ...completion(model, withTrade(asked, a.content)), usage: { prompt_tokens: 3400, completion_tokens: 1900, total_tokens: 5300 } });
+    }
+    // Stage 16 part 2: what a past file's unnamed columns are. Answers as a model might — right for a Spanish "Cobrado"
+    // or "Estado", and over-eager where the code must say no (a plain "Total", a date out of an address).
+    const columnsMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE COLUMNS:"))?.content;
+    if (columnsMessage) {
+      const cols = [...columnsMessage.matchAll(/^Column (\d+): header ("(?:[^"\\]|\\.)*")/gm)].map((m) => ({ i: Number(m[1]), header: String(JSON.parse(m[2])) }));
+      const useOf = (h: string) =>
+        /cobrad|pagad|rec'?d|received/i.test(h) ? "collected" : /estado|etapa/i.test(h) ? "status" : /factur|inv\b/i.test(h) ? "invoiced" : /vendid|contrato/i.test(h) ? "sold" : /^total$|^monto$/i.test(h) ? "sold" : /direcci/i.test(h) ? "date" : /gasto|costo/i.test(h) ? "cost" : "none";
+      const columns = cols.map((c) => ({ i: c.i, use: useOf(c.header) }));
+      console.log(`[fake-openai] advisor columns ← ${cols.length} columns: ${columns.map((c) => `${c.i}=${c.use}`).join(" ")}`);
+      if (LOG) fs.appendFileSync(LOG, `${JSON.stringify({ at: new Date().toISOString(), columns: true, model, messages })}\n`);
+      if (cols.some((c) => /FAKE-FAIL/.test(c.header))) return send(500, { error: { message: "upstream timed out", type: "server_error" } });
+      return send(200, { ...completion(model, JSON.stringify({ columns })), usage: { prompt_tokens: 420, completion_tokens: 60, total_tokens: 480 } });
     }
     const reportMessage = messages.find((m) => m.role === "user" && m.content.startsWith("THE FACTS FOR THE HEALTH REPORT:"))?.content;
     if (reportMessage) {

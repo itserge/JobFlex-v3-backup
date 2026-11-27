@@ -35,7 +35,7 @@ import * as React from "react";
 import Link from "next/link";
 import "./auth-forgot.css";
 import { requestPasswordReset } from "@/actions/auth";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 
 export function ForgotContent() {
   const emailRef = React.useRef<HTMLInputElement>(null);
@@ -89,7 +89,7 @@ export function ForgotContent() {
 
       <main className="auth">
         <section className="auth-form">
-          <Link className="brand" href="/"><ProductMark /><span className="brand-name">JobFlex</span></Link>
+          <Link className="brand" href="/"><BrandLockup name="JobFlex" nameClassName="brand-name" /></Link>
 
           <div className={sent ? "state is-hidden" : "state"} id="formState">
             <div className="auth-kicker kpi-lbl">Forgot password</div>

@@ -52,7 +52,7 @@ import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { LoginForm } from "@/components/auth/login-form";
 import styles from "./login.module.css";
-import { ProductMark } from "@/components/brand/ProductMark";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 
 /**
  * Class list by the SOURCE's literal names, so the JSX below reads as the
@@ -129,7 +129,7 @@ function LoginInner() {
 
       <main className={cx("auth")}>
         <section className={cx("auth-form")}>
-          <Link className={cx("brand")} href="/"><ProductMark /><span className={cx("brand-name")}>JobFlex</span></Link>
+          <Link className={cx("brand")} href="/"><BrandLockup name="JobFlex" nameClassName={cx("brand-name")} /></Link>
 
           {/* The "Sign in" kicker is gone (2026-09-02): the heading and the
               button both already say it. Same call as register step 1. */}

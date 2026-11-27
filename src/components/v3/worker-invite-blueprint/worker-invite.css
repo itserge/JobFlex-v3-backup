@@ -92,9 +92,9 @@ body:has(.jf-worker-invite)::before { content: none; }
   min-width: 0;
 }
 .jf-worker-invite .brand { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 44px; }
-.jf-worker-invite .jf-pmark { --pmark-h: 24px; }
 .jf-worker-invite .brand { min-height: calc(34px + 1px); }
-.jf-worker-invite .brand-name { font-size: 20px; font-weight: 900; letter-spacing: -0.01em; }
+.jf-worker-invite .brand { --lk-name: 20px; }
+.jf-worker-invite .brand-name { font-weight: 900; letter-spacing: -0.01em; }
 .jf-worker-invite .auth-kicker { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; }
 .jf-worker-invite .auth-kicker::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--sky); }
 /* A company name is user text: it wraps, it never truncates and it never
@@ -268,7 +268,6 @@ body:has(.jf-worker-invite)::before { content: none; }
 .jf-worker-invite .auth { height: 100dvh; overflow: hidden; }
 .jf-worker-invite .auth-form { padding: clamp(14px, 3.4vh, 44px) 56px; max-height: 100dvh; overflow: hidden; }
 .jf-worker-invite .brand { margin-bottom: clamp(10px, 2.6vh, 40px); }
-.jf-worker-invite .jf-pmark { --pmark-h: 24px; }
 .jf-worker-invite .brand { min-height: calc(clamp(28px, 3.6vh, 34px) + 1px); }
 .jf-worker-invite .auth-kicker { margin-bottom: clamp(6px, 1.2vh, 12px); }
 .jf-worker-invite .auth-h1 { font-size: clamp(25px, 3.7vh, 40px); }
@@ -317,5 +316,4 @@ body:has(.jf-worker-invite)::before { content: none; }
 /* THE PRODUCT MARK, A SIZE DOWN (owner, 2026-10-12): 24px of ink beside a 20px
    name, 8px apart, 22px on a phone; the brand row keeps its old height. */
 @media (max-width: 560px) {
-  .jf-worker-invite .jf-pmark { --pmark-h: 22px; }
 }

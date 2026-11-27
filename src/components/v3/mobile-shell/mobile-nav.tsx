@@ -29,7 +29,7 @@
 // it is mounted inside. Custom properties inherit, so a page declaring them on
 // its `.app` is enough. See mobile-nav.module.css for the full list.
 
-import Image from "next/image";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -362,25 +362,8 @@ export function MobileNav() {
         >
           <Icon id="i-menu" />
         </button>
-        {/* The real product mark, not a drawn glyph. Only ~42.5% of the asset is
-            ink; the rest is transparent margin, so an oversized <img> is cropped
-            by its box to keep that margin out of the layout.
-            brightness(0) invert(1) makes the black asset paper-white for the ink
-            plate without a second colourway. */}
-        <span className={styles.tbarMarkBox}>
-          <Image
-            className={styles.tbarMarkImg}
-            src="/jobflex-mark.png"
-            alt=""
-            width={108}
-            height={108}
-            priority
-          />
-        </span>
-        <span className={styles.tbarTxt}>
-          <span className={styles.tbarName}>JOBFLEX</span>
-          <span className={styles.tbarSub}>Contractor OS</span>
-        </span>
+        {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from the two lines beside it. */}
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
         <div className={styles.tbarRight}>
           {/* New Estimate — the handheld twin of the desktop topbar's button,
               and the only way onto the estimator picker from a phone. An icon
@@ -446,13 +429,7 @@ export function MobileNav() {
         onClick={press}
       >
         <div className={styles.sbHead}>
-          <span className={styles.sbMarkBox}>
-            <Image className={styles.sbMarkImg} src="/jobflex-mark.png" alt="" width={108} height={108} />
-          </span>
-          <div className={styles.sbHeadTxt}>
-            <div className={styles.sbHeadName}>JOBFLEX</div>
-            <div className={styles.sbHeadSub}>Contractor OS</div>
-          </div>
+          <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.sbMarkBox} textClassName={styles.sbHeadTxt} nameClassName={styles.sbHeadName} subClassName={styles.sbHeadSub} />
           <button
             className={styles.sbClose}
             type="button"

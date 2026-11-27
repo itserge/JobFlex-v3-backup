@@ -23,6 +23,10 @@ import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voi
 import { AdvisorAsk } from "./advisor-ask";
 import { AdvisorHealth } from "./advisor-health";
 import { AdvisorGrowth } from "./advisor-growth";
+import { AdvisorWeekly } from "./advisor-weekly";
+import { AdvisorLeave } from "./advisor-pilot";
+import { AdvisorRate } from "./advisor-rate";
+import { AdvisorHistory } from "./advisor-history";
 import s from "./advisor.module.css";
 import { useAdvisorMic } from "./use-advisor-mic";
 
@@ -564,6 +568,8 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
               </section>
             );
           })()}
+          {/* Stage 17: the weekly review, under what matters today. */}
+          <AdvisorWeekly ratings={view.ratings} initial={view.weekly} done={done} hidden={tab !== "today"} onDone={setDone} />
 
           <section className={s.biz} data-advisor-business hidden={tab !== "business"}>
             <div className={s.bizTop}>
@@ -903,6 +909,8 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
                 <p className={s.fine} data-advice-view>
                   {REASONED_VIEW}
                 </p>
+                {/* Stage 20 part 2: was it useful? One rating per person per advice. */}
+                <AdvisorRate key={`advice:${snapshot.madeAt}`} kind="advice" itemKey={snapshot.madeAt} initial={view.ratings[`advice:${snapshot.madeAt}`] ?? null} />
               </>
             ) : (
               <p className={s.lead}>I look at what you told me and what JobFlex holds, say where I would start and why, and give you a short plan for the week. Up to three things, the most important first.</p>
@@ -945,8 +953,11 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
             </div>
           </section>
 
+          {/* Stage 16: past records from a file, on My business — only the confirmed monthly sums are kept. */}
+          <AdvisorHistory view={view.history} hidden={tab !== "business"} />
+
           {/* Stage 15: Ready to grow? lives on the Growth tab, under the target and its three paces — for every owner. */}
-          <AdvisorGrowth input={view.growth} answers={answers} pace={view.pace} hidden={tab !== "growth"} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
+          <AdvisorGrowth input={view.growth} history={view.history?.record ?? null} answers={answers} pace={view.pace} hidden={tab !== "growth"} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
 
           <section className={s.card} data-advisor-numbers data-window={view.numbers.windowDays} hidden={tab !== "business"}>
             <div className={s.cardHead}>
@@ -1024,7 +1035,7 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
             </p>
           </section>
 
-          <AdvisorHealth health={view.health} report={report} ready={view.snapshotReady} writing={writing} reportError={reportError} onWrite={writeReport} answered={Object.fromEntries(answers.map((a) => [a.topic, a.text]))} busy={making} error={tab === "health" ? adviceError : null} hidden={tab !== "health"} onAnswer={answerQuestion} onTell={() => go("talk", "advisor-tell")} onAsk={() => go("talk", "advisor-ask")} />
+          <AdvisorHealth ratings={view.ratings} health={view.health} report={report} ready={view.snapshotReady} writing={writing} reportError={reportError} onWrite={writeReport} answered={Object.fromEntries(answers.map((a) => [a.topic, a.text]))} busy={making} error={tab === "health" ? adviceError : null} hidden={tab !== "health"} onAnswer={answerQuestion} onTell={() => go("talk", "advisor-tell")} onAsk={() => go("talk", "advisor-ask")} />
 
           <section className={s.card} id="advisor-tell" data-advisor-tell data-advisor-draft={draft.rows.length ? "yes" : "no"} hidden={tab !== "talk"}>
             <div className={s.cardHead}>
@@ -1229,6 +1240,8 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
             </ul>
           </div>
         </div>
+        {/* Stage 20: leaving the pilot is one press, the person's own. */}
+        <AdvisorLeave />
       </section>
     </div>
   );

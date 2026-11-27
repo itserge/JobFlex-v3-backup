@@ -11,11 +11,11 @@ export const dynamic = "force-dynamic";
 
 let photo: string | null | undefined;
 
-/** The app icon (180 px, app/apple-icon.png), as the card's photo; none when it can't be read. */
+/** The app icon (180 px, public/brand/jf-apple-touch-180.png — the JobFlex mark), as the card's photo; none when it can't be read. */
 async function logo(base: string): Promise<string | null> {
   if (photo !== undefined) return photo;
   try {
-    const res = await fetch(`${base}/apple-icon.png`, { cache: "force-cache" });
+    const res = await fetch(`${base}/brand/jf-apple-touch-180.png`, { cache: "force-cache" });
     photo = res.ok ? Buffer.from(await res.arrayBuffer()).toString("base64") : null;
   } catch {
     photo = null;

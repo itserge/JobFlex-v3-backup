@@ -18,6 +18,7 @@
 // state from an effect, which is the same rendered result without a cascade.
 
 import { useEffect, useState } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { useInViewOnce, useReducedMotion } from "./use-homeowner-behavior";
 import { storySteps } from "./homeowner-story";
 
@@ -156,7 +157,7 @@ function VNote({ started }: { started: boolean }) {
 
   return (
     <div className={on ? "v-note on" : "v-note"} id="vNote">
-      <span className="v-mark">JF</span>
+      <BrandMark tone="tile" className="v-mark" />
       <div style={{ minWidth: 0 }}>
         <div className="v-nt">
           <b>JobFlex</b>

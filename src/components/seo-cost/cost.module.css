@@ -14,7 +14,7 @@
 /* ── Top bar and footer ── */
 .top { position: sticky; top: 0; z-index: 20; border-bottom: 2px solid var(--ink); background: var(--paper); }
 .topIn { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 1120px; min-height: 56px; margin: 0 auto; padding: 0 16px; }
-.page .brand { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink); font-size: 20px; font-weight: 800; letter-spacing: -0.02em; text-decoration: none; --pmark-h: 22px; }
+.page .brand { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--ink); font-size: 20px; --lk-name: 20px; font-weight: 800; letter-spacing: -0.02em; text-decoration: none; }
 .page .topLink { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font: 800 12px/1.2 var(--font-sans); letter-spacing: 0.08em; text-transform: uppercase; text-decoration: none; }
 .page .topLink:hover { color: var(--accent); }
 

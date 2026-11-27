@@ -25,7 +25,7 @@
 /* ── The portal's bar: the mark and its tag, the way back, the estimators as tabs ── */
 .top { border-bottom: 2px solid var(--ink); background: var(--paper-deep); }
 .topIn { display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 960px; min-height: 60px; margin: 0 auto; padding: 0 16px; }
-.page .brand { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; color: var(--ink); font-size: 20px; font-weight: 800; letter-spacing: -0.01em; }
+.page .brand { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; color: var(--ink); font-size: 20px; --lk-name: 20px; font-weight: 800; letter-spacing: -0.01em; }
 .page .portalTag { margin-left: 4px; padding: 3px 7px; border: 1.5px solid var(--ink); border-radius: var(--r-sm); color: var(--ink); font: 800 10.5px/1.2 var(--font-sans); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
 .page .topLink { flex: none; display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); font: 700 14px/1.2 var(--font-sans); text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
 .page .topLink:hover { color: var(--accent); }
@@ -216,7 +216,7 @@
    the rail keeps its squares and names only the step on screen. ── */
 @media (max-width: 768px) {
   .topIn { min-height: 56px; }
-  .page .brand { font-size: 18px; }
+  .page .brand { font-size: 18px; --lk-name: 18px; }
   .page .topLink { font-size: 13px; }
   .page .sw { min-height: 48px; padding: 0 10px; }
   .page .swQuiet { margin-left: 0; }

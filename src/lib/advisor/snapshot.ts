@@ -31,10 +31,11 @@ import { FIELD_META, numbersIn, shortMoney, valueWords, type FieldId, type Field
 
 // ── the facts a snapshot is made from ────────────────────────────────────────
 
-export type FactLabel = "told" | "recorded" | "calculated" | "unknown" | "trade";
+/** `file`: a monthly sum the owner kept from a past file (stage 16 part 2b, ./pastFile) — given to the health report only. */
+export type FactLabel = "told" | "recorded" | "calculated" | "unknown" | "trade" | "file";
 /** The note on a JobFlex count of nothing: it says what was entered, not what the business has. */
 export const NONE_ENTERED = "Nothing of this has been entered in JobFlex yet. It does not say how many there really are.";
-export const FACT_WORD: Record<FactLabel, string> = { told: "You told me", recorded: "JobFlex-recorded", calculated: "Calculated", unknown: "Unknown", trade: "Trade note" };
+export const FACT_WORD: Record<FactLabel, string> = { told: "You told me", recorded: "JobFlex-recorded", calculated: "Calculated", unknown: "Unknown", trade: "Trade note", file: "From your file" };
 
 export type SnapFact = { id: string; label: FactLabel; name: string; text: string; note?: string };
 
@@ -224,7 +225,7 @@ export function assemble(input: AssembleInput): SnapFact[] {
 
 /** How many facts of each kind a snapshot stood on: the page's "what I know and what I do not" line. */
 export function coverage(facts: SnapFact[]): Record<FactLabel, number> {
-  const out: Record<FactLabel, number> = { told: 0, recorded: 0, calculated: 0, unknown: 0, trade: 0 };
+  const out: Record<FactLabel, number> = { told: 0, recorded: 0, calculated: 0, unknown: 0, trade: 0, file: 0 };
   for (const f of facts) out[f.label]++;
   return out;
 }

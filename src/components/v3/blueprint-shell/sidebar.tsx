@@ -11,8 +11,8 @@
 // between blueprint pages — no teardown, no re-running the entry cascade.
 
 import { Fragment, useCallback, useRef, useState } from "react";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { flushSync } from "react-dom";
-import Image from "next/image";
 import Link from "next/link";
 import type { Route } from "next";
 import { usePathname } from "next/navigation";
@@ -288,19 +288,9 @@ export function Sidebar({
   return (
     <aside className="sb" ref={sbRef}>
       <div className="sb-head">
-        {/* The real product mark, not the drawn `i-logo` sketch J (owner's
-            call, 2026-07-30) — desktop now shows the same logo as the handheld
-            shell. The asset is mostly transparent margin, so it renders larger
-            than its box and the box clips it; see .sb-mark-img in
-            dashboard-blueprint/blueprint.module.css. The i-logo symbol stays in
-            the sprite: /v3/proposals-v2 and /v3/proposals-v3 still draw it. */}
-        <span className="sb-mark-box">
-          <Image className="sb-mark-img" src="/jobflex-mark.png" alt="" width={108} height={108} priority />
-        </span>
-        <div className="sb-head-txt">
-          <div className="sb-head-name">JOBFLEX</div>
-          <div className="sb-head-sub">Contractor OS</div>
-        </div>
+        {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from the two lines beside it. Folded,
+            the mark alone keeps its old box (.sb-mark-box in blueprint-global.css). */}
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName="sb-mark-box" textClassName="sb-head-txt" nameClassName="sb-head-name" subClassName="sb-head-sub" />
       </div>
 
       <nav className="sb-scroll" onScroll={hideTip}>

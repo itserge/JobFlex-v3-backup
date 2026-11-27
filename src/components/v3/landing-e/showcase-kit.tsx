@@ -11,6 +11,7 @@
    now exported. */
 
 import { useEffect, useState } from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { Counter } from "./counter";
 
 export const INK = "#0a0a0a";
@@ -150,7 +151,7 @@ export function AppFrame({
     >
       {bar ? (
         <div className="flex items-center gap-3 border-b-2 border-ink bg-white px-4 py-2.5">
-          <span className="grid h-5 w-5 place-items-center rounded-[2px] bg-ink text-[10px] font-black text-white">J</span>
+          <BrandMark tone="tile" className="h-5 w-5 rounded-[2px]" />
           <span className="min-w-0 flex-1 truncate rounded-[2px] border border-black/10 bg-lp-paper px-2.5 py-1 font-mono text-[10.5px] text-ink-muted">
             {path}
           </span>

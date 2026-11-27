@@ -170,12 +170,16 @@ body:has(.jf-homeowner-landing)::before { content: none; }
    ============================================================ */
 .jf-homeowner-landing .nav { display: grid; grid-template-columns: auto auto 1fr auto; border-bottom: var(--border);
   background: var(--ink); color: var(--paper); position: relative; z-index: 20; }
-.jf-homeowner-landing .brand { display: flex; align-items: center; gap: calc(11px * var(--s)); padding: calc(15px * var(--s)) calc(24px * var(--s));
+/* The lockup's text (components/brand/BrandLockup). The bar keeps the height the old mark's box
+   (--mk × 0.4253 + 1px) gave it, the lockup centred in it. */
+.jf-homeowner-landing .brand { --lk-name: calc(17px * var(--s)); --mk: calc(80px * var(--s)); --brand-py: calc(15px * var(--s));
+  display: flex; align-items: center; min-height: calc(var(--mk) * 0.4253 + 1px + 2 * var(--brand-py));
+  padding: var(--brand-py) calc(24px * var(--s));
   border-right: var(--border-paper); }
-.jf-homeowner-landing .nav .brand-mark { background: var(--paper); color: var(--ink); }
-.jf-homeowner-landing .brand-mark { width: calc(26px * var(--s)); height: calc(26px * var(--s)); display: grid; place-items: center; border-radius: var(--radius);
-  background: var(--paper); color: var(--ink); font-size: calc(13px * var(--s)); font-weight: 900; letter-spacing: -0.04em; }
-.jf-homeowner-landing .brand-txt { font-size: calc(17px * var(--s)); font-weight: 900; letter-spacing: -0.02em; }
+/* …and its width: the old mark's box and 11px gap less the new mark and its gap, as room after
+   the word, so Homeowner Portal beside it does not move. */
+.jf-homeowner-landing .brand > .jf-lockup { margin-right: max(0px, calc(var(--mk) * 0.3462 + 1px + var(--brand-gap, calc(11px * var(--s))) - var(--lk-h) * 1.4693)); }
+.jf-homeowner-landing .brand-txt { font-weight: 900; letter-spacing: -0.02em; }
 .jf-homeowner-landing .nav-tag { display: flex; align-items: center; padding: calc(15px * var(--s)) calc(22px * var(--s));
   border-right: var(--border-paper);
   font-size: calc(10px * var(--s)); font-weight: 700; letter-spacing: 0.24em; text-transform: uppercase;
@@ -654,12 +658,11 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 .jf-homeowner-landing .cta-btn .ic { width: calc(15px * var(--s)); height: calc(15px * var(--s)); }
 .jf-homeowner-landing .foot { display: grid; grid-template-columns: 1fr auto; gap: calc(20px * var(--s)); align-items: center;
   padding: calc(22px * var(--s)) clamp(calc(18px * var(--s)), 4vw, calc(54px * var(--s))) calc(32px * var(--s)); background: var(--ink); }
-.jf-homeowner-landing .foot-b { display: flex; align-items: center; gap: calc(10px * var(--s)); }
+.jf-homeowner-landing .foot-b { --lk-name: calc(10.5px * var(--s)); --mk: calc(80px * var(--s)); display: flex; align-items: center; min-height: calc(var(--mk) * 0.4253 + 1px); gap: calc(10px * var(--s)); }
 .jf-homeowner-landing .foot-links { display: flex; flex-wrap: wrap; gap: calc(22px * var(--s)); }
 .jf-homeowner-landing .foot-links a, .jf-homeowner-landing .foot span { font-size: calc(10.5px * var(--s)); font-weight: 700; letter-spacing: 0.18em;
   text-transform: uppercase; color: rgba(242,240,235,.55); }
 .jf-homeowner-landing .foot-links a:hover { color: var(--paper); }
-.jf-homeowner-landing .foot span.brand-mark { color: var(--ink); }
 .jf-homeowner-landing .foot-links a.lead { color: var(--sky); }
 
 .jf-homeowner-landing .nojs { padding: calc(14px * var(--s)) calc(20px * var(--s)); border-bottom: var(--border); background: var(--warning);
@@ -688,8 +691,7 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 @media (max-width: 700px) {
   .jf-homeowner-landing .nav { grid-template-columns: auto 1fr auto; }
   .jf-homeowner-landing .nav-tag { display: none; }
-  .jf-homeowner-landing .brand { padding: calc(13px * var(--s)) calc(15px * var(--s)); gap: calc(9px * var(--s)); }
-  .jf-homeowner-landing .brand-txt { font-size: calc(15px * var(--s)); }
+  .jf-homeowner-landing .brand { --brand-py: calc(13px * var(--s)); --brand-gap: calc(9px * var(--s)); --lk-name: calc(15px * var(--s)); padding: var(--brand-py) calc(15px * var(--s)); }
   .jf-homeowner-landing .nav-cta { padding: calc(13px * var(--s)) calc(14px * var(--s)); font-size: calc(9.5px * var(--s)); letter-spacing: 0.08em; gap: calc(7px * var(--s)); }
   .jf-homeowner-landing .nav-cta .ic-sm { width: calc(13px * var(--s)); height: calc(13px * var(--s)); }
 
@@ -803,34 +805,8 @@ body:has(.jf-homeowner-landing)::before { content: none; }
 .jf-homeowner-landing .consent-box:checked::after { opacity: 1; }
 .jf-homeowner-landing .consent-box:focus-visible { outline: calc(2px * var(--s)) solid var(--blueprint); outline-offset: calc(2px * var(--s)); }
 
-/* ── Brand mark: the shared house asset (/jobflex-mark.png), replacing the
-   donor's "JF" plate. Same clip geometry as landing-d.css .lp-mark-box /
-   .lp-mark-img (the asset carries a wide transparent margin, so the box crops
-   it and the image is pulled up by the asset's own inset). Inverted to paper —
-   both the nav bar and the footer are ink. Scales with --s like everything. */
-.jf-homeowner-landing .brand-mark,
-.jf-homeowner-landing .nav .brand-mark,
-.jf-homeowner-landing .foot span.brand-mark {
-  --mk: calc(80px * var(--s)); /* the lockup box — the top-bar plate keeps its original size */
-  --mki: calc(58px * var(--s)); /* the mark itself, scaled down independently */
-  width: calc(var(--mk) * 0.3462 + 1px);
-  height: calc(var(--mk) * 0.4253 + 1px);
-  position: relative;
-  overflow: hidden;
-  display: block;
-  background: transparent;
-  border-radius: 0;
-}
-.jf-homeowner-landing .brand-mark-img {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: var(--mki);
-  height: var(--mki);
-  transform: translate(-50%, -50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
+/* ── Brand mark: the JobFlex lockup (components/brand/BrandLockup) in .brand and .foot-b; the mark is sized
+   from the words beside it. */
 
 /* Press and speak (2026-09-21) — the Smart Proposal's microphone in this page's kit. Hidden where the browser cannot
    listen. In the footer bar beside Photos since 2026-10-31: the button is one of the row's items, the note a row of its

@@ -41,6 +41,7 @@
 // progressive enhancement, and the wizard genuinely needs script.
 
 import "./homeowner.css";
+import { BrandLockup } from "@/components/brand/BrandLockup";
 import { HomeownerSprite } from "./homeowner-sprite";
 import { NetCount } from "./homeowner-net-count";
 import { StepsGrid } from "./homeowner-vignettes";
@@ -172,17 +173,6 @@ const PLATES: Array<{ col?: string; height: string; src: string; label: string }
    imperative `.remove()`, because tearing a node out from under React invites
    a removeChild crash on the next reconcile. Same result: the plate keeps its
    hatch and its label, the broken photo is gone. */
-/* The shared house mark (/jobflex-mark.png), clipped exactly the way
-   landing-e/logo.tsx does it — the "JF" plate was the donor's placeholder, not
-   the brand. Sized and inset by homeowner.css (.brand-mark / .brand-mark-img). */
-function BrandMark() {
-  return (
-    <span className="brand-mark" aria-hidden="true">
-      {/* eslint-disable-next-line @next/next/no-img-element -- static brand asset, sized by CSS */}
-      <img className="brand-mark-img" src="/jobflex-mark.png" alt="" />
-    </span>
-  );
-}
 
 function Plate({ height, src, label }: { height: string; src: string; label: string }) {
   const [dead, setDead] = useState(false);
@@ -219,8 +209,7 @@ export function HomeownerContent({ prefill = null, house = false }: { prefill?: 
 
       <nav className="nav">
         <a className="brand" href="#top" aria-label="JobFlex home">
-          <BrandMark />
-          <span className="brand-txt">JOBFLEX</span>
+          <BrandLockup tone="paper" name="JOBFLEX" nameClassName="brand-txt" />
         </a>
         <div className="nav-tag">Homeowner Portal</div>
         <div className="nav-gap"></div>
@@ -588,8 +577,7 @@ export function HomeownerContent({ prefill = null, house = false }: { prefill?: 
 
       <footer className="foot">
         <div className="foot-b">
-          <BrandMark />
-          <span>JobFlex</span>
+          <BrandLockup tone="paper" name="JobFlex" />
         </div>
         <div className="foot-links">
           <Link className="lead" href="/">

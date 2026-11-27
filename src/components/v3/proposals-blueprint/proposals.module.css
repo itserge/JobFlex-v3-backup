@@ -136,6 +136,8 @@
 }
 
 .bp :global(.sb-head) {
+  /* The lockup's text sizes (components/brand/BrandLockup sizes the mark from them). */
+  --lk-name: 16px; --lk-sub: 9.5px; --lk-lines: 3px;
   display: flex;
   align-items: center;
   gap: var(--lockup-gap);
@@ -146,48 +148,18 @@
   color: var(--paper);
   flex-shrink: 0;
 }
-/* .sb-mark is the retired drawn "J" sketch. The live shell no longer renders
-   it, but /v3/proposals-v2 and /v3/proposals-v3 still do, so the rule stays. */
-.bp :global(.sb-mark) { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2.4; stroke-linecap: square; flex-shrink: 0; }
-/* The real product mark — see the twin of this block in
-   dashboard-blueprint/blueprint.module.css for the full rationale. Both .bp
-   classes are always applied to the shell root, so these two must agree. */
-.bp :global(.sb-mark-box) {
-  position: relative;
-  /* Top-anchored, not centred: --mark-top IS where the ink's top edge sits,
-     measured from the bar's top. The -0.5px is the hair of clearance the box
-     carries so antialiasing is not clipped. */
-  align-self: flex-start;
-  margin-top: calc(var(--mark-top) - 0.5px);
-  width: calc(var(--mark-size) * 0.3462 + 1px);
-  height: calc(var(--mark-size) * 0.4253 + 1px);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.bp :global(.sb-mark-img) {
-  position: absolute;
-  left: 50%;
-  /* Pull the oversized square up by the asset's own top inset so the INK, not
-     the image, starts at the box top. Only translateX here — a translateY would
-     re-centre it and undo the anchoring. */
-  top: calc(var(--mark-size) * -0.2876 + 0.5px);
-  width: var(--mark-size);
-  height: var(--mark-size);
-  transform: translateX(-50%);
-  object-fit: contain;
-  filter: brightness(0) invert(1);
-}
-.bp :global(.sb-head-txt) {
-  display: flex; flex-direction: column; justify-content: center; gap: 3px;
-}
+/* The mark beside JOBFLEX / CONTRACTOR OS is sized by BrandLockup from the
+   sizes above (cap top of JOBFLEX to the baseline of the second line). The
+   folded rail's mark alone keeps the old box (blueprint-global.css). Both .bp
+   classes are always applied to the shell root, so this and the twin in
+   dashboard-blueprint/blueprint.module.css must agree. */
 .bp :global(.sb-head-name) {
-  white-space: nowrap; font-size: 16px; font-weight: 900; letter-spacing: 0.01em; line-height: 1; }
+  white-space: nowrap; font-weight: 900; letter-spacing: 0.01em; }
 .bp :global(.sb-head-sub) {
   white-space: nowrap;
-  font-size: 9.5px; font-weight: 800;
+  font-weight: 800;
   letter-spacing: 0.26em; text-transform: uppercase;
   color: var(--sky);
-  line-height: 1;
 }
 
 .bp :global(.sb-scroll) {

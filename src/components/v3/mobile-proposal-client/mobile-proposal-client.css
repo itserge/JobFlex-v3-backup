@@ -728,7 +728,7 @@ body:has(.jf-mobile-proposal-client)::before { content: none; }
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.jf-mobile-proposal-client .mpc-foot i {
+.jf-mobile-proposal-client .mpc-foot .jf-mark {
   flex: 0 0 auto;
   width: 20px;
   height: 20px;

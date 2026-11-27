@@ -50,10 +50,10 @@
 /* ── the frame: the ink bar (mark, portal tag, house, one action), then the sticky tabs ── */
 .bar { background: var(--ink); color: var(--paper); border-bottom: var(--frame); }
 .barIn { max-width: 1180px; margin: 0 auto; padding: 8px var(--hp-pad); display: flex; align-items: center; gap: 12px; min-height: 60px; }
-.brand { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: var(--paper); text-decoration: none; --pmark-h: 22px; }
-.brandText { display: grid; gap: 3px; }
-.brandWord { font-size: 18px; font-weight: 900; letter-spacing: -0.02em; line-height: 1; white-space: nowrap; }
-.brandTag { font-family: var(--font-mono); font-size: 11px; font-weight: 600; letter-spacing: 0.16em; line-height: 1; text-transform: uppercase; color: var(--paper); opacity: 0.72; white-space: nowrap; }
+/* The lockup's text (components/brand/BrandLockup sizes the mark from it): two lines on a phone. */
+.brand { --lk-name: 18px; --lk-sub: 11px; --lk-lines: 3px; display: inline-flex; align-items: center; min-height: 44px; color: var(--paper); text-decoration: none; }
+.brandWord { font-weight: 900; letter-spacing: -0.02em; white-space: nowrap; }
+.brandTag { font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--paper); opacity: 0.72; white-space: nowrap; }
 .house { display: none; }
 .bar .start { margin-left: auto; padding: 0 14px; gap: 0; }
 .start svg { margin-right: 8px; }
@@ -438,9 +438,10 @@
   .needRow { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 6px 0; }
   .projectFoot .btn, .projectFoot .btnPrimary { flex: 0 0 auto; }
   .barIn { min-height: 64px; gap: 20px; }
-  .brand { --pmark-h: 24px; }
-  .brandText { display: flex; align-items: center; gap: 16px; }
-  .brandWord { font-size: 20px; }
+  /* One row on a desk (the tag beside the name): the one-line rule, 1.3 × the cap of "JobFlex". */
+  .brand { --lk-name: 20px; --lk-one: 1; }
+  .brand :global(.jf-lockup) { align-items: flex-start; }
+  .brandText { flex-direction: row; align-items: center; gap: 16px; }
   .brandTag { padding-left: 16px; border-left: 1px solid rgba(242, 240, 235, 0.35); line-height: 20px; }
   .house { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--paper); opacity: 0.8; font-size: 13px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .startMore { display: inline; }

@@ -200,7 +200,7 @@ function main() {
     ok(/answerAdvisorQuestion\(topic, option\)/.test(card) && /topicOptions\(next\)/.test(card) && /data-ready-question=\{next\}/.test(card), "the next question is one tap, with the fixed choices and “I'm not sure”");
     ok(/not by AI/.test(card) && /gives no score/.test(card) && /not at your JobFlex records yet/.test(card), "it says it is plain code, gives no score, and reads only the answers");
     const page = code("src/components/v3/advisor/advisor-page.tsx");
-    ok(/<AdvisorGrowth input=\{view\.growth\} answers=\{answers\} pace=\{view\.pace\} hidden=\{tab !== "growth"\}/.test(page) && /<AdvisorReady answers=\{answers\} pace=\{pace\} onAnswered=\{onAnswered\} \/>/.test(read("src/components/v3/advisor/advisor-growth.tsx")), "stage 15: on the Growth tab, for every owner, under the target — from the same answers the rest of the page holds");
+    ok(/<AdvisorGrowth input=\{view\.growth\} history=\{view\.history\?\.record \?\? null\} answers=\{answers\} pace=\{view\.pace\} hidden=\{tab !== "growth"\}/.test(page) && /<AdvisorReady answers=\{answers\} pace=\{pace\} onAnswered=\{onAnswered\} \/>/.test(read("src/components/v3/advisor/advisor-growth.tsx")), "stage 15: on the Growth tab, for every owner, under the target — from the same answers the rest of the page holds");
     ok(/router\.refresh\(\)/.test(page), "after a Save the server's pace is read again");
     ok(/pace: paceOf\(all\)/.test(code("src/lib/advisor/server.ts")), "the server hands the page the owner's two figures");
     ok(/const facts = \[\.\.\.factsForCase\(def, snapshotFacts\(focus, raw, nums, told\), told\), \.\.\.\(pageFacts \?\? \[\]\)\];/.test(code("src/actions/advisor.ts")), "askAdvisor adds the verdict before the one shared path");

@@ -13,6 +13,7 @@
 // each is an oracle for which addresses are partners.
 
 import * as React from "react";
+import { BrandMark } from "@/components/brand/BrandMark";
 import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
@@ -65,7 +66,7 @@ function PartnerLoginForm() {
       <main className={styles.field}>
         <section className={styles.frame}>
           <div className={styles.brand}>
-            <span className={styles.mark}>J</span>
+            <BrandMark tone="tile" className={styles.mark} />
             <span className={styles.brandName}>JobFlex</span>
           </div>
 
