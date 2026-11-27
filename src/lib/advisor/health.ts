@@ -51,7 +51,9 @@ const AREA_OF: Record<string, HealthAreaId> = {
 };
 /** What the owner wants and what worries them: said above the areas, in their own words. */
 const AIMS = ["focus", "goal", "worry", "holdsBack"];
-export const areaOf = (id: string): HealthAreaId | null => (id.startsWith("k.") ? null : (AREA_OF[subjectOf(id)] ?? null));
+/** A past file's facts (./pastFile, ids `f.<measure>.<what>`) sit where their measure does; the year's shape with what the business leans on. */
+const FILE_AREA: Record<string, HealthAreaId> = { sold: "sales", completed: "operations", invoiced: "cash", collected: "cash", season: "resilience" };
+export const areaOf = (id: string): HealthAreaId | null => (id.startsWith("k.") ? null : id.startsWith("f.") ? (FILE_AREA[id.split(".")[1]] ?? null) : (AREA_OF[subjectOf(id)] ?? null));
 
 // ── how far an area can be trusted, in words ─────────────────────────────────
 
@@ -72,6 +74,8 @@ export type AreaFrame = {
   /** What the owner said and confirmed, and what code worked out from that. */
   told: SnapFact[];
   unknown: SnapFact[];
+  /** Stage 16 part 2b: what the owner's past file shows of this area — the past, set apart; it does not change how far the area stands on records or words. */
+  past: SnapFact[];
   /** The things about this area the owner has not told the Advisor yet (the profile's own fields), by their names. */
   untold: string[];
   confidence: Confidence;
@@ -95,14 +99,15 @@ export function frameOf(facts: readonly SnapFact[], trends: readonly Trend[] = [
     const observed = mine.filter((f) => f.label === "recorded" || (f.label === "calculated" && f.id.startsWith("n.")));
     const told = mine.filter((f) => f.label === "told" || (f.label === "calculated" && !f.id.startsWith("n.")));
     const unknown = mine.filter((f) => f.label === "unknown");
+    const past = mine.filter((f) => f.label === "file");
     const confidence: Confidence = observed.some(isRecord) ? "records" : told.length ? "words" : "little";
     const limit = a.id === "profit" ? (unknown.find((f) => f.id === "u.profit")?.text ?? null) : a.id === "marketing" ? "Which leads became sales is not tied to where they came from yet, so I cannot say which source pays." : null;
     // A profile field nobody has filled in is not in the facts at all: it is named here, so the area says what is missing.
     const untold = (FIELD_IDS as readonly FieldId[]).filter((k) => AREA_OF[k] === a.id && !has.has(k)).map((k) => FIELD_META[k].label);
-    return { id: a.id, name: a.name, covers: a.covers, observed, told, unknown: unknown.filter((f) => f.id !== "u.profit"), untold, confidence, limit, trends: trends.filter((t) => t.area === a.id) };
+    return { id: a.id, name: a.name, covers: a.covers, observed, told, unknown: unknown.filter((f) => f.id !== "u.profit"), past, untold, confidence, limit, trends: trends.filter((t) => t.area === a.id) };
   });
-  const shown = [...aims, ...areas.flatMap((a) => [...a.observed, ...a.told, ...a.unknown]), ...facts.filter((f) => f.id === "u.profit")];
-  const count: Record<FactLabel, number> = { told: 0, recorded: 0, calculated: 0, unknown: 0, trade: 0 };
+  const shown = [...aims, ...areas.flatMap((a) => [...a.observed, ...a.told, ...a.unknown, ...a.past]), ...facts.filter((f) => f.id === "u.profit")];
+  const count: Record<FactLabel, number> = { told: 0, recorded: 0, calculated: 0, unknown: 0, trade: 0, file: 0 };
   for (const f of shown) count[f.label]++;
   const open = areas.flatMap((a) => a.unknown.map((f) => subjectOf(f.id)).filter(isTopic));
   return { aims, areas, count, open };
@@ -220,6 +225,7 @@ export type HealthAreaView = {
   untold: string[];
   limit: string | null;
   trends: Trend[];
+  past: HealthFact[];
 };
 export type HealthView = {
   /** When the records were read, and when the owner last told the Advisor something — each written out on the company's clock. */
@@ -233,12 +239,15 @@ export type HealthView = {
   trends: { none: string | null; not: NoTrend[]; periodNow: string; periodBefore: string; shown: number };
   /** How many of the unknowns the owner can answer with a tap. */
   canAnswer: number;
+  /** Stage 16 part 2b: what the owner's past files could and could not show; null when nothing was kept from a file. */
+  past: { shown: number; notes: string[]; files: { file: string; at: string }[] } | null;
 };
 
 const asFact = (f: SnapFact): HealthFact => ({ id: f.id, label: f.label, name: f.name, text: f.text, note: f.note ?? null });
 
-export function healthView(facts: readonly SnapFact[], trends: Trends, recordsAsOf: string, toldAsOf: string | null): HealthView {
-  const frame = frameOf(facts, trends.shown);
+/** `past`: what ./pastFile pastOf made of the kept monthly sums — its facts join the frame, set apart in each area. */
+export function healthView(facts: readonly SnapFact[], trends: Trends, recordsAsOf: string, toldAsOf: string | null, past: { facts: SnapFact[]; notes: string[]; files: { file: string; at: string }[] } | null = null): HealthView {
+  const frame = frameOf([...facts, ...(past?.facts ?? [])], trends.shown);
   const areas: HealthAreaView[] = frame.areas.map((a) => ({
     id: a.id,
     name: a.name,
@@ -251,10 +260,11 @@ export function healthView(facts: readonly SnapFact[], trends: Trends, recordsAs
     untold: a.untold,
     limit: a.limit,
     trends: a.trends,
+    past: a.past.map(asFact),
   }));
   const standing: Record<Confidence, number> = { records: 0, words: 0, little: 0 };
   for (const a of areas) standing[a.confidence]++;
-  return { recordsAsOf, toldAsOf, aims: frame.aims.map(asFact), areas, count: frame.count, standing, trends: { none: trends.none, not: trends.not, periodNow: trends.periodNow, periodBefore: trends.periodBefore, shown: trends.shown.length }, canAnswer: frame.open.length };
+  return { recordsAsOf, toldAsOf, aims: frame.aims.map(asFact), areas, count: frame.count, standing, trends: { none: trends.none, not: trends.not, periodNow: trends.periodNow, periodBefore: trends.periodBefore, shown: trends.shown.length }, canAnswer: frame.open.length, past: past ? { shown: past.facts.length, notes: past.notes, files: past.files } : null };
 }
 
 export const HEALTH_INTRO = "Where the facts stand, area by area. Plain code sorts them: what JobFlex recorded, what you told me, and what is not known. The facts carry no opinion and no score.";

@@ -79,7 +79,7 @@ function main() {
     ok(r.ok && !r.changed && r.record === first, "the same target again changes nothing");
     r = applyTarget(first, { measure: "sold", amount: 250000 }, "Owner", "2026-11-27T00:00:00.000Z");
     ok(r.ok && r.changed && r.record.measure === "sold" && r.record.history[0].measure === "collected" && r.record.history[0].amount === 300000 && r.record.history[0].at === NOW, "a new target sends the old one to a dated history: never lost");
-    eq(cleanGrowth({ v: 1, measure: "profit", amount: 300000, history: [{ at: NOW, measure: "sold", amount: 10 }, { at: NOW, measure: "sold", amount: 200000 }] }), { v: 1, measure: null, amount: null, setAt: null, by: null, history: [{ at: NOW, by: null, measure: "sold", amount: 200000 }], pace: null, paceAt: null }, "a kept record is read back strictly: a target that is not whole is no target; a history line that is not whole is left out");
+    eq(cleanGrowth({ v: 1, measure: "profit", amount: 300000, history: [{ at: NOW, measure: "sold", amount: 10 }, { at: NOW, measure: "sold", amount: 200000 }] }), { v: 1, measure: null, amount: null, setAt: null, by: null, history: [{ at: NOW, by: null, measure: "sold", amount: 200000 }], pace: null, paceAt: null, start: null, startAt: null }, "a kept record is read back strictly: a target that is not whole is no target; a history line that is not whole is left out");
     eq(cleanGrowth("nonsense"), EMPTY_GROWTH, "an unreadable row is no target");
   }
 
@@ -160,7 +160,7 @@ function main() {
     const page = code("src/components/v3/advisor/advisor-page.tsx");
     ok(/\{ id: "growth", label: "Growth" \}/.test(page) && /<AdvisorGrowth input=\{view\.growth\}/.test(page) && !/<AdvisorReady /.test(page), "the founder's choice: a Growth tab, and Ready to grow moved onto it from My business");
     const ui = code("src/components/v3/advisor/advisor-growth.tsx");
-    ok(/const ready = readiness\(given, pace\);/.test(ui) && /growthView\(record, input\.nums, told, ready, input\.disagree\)/.test(ui) && /<AdvisorReady answers=\{answers\} pace=\{pace\}/.test(ui), "the page runs the same code on the answers it holds, so a tap on Ready to grow changes the paces at once");
+    ok(/const ready = readiness\(given, pace\);/.test(ui) && /growthView\(record, input\.nums, told, ready, input\.disagree, files\)/.test(ui) && /<AdvisorReady answers=\{answers\} pace=\{pace\}/.test(ui), "the page runs the same code on the answers it holds, so a tap on Ready to grow changes the paces at once");
     ok(/role="radiogroup" aria-label="What your target counts"/.test(ui) && /inputMode="numeric"/.test(ui) && /data-growth-pace=\{p\.id\} data-advised=/.test(ui) && /\{PACE_RULE\}/.test(ui) && /\{GROWTH_INTRO\}/.test(ui), "what it counts is picked, the amount typed; three paces marked advised or not; both texts printed");
     ok(/No AI, no score, and no figure of JobFlex's own/.test(GROWTH_INTRO), "the page says how the figures are made");
     ok(ADVISOR_STAGE.now >= 15 && ADVISOR_TODAY.some((l) => /On the Growth tab, a “Ready to grow\?” card/.test(l)) && ADVISOR_TODAY.some((l) => /Three paces reach the same target in 12, 6 or 3 months/.test(l) && /never starts from a figure that counts something else/.test(l)) && ADVISOR_NOT_YET.some((l) => /cannot say what extra work ties up in cash/.test(l)), "stage 15; what works today and what is not there yet say so");

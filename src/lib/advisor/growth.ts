@@ -39,9 +39,13 @@ export const TARGET_MAX = 50_000_000;
 export const HISTORY_MAX = 20;
 
 export type TargetChange = { at: string; by: string | null; measure: MeasureId; amount: number };
-/** `pace`: the pace the owner chose for the roadmap (stage 15 part 2), and when; none until they choose — the roadmap then follows the careful one. */
-export type GrowthRecord = { v: 1; measure: MeasureId | null; amount: number | null; setAt: string | null; by: string | null; history: TargetChange[]; pace: PaceId | null; paceAt: string | null };
-export const EMPTY_GROWTH: GrowthRecord = { v: 1, measure: null, amount: null, setAt: null, by: null, history: [], pace: null, paceAt: null };
+/**
+ * `pace`: the pace the owner chose for the roadmap (stage 15 part 2), and when; none until they choose — the roadmap
+ * then follows the careful one. `start`: "file" when the owner picked their past file's average month as where they
+ * are now (stage 16 part 2b — the founder's choice: a file overrides JobFlex's figures only when picked).
+ */
+export type GrowthRecord = { v: 1; measure: MeasureId | null; amount: number | null; setAt: string | null; by: string | null; history: TargetChange[]; pace: PaceId | null; paceAt: string | null; start: "file" | null; startAt: string | null };
+export const EMPTY_GROWTH: GrowthRecord = { v: 1, measure: null, amount: null, setAt: null, by: null, history: [], pace: null, paceAt: null, start: null, startAt: null };
 
 export function cleanGrowth(raw: unknown): GrowthRecord {
   if (!raw || typeof raw !== "object") return { ...EMPTY_GROWTH, history: [] };
@@ -55,7 +59,8 @@ export function cleanGrowth(raw: unknown): GrowthRecord {
     .slice(0, HISTORY_MAX);
   const whole = isMeasure(r.measure) && amountOk(r.amount);
   const pace = isPace(r.pace) ? r.pace : null;
-  return { v: 1, measure: whole ? (r.measure as MeasureId) : null, amount: whole ? (r.amount as number) : null, setAt: whole && typeof r.setAt === "string" ? r.setAt : null, by: whole && typeof r.by === "string" ? r.by : null, history, pace, paceAt: pace && typeof r.paceAt === "string" ? r.paceAt : null };
+  const start = r.start === "file" ? "file" : null;
+  return { v: 1, measure: whole ? (r.measure as MeasureId) : null, amount: whole ? (r.amount as number) : null, setAt: whole && typeof r.setAt === "string" ? r.setAt : null, by: whole && typeof r.by === "string" ? r.by : null, history, pace, paceAt: pace && typeof r.paceAt === "string" ? r.paceAt : null, start, startAt: start && typeof r.startAt === "string" ? r.startAt : null };
 }
 
 export type TargetResult = { ok: true; record: GrowthRecord; changed: boolean } | { ok: false; error: string };
@@ -79,10 +84,18 @@ export function applyPace(rec: GrowthRecord, pace: unknown, now: string): Target
   return { ok: true, record: { ...rec, pace, paceAt: now }, changed: true };
 }
 
+/** Where "now" is read from: the owner's past file (only when they pick it), or JobFlex's records and their words. */
+export function applyStart(rec: GrowthRecord, start: unknown, now: string): TargetResult {
+  if (start !== "file" && start !== "records") return { ok: false, error: "Pick where to start from." };
+  const next = start === "file" ? "file" : null;
+  if (rec.start === next) return { ok: true, record: rec, changed: false };
+  return { ok: true, record: { ...rec, start: next, startAt: next ? now : null }, changed: true };
+}
+
 // ── where the business is now, in the same measure ──────────────────────────
 
 export type Range = { min: number; max: number };
-export type Figure = { range: Range; how: string; source: "recorded" | "told" };
+export type Figure = { range: Range; how: string; source: "recorded" | "told" | "file" };
 /** The fewest records of a kind in 90 days before a month is worked out from them. */
 export const BASE_MIN = 3;
 
@@ -106,8 +119,26 @@ export function measureOfWords(text: string): MeasureId | null {
 
 export type Baseline = { figure: Figure | null; /** Why there is none, or what the owner told that could not be used. */ note: string | null };
 
-/** Where the company is now in the target's own measure: JobFlex's records first, then what the owner told it. */
-export function baselineFor(measure: MeasureId, nums: NumbersRaw, list: readonly ToldFact[]): Baseline {
+export const FILE_PICKED = "From your past file, as you picked: JobFlex's records and your words are not used for where you are now.";
+export const FILE_FALLBACK = "I start from your past file until then.";
+
+/**
+ * Where the company is now in the target's own measure: JobFlex's records first, then what the owner told it — and
+ * the owner's past file (`file`, ./pastFile fileFigures) only when they picked it (`start`), or when neither of the
+ * others gives a figure.
+ */
+export function baselineFor(measure: MeasureId, nums: NumbersRaw, list: readonly ToldFact[], file: Figure | null = null, start: "file" | null = null): Baseline {
+  if (start === "file" && file) return { figure: file, note: FILE_PICKED };
+  const own = ownBaseline(measure, nums, list);
+  if (!own.figure && file) {
+    const note = own.note ?? "";
+    const ask = note.match(/ Tell me about how much you (\w+) in a month\.$/);
+    return { figure: file, note: ask ? `${note.slice(0, ask.index)} Until you tell me how much you ${ask[1]} in a month, I start from your past file.` : `${note} ${FILE_FALLBACK}`.trim() };
+  }
+  return own;
+}
+
+function ownBaseline(measure: MeasureId, nums: NumbersRaw, list: readonly ToldFact[]): Baseline {
   const per = nums.windowDays / 30;
   const rec = (total: number, n: number, kind: string): Figure | null =>
     n >= BASE_MIN ? { range: { min: total / per, max: total / per }, how: `the ${money(total)} of ${n} ${kind} in the last ${nums.windowDays} days, divided by ${per}`, source: "recorded" } : null;
@@ -153,8 +184,12 @@ export type PaceView = { id: PaceId; name: string; months: number; advised: bool
 export type GrowthView = {
   record: GrowthRecord;
   target: { measure: MeasureId; measureName: string; amount: string } | null;
-  baseline: { value: string; how: string; source: "recorded" | "told" } | null;
+  baseline: { value: string; how: string; source: "recorded" | "told" | "file" } | null;
   baselineNote: string | null;
+  /** Stage 16 part 2b: the past file's figure in the target's measure, offered to start from instead; null when it is the start already, or there is none. */
+  fileOption: { value: string; how: string } | null;
+  /** The owner picked the file: the page offers to go back. */
+  fromFile: boolean;
   /** "Already there" or what is missing before anything can be worked out. */
   stop: string | null;
   gap: Need | null;
@@ -180,15 +215,18 @@ export const PACE_RULE = "Each pace is the same target reached in a different ti
  * The target beside where the business is, and what reaching it takes at three paces. `readiness`: code's verdict
  * from the owner's answers (./readiness), which decides which pace is advised.
  */
-export function growthView(rec: GrowthRecord, nums: NumbersRaw, list: readonly ToldFact[], readiness: Readiness, figuresDisagree = false): GrowthView {
-  const empty: Omit<GrowthView, "record"> = { target: null, baseline: null, baselineNote: null, stop: null, gap: null, needs: [], unknown: [], cash: null, paces: [], jobs: null, crewsWorth: null };
+export function growthView(rec: GrowthRecord, nums: NumbersRaw, list: readonly ToldFact[], readiness: Readiness, figuresDisagree = false, files: Partial<Record<MeasureId, Figure>> = {}): GrowthView {
+  const empty: Omit<GrowthView, "record"> = { target: null, baseline: null, baselineNote: null, fileOption: null, fromFile: false, stop: null, gap: null, needs: [], unknown: [], cash: null, paces: [], jobs: null, crewsWorth: null };
   if (!rec.measure || rec.amount === null) return { record: rec, ...empty, stop: "Set a target first: what it counts, and how much a month." };
   const target = { measure: rec.measure, measureName: measureName(rec.measure), amount: money(rec.amount) };
-  const base = baselineFor(rec.measure, nums, list);
+  const file = files[rec.measure] ?? null;
+  const base = baselineFor(rec.measure, nums, list, file, rec.start);
+  const fromFile = rec.start === "file" && base.figure?.source === "file";
+  const fileOption = file && base.figure?.source !== "file" ? { value: spanM(file.range), how: file.how } : null;
   if (!base.figure) return { record: rec, ...empty, target, baselineNote: base.note, stop: "I need where you are now, counted the same way as the target, before I can work anything out." };
   const baseline = { value: spanM(base.figure.range), how: base.figure.how, source: base.figure.source };
   const gapR: Range = { min: rec.amount - base.figure.range.max, max: rec.amount - base.figure.range.min };
-  if (gapR.max <= 0) return { record: rec, ...empty, target, baseline, baselineNote: base.note, stop: "Your target is at or below where you are now. Set a higher one, or hold what you have and look at what you keep from it." };
+  if (gapR.max <= 0) return { record: rec, ...empty, target, baseline, baselineNote: base.note, fileOption, fromFile, stop: "Your target is at or below where you are now. Set a higher one, or hold what you have and look at what you keep from it." };
   const gapClamped = { min: Math.max(0, gapR.min), max: gapR.max };
   const gap: Need = { what: `More ${target.measureName.toLowerCase()} a month`, value: spanM(gapClamped), how: `${target.amount} a month, less ${baseline.value} now` };
 
@@ -247,7 +285,7 @@ export function growthView(rec: GrowthRecord, nums: NumbersRaw, list: readonly T
     perMonth.push({ what: "More each month", value: spanM({ min: gapClamped.min / p.months, max: gapClamped.max / p.months }), how: `the gap to your target, over ${p.months} months` });
     return { id: p.id, name: p.name, months: p.months, advised, why, perMonth };
   });
-  return { record: rec, target, baseline, baselineNote: base.note, stop: null, gap, needs, unknown, cash, paces, jobs, crewsWorth: jobs && perCrew && perCrew.min > 0 ? div(jobs, perCrew) : null };
+  return { record: rec, target, baseline, baselineNote: base.note, fileOption, fromFile, stop: null, gap, needs, unknown, cash, paces, jobs, crewsWorth: jobs && perCrew && perCrew.min > 0 ? div(jobs, perCrew) : null };
 }
 
 export const GROWTH_INTRO = "Set where you want to be in a month, and what that counts. Plain code works out what it takes from your own figures and JobFlex's records, at three paces. No AI, no score, and no figure of JobFlex's own.";

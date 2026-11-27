@@ -175,7 +175,7 @@ function main() {
     ok(/Each file&apos;s sums stay its own — they are never added together/.test(ui) && /overlaps\(record\)\.length/.test(ui) && /Take these sums away/.test(ui), "overlaps are said — worked out on what is kept now, so taking a file away clears them; a file's sums can be taken away");
     ok(/<AdvisorHistory view=\{view\.history\} hidden=\{tab !== "business"\} \/>/.test(code("src/components/v3/advisor/advisor-page.tsx")), "on My business");
     ok(/only what you confirm: a sum for each month/.test(HISTORY_INTRO) && /no customer name or row is kept/.test(HISTORY_INTRO), "the page says what is kept, and what is not");
-    ok(ADVISOR_STAGE.now >= 16 && ADVISOR_TODAY.some((l) => /bring in a past job list/.test(l) && /Only the monthly sums are kept/.test(l)) && ADVISOR_NOT_YET.some((l) => /not yet used in the health report/.test(l) && /PDFs are not read/.test(l)), "stage 16; what works today and what is not there yet say so");
+    ok(ADVISOR_STAGE.now >= 16 && ADVISOR_TODAY.some((l) => /bring in a past job list/.test(l) && /Only the monthly sums are kept/.test(l)) && ADVISOR_NOT_YET.some((l) => /never set against JobFlex's as one record/.test(l) && /PDFs are not read/.test(l)), "stage 16; what works today and what is not there yet say so");
   }
 
   console.log(failed.length ? `advisor-history: ${failed.length} of ${n} FAILED` : `advisor-history: ${n} checks ok`);

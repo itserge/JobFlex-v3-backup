@@ -18,6 +18,7 @@ import { reportHistory, type PastReport, type ReportCompare } from "./reportHist
 import { reportView, type KeptReport, type ReportView } from "./report";
 import { cleanGrowth, type GrowthRecord } from "./growth";
 import { cleanHistory, overlaps, type HistoryRecord } from "./history";
+import { pastOf } from "./pastFile";
 import { TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
 import { paceOf, type Pace } from "./readiness";
@@ -270,7 +271,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   const facts90 = snapshotFacts(focus, raw, nums90, all);
   // What changed is the advice's own facts against the same facts today — always over the advice's 90 days.
   const changes: Change[] | null = kept ? whatChanged(kept.facts, facts90) : null;
-  const health = await loadHealth(org, raw, nums90, facts90, now).catch(() => null);
+  const health = await loadHealth(org, raw, nums90, facts90, now, past).catch(() => null);
   const madeAt = kept?.madeAt ?? null;
   const today: TodayView = {
     done: doneFor(progress, madeAt),
@@ -287,9 +288,10 @@ const DAY = 86_400_000;
  * The Business Health Report's frame for one company: today's facts sorted by area, and the last 90 days set beside
  * the 90 days before them. The earlier period is the same read at an earlier moment — records only, nothing written.
  */
-export async function loadHealth(org: string, raw: KnownRaw, nums90: NumbersRaw, facts90: SnapFact[], now: Date): Promise<HealthView> {
+export async function loadHealth(org: string, raw: KnownRaw, nums90: NumbersRaw, facts90: SnapFact[], now: Date, history: HistoryRecord | null = null): Promise<HealthView> {
   const [trends, saidAt] = await Promise.all([readTrends(org, raw, nums90, now), toldAsOf(org)]);
-  return healthView(facts90, trends, asOfLabel(raw), saidAt ? dayLabel(saidAt, raw.company.timezone) : null);
+  // Stage 16 part 2b: what the kept monthly sums show — inside the file only, set apart in each area.
+  return healthView(facts90, trends, asOfLabel(raw), saidAt ? dayLabel(saidAt, raw.company.timezone) : null, pastOf(history, now.toISOString()));
 }
 
 /** The last 90 days set beside the 90 days before them: the earlier period is the same read at an earlier moment. */

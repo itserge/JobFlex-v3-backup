@@ -118,7 +118,7 @@ function main() {
     eq([area("sales").untold, area("team").untold, area("marketing").untold, area("resilience").untold, area("operations").untold], [["A typical job"], ["People", "Subcontractors"], ["Leads come from"], ["Area"], []], "what the owner has not told it yet is named, area by area");
     const set = assemble({ ...INPUT, told: TOLD.filter((t) => t.key !== "trades"), known: INPUT.known.map((k) => (k.id === "trades" ? { ...k, value: "Roofing", recorded: true } : k)) });
     ok(!frameOf(set).areas.find((a) => a.id === "resilience")!.untold.includes("Trade"), "a trade set in JobFlex is not asked for again");
-    eq(frame.count, { told: 9, recorded: 10, calculated: 5, unknown: 12, trade: 0 }, "how many facts of each kind the report shows");
+    eq(frame.count, { told: 9, recorded: 10, calculated: 5, unknown: 12, trade: 0, file: 0 }, "how many facts of each kind the report shows");
     eq(frame.open.length, frame.areas.flatMap((a) => a.unknown).filter((f) => askFor(f)).length, "the unknowns the owner can answer with a tap are counted");
     const cash = area("cash").unknown.find((f) => f.id === "u.cash")!;
     ok(askFor(cash)?.topic === "cash" && askFor(cash)!.options.includes("Less than 2 weeks") && askFor(cash)!.options.at(-1) === NOT_SURE, "Add missing information: an unknown that is one of the Advisor's questions carries its tap answers, 'I'm not sure' among them");
@@ -177,7 +177,7 @@ function main() {
     ok(!/from "@\/lib\/db"|getOpenAI|server-only|fetch\(/.test(lib), "the report's frame is pure: no database, no model, no network");
     const server = code("src/lib/advisor/server.ts");
     ok(/readNumbers\(org, DEFAULT_WINDOW, new Date\(now\.getTime\(\) - DEFAULT_WINDOW \* DAY\)\)/.test(server) && /trendsOf\(nums90, before, raw\.company\.createdAt\)/.test(server), "the earlier period is the same read at an earlier moment, and the account's age decides whether there is one");
-    ok(/const health = await loadHealth\(org, raw, nums90, facts90, now\)\.catch\(\(\) => null\);/.test(server) && /healthView\(facts90,/.test(server), "it stands on the same numbered facts as the advice, over the same 90 days; if it cannot be read the page still opens");
+    ok(/const health = await loadHealth\(org, raw, nums90, facts90, now, past\)\.catch\(\(\) => null\);/.test(server) && /healthView\(facts90,/.test(server), "it stands on the same numbered facts as the advice, over the same 90 days; if it cannot be read the page still opens");
     const loadHealth = server.slice(server.indexOf("export async function loadHealth"));
     ok(!/\.(create|update|upsert|delete)\w*\(/.test(loadHealth), "reading the report writes nothing");
     ok(/findFirst\(\{ where: \{ organizationId: org, status: "CONFIRMED" \}, orderBy: \{ confirmedAt: "desc" \}/.test(code("src/lib/advisor/profile.ts")), "the as-of of what the owner told it is their latest confirmed fact, read by the company's id");

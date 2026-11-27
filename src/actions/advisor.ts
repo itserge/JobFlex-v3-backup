@@ -20,8 +20,9 @@ import { readNumbers } from "@/lib/advisor/numbersServer";
 import { readFocus, readGrowth, readHistory, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeHistory, writeProgress, type ShownReport } from "@/lib/advisor/server";
 import { applyAiGuesses, askAbout, guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
 import { readColumns } from "@/lib/advisor/historyServer";
+import { pastOf } from "@/lib/advisor/pastFile";
 import { ImportFileError, tablesOf } from "@/lib/import/server";
-import { applyPace, applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
+import { applyPace, applyStart, applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
 import { doneFor, tick } from "@/lib/advisor/today";
 import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
 import { readPageFacts } from "@/lib/advisor/pageServer";
@@ -117,6 +118,29 @@ export async function saveAdvisorPace(pace: string): Promise<GrowthResult> {
   } catch (err) {
     logServerError("advisor:pace", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "Could not save the pace. Try again." };
+  }
+}
+
+/**
+ * Where the Growth tab reads "now" from (stage 16 part 2b — the founder's choice: the past file only when the owner
+ * picks it): "file" or "records". The lock first; only the company's own growth row is written.
+ */
+export async function saveAdvisorStart(start: string): Promise<GrowthResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const next = applyStart(await readGrowth(g.org), start, new Date().toISOString());
+    if (!next.ok) return next;
+    if (next.changed) await writeGrowth(g.org, next.record);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, record: next.record };
+  } catch (err) {
+    logServerError("advisor:start", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not save that. Try again." };
   }
 }
 
@@ -373,7 +397,9 @@ export async function makeAdvisorReport(): Promise<ReportResult> {
     if (!raw) return { ok: false, error: "Not found." };
     const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
     if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
-    const facts = reportFacts(snapshotFacts(focus, raw, nums, told), await readTrends(g.org, raw, nums, now));
+    // Stage 16 part 2b: the kept monthly sums go in as "file" facts (the founder's choice) — inside the file only.
+    const [trends, history] = await Promise.all([readTrends(g.org, raw, nums, now), readHistory(g.org)]);
+    const facts = reportFacts(snapshotFacts(focus, raw, nums, told), trends, pastOf(history, now.toISOString())?.facts ?? []);
     const written = await reportFrom(facts, focus.primary);
     if (!written.ok) {
       if (written.error === "refused") console.warn(`[advisor] health report refused by its own checks after ${written.tries} ${written.tries === 1 ? "try" : "tries"}: ${[...new Set(written.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);

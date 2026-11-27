@@ -59,7 +59,7 @@ const scale = (r: Range, k: number): Range => ({ min: r.min * k, max: r.max * k 
  * The 90 days and the target, for the pace the owner chose (the careful one until they choose). `now`: when the page
  * is read; the roadmap starts on the day the pace was chosen, or today.
  */
-export function roadmapOf(view: GrowthView, r: Readiness, now: string): Roadmap | null {
+export function roadmapOf(view: GrowthView, r: Readiness, now: string, quiet: Risk | null = null): Roadmap | null {
   if (!view.target || view.stop) return null;
   const paceId: PaceId = view.record.pace ?? "careful";
   const pace = PACES.find((p) => p.id === paceId)!;
@@ -109,6 +109,8 @@ export function roadmapOf(view: GrowthView, r: Readiness, now: string): Roadmap 
     else if (a.state === "unknown") risks.push({ area: a.name, risk: `Not known yet: ${a.why.charAt(0).toLowerCase()}${a.why.slice(1)}`, mitigation: "Answer it on Ready to grow, below." });
   }
   if (paceId === "bold" && v !== "notYet") risks.push({ area: "The pace", risk: "Every month adds a lot of work, so a slip in cash or in the money on each job shows up late.", mitigation: "Check cash every two weeks, not every month." });
+  // Stage 16 part 2b: the quietest months, from the owner's past file (./pastFile quietRisk) — while growing only.
+  if (quiet && v !== "notYet") risks.push(quiet);
   if (view.unknown.some((u) => /ties up in cash/.test(u))) risks.push({ area: "Cash for the extra work", risk: "What the extra work ties up before its customers pay is not known: JobFlex does not hold what a job costs you.", mitigation: "Record the costs of the next few jobs in JobFlex, and the roadmap will carry them." });
   // Sorted as Ready to grow looks at them: cash first.
   const order = (name: string) => {

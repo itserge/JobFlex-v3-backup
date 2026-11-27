@@ -950,7 +950,7 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
           <AdvisorHistory view={view.history} hidden={tab !== "business"} />
 
           {/* Stage 15: Ready to grow? lives on the Growth tab, under the target and its three paces — for every owner. */}
-          <AdvisorGrowth input={view.growth} answers={answers} pace={view.pace} hidden={tab !== "growth"} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
+          <AdvisorGrowth input={view.growth} history={view.history?.record ?? null} answers={answers} pace={view.pace} hidden={tab !== "growth"} onAnswered={(a) => setAnswers((list) => [...list.filter((x) => x.topic !== a.topic), a])} />
 
           <section className={s.card} data-advisor-numbers data-window={view.numbers.windowDays} hidden={tab !== "business"}>
             <div className={s.cardHead}>

@@ -101,7 +101,7 @@ function main() {
     ok(TOPIC_IDS.every((t) => ids.includes(`u.${t}`)), "each thing the Advisor may ask about starts out unknown");
     const answered = assemble({ ...INPUT, told: [...TOLD, { key: "q.terms", text: "Everything at the end", value: null }, { key: "q.nonsense", text: "x", value: null }] });
     ok(answered.some((f) => f.id === "t.q.terms" && f.label === "told" && f.name === TOPICS.terms.ask && f.text === "Everything at the end") && !answered.some((f) => f.id === "u.terms") && !answered.some((f) => f.id.includes("nonsense")), "an answered question becomes 'told' and stops being unknown; an answer to no known question is ignored");
-    eq(coverage(FACTS), { told: 11, recorded: 6, calculated: 4, unknown: 15, trade: 6 }, "how many facts of each kind it stands on — the trade notes counted apart");
+    eq(coverage(FACTS), { told: 11, recorded: 6, calculated: 4, unknown: 15, trade: 6, file: 0 }, "how many facts of each kind it stands on — the trade notes counted apart");
     ok(FACTS.every((f) => f.label in FACT_WORD), "every fact has one of the four labels");
   }
 

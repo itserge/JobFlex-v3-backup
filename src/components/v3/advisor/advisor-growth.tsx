@@ -4,12 +4,16 @@
 // first part: the owner's target, where the business is in the same measure, what reaching it takes at three paces,
 // and — below — Ready to grow?, moved here from My business. Every figure is lib/advisor/growth, run right here on
 // the server's inputs and the owner's tapped answers: plain code, no AI, no score. One action is called to keep the
-// target (saveAdvisorGrowth); Ready to grow keeps its own.
+// target (saveAdvisorGrowth); Ready to grow keeps its own. Stage 16 part 2b: the monthly sums kept from a past file
+// are offered as where the business is now — used only when the owner picks them (saveAdvisorStart), or when nothing
+// else gives a figure — and the file's quiet months join the roadmap's risks (lib/advisor/pastFile).
 
 import { useState, useTransition } from "react";
-import { saveAdvisorGrowth, saveAdvisorPace } from "@/actions/advisor";
+import { saveAdvisorGrowth, saveAdvisorPace, saveAdvisorStart } from "@/actions/advisor";
 import { GROWTH_INTRO, MEASURES, PACE_RULE, TARGET_MAX, TARGET_MIN, growthView, type MeasureId } from "@/lib/advisor/growth";
+import type { HistoryRecord } from "@/lib/advisor/history";
 import { money } from "@/lib/advisor/numbers";
+import { fileFigures, quietRisk } from "@/lib/advisor/pastFile";
 import { readiness, type Answers, type Pace } from "@/lib/advisor/readiness";
 import type { GrowthInput } from "@/lib/advisor/server";
 import { ROADMAP_NOTE, roadmapOf, type Milestone } from "@/lib/advisor/roadmap";
@@ -35,7 +39,7 @@ const WHEN: { id: Milestone["when"]; name: string }[] = [
 ];
 const KIND_WORD: Record<Milestone["kind"], string> = { fix: "Fix first", answer: "Answer", step: "Growth step", check: "Check", target: "Target" };
 
-export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { input: GrowthInput | null; answers: { topic: string; text: string }[]; pace: Pace; hidden: boolean; onAnswered: (a: { topic: string; ask: string; text: string }) => void }) {
+export function AdvisorGrowth({ input, history, answers, pace, hidden, onAnswered }: { input: GrowthInput | null; history: HistoryRecord | null; answers: { topic: string; text: string }[]; pace: Pace; hidden: boolean; onAnswered: (a: { topic: string; ask: string; text: string }) => void }) {
   const [record, setRecord] = useState(input?.record ?? null);
   const [measure, setMeasure] = useState<MeasureId | null>(input?.record.measure ?? null);
   const [amount, setAmount] = useState(input?.record.amount ? input.record.amount.toLocaleString("en-US") : "");
@@ -48,10 +52,24 @@ export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { in
   for (const a of answers) if (isTopic(a.topic)) given[a.topic] = a.text;
   const told: ToldFact[] = input ? [...input.told.filter((t) => !t.key.startsWith("q.")), ...answers.filter((a) => isTopic(a.topic)).map((a) => ({ key: `q.${a.topic}`, text: a.text, value: null }))] : [];
   const ready = readiness(given, pace);
-  const view = input && record ? growthView(record, input.nums, told, ready, input.disagree) : null;
+  // Ages are counted from when the server read the records, so the server's render and the browser's agree.
+  const files = input ? fileFigures(history, input.nums.asOf) : {};
+  const view = input && record ? growthView(record, input.nums, told, ready, input.disagree, files) : null;
   // Worked out on the page, on the answers it holds now. "Today" is when the server read the records, so the server's
   // render and the browser's agree on every date.
-  const plan = view && input ? roadmapOf(view, ready, input.nums.asOf) : null;
+  const plan = view && input ? roadmapOf(view, ready, input.nums.asOf, quietRisk(history, record?.measure ?? null)) : null;
+  const startFrom = (from: "file" | "records") =>
+    start(async () => {
+      setError(null);
+      setSaved(false);
+      try {
+        const res = await saveAdvisorStart(from);
+        if (!res.ok) return setError(res.error);
+        setRecord(res.record);
+      } catch {
+        setError("That did not go through. Check the connection and try again.");
+      }
+    });
   const choose = (id: string) =>
     start(async () => {
       setError(null);
@@ -134,8 +152,8 @@ export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { in
               </p>
             ) : null}
             {view?.baseline ? (
-              <div className={s.gRow} data-growth-baseline data-src={view.baseline.source === "recorded" ? "recorded" : "told"}>
-                <b>{view.baseline.source === "recorded" ? FACT_WORD.recorded : FACT_WORD.told}</b>
+              <div className={s.gRow} data-growth-baseline data-src={view.baseline.source}>
+                <b>{FACT_WORD[view.baseline.source]}</b>
                 <span>
                   Now: {view.baseline.value} a month <small>({view.baseline.how})</small>
                 </span>
@@ -145,6 +163,22 @@ export function AdvisorGrowth({ input, answers, pace, hidden, onAnswered }: { in
               <p className={s.note} data-growth-baseline-note>
                 {view.baselineNote}
               </p>
+            ) : null}
+            {view?.fileOption ? (
+              <div className={s.gRow} data-growth-file-option data-src="file">
+                <b>{FACT_WORD.file}</b>
+                <span>
+                  {view.fileOption.value} a month <small>({view.fileOption.how})</small>
+                  <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={() => startFrom("file")} data-growth-start="file">
+                    Start from my file instead
+                  </button>
+                </span>
+              </div>
+            ) : null}
+            {view?.fromFile ? (
+              <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={() => startFrom("records")} data-growth-start="records">
+                Use JobFlex&apos;s records and my words instead
+              </button>
             ) : null}
             {view?.stop && view.target ? (
               <p className={cx(s.note, s.noteWarn)} data-growth-stop>
