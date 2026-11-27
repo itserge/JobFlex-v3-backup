@@ -14,6 +14,8 @@ import { ADVISOR_ADMIN_HREF } from "@/lib/advisor/gate";
 import { addAdvisorTester, removeAdvisorTester, setAdvisorSwitch, logAdvisorChange } from "@/lib/advisor/access";
 import { CEILING_MAX_CENTS, dollars } from "@/lib/advisor/meter";
 import { setCeiling } from "@/lib/advisor/meterServer";
+import { applyOffer, recordConsent } from "@/lib/advisor/offer";
+import { readConsents, readOffer, writeConsents, writeOffer } from "@/lib/advisor/offerServer";
 
 type Res = { ok: true } | { ok: false; error: string };
 
@@ -99,5 +101,49 @@ export async function setAdvisorCeiling(amount: number): Promise<Res> {
     return done();
   } catch (err) {
     return fail(err, "set the limit");
+  }
+}
+
+// ── stage 19: the price screen, in test mode ─────────────────────────────────
+
+/**
+ * The price and trial set in Admin (the founder's choice: the price is set here; how it is packaged is decided at
+ * launch). Every part is required. It is shown only on the admin preview; nothing is charged, billed or turned on.
+ */
+export async function saveAdvisorOffer(input: { monthly: string; trialDays: string; included: string; cancel: string }): Promise<Res> {
+  const a = await admin();
+  if (!a.ok) return a;
+  const next = applyOffer(input, a.by, new Date().toISOString());
+  if (!next.ok) return next;
+  try {
+    await writeOffer(next.offer);
+    await logAdvisorChange(a.by, `Set the price for the test screen: ${dollars(next.offer.monthlyCents)} a month, ${next.offer.trialDays} free days`);
+    return done();
+  } catch (err) {
+    return fail(err, "save the price");
+  }
+}
+
+export type ConsentRes = { ok: true; at: string } | { ok: false; error: string };
+
+/**
+ * "Get started" on the admin preview (the founder's choice: the test records a consent and nothing else). Only a
+ * ticked box, only for the price set now; it keeps who, when and the exact lines shown. No card, no charge, no bill,
+ * and the Advisor's lock is not touched.
+ */
+export async function recordAdvisorTestConsent(input: { agreed: boolean; offerSetAt: string }): Promise<ConsentRes> {
+  const a = await admin();
+  if (!a.ok) return a;
+  try {
+    const ctx = await requireOrg().catch(() => null);
+    const next = recordConsent(await readConsents(), await readOffer(), input, { by: a.by, userId: ctx?.user.id ?? null }, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeConsents(next.consents);
+    await logAdvisorChange(a.by, `Recorded a test consent to ${next.consent.shown.price} (nothing charged)`);
+    done();
+    return { ok: true, at: next.consent.at };
+  } catch (err) {
+    logServerError("advisor-admin:consent", err, { kind: "action" });
+    return { ok: false, error: "Could not record the consent. Try again." };
   }
 }
