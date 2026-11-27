@@ -1,158 +1,197 @@
-/* DECK STUDIO · THE NEW LOOK (owner, 2026-11-26: "here is new design for deck studio dont change logic but only design
-   only for admin"; his design file "Deck Studio · JobFlex"). Platform admins only while it is tried — the studio's
-   root then wears `.v2-studio` instead of `.v1-studio`, so none of the classic layout's page grid applies (see
-   deck-variant-1.css, "THE DESK"). Everything inside — the fields, the cards, the 3D, the plans — keeps its own
-   deck-variant-1.css styles; this file only lays the new arrangement out: the sections at the top, the numbered
-   steps, the step's settings over the model, the house plan beside the 3D, the facts along the foot, and the Checks
-   and Package & price pages. Colours are the shell's tokens (globals.css); sizes the deck's own (--deck-*). */
+/* DECK STUDIO · THE NEW LOOK (platform admins only while it is tried — deck-v1-studio.tsx `newLook`). 2026-11-26 the
+   owner's first design (steps over the model, PR #435); 2026-11-27 his "better design" in three columns
+   (JobFlex_Deck_Studio_Three_Columns.html: "rebuild design … make sure everything will be in that design that we have
+   right now"). The studio's root wears `.v2-studio.v3-studio` instead of `.v1-studio`, so none of the classic page grid
+   applies (deck-variant-1.css, "THE DESK"). Everything inside keeps its deck-variant-1.css styles; here: the three
+   columns (the sections' rail · the step's settings · the deck design), the softer cards and fields of his design
+   (thin lines, rounded corners, a dark bar over the model), and the Checks and Package & price pages. Colours are the
+   shell's tokens (globals.css); the 8px corner and the softer line are his design's, kept in the two names below. */
 
-.jf-deck-v1.v2-studio { gap: var(--deck-space-md); padding-bottom: var(--deck-space-xl); }
-.jf-deck-v1.v2-studio > * { flex: none; min-width: 0; }
+.jf-deck-v1.v3-studio {
+  --v3-radius: 8px;
+  --v3-edge: color-mix(in srgb, var(--ink) 18%, transparent);
+  --v3-line: color-mix(in srgb, var(--ink) 10%, transparent);
+  --v3-top: calc(var(--topbar-h, 62px) + var(--deck-shell-inset, 16px));
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--deck-space-md) var(--deck-space-sm);
+  padding-bottom: var(--deck-space-xl);
+}
+.jf-deck-v1.v3-studio > * { min-width: 0; }
 
-/* ── The head: the name, the four sections, the drafts and the save ─────────────────────────────────── */
-.jf-deck-v1 .v2-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-space-sm) var(--deck-space-md); }
-.jf-deck-v1 .v2-name { display: grid; gap: 4px; min-width: 0; }
-.jf-deck-v1 .v2-title { font-size: clamp(30px, 2.6vw, 40px); font-weight: 900; letter-spacing: -0.02em; line-height: 1; text-transform: uppercase; }
-.jf-deck-v1 .v2-sub { color: var(--ink-muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
-.jf-deck-v1 .v2-tabs { display: flex; margin-left: auto; border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); overflow-x: auto; scrollbar-width: thin; }
-.jf-deck-v1 .v2-tabs > * { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-right: 1px solid var(--ink-line); color: var(--ink); font-size: 13px; font-weight: 750; white-space: nowrap; }
-.jf-deck-v1 .v2-tabs > :last-child { border-right: 0; }
-.jf-deck-v1 .v2-tabs > :hover { background: var(--accent-soft); }
-.jf-deck-v1 .v2-tabs > [aria-current="page"] { background: var(--ink); color: var(--paper-deep); }
-.jf-deck-v1 .v2-count { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px; border: 1px solid currentColor; border-radius: var(--r-sm); font: 700 10.5px/1 var(--font-mono); }
-.jf-deck-v1 .v2-count.is-bad { color: var(--rose); }
-.jf-deck-v1 .v2-count.is-warn { color: var(--v1-amber-ink); }
-.jf-deck-v1 .v2-tabs > [aria-current="page"] .v2-count { color: inherit; }
-.jf-deck-v1 .v2-head-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-space-xs); }
-.jf-deck-v1 .v2-head-acts .v1-btn { min-height: 40px; padding: 0 12px; font-size: 14px; }
+/* ── The fields, softer: thin lines and round corners; a chosen or focused one keeps its own colour ──────── */
+.jf-deck-v1.v3-studio :where(.v1-in, .v1-sel, .v1-answer, .v1-seg-btn, .v1-chip, .v1-toggle-box, .v1-more, .v1-item, .v1-add, .v1-btn, .v1-icon-btn, .v1-step-btn, .v1-total, .v1-table-wrap, .v1-send, .v1-choice, .v1-call) { border-width: 1px; border-color: var(--v3-edge); border-radius: var(--v3-radius); }
+.jf-deck-v1.v3-studio .v1-btn-primary { border-color: var(--accent); }
+.jf-deck-v1.v3-studio :where(.v1-btn) { min-height: 40px; font-size: 14px; font-weight: 700; }
+.jf-deck-v1.v3-studio :where(.v1-question) { text-transform: none; letter-spacing: -0.02em; }
 
-/* ── The numbered steps ───────────────────────────────────────────────────────────────────────────────── */
-.jf-deck-v1 .v2-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(132px, 1fr); border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); overflow-x: auto; scrollbar-width: thin; }
-.jf-deck-v1 .v2-steps li { display: flex; min-width: 0; border-right: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-steps li:last-child { border-right: 0; }
-.jf-deck-v1 .v2-steps button { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 8px 12px; color: var(--ink); font-size: 13.5px; font-weight: 750; text-align: left; }
-.jf-deck-v1 .v2-steps button:hover { background: var(--accent-soft); }
-.jf-deck-v1 .v2-steps button[aria-current="step"] { background: var(--ink); color: var(--paper-deep); }
-.jf-deck-v1 .v2-step-n { flex: none; color: var(--ink-muted); font: 600 11px/1 var(--font-mono); letter-spacing: 0.04em; }
-.jf-deck-v1 .v2-steps button[aria-current="step"] .v2-step-n { color: inherit; opacity: 0.75; }
-.jf-deck-v1 .v2-step-name { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+/* ── The rail: the studio's four sections, down the left — against the JobFlex sidebar itself (owner, 2026-11-27: "put
+   it … the closest possible to the main job flex sidebar … we need more space"): no gap to the sidebar (the page's own
+   left padding taken back), a slim column the height of the window, so the settings and the model get the room. ── */
+.jf-deck-v1 .v3-rail { position: sticky; top: var(--topbar-h, 62px); align-content: start; display: grid; gap: 4px; min-height: calc(var(--app-h, 100vh) - var(--topbar-h, 62px)); margin-left: calc(-1 * var(--deck-column-gap, 12px)); padding: 8px 4px; border-right: 1px solid var(--v3-line); background: var(--paper-deep); }
+.jf-deck-v1 .v3-rail > * { position: relative; display: grid; justify-items: center; gap: 3px; min-height: 60px; padding: 9px 2px; border-radius: var(--v3-radius); color: var(--ink-soft); font-size: 11px; font-weight: 700; line-height: 1.15; text-align: center; }
+.jf-deck-v1 .v3-rail > :hover { background: var(--accent-soft); color: var(--ink); }
+.jf-deck-v1 .v3-rail > [aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.jf-deck-v1 .v3-rail > [aria-current="page"]::before { content: ""; position: absolute; left: -4px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent); }
+.jf-deck-v1 .v3-rail-icon { position: relative; display: inline-grid; }
+.jf-deck-v1 .v3-rail-icon .v2-count { position: absolute; top: -7px; right: -12px; }
+.jf-deck-v1 .v2-count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--ink); color: var(--paper-deep); font: 700 10.5px/1 var(--font-mono); }
+.jf-deck-v1 .v2-count.is-bad { background: var(--rose); }
 
-/* ── One step's settings, over the model: its title on the left, its fields beside it ─────────────────── */
-.jf-deck-v1 .v2-step { border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
-.jf-deck-v1 .v2-step-top { display: flex; align-items: center; justify-content: space-between; gap: var(--deck-space-xs); padding: 6px 8px 6px var(--deck-space-md); border-bottom: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-step-count { color: var(--ink-muted); font: 600 11px/1.4 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
-.jf-deck-v1 .v2-step-body { display: grid; gap: var(--deck-space-lg); padding: var(--deck-space-md); }
-.jf-deck-v1 .v2-address { display: grid; gap: var(--deck-space-sm); max-width: var(--deck-address-width); }
+.jf-deck-v1 .v3-main { display: grid; gap: var(--deck-space-md); min-width: 0; }
+
+/* ── The head: the mark, the name, the drafts and the saves ─────────────────────────────────────────────── */
+.jf-deck-v1 .v3-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-space-sm) var(--deck-space-md); }
+.jf-deck-v1 .v3-mark { display: grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: var(--v3-radius); background: var(--ink); color: var(--paper-deep); }
+.jf-deck-v1 .v3-name { display: grid; gap: 2px; flex: 1 1 220px; min-width: 0; }
+.jf-deck-v1 .v3-title { font-size: clamp(28px, 2.4vw, 36px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
+.jf-deck-v1 .v3-sub { color: var(--ink-muted); font-size: 13.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.jf-deck-v1 .v3-head-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-space-xs); }
+.jf-deck-v1 .v3-head-acts .v1-btn { min-height: 42px; padding: 0 14px; }
+.jf-deck-v1 .v3-head-acts [data-deck-v2-save-draft] { border-color: var(--ink); background: var(--ink); color: var(--paper-deep); }
+.jf-deck-v1 .v3-head-acts [data-deck-v2-save-draft]:hover:not(:disabled) { background: var(--ink-soft); }
+.jf-deck-v1 .v3-head-acts .v2-save { border-color: var(--v3-edge); background: var(--paper-deep); color: var(--ink); }
+
+/* ── The seven steps ─────────────────────────────────────────────────────────────────────────────────────── */
+.jf-deck-v1 .v3-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(118px, 1fr); border: 1px solid var(--v3-line); border-radius: var(--v3-radius); background: var(--paper-deep); overflow-x: auto; scrollbar-width: thin; }
+.jf-deck-v1 .v3-steps li { display: flex; min-width: 0; border-right: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-steps li:last-child { border-right: 0; }
+.jf-deck-v1 .v3-steps button { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 8px 14px; border-bottom: 3px solid transparent; color: var(--ink); font-size: 14px; font-weight: 600; text-align: left; }
+.jf-deck-v1 .v3-steps button:hover { background: var(--accent-soft); }
+.jf-deck-v1 .v3-steps button[aria-current="step"] { border-bottom-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 750; }
+.jf-deck-v1 .v3-step-n { flex: none; color: var(--ink-muted); font: 600 11px/1 var(--font-mono); }
+.jf-deck-v1 .v3-steps button[aria-current="step"] .v3-step-n { color: inherit; }
+.jf-deck-v1 .v3-step-name { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+
+/* ── The work: the step's settings beside the deck design ───────────────────────────────────────────────── */
+.jf-deck-v1 .v3-work { display: grid; grid-template-columns: minmax(320px, 380px) minmax(0, 1fr); align-items: start; gap: var(--deck-space-md); }
+.jf-deck-v1 .v3-settings { display: grid; min-width: 0; border: 1px solid var(--v3-line); border-radius: var(--v3-radius); background: var(--paper-deep); }
+.jf-deck-v1 .v3-settings-top { display: grid; gap: 4px; padding: var(--deck-space-md) var(--deck-space-md) 0; }
+.jf-deck-v1 .v3-step-count { color: var(--accent); font: 700 11px/1.4 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.jf-deck-v1 .v3-settings-lead { color: var(--ink-muted); font-size: 13.5px; line-height: 1.45; }
+.jf-deck-v1 .v3-settings-body { display: grid; gap: var(--deck-space-lg); min-width: 0; padding: var(--deck-space-sm) var(--deck-space-md) var(--deck-space-md); }
+.jf-deck-v1 .v3-settings .v2-form-section { display: grid; gap: var(--deck-space-sm); min-width: 0; }
+.jf-deck-v1 .v3-settings .v2-form-section + .v2-form-section { padding-top: var(--deck-space-md); border-top: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-settings .v2-form-section > .v1-question { font-size: clamp(21px, 1.6vw, 25px); font-weight: 800; line-height: 1.15; text-wrap: balance; }
+.jf-deck-v1 .v3-settings .v2-fields { display: grid; gap: var(--deck-space-md); min-width: 0; }
+/* The column is narrow: two or three fields side by side would squeeze a stepper's number to nothing — one a row, as on a phone. */
+.jf-deck-v1 .v3-settings :is(.v1-grid2, .v1-grid3) { grid-template-columns: minmax(0, 1fr); }
+/* …and a choice of three or four cards two to a row, so a word is never broken letter by letter. */
+.jf-deck-v1 .v3-settings :is(.v1-answers-3, .v1-answers-4),
+.jf-deck-v1.v3-studio .v3-settings .v1-answers-2:has(> .v1-answer:nth-child(7)):not(:has(.v1-answer-sub)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.jf-deck-v1 .v3-address { display: grid; gap: var(--deck-space-xs); padding-top: var(--deck-space-sm); border-top: 1px solid var(--v3-line); }
 .jf-deck-v1 .v2-photo-deck { display: flex; }
-.jf-deck-v1 .v2-form-section { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: var(--deck-space-sm) var(--deck-space-lg); align-items: start; min-width: 0; }
-.jf-deck-v1 .v2-form-section + .v2-form-section { padding-top: var(--deck-space-lg); border-top: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-form-section > .v1-question { font-size: clamp(18px, 1.5vw, 22px); line-height: 1.15; text-wrap: balance; }
-.jf-deck-v1 .v2-fields { display: grid; gap: var(--deck-space-md); min-width: 0; }
-/* The fields run in two columns where the panel is wide enough — each group whole in its column. The structure
-   cards and the package keep the whole width. */
-.jf-deck-v1 .v2-step .v2-fields > .v1-q-body { display: block; columns: 2 340px; column-gap: var(--deck-space-xl); }
-.jf-deck-v1 .v2-step .v2-fields > .v1-q-body > * { break-inside: avoid; margin-bottom: var(--deck-space-md); }
-.jf-deck-v1 .v2-step .v2-fields > .v1-q-body > :last-child { margin-bottom: 0; }
-.jf-deck-v1 .v2-step [data-deck-section="kind"] .v2-fields > .v1-q-body { display: flex; columns: auto; }
-.jf-deck-v1 .v2-step-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--deck-space-xs); padding: 8px var(--deck-space-md); border-top: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-step-foot-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-space-xs); margin-left: auto; }
-.jf-deck-v1 .v2-step-foot .v1-btn { display: inline-flex; align-items: center; gap: 6px; }
+.jf-deck-v1 .v3-settings-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--deck-space-xs); padding: var(--deck-space-sm) var(--deck-space-md); border-top: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-settings-foot .v1-btn-primary { flex: 1 1 auto; justify-content: space-between; margin-left: auto; max-width: 240px; white-space: normal; text-align: left; }
 
-/* ── The model: its head, the house plan beside the 3D, its tools, its facts ────────────────────────────── */
-.jf-deck-v1 .v2-design { display: grid; grid-template-columns: minmax(0, 1fr); border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
-.jf-deck-v1 .v2-design-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-space-xs) var(--deck-space-sm); padding: 8px var(--deck-space-md); border-bottom: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-design-title { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; font-size: 18px; font-weight: 900; letter-spacing: -0.005em; text-transform: uppercase; }
-.jf-deck-v1 .v2-design-head .v1-seg { flex-wrap: nowrap; gap: 0; border: 1.5px solid var(--ink); border-radius: var(--r-sm); }
-.jf-deck-v1 .v2-design-head .v1-seg-btn { border: 0; border-right: 1px solid var(--ink-line); border-radius: 0; }
-.jf-deck-v1 .v2-design-head .v1-seg-btn:last-child { border-right: 0; }
-.jf-deck-v1 .v2-design-acts { display: flex; flex-wrap: wrap; gap: 6px; }
-.jf-deck-v1 .v2-design-head .v1-view-facts { flex: 0 0 100%; color: var(--ink-muted); }
-.jf-deck-v1 .v2-design-body { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
-.jf-deck-v1 .v2-design-body.is-split { grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); }
-.jf-deck-v1 .v2-pane { display: flex; flex-direction: column; min-width: 0; }
-.jf-deck-v1 .v2-pane + .v2-pane { border-left: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-pane-head { display: grid; gap: 2px; padding: 8px var(--deck-space-md); border-bottom: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-kicker { color: var(--accent); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.1em; text-transform: uppercase; }
-.jf-deck-v1 .v2-pane-title { font-size: 16px; font-weight: 900; line-height: 1.2; text-transform: uppercase; }
-.jf-deck-v1 .v2-view-box.v1-view-box,
-.jf-deck-v1 .v2-view-box.v1-view-box.is-wall { height: clamp(440px, calc(100vh - 340px), 720px); }
-/* The tools under the 3D: one row as in the design — Edit in 3D and the adds, the build slider, then the quiet
-   switches (X-ray, Connections, Night, Reset view) as plain words. */
-.jf-deck-v1 .v2-toolbar.v1-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--deck-space-xs) var(--deck-space-md); padding: 8px var(--deck-space-md); border-top: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-toolbar .v1-tools-primary { flex-wrap: wrap; }
-.jf-deck-v1 .v2-toolbar .v1-tools-primary .v1-btn { flex: none; min-height: 36px; padding: 0 10px; font-size: 13.5px; white-space: nowrap; }
-.jf-deck-v1 .v2-toolbar .v1-playback { flex: 1 1 260px; min-width: 0; }
-.jf-deck-v1 .v2-toolbar .v1-edit-hint { flex: 1 1 100%; }
-.jf-deck-v1 .v2-toolbar .v1-tools-quiet { display: flex; flex-wrap: wrap; gap: 2px; margin-left: auto; }
-.jf-deck-v1 .v2-toolbar .v1-tools-quiet .v1-btn { flex: none; min-height: 36px; padding: 0 10px; border-color: transparent; background: transparent; font-size: 13.5px; font-weight: 700; }
-.jf-deck-v1 .v2-toolbar .v1-tools-quiet .v1-btn:hover { background: var(--accent-soft); }
-.jf-deck-v1 .v2-toolbar .v1-tools-quiet .v1-btn.is-on { border-color: var(--ink); background: var(--ink); color: var(--paper-deep); }
-.jf-deck-v1 .v2-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-top: 1.5px solid var(--ink); }
-.jf-deck-v1 .v2-fact { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px var(--deck-space-md); border-right: 1px solid var(--ink-line); }
-.jf-deck-v1 .v2-fact:last-child { border-right: 0; }
-.jf-deck-v1 .v2-fact dt { color: var(--ink-muted); font: 600 10.5px/1.3 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
-.jf-deck-v1 .v2-fact dd { font-size: 19px; font-weight: 900; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.jf-deck-v1 .v2-fact-price { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font: inherit; color: var(--ink); text-align: left; }
-.jf-deck-v1 .v2-fact-price:hover { color: var(--accent-ink); }
+/* ── The deck design: a dark bar, the views, the house plan beside the 3D, the tools, the facts ─────────── */
+.jf-deck-v1 .v3-design { position: sticky; top: var(--v3-top); display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; border: 1px solid var(--v3-line); border-radius: var(--v3-radius); background: var(--paper-deep); overflow: hidden; container-type: inline-size; }
+.jf-deck-v1 .v3-design-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px var(--deck-space-md); background: var(--ink); color: var(--paper-deep); }
+.jf-deck-v1 .v3-design-title { display: inline-flex; align-items: center; gap: 10px; margin-right: auto; font-size: 19px; font-weight: 750; letter-spacing: -0.01em; }
+.jf-deck-v1 .v3-design-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.jf-deck-v1 .v3-design-acts .v1-btn { min-height: 36px; padding: 0 12px; border-color: color-mix(in srgb, var(--paper-deep) 32%, transparent); background: transparent; color: var(--paper-deep); font-size: 13px; }
+.jf-deck-v1 .v3-design-acts .v1-btn:hover, .jf-deck-v1 .v3-design-acts .v1-btn.is-on { background: color-mix(in srgb, var(--paper-deep) 14%, transparent); }
+.jf-deck-v1 .v3-design-acts .v1-count { background: var(--paper-deep); color: var(--ink); }
+.jf-deck-v1 .v3-design-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px var(--deck-space-md); border-bottom: 1px solid var(--v3-line); background: color-mix(in srgb, var(--paper) 55%, var(--paper-deep)); }
+.jf-deck-v1 .v3-design-sub .v1-seg { flex-wrap: wrap; gap: 4px; }
+.jf-deck-v1 .v3-design-sub .v1-seg-btn { min-height: 34px; padding: 0 12px; border-color: transparent; background: transparent; color: var(--ink-soft); font-size: 13px; font-weight: 650; }
+.jf-deck-v1 .v3-design-sub .v1-seg-btn:hover { background: var(--accent-soft); }
+.jf-deck-v1 .v3-design-sub .v1-seg-btn.is-on { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); color: var(--accent); }
+.jf-deck-v1 .v3-design-sub .v1-view-facts { flex: 1 1 200px; min-width: 0; margin-left: auto; color: var(--ink-muted); font-size: 12.5px; text-align: right; }
+.jf-deck-v1 .v3-design-body { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.jf-deck-v1 .v3-design-body.is-split { grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr); }
+.jf-deck-v1 .v3-pane { display: flex; flex-direction: column; min-width: 0; }
+.jf-deck-v1 .v3-pane + .v3-pane { border-left: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-pane-head { display: grid; gap: 2px; padding: 8px var(--deck-space-md); border-bottom: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-kicker, .jf-deck-v1 .v2-kicker { color: var(--accent); font: 700 10.5px/1.4 var(--font-mono); letter-spacing: 0.12em; text-transform: uppercase; }
+.jf-deck-v1 .v3-pane-title { font-size: 17px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.2; text-transform: uppercase; }
+.jf-deck-v1 .v3-design .v2-view-box.v1-view-box,
+.jf-deck-v1 .v3-design .v2-view-box.v1-view-box.is-wall { height: clamp(380px, calc(100vh - 400px), 680px); background: var(--paper); }
+.jf-deck-v1 .v3-chip { position: absolute; left: 12px; top: 12px; z-index: 2; padding: 4px 8px; border: 1px solid var(--v3-edge); border-radius: 6px; background: var(--paper-deep); color: var(--ink); font-size: 12px; font-weight: 700; pointer-events: none; }
+.jf-deck-v1 .v3-edit3d { position: absolute; right: 12px; top: 12px; z-index: 3; }
+.jf-deck-v1 .v3-edit3d .v1-btn { min-height: 38px; padding: 0 12px; border-color: var(--accent); background: var(--paper-deep); color: var(--accent); font-size: 13.5px; }
+.jf-deck-v1 .v3-edit3d .v1-btn.is-on { background: var(--accent); color: var(--paper-deep); }
+.jf-deck-v1 .v3-toolbar.v1-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px var(--deck-space-md); border-top: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-toolbar .v1-playback { flex: 1 1 260px; min-width: 0; }
+.jf-deck-v1 .v3-toolbar .v1-playback .v1-btn { min-height: 34px; border-color: var(--ink); background: var(--ink); color: var(--paper-deep); font-size: 13px; }
+.jf-deck-v1 .v3-toolbar .v1-tools-quiet { display: flex; flex-wrap: wrap; gap: 2px; }
+.jf-deck-v1 .v3-toolbar .v1-tools-quiet .v1-btn { flex: none; min-height: 34px; padding: 0 10px; border-color: transparent; background: transparent; font-size: 13px; font-weight: 650; }
+.jf-deck-v1 .v3-toolbar .v1-tools-quiet .v1-btn:hover { background: var(--accent-soft); }
+.jf-deck-v1 .v3-toolbar .v1-tools-quiet .v1-btn.is-on { border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); color: var(--accent); }
+.jf-deck-v1 .v3-toolbar .v1-edit-hint { flex: 1 1 100%; }
+.jf-deck-v1 .v3-tools-menu { position: relative; margin-left: auto; }
+.jf-deck-v1 .v3-tools-menu > summary { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border-radius: var(--v3-radius); font-size: 13px; font-weight: 700; cursor: pointer; list-style: none; }
+.jf-deck-v1 .v3-tools-menu > summary::-webkit-details-marker { display: none; }
+.jf-deck-v1 .v3-tools-menu > summary:hover, .jf-deck-v1 .v3-tools-menu[open] > summary { background: var(--accent-soft); }
+.jf-deck-v1 .v3-tools-pop { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 6; display: grid; gap: 6px; min-width: 220px; padding: 8px; border: 1px solid var(--v3-edge); border-radius: var(--v3-radius); background: var(--paper-deep); box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 16%, transparent); }
+.jf-deck-v1 .v3-tools-pop .v1-btn { justify-content: flex-start; min-height: 38px; font-size: 13.5px; }
+.jf-deck-v1 .v3-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-top: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-fact { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px var(--deck-space-md) 12px; border-right: 1px solid var(--v3-line); }
+.jf-deck-v1 .v3-fact:last-child { border-right: 0; }
+.jf-deck-v1 .v3-fact dt { color: var(--ink-muted); font-size: 12px; font-weight: 600; }
+.jf-deck-v1 .v3-fact dd { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.jf-deck-v1 .v3-fact.is-price dd { color: var(--accent); }
+.jf-deck-v1 .v2-fact-price { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font: inherit; color: inherit; text-align: left; }
+/* A narrow design column: the house plan above the 3D. */
+@container (max-width: 600px) {
+  .jf-deck-v1 .v3-design-body.is-split { grid-template-columns: minmax(0, 1fr); }
+  .jf-deck-v1 .v3-pane + .v3-pane { border-left: 0; border-top: 1px solid var(--v3-line); }
+  .jf-deck-v1 .v3-design .v2-view-box.v1-view-box,
+  .jf-deck-v1 .v3-design .v2-view-box.v1-view-box.is-wall { height: clamp(320px, 42vh, 440px); }
+}
 
 /* Full view: the model alone over the page, as the classic viewer's (the wheel turns the scene there). */
-.jf-deck-v1.v2-studio.is-full-view .v2-design.is-full { position: fixed; inset: 0; z-index: 400; display: flex; flex-direction: column; min-height: 0; padding: 0; border: 0; border-radius: 0; background: var(--paper-deep); overflow: hidden; }
-.jf-deck-v1 .v2-design.is-full > * { flex: none; }
-.jf-deck-v1 .v2-design.is-full > .v2-design-body { flex: 1 1 auto; min-height: 0; }
-.jf-deck-v1 .v2-design.is-full .v2-pane { min-height: 0; }
-.jf-deck-v1 .v2-design.is-full .v2-view-box.v1-view-box { flex: 1 1 auto; height: auto; min-height: 0; }
+.jf-deck-v1.v3-studio.is-full-view .v3-design.is-full { position: fixed; inset: 0; z-index: 400; display: flex; flex-direction: column; min-height: 0; border: 0; border-radius: 0; }
+.jf-deck-v1 .v3-design.is-full > * { flex: none; }
+.jf-deck-v1 .v3-design.is-full > .v3-design-body { flex: 1 1 auto; min-height: 0; }
+.jf-deck-v1 .v3-design.is-full .v3-pane { min-height: 0; }
+.jf-deck-v1 .v3-design.is-full .v2-view-box.v1-view-box { flex: 1 1 auto; height: auto; min-height: 0; }
 
 /* ── The Checks and Package & price pages ─────────────────────────────────────────────────────────────── */
 .jf-deck-v1 .v2-page { display: grid; gap: var(--deck-space-md); min-width: 0; }
 .jf-deck-v1 .v2-page-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--deck-space-sm) var(--deck-space-lg); }
 .jf-deck-v1 .v2-page-head > div { display: grid; gap: 4px; min-width: 0; }
-.jf-deck-v1 .v2-page-head .v1-btn { display: inline-flex; align-items: center; gap: 6px; }
-.jf-deck-v1 .v2-page-title { font-size: clamp(28px, 2.4vw, 36px); font-weight: 900; letter-spacing: -0.02em; line-height: 1.05; text-transform: uppercase; }
+.jf-deck-v1 .v2-page-title { font-size: clamp(28px, 2.4vw, 36px); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
 .jf-deck-v1 .v2-page-sub { color: var(--ink-muted); font-size: 13.5px; line-height: 1.45; max-width: 72ch; }
 .jf-deck-v1 .v2-cols { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); gap: var(--deck-space-md); align-items: start; }
-.jf-deck-v1 .v2-card { display: grid; gap: var(--deck-space-md); min-width: 0; padding: var(--deck-space-md) var(--deck-space-lg) var(--deck-space-lg); border: 1.5px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); }
-.jf-deck-v1 .v2-card > .v2-form-section { grid-template-columns: minmax(0, 1fr); }
-.jf-deck-v1 .v2-card-title,
-.jf-deck-v1 .v2-card > .v2-form-section > .v1-question { font-size: 18px; font-weight: 900; line-height: 1.2; text-transform: uppercase; }
-.jf-deck-v1 .v2-card .v1-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.jf-deck-v1 .v2-review, .jf-deck-v1 .v2-price-card { position: sticky; top: calc(var(--topbar-h, 62px) + var(--deck-shell-inset, 16px)); }
+.jf-deck-v1 .v2-card { display: grid; gap: var(--deck-space-md); min-width: 0; padding: var(--deck-space-md) var(--deck-space-lg) var(--deck-space-lg); border: 1px solid var(--v3-line); border-radius: var(--v3-radius); background: var(--paper-deep); }
+.jf-deck-v1 .v2-card > .v2-form-section { display: grid; gap: var(--deck-space-sm); }
+.jf-deck-v1 .v2-card-title, .jf-deck-v1 .v2-card > .v2-form-section > .v1-question { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.2; }
+.jf-deck-v1 .v2-card .v1-btn { justify-content: center; }
+.jf-deck-v1 .v2-review, .jf-deck-v1 .v2-price-card { position: sticky; top: var(--v3-top); }
 .jf-deck-v1 .v2-kv { display: grid; }
-.jf-deck-v1 .v2-kv > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--deck-space-sm); padding: 8px 0; border-top: 1px solid var(--ink-line); font-size: 14px; }
-.jf-deck-v1 .v2-kv > div:last-child { border-bottom: 1px solid var(--ink-line); }
+.jf-deck-v1 .v2-kv > div { display: flex; align-items: baseline; justify-content: space-between; gap: var(--deck-space-sm); padding: 9px 0; border-top: 1px solid var(--v3-line); font-size: 14px; }
+.jf-deck-v1 .v2-kv > div:last-child { border-bottom: 1px solid var(--v3-line); }
 .jf-deck-v1 .v2-kv dt { color: var(--ink-muted); }
-.jf-deck-v1 .v2-kv dd { font-weight: 750; text-align: right; overflow-wrap: anywhere; }
-.jf-deck-v1 .v2-price { font-size: clamp(34px, 3vw, 46px); font-weight: 900; letter-spacing: -0.02em; line-height: 1; }
+.jf-deck-v1 .v2-kv dd { font-weight: 700; text-align: right; overflow-wrap: anywhere; }
+.jf-deck-v1 .v2-price { font-size: clamp(34px, 3vw, 46px); font-weight: 800; letter-spacing: -0.03em; line-height: 1; }
 
 /* ── Middle widths, then a phone ──────────────────────────────────────────────────────────────────────── */
 @media (max-width: 1180px) {
-  .jf-deck-v1 .v2-tabs { margin-inline: 0; }
-  .jf-deck-v1 .v2-form-section { grid-template-columns: minmax(0, 1fr); }
+  .jf-deck-v1 .v3-work { grid-template-columns: minmax(290px, 330px) minmax(0, 1fr); }
 }
 @media (max-width: 960px) {
-  .jf-deck-v1 .v2-design-body.is-split { grid-template-columns: minmax(0, 1fr); }
-  .jf-deck-v1 .v2-pane + .v2-pane { border-left: 0; border-top: 1px solid var(--ink-line); }
+  .jf-deck-v1.v3-studio { grid-template-columns: minmax(0, 1fr); }
+  .jf-deck-v1 .v3-rail { position: static; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: 0; margin-left: 0; border: 1px solid var(--v3-line); border-radius: var(--v3-radius); }
+  .jf-deck-v1 .v3-rail > [aria-current="page"]::before { left: 10px; right: 10px; top: auto; bottom: -8px; width: auto; height: 3px; }
+  .jf-deck-v1 .v3-work { grid-template-columns: minmax(0, 1fr); }
+  .jf-deck-v1 .v3-design { position: static; }
   .jf-deck-v1 .v2-cols { grid-template-columns: minmax(0, 1fr); }
   .jf-deck-v1 .v2-review, .jf-deck-v1 .v2-price-card { position: static; }
 }
 @media (max-width: 768px) {
-  .jf-deck-v1 .v2-head { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .jf-deck-v1 .v2-tabs { width: 100%; }
-  .jf-deck-v1 .v2-tabs > * { min-height: 44px; padding: 0 12px; }
-  .jf-deck-v1 .v2-head-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .jf-deck-v1 .v2-head-acts > .v2-save { grid-column: 1 / -1; }
-  .jf-deck-v1 .v2-head-acts .v1-btn { justify-content: center; min-height: 44px; }
-  .jf-deck-v1 .v2-toolbar .v1-tools-primary .v1-btn, .jf-deck-v1 .v2-toolbar .v1-tools-quiet .v1-btn { min-height: 44px; }
-  .jf-deck-v1 .v2-toolbar .v1-tools-quiet { margin-left: 0; }
-  .jf-deck-v1 .v2-steps { grid-auto-columns: minmax(150px, 46vw); }
-  .jf-deck-v1 .v2-step .v2-fields > .v1-q-body { columns: auto; display: flex; }
-  .jf-deck-v1 .v2-step-foot .v1-btn { min-height: 44px; }
-  .jf-deck-v1 .v2-design-head .v1-seg { width: 100%; overflow-x: auto; }
-  .jf-deck-v1 .v2-design-head .v1-seg-btn { flex: 1 0 auto; min-height: 44px; }
-  .jf-deck-v1 .v2-view-box.v1-view-box,
-  .jf-deck-v1 .v2-view-box.v1-view-box.is-wall { height: 360px; }
-  .jf-deck-v1 .v2-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .jf-deck-v1 .v2-fact:nth-child(2n) { border-right: 0; }
-  .jf-deck-v1 .v2-fact:nth-child(-n + 2) { border-bottom: 1px solid var(--ink-line); }
+  .jf-deck-v1 .v3-rail > * { min-height: 56px; padding: 8px 2px; font-size: 11px; }
+  .jf-deck-v1 .v3-head-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .jf-deck-v1 .v3-head-acts > :last-child { grid-column: 1 / -1; }
+  .jf-deck-v1 .v3-head-acts .v1-btn { justify-content: center; min-height: 44px; }
+  .jf-deck-v1 .v3-steps { grid-auto-columns: minmax(140px, 44vw); }
+  .jf-deck-v1 .v3-toolbar .v1-tools-quiet .v1-btn, .jf-deck-v1 .v3-toolbar .v1-playback .v1-btn, .jf-deck-v1 .v3-tools-pop .v1-btn { min-height: 44px; }
+  .jf-deck-v1 .v3-settings-foot .v1-btn, .jf-deck-v1 .v3-design-acts .v1-btn, .jf-deck-v1 .v3-design-sub .v1-seg-btn, .jf-deck-v1 .v3-toolbar .v1-btn, .jf-deck-v1 .v3-tools-menu > summary, .jf-deck-v1 .v3-edit3d .v1-btn, .jf-deck-v1 .v2-fact-price { min-height: 44px; }
+  .jf-deck-v1 .v3-design .v2-view-box.v1-view-box,
+  .jf-deck-v1 .v3-design .v2-view-box.v1-view-box.is-wall { height: 360px; }
+  .jf-deck-v1 .v3-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .jf-deck-v1 .v3-fact:nth-child(2n) { border-right: 0; }
+  .jf-deck-v1 .v3-fact:nth-child(-n + 2) { border-bottom: 1px solid var(--v3-line); }
   .jf-deck-v1 .v2-card { padding: var(--deck-space-sm); }
-  .jf-deck-v1 .v2-fact-price { min-height: 44px; }
 }
