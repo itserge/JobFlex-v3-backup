@@ -25,7 +25,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "roofing",
     trade: "Roofing",
-    hears: /\broof/i,
+    hears: /\broof|\btecho|\btejad/i,
     from: "plan",
     notes: [
       { id: "pay", name: "how each kind of roof is paid", text: "Insurance and storm work is usually paid by the insurer, in parts, and after the work; a roof the homeowner pays for can carry a deposit. Check which kind most of the work is, and how long each takes to pay, before counting on the money.", seen: /insur|storm|adjust[eo]r|claims?\b|homeowner pays/i },
@@ -38,7 +38,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "gutters",
     trade: "Gutters",
-    hears: /\bgutter/i,
+    hears: /\bgutter|\bcanal(?:o|ó)n|\bcanaletas?\b/i,
     from: "plan",
     notes: [
       { id: "throughput", name: "jobs a crew finishes in a day", text: "Gutter jobs are short, so drive time between them and a second trip for a missed part decide what a crew brings in. Check the jobs finished per crew-day before deciding the crews are full.", seen: /drive time|driving|route|second trip|per crew[- ]day|jobs? (?:a|per|each|in a) day|crew[- ]days?|finish(?:es|ed)? in a day/i },
@@ -50,7 +50,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "remodel",
     trade: "Remodeling",
-    hears: /\bremodel|\brenovat|\bkitchen|\bbath|\bhome ?build|\bnew construction|\bgeneral contract|\badditions?\b/i,
+    hears: /\bremodel|\brenovat|\bkitchen|\bbath|\bhome ?build|\bnew construction|\bgeneral contract|\badditions?\b|\bremodelaci|\brenovaci|\bcocinas?\b|\bba(?:ñ|n)os?\b|\bconstrucci(?:o|ó)n nueva|\bcontratista general|\bampliaci/i,
     from: "plan",
     notes: [
       { id: "changes", name: "changes and what is found behind the wall", text: "Work the customer adds, and what turns up once a wall or floor is opened. Each one priced and agreed in writing before it starts, or it is work done for nothing.", seen: /change orders?|in writing|written|sign(?:ed|s)? off|opened up|behind the wall|hidden|concealed|agreed before/i },
@@ -63,7 +63,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "hvac",
     trade: "HVAC",
-    hears: /\bhvac\b|\bheating\b|\bcooling\b|\bair[- ]?condition|\bfurnace/i,
+    hears: /\bhvac\b|\bheating\b|\bcooling\b|\bair[- ]?condition|\bfurnace|\bcalefacci|\baire acondicionado|\bclimatizaci|\bcalentador/i,
     from: "plan",
     notes: [
       { id: "mix", name: "service calls against installs", text: "They are two kinds of work. A service call goes to whoever answers first; an install is won by the quote and the follow-up. Check which one most of the work is: it decides where a slow reply costs the most.", seen: /service calls?|installs?|installations?|replacements?|repairs?|maintenance/i },
@@ -76,7 +76,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "decks",
     trade: "Decks",
-    hears: /\bdeck/i,
+    hears: /\bdeck|\bterrazas?\b|\btarimas?\b/i,
     from: "plan",
     notes: [
       { id: "takeoff", name: "the material list against what was used", text: "Boards, posts and hardware counted before the job against what was used, and the waste on cuts. Check it on the last few decks.", seen: /material list|takeoff|waste|lumber|boards?|posts?\b|hardware/i },
@@ -89,7 +89,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "fences",
     trade: "Fences",
-    hears: /\bfenc/i,
+    hears: /\bfenc|\bcercas?\b|\bvallas?\b|\bcercos?\b/i,
     from: "plan",
     notes: [
       { id: "estimates", name: "a price sheet for the common fences", text: "A written price by the foot for the common fence types, with gates, corners and hard ground priced on their own, lets someone other than the owner quote a simple job.", seen: /price sheet|price list|by the foot|per[- ]foot|standard prices?|gates?|quote (?:a|the) simple/i },
@@ -101,7 +101,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "lawn",
     trade: "Lawn care and landscaping",
-    hears: /\blawn|\blandscap|\bmow|\byard/i,
+    hears: /\blawn|\blandscap|\bmow|\byard|\bjard(?:i|í)n|\bc(?:e|é)sped|\bpaisaj|\bjardiner/i,
     from: "draft",
     notes: [
       { id: "winter", name: "what the months without work cost", text: "Where winter stops the work, trucks, insurance and any pay kept on still go out. Add up what those months cost, and what must be put aside in the season to cover them.", seen: /winter|off[- ]season|months? without work|december|put aside|set aside|cover (?:the|those) months/i },
@@ -115,7 +115,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "painting",
     trade: "Painting",
-    hears: /\bpaint/i,
+    hears: /\bpaint|\bpintur|\bpintor/i,
     from: "draft",
     notes: [
       { id: "labor", name: "hours priced against hours worked", text: "Labor is most of a paint job, and preparation (scraping, patching, masking) is where the hours go over. Check the hours priced against the hours worked on the last few jobs.", seen: /hours (?:priced|worked)|\bprep\b|preparation|scrap|patch|mask/i },
@@ -128,7 +128,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "concrete",
     trade: "Concrete",
-    hears: /\bconcrete|\bflatwork/i,
+    hears: /\bconcrete|\bflatwork|\bconcreto|\bcemento|\bhormig/i,
     from: "draft",
     notes: [
       { id: "added", name: "work added on the day", text: "A wider drive, another pad, a thicker slab: agreed and priced before the forms go in, or it is poured for nothing.", seen: /wider|another pad|thicker|\bslabs?\b|driveways?|before the forms|\bpours?\b|poured/i },
@@ -141,7 +141,7 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
   {
     id: "plumbing",
     trade: "Plumbing",
-    hears: /\bplumb/i,
+    hears: /\bplumb|\bplomer|\bfontaner/i,
     from: "draft",
     notes: [
       { id: "mix", name: "service calls against larger jobs", text: "A small service call and an install or a remodel job are two kinds of work with two prices. Count them apart: one figure for both hides what each brings in.", seen: /service calls?|\binstalls?\b|larger jobs?|two kinds|repairs?/i },
@@ -149,6 +149,20 @@ export const TRADE_BOOKS: readonly TradeBook[] = [
       { id: "techs", name: "time on paid work", text: "Hours on paid work against drive time and trips to the supplier for a part.", seen: /drive time|driving|supplier|supply house|trips? (?:to|for)|paid work|billable/i },
       { id: "pay", name: "paid before the truck leaves", text: "Service work can be paid on the spot. Check how much is billed afterwards and waits.", seen: /on the spot|before the truck leaves|billed afterwards|same day|at the door/i },
       { id: "callbacks", name: "callbacks", text: "Going back to a job already paid for. Check how many needed it.", seen: /callbacks?|call[- ]backs?|go(?:ing|es)? back|return visits?|warranty/i },
+    ],
+  },
+  // Stage 21 (the founder's pick, 2026-11-27): electrical — a first draft until he or an expert reviews it.
+  {
+    id: "electrical",
+    trade: "Electrical",
+    hears: /\belectric|\bel(?:e|é)ctric|\belectricidad|\belectricista/i,
+    from: "draft",
+    notes: [
+      { id: "permits", name: "permits and inspection waits", text: "A permit, and a crew waiting on an inspection, are where an electrical job's days run over. Check how many jobs waited on an inspector, and whether the wait was in the price.", seen: /permits?|inspect(?:ion|or)s?|waited on|sign[- ]off/i },
+      { id: "mix", name: "service calls against larger jobs", text: "A service call is paid fast but small, and drive time eats the day between them; a panel change or a rewire is two kinds of work with two prices. Count them apart.", seen: /service calls?|panel|rewire|larger jobs?|drive time|two kinds/i },
+      { id: "materials", name: "wire and parts priced against bought", text: "Copper wire, panels and breakers can change price between the bid and the purchase. Check what the last few jobs' materials cost against what was priced.", seen: /copper|wire|breakers?|panels?|materials? (?:cost|bought|priced)|price between/i },
+      { id: "extras", name: "outlets and circuits added on site", text: "An outlet, a light or a circuit added on the day: written down and billed, or given away.", seen: /outlets?|circuits?|added on (?:site|the day)|extras?\b|given away|change orders?/i },
+      { id: "callbacks", name: "callbacks and failed inspections", text: "A return trip for a breaker that trips or a failed inspection is labor nobody pays for. Check how many jobs needed one.", seen: /callbacks?|call[- ]backs?|return trips?|failed inspections?|trips? again|go(?:ing|es)? back/i },
     ],
   },
 ];

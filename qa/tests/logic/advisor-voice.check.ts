@@ -119,7 +119,8 @@ function main() {
     const hear = code("src/lib/advisor/hearServer.ts");
     ok(!/from "@\/lib\/db"|\bdb\.|@vercel\/blob|node:fs|writeFile/.test(hear), "the file that asks the speech model reads and writes no database and no file");
     ok(/toFile\(Buffer\.from\(await audio\.arrayBuffer\(\)\)/.test(hear), "the sound is held in memory for the call, nowhere else");
-    ok(/audio\.transcriptions\.create\(\{ file, model, language: "en" \}\)/.test(hear), "the speech model gets the sound and the language — no record, no name, no text");
+    ok(/audio\.transcriptions\.create\(\{ file, model, \.\.\.\(language \? \{ language \} : \{\}\) \}\)/.test(hear), "the speech model gets the sound — and, only on the retry, the language — no record, no name, no text");
+    ok(/text = await ask\(model\);/.test(hear) && /if \(OTHER_SCRIPT\.test\(text\)\) \{\s*const again = await ask\(FALLBACK_MODEL, "en"\)/.test(hear), "stage 21: the first try keeps the language spoken (Spanish or English); only a reply in another alphabet is tried again, told English");
     ok(/cents \+= hearCents\(seconds\);/.test(hear) && hear.indexOf("cents += hearCents(seconds);") > hear.indexOf("audio.transcriptions.create("), "each transcription that answered is priced; one that failed is not");
     ok(/return \{ ok: true, text: cleanHeard\(text\), model, cents \};/.test(hear), "what comes back passes the quiet-room filter");
     const action = code("src/actions/advisor.ts");

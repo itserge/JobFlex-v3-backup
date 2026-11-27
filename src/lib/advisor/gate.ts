@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 20, of: 25, name: "The pilot: contractors added by email, the terms, a limit per company, ratings and numbers" } as const;
+export const ADVISOR_STAGE = { now: 21, of: 25, name: "Spanish understood, answers in English — and electrical trade notes" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -98,7 +98,8 @@ export const ADVISOR_TODAY: readonly string[] = [
   "You tell it about your business in your own words, by talking or typing. It shows what it understood, and you save what is right.",
   "It gives a first advice: up to three things, the most important first, each with why, the steps for this week, another way, and what would change it.",
   "Under each piece of advice it shows what it stands on: what you told it, what JobFlex recorded, what it calculated, and what it does not know.",
-  "It fits its advice to your trade. For roofing, gutters, remodeling, HVAC, decks, fences, lawn care and landscaping, painting, concrete and plumbing it carries trade notes — what to look at in that kind of work — and shows the one it used under the advice as a “Trade note”. A note is never a fact about your company.",
+  "It fits its advice to your trade. For roofing, gutters, remodeling, HVAC, decks, fences, lawn care and landscaping, painting, concrete, plumbing and electrical it carries trade notes — what to look at in that kind of work — and shows the one it used under the advice as a “Trade note”. A note is never a fact about your company.",
+  "It understands Spanish as well as English — typed, or spoken into the microphone — and keeps what you said in your own words; its advice, answers and reports are written in English. A trade said in Spanish (techos, plomería, electricidad…) finds its trade notes, and a question asked in Spanish finds its kind.",
   "You can ask it your own question, by typing or talking. It goes deep on six: work but no cash, hiring another crew, spending more on advertising, jobs that cost more than their price, what you really keep, and whether you are ready to grow.",
   "On the Growth tab, a “Ready to grow?” card says ready, ready once one thing is fixed, not yet, or that it cannot tell yet — worked out by plain code from your answers, with no score — and what would break first if the work doubled.",
   "Also on the Growth tab: you set a target — how much a month, and whether it counts work sold, completed, invoiced or collected — and plain code works out what it takes from your own figures and JobFlex's records: more jobs a month, crews' worth of work, more proposals at your own win rate, each as a range with how it was worked out. Three paces reach the same target in 12, 6 or 3 months, and Ready to grow decides which one is advised. It never starts from a figure that counts something else.",
@@ -130,12 +131,12 @@ export const ADVISOR_NOT_YET: readonly string[] = [
   "Most advice still shows no outside source: the library is small, and where nothing in it fits a point, the advice says it is a reasoned view.",
   "A file's figures are never set against JobFlex's as one record, and the costs in a file are kept but not compared. A plain “Total” or “Amount” column is always yours to set: neither the rules nor the AI say what it counts. PDFs are not read.",
   "A health report attaches no outside source yet.",
-  "The trade notes for lawn care and landscaping, painting, concrete and plumbing are first drafts, and other trades have none yet: their advice is written without them.",
+  "The trade notes for lawn care and landscaping, painting, concrete, plumbing and electrical are first drafts, and other trades (flooring, siding and windows, drywall and more) have none yet: their advice is written without them.",
   "“Ready to grow?” reads only your answers, not your JobFlex records yet. The Growth tab cannot say what extra work ties up in cash: JobFlex does not hold what a job costs before it is paid. A question outside the six gets a general answer, by the same rules.",
   "It sends no reminders and no weekly email: the weekly review waits on Today for you to come back. Most advice cannot be checked against JobFlex's records — it rests on your word — and work kept outside JobFlex is not counted in a growth step.",
   "The Advisor never acts itself: it hands a question to the AI Operator only, and only for advice one of the Operator's look-ups fits — not, for example, advice about recording your costs. On a phone the Operator opens on its own page without the question filled in: the question is shown beside the button to ask it yourself.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
-  "It does not talk back, and it hears English only for now. The floating button reads only a job or a proposal; on any other page it answers general questions and says so. JobFlex has no invoice page of its own yet for it to read.",
+  "It does not talk back, and it writes in English only for now — Spanish is understood, not written. The floating button reads only a job or a proposal; on any other page it answers general questions and says so. JobFlex has no invoice page of its own yet for it to read.",
   "Nobody is added to the pilot until you add them. The pilot numbers count what the Advisor itself keeps; they do not yet show where in a screen someone got stuck.",
   "No price, no billing, no emails to anyone: no customer sees the price screen, and a consent there turns nothing on. How the Advisor is sold — a tool in the new plans, or an add-on on every plan — is decided at launch. Those stay off until you release it.",
 ];

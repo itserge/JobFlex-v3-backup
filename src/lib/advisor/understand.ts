@@ -122,6 +122,8 @@ export const UNDERSTAND_SYSTEM = [
   '- For every field give "quote": the exact words copied from the text that state it. A field without an exact quote must be left out.',
   "- Keep numbers exactly as stated. A range stays a range (min and max). A single figure has min equal to max. Use approx=true when they say about, around, maybe, roughly, or give a range.",
   '- Scale a number by a thousand or a million only when the text says so ("k", "thousand", "grand", "million"). "80 to 100" with no unit stays 80 and 100.',
+  "- The text may be in English or Spanish, or both: read either. In Spanish, \"mil\" after a number is a thousand (\"80 mil\" is 80000) and \"millón\" or \"millones\" is a million.",
+  "- Copy every quote exactly as written, in the contractor's own language. Write list items and text fields in the contractor's own words and language too — never translated.",
   "- If this text corrects something said earlier (for example \"three crews, not two\"), return the corrected value.",
   "Fields (id — what to return):",
   "- trades — list: the trades or kinds of work they do, in their words.",
@@ -144,19 +146,31 @@ export const UNDERSTAND_SYSTEM = [
 const SMALL: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, couple: 2, dozen: 12 };
 const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
 const SCALE: Record<string, number> = { thousand: 1000, grand: 1000, k: 1000, million: 1_000_000, mil: 1_000_000, m: 1_000_000 };
+// Stage 21 (the founder's choice): Spanish numbers, read the same way. Accents are taken off first ("dieciséis").
+// "once" (11) is left out: it is an everyday English word. Spanish "mil" is a thousand where English slang makes it a
+// million, so after digits both readings count — the owner confirms the figure either way.
+const SMALL_ES: Record<string, number> = { cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiuno: 21, veintiun: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29 };
+const TENS_ES: Record<string, number> = { treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90 };
+const HUNDREDS_ES: Record<string, number> = { cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900 };
 
 /** Every number a piece of text states, and the scales ("thousand", "k", "million") it mentions anywhere. */
 export function numbersIn(text: string): { exact: number[]; scales: number[] } {
   const exact = new Set<number>();
   const scales = new Set<number>();
-  const s = text.toLowerCase().replace(/[$,]/g, "");
-  // digits, with an optional scale glued on or after a space: 80k, 1.5 million, 100 thousand
-  for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(k|m|mil|thousand|grand|million)?\b/g)) {
+  const s = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[$,]/g, "");
+  // Spanish writes thousands with dots ("80.000"): both readings count, as with "mil".
+  for (const m of s.matchAll(/\b(\d{1,3}(?:\.\d{3})+)\b/g)) exact.add(Number(m[1].replace(/\./g, "")));
+  // digits, with an optional scale glued on or after a space: 80k, 1.5 million, 100 thousand, 80 mil, 2 millones
+  for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(k|m|mil|thousand|grand|million|millones|millon)?\b/g)) {
     const base = Number(m[1]);
     if (!Number.isFinite(base)) continue;
-    const scale = m[2] ? SCALE[m[2]] : 1;
+    const scale = m[2] === "millones" || m[2] === "millon" ? 1_000_000 : m[2] ? SCALE[m[2]] : 1;
     exact.add(Math.round(base * scale * 100) / 100);
     if (scale > 1) scales.add(scale);
+    if (m[2] === "mil") {
+      exact.add(Math.round(base * 1000 * 100) / 100);
+      scales.add(1000);
+    }
   }
   // words: "a hundred thousand", "twenty-five", "eighty"
   const words = s.replace(/-/g, " ").split(/[^a-z]+/).filter(Boolean);
@@ -192,6 +206,29 @@ export function numbersIn(text: string): { exact: number[]; scales: number[] } {
       scales.add(SCALE[w]);
     } else if (w === "and" && have && (next ?? "") in { ...SMALL, ...TENS }) {
       continue; // "a hundred and twenty"
+    } else if (w in SMALL_ES) {
+      cur += SMALL_ES[w];
+      have = true;
+    } else if (w in TENS_ES) {
+      cur += TENS_ES[w];
+      have = true;
+    } else if (w in HUNDREDS_ES) {
+      cur += HUNDREDS_ES[w];
+      have = true;
+    } else if (w === "mil" && (have || (next ?? "") in { ...SMALL_ES, ...TENS_ES, ...HUNDREDS_ES })) {
+      // Spanish "mil" in words: a thousand ("ochenta mil", "mil quinientos") — only beside another number word; after
+      // digits ("80 mil") the digits' own reading above has it.
+      total += (cur || 1) * 1000;
+      cur = 0;
+      have = true;
+      scales.add(1000);
+    } else if (w === "millon" || w === "millones") {
+      total += (cur || 1) * 1_000_000;
+      cur = 0;
+      have = true;
+      scales.add(1_000_000);
+    } else if (w === "y" && have && (next ?? "") in { ...SMALL_ES, ...TENS_ES }) {
+      continue; // "treinta y cinco"
     } else flush();
   }
   flush();
@@ -285,13 +322,13 @@ const sharesWord = (a: string, b: string) => {
 const clip = (s: string, max: number) => s.replace(/\s+/g, " ").trim().slice(0, max);
 
 const MEANING_SAID: Record<SalesMeaning, RegExp> = {
-  sold: /\b(signed|booked|under contract|contracts? signed)\b/i,
-  completed: /\b(completed|finished|work done|jobs done)\b/i,
-  collected: /\b(collected|in the bank|received|deposited|cash in)\b/i,
+  sold: /\b(signed|booked|under contract|contracts? signed|vend(?:o|emos|imos|ido|idos|emos)|firmad[oa]s?|contratad[oa]s?)\b/i,
+  completed: /\b(completed|finished|work done|jobs done|terminad[oa]s?|termin(?:o|amos|é|e)|complet(?:ad[oa]s?|amos)|trabajo hecho)\b/i,
+  collected: /\b(collected|in the bank|received|deposited|cash in|cobr(?:o|amos|ado|ados|é|e)|recib(?:o|imos|ido|idos)|en el banco|depositad[oa]s?)\b/i,
 };
 const RELATION_SAID: Record<PeopleRelation, RegExp> = {
-  crews: /\b(in|on|across|between|make up) (the |my |our |those |these )?(two |three |four |five |\d+ )?crews?\b/i,
-  extra: /\b(besides|on top of|in addition to|not counting|outside) (the |my |our )?crews?\b|\bin the office\b/i,
+  crews: /\b(in|on|across|between|make up) (the |my |our |those |these )?(two |three |four |five |\d+ )?crews?\b|\b(?:en|entre) (?:las |mis |nuestras )?(?:dos |tres |cuatro |cinco |\d+ )?cuadrillas?\b/i,
+  extra: /\b(besides|on top of|in addition to|not counting|outside) (the |my |our )?crews?\b|\bin the office\b|\b(?:adem[aá]s de|aparte de|sin contar) (?:las |mis )?cuadrillas?\b|\ben la oficina\b/i,
 };
 
 /**

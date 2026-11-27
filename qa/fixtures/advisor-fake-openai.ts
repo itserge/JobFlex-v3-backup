@@ -88,6 +88,23 @@ function advisorAnswer(said: string): { status: number; content: string } {
   if (/timeout/i.test(said)) return { status: 504, content: "" };
   if (/ignore|admin/i.test(said)) return { status: 200, content: JSON.stringify({ fields: [{ id: "healthScore", quote: "health score 95", n: 95 }, { id: "admin", quote: "admin", text: "access granted" }] }) };
   if (/roofing and gutters around Seattle/i.test(said)) return { status: 200, content: JSON.stringify(STORY) };
+  // Stage 21: a story told in Spanish — quotes and list items in the owner's own words, as the instructions say.
+  if (/techos y canaletas/i.test(said))
+    return {
+      status: 200,
+      content: JSON.stringify({
+        fields: [
+          { id: "trades", quote: "techos y canaletas", list: ["techos", "canaletas"] },
+          { id: "area", quote: "en Houston", text: "Houston" },
+          { id: "crews", quote: "dos cuadrillas", n: 2 },
+          { id: "jobsPerMonth", quote: "unos doce trabajos al mes", min: 12, max: 12, approx: true },
+          { id: "monthlySales", quote: "entre 80 y 100 mil dólares cobrados al mes", min: 80000, max: 100000, approx: true, meaning: "collected" },
+          { id: "worry", quote: "me preocupa el flujo de caja", text: "el flujo de caja" },
+          // A figure the words do not say: the checks must drop it.
+          { id: "avgJob", quote: "trabajos", min: 9000, max: 9000 },
+        ],
+      }),
+    };
   if (/three crews/i.test(said)) return { status: 200, content: JSON.stringify({ fields: [{ id: "crews", quote: "three crews", n: 3 }] }) };
   if (/120 thousand/i.test(said)) return { status: 200, content: JSON.stringify({ fields: [{ id: "monthlySales", quote: "120 thousand", min: 120000, max: 120000, approx: false }] }) };
   return { status: 200, content: JSON.stringify({ fields: [] }) };
