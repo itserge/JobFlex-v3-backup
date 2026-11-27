@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireManager } from "@/lib/orgContext";
+import { requireManager, UnauthorizedError, NoOrgError } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import { requireFeatureOrThrow } from "@/lib/entitlements";
 import { getOrgPlanById } from "@/lib/orgPlan";
@@ -8,12 +8,21 @@ import { toCsv } from "@/lib/csv";
 export const runtime = "nodejs";
 
 export async function GET() {
-  const { organizationId } = await requireManager();
+  // Signed out (an expired session), or a role that may not export: a plain 401, not a 500 with an error in the log.
+  let organizationId: string;
+  try {
+    ({ organizationId } = await requireManager());
+  } catch (err) {
+    if (err instanceof UnauthorizedError || err instanceof NoOrgError) {
+      return NextResponse.json({ error: "Sign in as an owner or manager to export." }, { status: 401 });
+    }
+    throw err;
+  }
   const plan = await getOrgPlanById(organizationId);
   try {
     requireFeatureOrThrow(plan, "csv_export");
-  } catch (err: any) {
-    return NextResponse.json({ error: err?.message }, { status: 403 });
+  } catch (err) {
+    return NextResponse.json({ error: err instanceof Error ? err.message : undefined }, { status: 403 });
   }
 
   const clients = await db.client.findMany({
