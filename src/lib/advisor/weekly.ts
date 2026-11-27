@@ -20,6 +20,7 @@
 //   · A WEEK IS KEPT WHEN THE OWNER SAYS SO ("Done with this week"), with the facts as they were — next week's "what
 //     changed" is measured from it. A week starts on Monday, on the company's clock.
 import { goalName, type GoalId } from "./focus";
+import { handoffFor } from "./handoff";
 import { median, money, waitWords, type NumbersRaw } from "./numbers";
 import type { SnapFact } from "./snapshot";
 import { whatChanged, type Change } from "./today";
@@ -83,7 +84,8 @@ export function checkOf(measure: MeasureId | null, base: Measures | null, now: M
 // ── the owner's marks, one row per company ──────────────────────────────────
 
 export type FollowEntry = { state: FollowState; until: string | null; at: string; by: string | null; first: string | null; base: Measures | null; history: { state: FollowState; at: string }[] };
-export type FollowRecord = { v: 1; items: Record<string, FollowEntry> };
+/** `handed`: when each piece of advice was last handed to the AI Operator (stage 18) — a note, never a mark. */
+export type FollowRecord = { v: 1; items: Record<string, FollowEntry>; handed?: Record<string, string> };
 export const EMPTY_FOLLOW: FollowRecord = { v: 1, items: {} };
 /** An item's key: where it came from (advice, report, or — part 2 — a step of the Growth roadmap), when that was written or began, and its place in it. */
 export const ITEM_KEY = /^(?:[ar]:\d{4}-\d{2}-\d{2}T[\d:.]+Z:[1-9]|g:\d{4}-\d{2}-\d{2}T[\d:.]+Z:[a-z0-9-]{2,20})$/;
@@ -99,6 +101,9 @@ const cleanMeasures = (raw: unknown): Measures | null => {
 
 export function cleanFollow(raw: unknown): FollowRecord {
   if (!raw || typeof raw !== "object" || !(raw as { items?: unknown }).items || typeof (raw as { items: unknown }).items !== "object") return { v: 1, items: {} };
+  const handed: Record<string, string> = {};
+  const h = (raw as { handed?: unknown }).handed;
+  if (h && typeof h === "object") for (const [k, v] of Object.entries(h as Record<string, unknown>).slice(0, ITEMS_MAX)) if (ITEM_KEY.test(k) && isIso(v)) handed[k] = v;
   const items: Record<string, FollowEntry> = {};
   for (const [k, v] of Object.entries((raw as { items: Record<string, unknown> }).items).slice(0, ITEMS_MAX)) {
     const e = v as Record<string, unknown>;
@@ -106,7 +111,13 @@ export function cleanFollow(raw: unknown): FollowRecord {
     const history = (Array.isArray(e.history) ? e.history : []).flatMap((h) => (h && isFollowState((h as { state?: unknown }).state) && isIso((h as { at?: unknown }).at) ? [{ state: (h as { state: FollowState }).state, at: (h as { at: string }).at }] : [])).slice(0, HISTORY_MAX);
     items[k] = { state: e.state, until: e.state === "later" && isIso(e.until) ? e.until : null, at: e.at, by: typeof e.by === "string" ? e.by.slice(0, 60) : null, first: isIso(e.first) ? e.first : null, base: cleanMeasures(e.base), history };
   }
-  return { v: 1, items };
+  return Object.keys(handed).length ? { v: 1, items, handed } : { v: 1, items };
+}
+
+/** Stage 18: a piece of advice handed to the AI Operator — noted with when; its mark is left as it was. */
+export function applyHanded(rec: FollowRecord, key: string, now: string): FollowResult {
+  if (!ITEM_KEY.test(key)) return { ok: false, error: "That is not one of your pieces of advice. Reload the page." };
+  return { ok: true, record: { ...rec, handed: { ...(rec.handed ?? {}), [key]: now } }, changed: true };
 }
 
 export type FollowResult = { ok: true; record: FollowRecord; changed: boolean } | { ok: false; error: string };
@@ -123,7 +134,7 @@ export function applyFollow(rec: FollowRecord, key: string, state: unknown, opts
     if (!old) return { ok: true, record: rec, changed: false };
     const items = { ...rec.items };
     delete items[key];
-    return { ok: true, record: { v: 1, items }, changed: true };
+    return { ok: true, record: { ...rec, v: 1, items }, changed: true };
   }
   const days = state === "later" ? (LATER_DAYS as readonly number[]).find((d) => d === Number(opts.days)) : undefined;
   if (state === "later" && !days) return { ok: false, error: "Pick how long to put it off: a week, two weeks or a month." };
@@ -133,7 +144,7 @@ export function applyFollow(rec: FollowRecord, key: string, state: unknown, opts
   const history = old ? [{ state: old.state, at: old.at }, ...old.history].slice(0, HISTORY_MAX) : [];
   const items = { ...rec.items, [key]: { state, until, at: opts.now, by: opts.who, first: old?.first ?? null, base, history } };
   if (Object.keys(items).length > ITEMS_MAX) return { ok: false, error: "Too many marks kept. Make a new advice first." };
-  return { ok: true, record: { v: 1, items }, changed: true };
+  return { ok: true, record: { ...rec, v: 1, items }, changed: true };
 }
 
 /** "Do this first": the owner's own order wins over the Advisor's. Pressed again, it goes back to its place. */
@@ -143,7 +154,7 @@ export function applyFirst(rec: FollowRecord, key: string, on: boolean, who: str
   if (!on && !old?.first) return { ok: true, record: rec, changed: false };
   const entry: FollowEntry = old ? { ...old, first: on ? now : null } : { state: "doing", until: null, at: now, by: who, first: on ? now : null, base: measures, history: [] };
   // Putting something first without a mark means starting it: it becomes Doing.
-  return { ok: true, record: { v: 1, items: { ...rec.items, [key]: entry } }, changed: true };
+  return { ok: true, record: { ...rec, v: 1, items: { ...rec.items, [key]: entry } }, changed: true };
 }
 
 // ── the weeks the owner has gone through ────────────────────────────────────
@@ -203,7 +214,7 @@ const dayLabel = (iso: string) => `${MONTHS[new Date(iso).getUTCMonth()]} ${new 
 
 /** A piece of advice already given, as the server hands it over. */
 export type Candidate = { key: string; source: "advice" | "report"; n: number; areaName: string; title: string; why: string; firstStep: string | null; basedOn: string[]; madeAt: string; ticked: boolean };
-export type WeekItem = { key: string; source: "advice" | "report"; sourceName: string; n: number; areaName: string; title: string; why: string; firstStep: string | null; state: ItemState; stateWord: string; since: string | null; until: string | null; first: boolean; check: Check; back: boolean };
+export type WeekItem = { key: string; source: "advice" | "report"; sourceName: string; n: number; areaName: string; title: string; why: string; firstStep: string | null; state: ItemState; stateWord: string; since: string | null; until: string | null; first: boolean; check: Check; back: boolean; /** Stage 18: the AI Operator look-up this piece of advice can be handed to, and when it last was; null when no tool fits. */ handoff: { request: string; handedAt: string | null } | null };
 /** Stage 17 part 2: the roadmap's steps due this week or past due, each with its mark and the records' check; and whether the next step should wait. */
 export type Goals = { focus: string | null; target: string | null; now: string | null; nowFrom: string | null; due: { key: string; title: string; due: string; late: boolean; stateWord: string; check: string; checkKind: string }[]; followed: boolean; hold: { text: string; slower: string | null } | null };
 export type WeeklyView = {
@@ -261,7 +272,8 @@ export function weeklyView(input: WeeklyInput): WeeklyView {
     if (back) state = "open";
     const m = measureFor(c.basedOn);
     const check = state === "no" ? { kind: "cannot" as const, text: "" } : checkOf(m, e?.base ?? null, measures);
-    return { key: c.key, source: c.source, sourceName: c.source === "advice" ? `Your advice of ${dayLabel(c.madeAt)}` : `Your health report of ${dayLabel(c.madeAt)}`, n: c.n, areaName: c.areaName, title: c.title, why: c.why, firstStep: c.firstStep, state, stateWord: state === "done" && check.kind === "verified" ? "Verified in JobFlex" : STATE_WORD[state], since: e?.at ?? null, until: state === "later" ? (e?.until ?? null) : null, first: !!e?.first, check, back };
+    const h = handoffFor(c.basedOn);
+    return { key: c.key, source: c.source, sourceName: c.source === "advice" ? `Your advice of ${dayLabel(c.madeAt)}` : `Your health report of ${dayLabel(c.madeAt)}`, n: c.n, areaName: c.areaName, title: c.title, why: c.why, firstStep: c.firstStep, state, stateWord: state === "done" && check.kind === "verified" ? "Verified in JobFlex" : STATE_WORD[state], since: e?.at ?? null, until: state === "later" ? (e?.until ?? null) : null, first: !!e?.first, check, back, handoff: h ? { request: h.request, handedAt: input.follow.handed?.[c.key] ?? null } : null };
   });
 
   // What needs a decision: what is open or under way. The owner's "do this first" leads; then late money when some is

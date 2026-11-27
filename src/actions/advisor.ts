@@ -18,7 +18,8 @@ import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
 import { loadWeekly, readFocus, readFollow, readGrowth, readHistory, readKnown, readProgress, readTrends, readWeekly, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeFollow, writeGrowth, writeHistory, writeProgress, writeWeekly, type ShownReport } from "@/lib/advisor/server";
-import { applyFirst, applyFollow, keepWeek, measuresOf, weekToKeep, type FollowRecord, type WeeklyView } from "@/lib/advisor/weekly";
+import { applyFirst, applyFollow, applyHanded, keepWeek, measuresOf, weekToKeep, type FollowRecord, type WeeklyView } from "@/lib/advisor/weekly";
+import { handoffFor } from "@/lib/advisor/handoff";
 import { applyAiGuesses, askAbout, guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
 import { readColumns } from "@/lib/advisor/historyServer";
 import { pastOf } from "@/lib/advisor/pastFile";
@@ -544,6 +545,31 @@ export async function markAdvisorStep(key: string, state: string, days: number |
     return { ok: true, follow: next.record, weekly: fresh.view };
   } catch (err) {
     logServerError("advisor:step", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/**
+ * Stage 18: a piece of advice handed to the AI Operator — the page has already opened the Operator with the look-up
+ * in its box (nothing is sent until the owner sends it, and the Operator asks its own Yes before acting). This only
+ * notes when, in the Advisor's own row; the owner's mark is left as it was. Only advice an Operator tool fits.
+ */
+export async function handAdvisorItem(key: string): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    const item = loaded.input.candidates.find((c) => c.key === key);
+    if (!item || !handoffFor(item.basedOn)) return { ok: false, error: "That piece of advice has nothing to hand to the AI Operator." };
+    const next = applyHanded(await readFollow(g.org), key, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeFollow(g.org, next.record);
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:handoff", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "That did not save. Try again." };
   }
 }
