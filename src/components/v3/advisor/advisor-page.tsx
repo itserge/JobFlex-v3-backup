@@ -23,6 +23,7 @@ import { MIC_WORDS, TAKE_MAX_SECONDS, clock, joinWords } from "@/lib/advisor/voi
 import { AdvisorAsk } from "./advisor-ask";
 import { AdvisorHealth } from "./advisor-health";
 import { AdvisorGrowth } from "./advisor-growth";
+import { AdvisorWeekly } from "./advisor-weekly";
 import { AdvisorHistory } from "./advisor-history";
 import s from "./advisor.module.css";
 import { useAdvisorMic } from "./use-advisor-mic";
@@ -565,6 +566,8 @@ export function AdvisorPage({ initial, stage, today, notYet, tab: openOn = null 
               </section>
             );
           })()}
+          {/* Stage 17: the weekly review, under what matters today. */}
+          <AdvisorWeekly initial={view.weekly} done={done} hidden={tab !== "today"} onDone={setDone} />
 
           <section className={s.biz} data-advisor-business hidden={tab !== "business"}>
             <div className={s.bizTop}>

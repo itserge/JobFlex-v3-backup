@@ -17,7 +17,8 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { readFocus, readGrowth, readHistory, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeHistory, writeProgress, type ShownReport } from "@/lib/advisor/server";
+import { loadWeekly, readFocus, readFollow, readGrowth, readHistory, readKnown, readProgress, readTrends, readWeekly, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeFollow, writeGrowth, writeHistory, writeProgress, writeWeekly, type ShownReport } from "@/lib/advisor/server";
+import { applyFirst, applyFollow, keepWeek, measuresOf, weekToKeep, type WeeklyView } from "@/lib/advisor/weekly";
 import { applyAiGuesses, askAbout, guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
 import { readColumns } from "@/lib/advisor/historyServer";
 import { pastOf } from "@/lib/advisor/pastFile";
@@ -456,12 +457,121 @@ export async function markAdvisorDone(n: number, done: boolean): Promise<TickRes
   try {
     const kept = await latestSnapshot(g.org);
     if (!kept) return { ok: false, error: "There is no advice to tick yet." };
-    const next = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, n, done === true, g.userId, new Date());
+    const now = new Date();
+    const next = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, n, done === true, g.userId, now);
     if (!next) return { ok: false, error: "That priority is not in your newest advice. Reload the page." };
     await writeProgress(g.org, next);
+    // Stage 17: the first time a priority is ticked done, the records' figures that day are kept — what the weekly
+    // review checks it against. A tick taken back leaves them; the weekly review reads the tick, not this row.
+    if (done === true) {
+      const key = `a:${kept.madeAt}:${n}`;
+      const follow = await readFollow(g.org);
+      if (!follow.items[key]) {
+        const mark = applyFollow(follow, key, "done", { who: g.userId, now: now.toISOString(), measures: measuresOf(await readNumbers(g.org, DEFAULT_WINDOW, now)) });
+        if (mark.ok && mark.changed) await writeFollow(g.org, mark.record);
+      }
+    }
     return { ok: true, done: doneFor(next, kept.madeAt) };
   } catch (err) {
     logServerError("advisor:tick", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+// ── stage 17: the weekly review ──────────────────────────────────────────────
+
+export type WeeklyResult = { ok: true; weekly: WeeklyView; done: number[] } | { ok: false; error: string };
+
+/** The advice ticks on the newest advice, for the Today list to follow a mark made on the weekly review. */
+async function adviceDone(org: string): Promise<number[]> {
+  const kept = await latestSnapshot(org);
+  return kept ? doneFor(await readProgress(org), kept.madeAt) : [];
+}
+
+/**
+ * The owner's mark on one piece of advice already given (stage 17 — the founder's choice: the owner marks it, the
+ * records verify it): Doing, Done, Put off for `days`, Not for me, or back to open. A piece of the newest advice is
+ * ticked or unticked on Today too, so the two never disagree. Only the Advisor's own rows are written; nothing in
+ * JobFlex changes, no AI is asked, nothing is sent.
+ */
+export async function markAdvisorFollow(key: string, state: string, days: number | null = null): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    const item = loaded.input.candidates.find((c) => c.key === key);
+    if (!item) return { ok: false, error: "That is not in your newest advice or report any more. Reload the page." };
+    const next = applyFollow(await readFollow(g.org), key, state, { days, who: g.userId, now: now.toISOString(), measures: measuresOf(loaded.input.nums) });
+    if (!next.ok) return next;
+    if (next.changed) await writeFollow(g.org, next.record);
+    if (item.source === "advice") {
+      const kept = await latestSnapshot(g.org);
+      if (kept) {
+        const ticked = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, item.n, state === "done", g.userId, now);
+        if (ticked) await writeProgress(g.org, ticked);
+      }
+    }
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:follow", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/** "Do this first" — the owner's own order for what needs a decision; pressed again, it goes back to its place. */
+export async function firstAdvisorFollow(key: string, on: boolean): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    if (!loaded.input.candidates.some((c) => c.key === key)) return { ok: false, error: "That is not in your newest advice or report any more. Reload the page." };
+    const next = applyFirst(await readFollow(g.org), key, on === true, g.userId, new Date().toISOString(), measuresOf(loaded.input.nums));
+    if (!next.ok) return next;
+    if (next.changed) await writeFollow(g.org, next.record);
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:first", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/** The weekly review read afresh — after a priority is ticked on Today, so the two agree. Reads only. */
+export async function readAdvisorWeekly(): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:weekly", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not read this week's review. Reload the page." };
+  }
+}
+
+/**
+ * "Done with this week": this week is kept with the facts as they are and every piece of advice's state, so next
+ * week's review says what changed since. Kept again the same week, it replaces itself.
+ */
+export async function keepAdvisorWeek(): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    await writeWeekly(g.org, keepWeek(await readWeekly(g.org), weekToKeep(loaded.input, loaded.view, g.userId)));
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:week", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "That did not save. Try again." };
   }
 }
