@@ -7,7 +7,7 @@ import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Chip, Empty, Meta, cx, useReveal } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
-import { addThisAccountAsAdvisorTester, removeAdvisorTesterAction, setAdvisorCeiling, setAdvisorEnabled } from "@/actions/advisorAdmin";
+import { addThisAccountAsAdvisorTester, removeAdvisorTesterAction, saveAdvisorOffer, setAdvisorCeiling, setAdvisorEnabled } from "@/actions/advisorAdmin";
 import { dollars, spentWords } from "@/lib/advisor/meter";
 import type { MeterRead } from "@/lib/advisor/meterServer";
 import { ADVISOR_HREF, INTERNAL_TEST, type AdvisorLogRow } from "@/lib/advisor/gate";
@@ -21,7 +21,9 @@ const when = (iso: string) => {
   return Number.isNaN(d.getTime()) || d.getTime() === 0 ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 };
 
-export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notYet, checklist }: { meter: MeterRead; on: boolean; testers: TesterNamed[]; here: Here; log: AdvisorLogRow[]; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; checklist: { id: string; what: string; how: string }[] }) {
+type Price = { monthly: string; trialDays: string; included: string; cancel: string; words: string; setAt: string } | null;
+
+export function AdvisorAdmin({ price, consents, meter, on, testers, here, log, stage, today, notYet, checklist }: { price: Price; consents: { at: string; by: string; price: string; trial: string | null }[]; meter: MeterRead; on: boolean; testers: TesterNamed[]; here: Here; log: AdvisorLogRow[]; stage: { now: number; of: number; name: string }; today: string[]; notYet: string[]; checklist: { id: string; what: string; how: string }[] }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useReveal(rootRef);
   const router = useRouter();
@@ -29,6 +31,7 @@ export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notY
   const [error, setError] = useState<string | null>(null);
   const [askOff, setAskOff] = useState(false);
   const [limit, setLimit] = useState(String(meter.ceilingCents / 100));
+  const [form, setForm] = useState({ monthly: price?.monthly ?? "", trialDays: price?.trialDays ?? "", included: price?.included ?? "", cancel: price?.cancel ?? "" });
 
   const run = (call: () => Promise<{ ok: true } | { ok: false; error: string }>) =>
     start(async () => {
@@ -218,6 +221,76 @@ export function AdvisorAdmin({ meter, on, testers, here, log, stage, today, notY
           </button>
           <span className={s.hint}>The limit is checked before each reading, and a reading&apos;s price is known only after it, so one reading can pass the line by its own cost. Never a second one.</span>
         </div>
+      </section>
+
+      <section className="card rv" data-advisor-price data-price={price ? "set" : "none"}>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">Price &amp; trial — test screen only</div>
+            <div className="card-sub">What the screen before the Advisor shows a new customer: the monthly price, the free days, what is included and how to cancel. It is shown only on the preview below, to platform admins. Nothing is charged or billed, and how it is sold (a tool, or an add-on) is decided at launch.</div>
+          </div>
+        </div>
+        <div className={cx(ui.facts, ui.facts4, s.facts)}>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Price now</div>
+            <div className={ui.factV} data-price-now>
+              {price ? price.words : "Not set"}
+            </div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Free days</div>
+            <div className={ui.factV}>{price ? price.trialDays : "—"}</div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Set</div>
+            <div className={ui.factV}>{price ? when(price.setAt) : "—"}</div>
+          </div>
+          <div className={ui.fact}>
+            <div className={ui.factL}>Test consents</div>
+            <div className={ui.factV} data-price-consents>
+              {consents.length}
+            </div>
+          </div>
+        </div>
+        <div className={s.actions}>
+          <label className={s.limit}>
+            <span>Monthly price, in dollars</span>
+            <input className={s.input} inputMode="decimal" value={form.monthly} onChange={(e) => setForm({ ...form, monthly: e.target.value.replace(/[^0-9.]/g, "") })} aria-label="Monthly price in dollars" data-price-monthly />
+          </label>
+          <label className={s.limit}>
+            <span>Free days</span>
+            <input className={s.input} inputMode="numeric" value={form.trialDays} onChange={(e) => setForm({ ...form, trialDays: e.target.value.replace(/[^0-9]/g, "") })} aria-label="Free days" data-price-trial />
+          </label>
+        </div>
+        <div className={s.actions}>
+          <label className={s.limit}>
+            <span>What is included — one line each</span>
+            <textarea className={s.input} rows={4} value={form.included} onChange={(e) => setForm({ ...form, included: e.target.value })} aria-label="What is included, one line each" data-price-included style={{ width: "min(560px, 100%)" }} />
+          </label>
+          <label className={s.limit}>
+            <span>How to cancel</span>
+            <textarea className={s.input} rows={2} value={form.cancel} onChange={(e) => setForm({ ...form, cancel: e.target.value })} aria-label="How to cancel" data-price-cancel style={{ width: "min(560px, 100%)" }} />
+          </label>
+        </div>
+        <div className={s.actions}>
+          <button className="btn btn-ghost" type="button" disabled={busy || !form.monthly || !form.trialDays || !form.included.trim() || !form.cancel.trim()} onClick={() => run(() => saveAdvisorOffer(form))} data-price-save>
+            Save the price
+          </button>
+          <a className="btn btn-ghost" href="/admin/advisor/offer" data-price-preview>
+            Preview as a new customer
+          </a>
+          <span className={s.hint}>Every part is needed: until all four are set, the preview says no price is set and offers nothing to press.</span>
+        </div>
+        {consents.length ? (
+          <ul className={s.hint} data-price-consent-list>
+            {consents.map((c) => (
+              <li key={c.at}>
+                {when(c.at)} · {c.by} agreed to {c.price}
+                {c.trial ? ` (${c.trial.toLowerCase()})` : ""} — a test: nothing charged.
+              </li>
+            ))}
+          </ul>
+        ) : null}
       </section>
 
       <section className="card rv" data-advisor-evidence-link>

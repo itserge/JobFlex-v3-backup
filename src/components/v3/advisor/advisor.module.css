@@ -503,6 +503,9 @@
 /* Stage 18: handing a piece of advice to the AI Operator — the question it will ask, and the button. */
 .root[data-nest] .wHand { display: grid; gap: 4px; justify-items: start; padding: 8px 10px; border: 1.5px dashed var(--ink-line); background: var(--paper); font-size: 13.5px; }
 /* Stage 17 part 2: a roadmap step's mark and the records' check, under the step. */
+/* Stage 19: the consent on the price screen — read as plainly as the price itself. */
+.root[data-nest] .offerAgree { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.45; }
+.root[data-nest] .offerAgree input { flex: none; width: 20px; height: 20px; margin-top: 1px; accent-color: var(--accent); }
 .root[data-nest] .gTrack { display: grid; gap: 6px; justify-items: start; margin-top: 6px; padding-top: 8px; border-top: 1.5px dashed var(--ink-line); }
 .root[data-nest] .progress { font-size: 14.5px; }
 @media (max-width: 768px) {

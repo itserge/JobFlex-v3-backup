@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 18, of: 25, name: "Handing advice to the AI Operator: a look-up, then its own Yes" } as const;
+export const ADVISOR_STAGE = { now: 19, of: 25, name: "The price screen, in test mode: set in Admin, a consent recorded, nothing charged" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -118,6 +118,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "A Health report tab sorts every fact into eight areas of the business — sales, profit, cash, operations, team, jobs and changes, marketing, and what the business leans on — as what JobFlex recorded, what you told it and what is not known. It says in words what each area stands on, lets you answer a missing thing with a tap, and sets the last 90 days beside the 90 days before where the records carry a comparison. Plain code builds it; it gives no score.",
   "On that tab, “Write my health report” has the Advisor read those facts: where the business stands, what is working and what is a risk in each area, how soon each matters, the top three things to do, what it costs to leave them, and a plan for 7, 30 and 90 days — with the facts each part stands on shown under it. Code checks every line against your facts; money that is late comes first, and cash comes first when cash is your worry. Each report is kept with its date, and a new one is set beside the one before: what changed in the facts, where each area moved among the top three, and how soon each matters now.",
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
+  "In Admin → Business Advisor, “Price & trial” sets what the screen before the Advisor shows a new customer — the monthly price, the free days, what is included and how to cancel — and “Preview as a new customer” shows that screen to platform admins: what the Advisor does, the price and its terms, a box to agree, and “Get started”. In this test, Get started only records the consent with the exact price and terms shown: no card is asked for, nothing is charged or billed, and nothing is turned on.",
   "An AI reads only what you tell it and the facts listed on the page, inside a daily spending limit set in Admin.",
   "Where a point of the advice is supported by a source approved in Admin’s evidence library, the advice shows that source: its exact quotation, its link and its limits.",
   "In Admin there is a test round — every blocking test of your prompt, step by step, with Passed / Failed and the QA report — a test bench of thirty made-up contractors (first advices and the questions above) and seven health-report cases, and the evidence library, where each source is checked against its page and approved by a person.",
@@ -133,7 +134,7 @@ export const ADVISOR_NOT_YET: readonly string[] = [
   "The Advisor never acts itself: it hands a question to the AI Operator only, and only for advice one of the Operator's look-ups fits — not, for example, advice about recording your costs. On a phone the Operator opens on its own page without the question filled in: the question is shown beside the button to ask it yourself.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
   "It does not talk back, and it hears English only for now. The floating button reads only a job or a proposal; on any other page it answers general questions and says so. JobFlex has no invoice page of its own yet for it to read.",
-  "No price, no billing, no emails to anyone. Those stay off until you release it.",
+  "No price, no billing, no emails to anyone: no customer sees the price screen, and a consent there turns nothing on. How the Advisor is sold — a tool in the new plans, or an add-on on every plan — is decided at launch. Those stay off until you release it.",
 ];
 
 /** The blocking admin-only tests of the prompt, in words a person can follow by hand. */
