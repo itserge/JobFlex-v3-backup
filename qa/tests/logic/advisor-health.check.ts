@@ -183,7 +183,7 @@ function main() {
     ok(/findFirst\(\{ where: \{ organizationId: org, status: "CONFIRMED" \}, orderBy: \{ confirmedAt: "desc" \}/.test(code("src/lib/advisor/profile.ts")), "the as-of of what the owner told it is their latest confirmed fact, read by the company's id");
     eq([...ADVISOR_TABS].includes("health"), true, "the report is a tab of the full page");
     const page = code("src/components/v3/advisor/advisor-page.tsx");
-    ok(/\{ id: "health", label: "Health report" \}/.test(page) && /<AdvisorHealth health=\{view\.health\}/.test(page) && /hidden=\{tab !== "health"\}/.test(page) && /onAnswer=\{answerQuestion\}/.test(page), "the page has the tab, and a tapped answer is kept by the same action as the Advisor's other questions");
+    ok(/\{ id: "health", label: "Health report" \}/.test(page) && /<AdvisorHealth ratings=\{view\.ratings\} health=\{view\.health\}/.test(page) && /hidden=\{tab !== "health"\}/.test(page) && /onAnswer=\{answerQuestion\}/.test(page), "the page has the tab, and a tapped answer is kept by the same action as the Advisor's other questions");
     const ui = code("src/components/v3/advisor/advisor-health.tsx");
     ok(/\{HEALTH_INTRO\}/.test(ui) && /\{CONFIDENCE_RULE\}/.test(ui) && /\{TREND_RULE\}/.test(ui) && /\{ready \? HEALTH_NEXT : NOT_READY\}/.test(ui), "the page prints what the frame is, both rules, and what the reading is — or what is needed before one can be written");
     ok(/Discuss this with the Advisor/.test(ui) && /Add missing information/.test(ui) && /data-health-answer=\{o\}/.test(ui) && /onClick=\{\(\) => onAnswer\(u\.ask!\.topic, o\)\}/.test(ui), "UX-10: 'Discuss this with the Advisor', 'Add missing information', and answers that are tapped, not typed");

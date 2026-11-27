@@ -21,6 +21,7 @@ import { cleanHistory, overlaps, type HistoryRecord } from "./history";
 import { fileFigures, pastOf, quietRisk } from "./pastFile";
 import { roadmapOf, type Roadmap } from "./roadmap";
 import { dueSteps, spansNeeded, trackOf, type Span } from "./track";
+import { cleanRatings, mineOf, type Rating } from "./ratings";
 import { cleanFollow, cleanWeekly, goalsOf, weeklyView, type Candidate, type FollowRecord, type WeeklyInput, type WeeklyRecord, type WeeklyView } from "./weekly";
 import { AREA_NAME, FACT_WORD, TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
@@ -141,6 +142,19 @@ export async function readFollow(org: string): Promise<FollowRecord> {
 export async function writeFollow(org: string, rec: FollowRecord): Promise<void> {
   const cursor = JSON.stringify(cleanFollow(rec));
   await db.syncState.upsert({ where: { key: followKey(org) }, create: { key: followKey(org), cursor }, update: { cursor } });
+}
+
+// Stage 20 part 2: "was this useful?" — the company's ratings, one row.
+const ratingsKey = (org: string) => `advisor:ratings:${org}`;
+
+export async function readRatings(org: string): Promise<Rating[]> {
+  const row = await db.syncState.findUnique({ where: { key: ratingsKey(org) }, select: { cursor: true } }).catch(() => null);
+  return cleanRatings(parsed(row?.cursor));
+}
+
+export async function writeRatings(org: string, list: Rating[]): Promise<void> {
+  const cursor = JSON.stringify(cleanRatings(list));
+  await db.syncState.upsert({ where: { key: ratingsKey(org) }, create: { key: ratingsKey(org), cursor }, update: { cursor } });
 }
 
 export async function readWeekly(org: string): Promise<WeeklyRecord> {
@@ -284,6 +298,8 @@ export type AdvisorView = {
   history: HistoryView | null;
   /** Stage 17: the weekly review — null when it could not be worked out. */
   weekly: WeeklyView | null;
+  /** Stage 20 part 2: this person's ratings, by "kind:key". */
+  ratings: Record<string, { verdict: "up" | "down"; note: string }>;
 };
 
 export type ShownReport = ReportView & {
@@ -353,12 +369,12 @@ export function shownSnapshot(kept: KeptSnapshot, told: ToldFact[], raw: Pick<Kn
   return { ...view, advice, madeLabel: asOfLabel({ asOf: kept.madeAt, company: raw.company }) };
 }
 
-export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY, health: HealthView | null = null, reports: readonly KeptReport[] = [], growth: GrowthInput | null = null, history: HistoryRecord | null = null, weekly: WeeklyView | null = null): AdvisorView {
+export function viewOf(focus: FocusRecord, raw: KnownRaw, nums: NumbersRaw, told: SavedFact[], draft: Draft, all: ToldFact[] = [], kept: KeptSnapshot | null = null, approved: readonly SnapSource[] | null = null, asked: KeptDecision | null = null, today: TodayView = EMPTY_TODAY, health: HealthView | null = null, reports: readonly KeptReport[] = [], growth: GrowthInput | null = null, history: HistoryRecord | null = null, weekly: WeeklyView | null = null, ratings: Record<string, { verdict: "up" | "down"; note: string }> = {}): AdvisorView {
   const answers = all.flatMap((t) => {
     const topic = t.key.startsWith("q.") ? t.key.slice(2) : "";
     return isTopic(topic) ? [{ topic, ask: TOPICS[topic].ask, text: t.text }] : [];
   });
-  return { weekly, history: history ? { record: history, overlaps: overlaps(history) } : null, growth, health, report: reports[0] ? shownReport(reports[0], all, raw, reports.slice(1)) : null, answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
+  return { ratings, weekly, history: history ? { record: history, overlaps: overlaps(history) } : null, growth, health, report: reports[0] ? shownReport(reports[0], all, raw, reports.slice(1)) : null, answers, pace: paceOf(all), today, decision: asked ? shownDecision(asked, all, raw, approved) : null, snapshot: kept ? shownSnapshot(kept, all, raw, approved) : null, snapshotReady: readyFor(all, dataState(raw).kind), focus, company: raw.company.name, place: placeOf(raw.company.address), asOf: raw.asOf, asOfLabel: asOfLabel(raw), state: dataState(raw), tiles: knownTiles(raw), facts: knownFacts(raw), askYou: [...ASK_YOU], numbers: { windowDays: nums.windowDays, windowLabel: WINDOW_LABEL[nums.windowDays], metrics: metrics(nums), aging: aging(nums) }, told, draft: draftView(draft) };
 }
 
 /** Everything the Advisor page shows for a company, or null when the company is gone. */
@@ -366,7 +382,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   const now = new Date();
   const [focus, raw] = await Promise.all([readFocus(org), readKnown(org, now)]);
   if (!raw) return null;
-  const [nums, told, draft, all, kept, asked, progress, reports, target, past, follow, weeks] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org), latestDecision(org), readProgress(org).catch(() => EMPTY_PROGRESS), recentReports(org).catch(() => []), readGrowth(org), readHistory(org), readFollow(org), readWeekly(org)]);
+  const [nums, told, draft, all, kept, asked, progress, reports, target, past, follow, weeks, rated] = await Promise.all([readNumbers(org, windowDays, now), savedFacts(org), readDraft(org, userId), toldFacts(org), latestSnapshot(org), latestDecision(org), readProgress(org).catch(() => EMPTY_PROGRESS), recentReports(org).catch(() => []), readGrowth(org), readHistory(org), readFollow(org), readWeekly(org), readRatings(org).catch(() => [])]);
   // Today's approved sources are looked up only when the advice or the answer on screen attached one.
   const approved = kept?.snapshot.sources.length || asked?.decision.sources.length ? await sourcesForAdvice() : null;
   // The advice's 90 days, read once: what changed since the advice, and the health report's facts, both stand on it.
@@ -391,7 +407,7 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
   } catch (err) {
     console.warn(`[advisor] weekly review: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
   }
-  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health, reports, growth, past, weekly);
+  return viewOf(focus, raw, nums, told, draft, all, kept, approved, asked, today, health, reports, growth, past, weekly, mineOf(rated, userId));
 }
 
 const DAY = 86_400_000;

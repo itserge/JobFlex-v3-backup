@@ -359,6 +359,20 @@ export function AdvisorAdmin({ companyCeilingCents, price, consents, meter, on, 
         ) : null}
       </section>
 
+      <section className="card rv" data-advisor-pilot-link>
+        <div className={cx("card-head", ui.cardHead)}>
+          <div className="card-titles">
+            <div className="card-title">Pilot</div>
+            <div className="card-sub">Each tester&apos;s numbers: when they accepted the pilot terms, how long to a first advice, what they told and corrected, how often they used it, their ratings and notes, and what their company&apos;s AI cost.</div>
+          </div>
+        </div>
+        <div className={s.actions}>
+          <a className="btn btn-ghost" href="/admin/advisor/pilot" data-advisor-open-pilot>
+            Open the pilot numbers
+          </a>
+        </div>
+      </section>
+
       <section className="card rv" data-advisor-evidence-link>
         <div className={cx("card-head", ui.cardHead)}>
           <div className="card-titles">

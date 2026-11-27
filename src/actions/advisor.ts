@@ -17,8 +17,9 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { loadWeekly, readFocus, readFollow, readGrowth, readHistory, readKnown, readProgress, readTrends, readWeekly, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeFollow, writeGrowth, writeHistory, writeProgress, writeWeekly, type ShownReport } from "@/lib/advisor/server";
-import { applyFirst, applyFollow, applyHanded, keepWeek, measuresOf, weekToKeep, type FollowRecord, type WeeklyView } from "@/lib/advisor/weekly";
+import { readRatings, writeRatings, loadWeekly, readFocus, readFollow, readGrowth, readHistory, readKnown, readProgress, readTrends, readWeekly, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeFollow, writeGrowth, writeHistory, writeProgress, writeWeekly, type ShownReport } from "@/lib/advisor/server";
+import { applyRating } from "@/lib/advisor/ratings";
+import { applyFirst, applyFollow, applyHanded, keepWeek, measuresOf, weekOf, weekToKeep, type FollowRecord, type WeeklyView } from "@/lib/advisor/weekly";
 import { handoffFor } from "@/lib/advisor/handoff";
 import { applyAiGuesses, askAbout, guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
 import { readColumns } from "@/lib/advisor/historyServer";
@@ -58,6 +59,35 @@ async function gate(terms = true): Promise<Gate> {
     return { ok: true, org: ctx.organizationId, userId: ctx.user.id, who: who?.name?.trim() || who?.email || null };
   } catch {
     return { ok: false, error: "Sign in again to use the Business Advisor." };
+  }
+}
+
+// ── stage 20 part 2: "was this useful?" ──────────────────────────────────────
+
+/**
+ * 👍 or 👎 and one optional line on the newest advice, health report or weekly review (the founder's choice for the
+ * pilot). One per person per thing; rated again, replaced. Only the company's ratings row is written; the line is kept
+ * as the owner's words and never sent to a model.
+ */
+export async function rateAdvisor(kind: string, key: string, verdict: string, note: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    let current: string | null = null;
+    if (kind === "advice") current = (await latestSnapshot(g.org))?.madeAt ?? null;
+    else if (kind === "report") current = (await recentReports(g.org, 1).catch(() => []))[0]?.madeAt ?? null;
+    else if (kind === "weekly") {
+      const company = await db.organization.findFirst({ where: { id: g.org, deletedAt: null }, select: { timezone: true } });
+      current = company ? weekOf(now.toISOString(), company.timezone) : null;
+    }
+    const next = applyRating(await readRatings(g.org), { kind, key, verdict, note }, current, g.userId, now.toISOString());
+    if (!next.ok) return next;
+    await writeRatings(g.org, next.ratings);
+    return { ok: true };
+  } catch (err) {
+    logServerError("advisor:rate", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
   }
 }
 
