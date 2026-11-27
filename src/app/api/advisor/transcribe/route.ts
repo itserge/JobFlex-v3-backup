@@ -14,6 +14,8 @@ import { canUseAdvisor } from "@/lib/advisor/access";
 import { hearOwner } from "@/lib/advisor/hearServer";
 import { LIMIT_REACHED_VOICE } from "@/lib/advisor/meter";
 import { addSpend, readMeter } from "@/lib/advisor/meterServer";
+import { PILOT_FIRST } from "@/lib/advisor/pilot";
+import { readPilot } from "@/lib/advisor/pilotServer";
 import { AI_OFF } from "@/lib/advisor/understandServer";
 import { MIC_WORDS, TAKE_MAX_BYTES, billedSeconds } from "@/lib/advisor/voice";
 
@@ -30,11 +32,13 @@ export async function POST(req: Request) {
     // The same answer for "off", "not a tester", "not this company" and "not signed in": nobody learns it exists.
     if (!(await canUseAdvisor(ctx.user, ctx.organizationId))) return no("Not found.", 404);
     if (isLimitedRole(ctx.role)) return no("The Business Advisor is for the owner and managers.", 403);
+    // Stage 20: nothing is heard before the pilot terms are accepted.
+    if (!(await readPilot(ctx.organizationId, ctx.user.id))) return no(PILOT_FIRST, 403);
     org = ctx.organizationId;
   } catch {
     return no("Not found.", 404);
   }
-  const meter = await readMeter();
+  const meter = await readMeter(new Date(), org);
   if (!meter.open) return no(LIMIT_REACHED_VOICE, 429);
   const limit = await rateLimitShared(`advisor-hear:${org}`, 60, HOUR);
   if (!limit.ok) return no("That is a lot of recordings for one hour. Type it instead, or try again later.", 429);
@@ -48,7 +52,7 @@ export async function POST(req: Request) {
   if (!(audio instanceof Blob) || audio.size === 0) return no(MIC_WORDS.empty, 400);
   if (audio.size > TAKE_MAX_BYTES) return no(MIC_WORDS.tooLong, 413);
   const heard = await hearOwner(audio, billedSeconds(audio.size, form.get("seconds")));
-  if (heard.cents > 0) await addSpend(heard.cents).catch(() => {});
+  if (heard.cents > 0) await addSpend(heard.cents, new Date(), org).catch(() => {});
   if (!heard.ok) return heard.error === "off" ? no(AI_OFF, 503) : no(MIC_WORDS.failed, 502);
   console.info(`[advisor] heard ${audio.size} bytes · ${heard.model} · ${heard.text ? `${heard.text.length} chars` : "nothing"}`);
   return NextResponse.json({ text: heard.text });

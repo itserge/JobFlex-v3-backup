@@ -108,7 +108,7 @@ function main() {
   {
     const route = code("src/app/api/advisor/transcribe/route.ts");
     const at = (needle: string) => { const i = route.indexOf(needle); ok(i >= 0, `the route has ${needle}`); return i; };
-    const order = [at("await requireOrg()"), at("canUseAdvisor(ctx.user, ctx.organizationId)"), at("isLimitedRole(ctx.role)"), at("await readMeter()"), at("req.formData()"), at("audio.size > TAKE_MAX_BYTES"), at("await hearOwner("), at("addSpend(heard.cents)")];
+    const order = [at("await requireOrg()"), at("canUseAdvisor(ctx.user, ctx.organizationId)"), at("isLimitedRole(ctx.role)"), at("readPilot(ctx.organizationId, ctx.user.id)"), at("await readMeter(new Date(), org)"), at("req.formData()"), at("audio.size > TAKE_MAX_BYTES"), at("await hearOwner("), at("addSpend(heard.cents, new Date(), org)")];
     ok(order.every((v, i) => i === 0 || v > order[i - 1]), "the route: sign-in, the lock, the role, the day's limit, the upload, its size, the model, the price added — in that order");
     ok(/if \(!\(await canUseAdvisor\(ctx\.user, ctx\.organizationId\)\)\) return no\("Not found\.", 404\);/.test(route) && /\} catch \{\s*return no\("Not found\.", 404\);/.test(route), "anyone the lock refuses, signed in or not, gets the same 'Not found'");
     ok(/if \(!meter\.open\) return no\(LIMIT_REACHED_VOICE, 429\);/.test(route), "at the day's limit no recording is read");

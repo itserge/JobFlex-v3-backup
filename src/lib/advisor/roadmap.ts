@@ -32,6 +32,8 @@ export type Milestone = {
   impact: string | null;
   confidence: string;
   link: { name: string; href: string } | null;
+  /** A growth step's more jobs a month in all, as figures (stage 17 part 2: what the records are held against). */
+  jobs?: Range | null;
 };
 export type Risk = { area: string; risk: string; mitigation: string };
 export type Roadmap = { pace: PaceId; paceName: string; months: number; chosen: boolean; start: string; milestones: Milestone[]; risks: Risk[]; checkpoints: string[]; note: string | null };
@@ -59,7 +61,7 @@ const scale = (r: Range, k: number): Range => ({ min: r.min * k, max: r.max * k 
  * The 90 days and the target, for the pace the owner chose (the careful one until they choose). `now`: when the page
  * is read; the roadmap starts on the day the pace was chosen, or today.
  */
-export function roadmapOf(view: GrowthView, r: Readiness, now: string): Roadmap | null {
+export function roadmapOf(view: GrowthView, r: Readiness, now: string, quiet: Risk | null = null): Roadmap | null {
   if (!view.target || view.stop) return null;
   const paceId: PaceId = view.record.pace ?? "careful";
   const pace = PACES.find((p) => p.id === paceId)!;
@@ -95,7 +97,7 @@ export function roadmapOf(view: GrowthView, r: Readiness, now: string): Roadmap 
       if (day < first) continue;
       const total = scale(view.jobs!, Math.min(k, pace.months) / pace.months);
       if (k > 1) ms.push({ id: `check-${day}`, when: String(day) as Milestone["when"], due: due(day - 7), kind: "check", title: "Check before the next step", owner: OWNER, metric: CHECK, prerequisite: `The step before it, done`, impact: "If either has slipped, stop and fix it before adding more work", confidence: FROM_ANSWERS, link: { name: PLACES.financials.name, href: PLACES.financials.href } });
-      ms.push({ id: `step-${day}`, when: String(day) as Milestone["when"], due: due(day), kind: "step", title: `${spanN(total).replace("about", "About")} more jobs a month in all`, owner: OWNER, metric: "Jobs started in the month, in JobFlex", prerequisite: k === 1 ? (growAfterFix ? "The first 30 days' fix, done" : null) : "The check before it, passed", impact: `${spanN(step)} more jobs added this month, at the ${pace.name.toLowerCase()} pace`, confidence: FROM_FIGURES, link: { name: PLACES.jobs.name, href: PLACES.jobs.href } });
+      ms.push({ id: `step-${day}`, when: String(day) as Milestone["when"], due: due(day), kind: "step", title: `${spanN(total).replace("about", "About")} more jobs a month in all`, owner: OWNER, metric: "Jobs started in the month, in JobFlex", prerequisite: k === 1 ? (growAfterFix ? "The first 30 days' fix, done" : null) : "The check before it, passed", impact: `${spanN(step)} more jobs added this month, at the ${pace.name.toLowerCase()} pace`, confidence: FROM_FIGURES, link: { name: PLACES.jobs.name, href: PLACES.jobs.href }, jobs: total });
       k++;
       if (k > pace.months) break;
     }
@@ -109,6 +111,8 @@ export function roadmapOf(view: GrowthView, r: Readiness, now: string): Roadmap 
     else if (a.state === "unknown") risks.push({ area: a.name, risk: `Not known yet: ${a.why.charAt(0).toLowerCase()}${a.why.slice(1)}`, mitigation: "Answer it on Ready to grow, below." });
   }
   if (paceId === "bold" && v !== "notYet") risks.push({ area: "The pace", risk: "Every month adds a lot of work, so a slip in cash or in the money on each job shows up late.", mitigation: "Check cash every two weeks, not every month." });
+  // Stage 16 part 2b: the quietest months, from the owner's past file (./pastFile quietRisk) — while growing only.
+  if (quiet && v !== "notYet") risks.push(quiet);
   if (view.unknown.some((u) => /ties up in cash/.test(u))) risks.push({ area: "Cash for the extra work", risk: "What the extra work ties up before its customers pay is not known: JobFlex does not hold what a job costs you.", mitigation: "Record the costs of the next few jobs in JobFlex, and the roadmap will carry them." });
   // Sorted as Ready to grow looks at them: cash first.
   const order = (name: string) => {

@@ -8,6 +8,7 @@
 // missing information"); the two buttons at the foot lead to the same conversation as the rest of the page.
 
 import { CONFIDENCE_RULE, HEALTH_INTRO, HEALTH_NEXT, TREND_RULE, type Confidence, type HealthAreaView, type HealthFact, type HealthView } from "@/lib/advisor/health";
+import { PAST_RULE } from "@/lib/advisor/pastFile";
 import { REPORT_VIEW, type Based, type ReportView } from "@/lib/advisor/report";
 import { HISTORY_NOTE } from "@/lib/advisor/reportHistory";
 import type { ShownReport } from "@/lib/advisor/server";
@@ -65,6 +66,7 @@ function Area({ a, reading, answered, busy, onAnswer, onTell }: { a: HealthAreaV
         ) : null}
         <small>
           {a.observed.length} recorded · {a.told.length} told · {plural(open.length + a.untold.length, "thing")} not known
+          {a.past.length ? ` · ${a.past.length} from your file` : ""}
         </small>
       </summary>
       <div className={s.hBody}>
@@ -148,6 +150,16 @@ function Area({ a, reading, answered, busy, onAnswer, onTell }: { a: HealthAreaV
                   </li>
                 ) : null,
               )}
+            </ul>
+          </div>
+        ) : null}
+        {a.past.length ? (
+          <div data-health-past={a.id}>
+            <span className={s.lab}>From your past file — the months it names, not today</span>
+            <ul className={s.hFacts}>
+              {a.past.map((f) => (
+                <Fact key={f.id} f={f} />
+              ))}
             </ul>
           </div>
         ) : null}
@@ -325,6 +337,28 @@ export function AdvisorHealth({ health, report, ready, writing, reportError, ans
             <p className={s.error} role="alert" data-health-error>
               {error}
             </p>
+          ) : null}
+          {health.past ? (
+            <details className={s.hRules} data-health-past-rules>
+              <summary>
+                What your past files show ({health.past.shown}){health.past.notes.length ? `, and what they cannot (${health.past.notes.length})` : ""}
+              </summary>
+              <div className={s.hBody}>
+                <p>{PAST_RULE}</p>
+                {health.past.notes.length ? (
+                  <ul className={s.list}>
+                    {health.past.notes.map((n) => (
+                      <li key={n} data-health-past-note>
+                        {n}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                <p className={s.sub} data-health-past-files>
+                  From {health.past.files.map((f) => f.file).join(", ")}. Bring in or take away a file on My business.
+                </p>
+              </div>
+            </details>
           ) : null}
           <details className={s.hRules} data-health-compare>
             <summary>{health.trends.none ? "Why nothing is compared with an earlier period" : `What I compare with the period before (${health.trends.shown}), and what I do not (${health.trends.not.length})`}</summary>

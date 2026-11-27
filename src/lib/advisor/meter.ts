@@ -8,6 +8,8 @@
 /** The owner's word for the test: ten dollars a day. In cents. */
 export const DEFAULT_CEILING_CENTS = 1000;
 export const CEILING_MAX_CENTS = 50_000;
+/** Stage 20 (the founder's choice for the pilot): each company's own daily limit, inside the overall one. In cents. */
+export const DEFAULT_COMPANY_CEILING_CENTS = 200;
 
 /** "2026-11-23" — the day a spend belongs to, in UTC. */
 export const dayKey = (now: Date): string => now.toISOString().slice(0, 10);

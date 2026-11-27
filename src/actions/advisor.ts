@@ -17,11 +17,14 @@ import { applyFocus, type FocusRecord } from "@/lib/advisor/focus";
 import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
-import { readFocus, readGrowth, readHistory, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeHistory, writeProgress, type ShownReport } from "@/lib/advisor/server";
+import { loadWeekly, readFocus, readFollow, readGrowth, readHistory, readKnown, readProgress, readTrends, readWeekly, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeFollow, writeGrowth, writeHistory, writeProgress, writeWeekly, type ShownReport } from "@/lib/advisor/server";
+import { applyFirst, applyFollow, applyHanded, keepWeek, measuresOf, weekToKeep, type FollowRecord, type WeeklyView } from "@/lib/advisor/weekly";
+import { handoffFor } from "@/lib/advisor/handoff";
 import { applyAiGuesses, askAbout, guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
 import { readColumns } from "@/lib/advisor/historyServer";
+import { pastOf } from "@/lib/advisor/pastFile";
 import { ImportFileError, tablesOf } from "@/lib/import/server";
-import { applyPace, applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
+import { applyPace, applyStart, applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
 import { doneFor, tick } from "@/lib/advisor/today";
 import { PAGE_UNREADABLE, cleanPage } from "@/lib/advisor/page";
 import { readPageFacts } from "@/lib/advisor/pageServer";
@@ -35,21 +38,71 @@ import { sourcesForAdvice } from "@/lib/advisor/evidenceServer";
 import { NOT_READY, SNAPSHOT_FAILED, SNAPSHOT_REFUSED, TOPICS, isTopic, isTopicAnswer, readyFor, type KeptSnapshot, type SnapshotView } from "@/lib/advisor/snapshot";
 import { TEXT_MAX, TEXT_MIN, answer, draftView, mergeDraft, toggle, type DraftView } from "@/lib/advisor/understand";
 import { AI_OFF, readOwnerWords } from "@/lib/advisor/understandServer";
+import { PILOT_FIRST } from "@/lib/advisor/pilot";
+import { acceptPilot, readPilot } from "@/lib/advisor/pilotServer";
+import { logAdvisorChange, removeAdvisorTester } from "@/lib/advisor/access";
 
 export type AdvisorResult = { ok: true; focus: FocusRecord } | { ok: false; error: string };
 
 type Gate = { ok: true; org: string; userId: string; who: string | null } | { ok: false; error: string };
 
-async function gate(): Promise<Gate> {
+/** `terms`: stage 20 — everything but accepting the pilot terms (and leaving) needs them accepted first. */
+async function gate(terms = true): Promise<Gate> {
   try {
     const ctx = await requireOrg();
     // The same sentence for "off", "not a tester" and "not this company": nobody learns the Advisor exists from it.
     if (!(await canUseAdvisor(ctx.user, ctx.organizationId))) return { ok: false, error: "Not found." };
     if (isLimitedRole(ctx.role)) return { ok: false, error: "The Business Advisor is for the owner and managers." };
+    if (terms && !(await readPilot(ctx.organizationId, ctx.user.id))) return { ok: false, error: PILOT_FIRST };
     const who = await db.user.findUnique({ where: { id: ctx.user.id }, select: { name: true, email: true } }).catch(() => null);
     return { ok: true, org: ctx.organizationId, userId: ctx.user.id, who: who?.name?.trim() || who?.email || null };
   } catch {
     return { ok: false, error: "Sign in again to use the Business Advisor." };
+  }
+}
+
+// ── stage 20: the pilot terms, accepted — and leaving ────────────────────────
+
+/** The person accepts the pilot terms (./lib/advisor/pilot), for this company. Only the acceptance is written. */
+export async function acceptAdvisorPilot(agreed: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await gate(false);
+  if (!g.ok) return g;
+  if (agreed !== true) return { ok: false, error: "Tick the box to agree first." };
+  try {
+    await acceptPilot(g.org, g.userId, new Date());
+    await logAdvisorChange(g.who, "Accepted the pilot terms").catch(() => {});
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true };
+  } catch (err) {
+    logServerError("advisor:pilot", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/**
+ * "Leave the pilot": the person takes themselves off the testers list, for this company — one press, their own. What
+ * the Advisor kept stays until JobFlex is asked to delete it (the terms say so).
+ */
+export async function leaveAdvisorPilot(): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await gate(false);
+  if (!g.ok) return g;
+  try {
+    const res = await removeAdvisorTester(g.userId, g.org, g.who);
+    if (!res.ok) return res;
+    await logAdvisorChange(g.who, "Left the pilot").catch(() => {});
+    try {
+      revalidatePath("/dashboard", "layout");
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true };
+  } catch (err) {
+    logServerError("advisor:leave", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not go through. Try again." };
   }
 }
 
@@ -120,6 +173,29 @@ export async function saveAdvisorPace(pace: string): Promise<GrowthResult> {
   }
 }
 
+/**
+ * Where the Growth tab reads "now" from (stage 16 part 2b — the founder's choice: the past file only when the owner
+ * picks it): "file" or "records". The lock first; only the company's own growth row is written.
+ */
+export async function saveAdvisorStart(start: string): Promise<GrowthResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const next = applyStart(await readGrowth(g.org), start, new Date().toISOString());
+    if (!next.ok) return next;
+    if (next.changed) await writeGrowth(g.org, next.record);
+    try {
+      revalidatePath(ADVISOR_HREF);
+    } catch {
+      /* outside a request: nothing to refresh */
+    }
+    return { ok: true, record: next.record };
+  } catch (err) {
+    logServerError("advisor:start", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not save that. Try again." };
+  }
+}
+
 // ── stage 16: past records from a file ──────────────────────────────────────
 
 /** The most sample rows shown beside the columns, and the most of each cell shown: enough to recognise a column. */
@@ -158,9 +234,9 @@ export async function readAdvisorHistory(form: FormData): Promise<HistoryRead> {
       const asked = askAbout(table.headers, table.rows.slice(0, 50), ruled);
       let guesses: Guess[] = ruled;
       let ai: number | null = null;
-      if (asked.length && (await readMeter()).open) {
+      if (asked.length && (await readMeter(new Date(), g.org)).open) {
         const read = await readColumns(asked);
-        if (read.cents > 0) await addSpend(read.cents).catch(() => {});
+        if (read.cents > 0) await addSpend(read.cents, new Date(), g.org).catch(() => {});
         if (read.ok) {
           guesses = applyAiGuesses(ruled, asked, read.raw);
           ai = guesses.filter((x, i) => x !== ruled[i]).length;
@@ -235,10 +311,10 @@ export async function tellAdvisor(text: string, how: "text" | "voice" = "text"):
   try {
     const thread = await threadOf(g.org, g.userId);
     await addMessage(g.org, thread.id, "owner", said, null, kind);
-    const meter = await readMeter();
+    const meter = await readMeter(new Date(), g.org);
     if (!meter.open) return { ok: false, error: LIMIT_REACHED };
     const read = await readOwnerWords(said, thread.draft, kind === "voice" ? "owner_voice" : "owner_text");
-    if (read.cents > 0) await addSpend(read.cents).catch(() => {});
+    if (read.cents > 0) await addSpend(read.cents, new Date(), g.org).catch(() => {});
     if (!read.ok) return { ok: false, error: read.error };
     const draft = mergeDraft(thread.draft, read.fields, new Date().toISOString());
     await writeDraft(g.org, thread.id, draft);
@@ -337,7 +413,7 @@ export async function makeAdvisorSnapshot(): Promise<SnapshotResult> {
     if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
     const facts = snapshotFacts(focus, raw, nums, told);
     const approved = await sourcesForAdvice();
-    const advised = await adviseFrom(facts, focus.primary, approved);
+    const advised = await adviseFrom(facts, focus.primary, approved, g.org);
     if (!advised.ok) {
       if (advised.error === "refused") console.warn(`[advisor] first advice refused by its own checks after ${advised.tries} ${advised.tries === 1 ? "try" : "tries"}: ${[...new Set(advised.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
       return { ok: false, error: advised.error === "limit" ? LIMIT_REACHED_ADVICE : advised.error === "off" ? AI_OFF : advised.error === "refused" ? SNAPSHOT_REFUSED : SNAPSHOT_FAILED };
@@ -373,8 +449,10 @@ export async function makeAdvisorReport(): Promise<ReportResult> {
     if (!raw) return { ok: false, error: "Not found." };
     const [nums, told] = await Promise.all([readNumbers(g.org, DEFAULT_WINDOW, now), toldFacts(g.org)]);
     if (!readyFor(told, dataState(raw).kind)) return { ok: false, error: NOT_READY };
-    const facts = reportFacts(snapshotFacts(focus, raw, nums, told), await readTrends(g.org, raw, nums, now));
-    const written = await reportFrom(facts, focus.primary);
+    // Stage 16 part 2b: the kept monthly sums go in as "file" facts (the founder's choice) — inside the file only.
+    const [trends, history] = await Promise.all([readTrends(g.org, raw, nums, now), readHistory(g.org)]);
+    const facts = reportFacts(snapshotFacts(focus, raw, nums, told), trends, pastOf(history, now.toISOString())?.facts ?? []);
+    const written = await reportFrom(facts, focus.primary, g.org);
     if (!written.ok) {
       if (written.error === "refused") console.warn(`[advisor] health report refused by its own checks after ${written.tries} ${written.tries === 1 ? "try" : "tries"}: ${[...new Set(written.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
       return { ok: false, error: written.error === "limit" ? LIMIT_REACHED_ADVICE : written.error === "off" ? AI_OFF : written.error === "refused" ? REPORT_REFUSED : REPORT_FAILED };
@@ -430,12 +508,172 @@ export async function markAdvisorDone(n: number, done: boolean): Promise<TickRes
   try {
     const kept = await latestSnapshot(g.org);
     if (!kept) return { ok: false, error: "There is no advice to tick yet." };
-    const next = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, n, done === true, g.userId, new Date());
+    const now = new Date();
+    const next = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, n, done === true, g.userId, now);
     if (!next) return { ok: false, error: "That priority is not in your newest advice. Reload the page." };
     await writeProgress(g.org, next);
+    // Stage 17: the first time a priority is ticked done, the records' figures that day are kept — what the weekly
+    // review checks it against. A tick taken back leaves them; the weekly review reads the tick, not this row.
+    if (done === true) {
+      const key = `a:${kept.madeAt}:${n}`;
+      const follow = await readFollow(g.org);
+      if (!follow.items[key]) {
+        const mark = applyFollow(follow, key, "done", { who: g.userId, now: now.toISOString(), measures: measuresOf(await readNumbers(g.org, DEFAULT_WINDOW, now)) });
+        if (mark.ok && mark.changed) await writeFollow(g.org, mark.record);
+      }
+    }
     return { ok: true, done: doneFor(next, kept.madeAt) };
   } catch (err) {
     logServerError("advisor:tick", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+// ── stage 17: the weekly review ──────────────────────────────────────────────
+
+export type WeeklyResult = { ok: true; weekly: WeeklyView; done: number[] } | { ok: false; error: string };
+
+/** The advice ticks on the newest advice, for the Today list to follow a mark made on the weekly review. */
+async function adviceDone(org: string): Promise<number[]> {
+  const kept = await latestSnapshot(org);
+  return kept ? doneFor(await readProgress(org), kept.madeAt) : [];
+}
+
+/**
+ * The owner's mark on one piece of advice already given (stage 17 — the founder's choice: the owner marks it, the
+ * records verify it): Doing, Done, Put off for `days`, Not for me, or back to open. A piece of the newest advice is
+ * ticked or unticked on Today too, so the two never disagree. Only the Advisor's own rows are written; nothing in
+ * JobFlex changes, no AI is asked, nothing is sent.
+ */
+export async function markAdvisorFollow(key: string, state: string, days: number | null = null): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const now = new Date();
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    const item = loaded.input.candidates.find((c) => c.key === key);
+    if (!item) return { ok: false, error: "That is not in your newest advice or report any more. Reload the page." };
+    const next = applyFollow(await readFollow(g.org), key, state, { days, who: g.userId, now: now.toISOString(), measures: measuresOf(loaded.input.nums) });
+    if (!next.ok) return next;
+    if (next.changed) await writeFollow(g.org, next.record);
+    if (item.source === "advice") {
+      const kept = await latestSnapshot(g.org);
+      if (kept) {
+        const ticked = tick(await readProgress(g.org), kept.madeAt, kept.snapshot.advice.length, item.n, state === "done", g.userId, now);
+        if (ticked) await writeProgress(g.org, ticked);
+      }
+    }
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:follow", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+export type StepResult = { ok: true; follow: FollowRecord; weekly: WeeklyView } | { ok: false; error: string };
+
+/**
+ * The owner's mark on one step of their Growth roadmap (stage 17 part 2 — the founder's choice: marked like advice,
+ * the records verify): Doing, Done, Put off, Not for me (on a check: did not pass), or back. Only a step of the plan
+ * at the pace they picked; only the Advisor's own row is written; the plan's dates never move.
+ */
+export async function markAdvisorStep(key: string, state: string, days: number | null = null): Promise<StepResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    if (!(loaded.input.steps ?? []).includes(key)) return { ok: false, error: "That step is not in your plan as it is now. Reload the page." };
+    const next = applyFollow(await readFollow(g.org), key, state, { days, who: g.userId, now: new Date().toISOString(), measures: measuresOf(loaded.input.nums) });
+    if (!next.ok) return next;
+    if (next.changed) await writeFollow(g.org, next.record);
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, follow: next.record, weekly: fresh.view };
+  } catch (err) {
+    logServerError("advisor:step", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/**
+ * Stage 18: a piece of advice handed to the AI Operator — the page has already opened the Operator with the look-up
+ * in its box (nothing is sent until the owner sends it, and the Operator asks its own Yes before acting). This only
+ * notes when, in the Advisor's own row; the owner's mark is left as it was. Only advice an Operator tool fits.
+ */
+export async function handAdvisorItem(key: string): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    const item = loaded.input.candidates.find((c) => c.key === key);
+    if (!item || !handoffFor(item.basedOn)) return { ok: false, error: "That piece of advice has nothing to hand to the AI Operator." };
+    const next = applyHanded(await readFollow(g.org), key, new Date().toISOString());
+    if (!next.ok) return next;
+    await writeFollow(g.org, next.record);
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:handoff", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/** "Do this first" — the owner's own order for what needs a decision; pressed again, it goes back to its place. */
+export async function firstAdvisorFollow(key: string, on: boolean): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    if (!loaded.input.candidates.some((c) => c.key === key)) return { ok: false, error: "That is not in your newest advice or report any more. Reload the page." };
+    const next = applyFirst(await readFollow(g.org), key, on === true, g.userId, new Date().toISOString(), measuresOf(loaded.input.nums));
+    if (!next.ok) return next;
+    if (next.changed) await writeFollow(g.org, next.record);
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:first", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+/** The weekly review read afresh — after a priority is ticked on Today, so the two agree. Reads only. */
+export async function readAdvisorWeekly(): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:weekly", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "Could not read this week's review. Reload the page." };
+  }
+}
+
+/**
+ * "Done with this week": this week is kept with the facts as they are and every piece of advice's state, so next
+ * week's review says what changed since. Kept again the same week, it replaces itself.
+ */
+export async function keepAdvisorWeek(): Promise<WeeklyResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    await writeWeekly(g.org, keepWeek(await readWeekly(g.org), weekToKeep(loaded.input, loaded.view, g.userId)));
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
+  } catch (err) {
+    logServerError("advisor:week", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "That did not save. Try again." };
   }
 }
@@ -471,7 +709,7 @@ export async function askAdvisor(question: string, how: "text" | "voice" = "text
     // A question about growing is handed code's own verdict on whether the business is ready (lib/advisor/readiness).
     const facts = [...factsForCase(def, snapshotFacts(focus, raw, nums, told), told), ...(pageFacts ?? [])];
     const approved = await sourcesForAdvice();
-    const decided = await decideFrom(asked, facts, focus.primary, def, approved);
+    const decided = await decideFrom(asked, facts, focus.primary, def, approved, g.org);
     if (!decided.ok) {
       if (decided.error === "refused") console.warn(`[advisor] answer refused by its own checks after ${decided.tries} ${decided.tries === 1 ? "try" : "tries"} (${def.id}): ${[...new Set(decided.dropped.map((d) => d.why))].join(", ") || "nothing usable"}`);
       return { ok: false, error: decided.error === "limit" ? LIMIT_REACHED_ADVICE : decided.error === "off" ? AI_OFF : decided.error === "refused" ? DECISION_REFUSED : DECISION_FAILED };

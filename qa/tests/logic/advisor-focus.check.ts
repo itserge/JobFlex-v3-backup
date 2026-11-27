@@ -153,11 +153,14 @@ function main() {
   {
     const action = read("src/actions/advisor.ts");
     const exported = [...action.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]);
-    eq(exported[0], "saveAdvisorFocus", "the focus action");
-    for (const name of exported) ok(/^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/.test(action.slice(action.indexOf(`export async function ${name}(`))), `${name} asks the gate before anything else`);
+    ok(exported.includes("saveAdvisorFocus"), "the focus action");
+    // Stage 20: accepting the pilot terms and leaving are the two actions that may run before the terms are accepted.
+    for (const name of exported) ok((["acceptAdvisorPilot", "leaveAdvisorPilot"].includes(name) ? /^[^\n]*\n\s*const g = await gate\(false\);\n\s*if \(!g\.ok\) return g;/ : /^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/).test(action.slice(action.indexOf(`export async function ${name}(`))), `${name} asks the gate before anything else`);
+    eq((action.match(/await gate\(false\)/g) ?? []).length, 2, "only accepting the terms and leaving skip the terms — every other action needs them accepted");
     const body = action.slice(action.indexOf("export async function saveAdvisorFocus("));
     ok(/^[^\n]*\n\s*const g = await gate\(\);\n\s*if \(!g\.ok\) return g;/.test(body), "it asks the gate before anything else");
-    const gate = action.slice(action.indexOf("async function gate()"), action.indexOf("export async function saveAdvisorFocus("));
+    const gate = action.slice(action.indexOf("async function gate("), action.indexOf("export async function acceptAdvisorPilot("));
+    ok(gate.indexOf("isLimitedRole(") < gate.indexOf("readPilot(") && gate.indexOf("readPilot(") < gate.indexOf("db.user") && /if \(terms && !\(await readPilot\(ctx\.organizationId, ctx\.user\.id\)\)\) return \{ ok: false, error: PILOT_FIRST \};/.test(gate), "stage 20: then the pilot terms, accepted by this person in this company — before any read");
     ok(gate.indexOf("canUseAdvisor(ctx.user, ctx.organizationId)") > 0 && gate.indexOf("canUseAdvisor(") < gate.indexOf("isLimitedRole(") && gate.indexOf("canUseAdvisor(") < gate.indexOf("db.user"), "the lock is the first question, before the role and before any read");
     ok(/return \{ ok: false, error: "Not found\." \};/.test(gate), "everyone the lock refuses gets the same 'Not found.'");
     ok(/if \(next\.changed\) await writeFocus\(g\.org, next\.record\);/.test(body), "only a real change is written, for the company the session is in");
@@ -165,9 +168,10 @@ function main() {
     ok(/^import "server-only";/.test(server), "the reads are server-only");
     const reads = [...server.matchAll(/db\.(\w+)\.(findMany|findFirst|findUnique|count)\(\{ where: ([^\n]+)/g)];
     ok(reads.length >= 11, `every read is seen by this check (${reads.length})`);
-    for (const m of reads) ok(m[1] === "syncState" ? /key: (focusKey|progressKey|growthKey|historyKey)\(org\)/.test(m[3]) : /^(by\b|\{ \.\.\.by\b|\{ id: org, deletedAt: null \})/.test(m[3]), `db.${m[1]}.${m[2]} is asked for this company only`);
-    eq([...server.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => `${m[1]}.${m[2]}`), ["syncState.upsert", "syncState.upsert", "syncState.upsert", "syncState.upsert"], "the four writes are the Advisor's own rows: the focus, the growth target, the sums kept from past files, and the ticks on Today");
-    ok([...server.matchAll(/db\.syncState\.upsert\(\{ where: \{ key: (\w+)\(org\) \}/g)].map((m) => m[1]).join(",") === "focusKey,growthKey,historyKey,progressKey", "…keyed by the company: advisor:focus:<org>, advisor:growth:<org>, advisor:history:<org> and advisor:progress:<org>");
+    for (const m of reads) ok(m[1] === "syncState" ? /key: (focusKey|progressKey|growthKey|historyKey|followKey|weeklyKey)\(org\)/.test(m[3]) : /^(by\b|\{ \.\.\.by\b|\{ id: org, deletedAt: null \})/.test(m[3]), `db.${m[1]}.${m[2]} is asked for this company only`);
+    eq([...server.matchAll(/db\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g)].map((m) => `${m[1]}.${m[2]}`), ["syncState.upsert", "syncState.upsert", "syncState.upsert", "syncState.upsert", "syncState.upsert", "syncState.upsert"], "the six writes are the Advisor's own rows: the focus, the growth target, the sums kept from past files, the owner's marks and kept weeks (stage 17), and the ticks on Today");
+    ok([...server.matchAll(/db\.syncState\.upsert\(\{ where: \{ key: (\w+)\(org\) \}/g)].map((m) => m[1]).join(",") === "focusKey,growthKey,historyKey,followKey,weeklyKey,progressKey", "…keyed by the company: advisor:focus:<org>, advisor:growth:<org>, advisor:history:<org>, advisor:follow:<org>, advisor:weekly:<org> and advisor:progress:<org>");
+    ok(/const followKey = \(org: string\) => `advisor:follow:\$\{org\}`;/.test(server) && /const weeklyKey = \(org: string\) => `advisor:weekly:\$\{org\}`;/.test(server), "stage 17's two rows carry the company in their key");
     ok(/const focusKey = \(org: string\) => `advisor:focus:\$\{org\}`;/.test(server), "the focus is kept per company");
     const code = server.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
     ok(!/amount|subtotal|netAmount|billedAmount|taxTotal/i.test(code), "the company card reads counts only: every amount of money is the numbers' own file (numbersServer)");

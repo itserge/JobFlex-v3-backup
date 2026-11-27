@@ -234,7 +234,7 @@ function main() {
     const action = read("src/actions/advisor.ts");
     const tell = action.slice(action.indexOf("export async function tellAdvisor("), action.indexOf("/** An answer to a question"));
     const at = (needle: string) => { const i = tell.indexOf(needle); ok(i >= 0, `tellAdvisor has ${needle}`); return i; };
-    ok(at("await gate()") < at('addMessage(g.org, thread.id, "owner", said, null, kind)') && at('addMessage(g.org, thread.id, "owner", said, null, kind)') < at("readMeter()") && at("readMeter()") < at("readOwnerWords(") && at("readOwnerWords(") < at("addSpend(read.cents)") && at("addSpend(read.cents)") < at("writeDraft("), "tellAdvisor: the lock, the owner's words kept, the limit, the model, the price added, the draft kept — in that order");
+    ok(at("await gate()") < at('addMessage(g.org, thread.id, "owner", said, null, kind)') && at('addMessage(g.org, thread.id, "owner", said, null, kind)') < at("readMeter(new Date(), g.org)") && at("readMeter(new Date(), g.org)") < at("readOwnerWords(") && at("readOwnerWords(") < at("addSpend(read.cents, new Date(), g.org)") && at("addSpend(read.cents, new Date(), g.org)") < at("writeDraft("), "tellAdvisor: the lock, the owner's words kept, the limit, the model, the price added, the draft kept — in that order");
     ok(/if \(!meter\.open\) return \{ ok: false, error: LIMIT_REACHED \};/.test(tell), "at the limit no model is asked");
     ok(!/advisorFact|confirmDraft/.test(tell), "telling writes no fact");
     const others = action.slice(action.indexOf("export async function answerAdvisor("));
@@ -246,7 +246,7 @@ function main() {
     ok(/db\.\$transaction\(\[/.test(profile) && profile.indexOf("db.$transaction([") < profile.indexOf("db.advisorFact.create("), "Save is one transaction: the facts, the retired ones, the emptied draft and the line saying so");
     ok(/status: "RETIRED", retiredAt: now/.test(profile), "an older fact with the same key is retired and dated, not deleted");
     const meter = read("src/lib/advisor/meterServer.ts");
-    ok(/return \{ day, spentCents: 0, ceilingCents: 0, open: false \};/.test(meter), "a meter that cannot be read lets nothing through");
+    ok(/return \{ day, spentCents: 0, ceilingCents: 0, open: false, company: null \};/.test(meter), "a meter that cannot be read lets nothing through");
     const schema = read("prisma/schema.prisma");
     for (const model of ["AdvisorThread", "AdvisorMessage", "AdvisorFact"]) ok(new RegExp(`model ${model} \\{[\\s\\S]*?organization Organization +@relation\\(fields: \\[organizationId\\], references: \\[id\\], onDelete: Cascade\\)`).test(schema), `${model} belongs to a company and goes when the company goes`);
     const sql = read("prisma/sql/prod-2026-11-23-advisor.sql");

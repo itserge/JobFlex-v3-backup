@@ -267,6 +267,9 @@
 /* A trade note is what to look at in this kind of work, not something about the company: dotted, and muted. */
 .root[data-nest] .src[data-src="trade"] { border-style: dotted; }
 .root[data-nest] .src[data-src="trade"] b { color: var(--ink-muted); }
+/* A past file's sum is the past, from another record than JobFlex: set apart by a thick left edge. */
+.root[data-nest] .src[data-src="file"], .root[data-nest] .hFact[data-src="file"], .root[data-nest] .gRow[data-src="file"] { border-left: 4px solid var(--ink-muted); }
+.root[data-nest] .src[data-src="file"] b, .root[data-nest] .hFact[data-src="file"] b, .root[data-nest] .gRow[data-src="file"] b { color: var(--ink-muted); }
 .root[data-nest] .todo { display: grid; gap: 7px; margin-top: 4px; }
 .root[data-nest] .todo li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 15px; }
 .root[data-nest] .todo li::before { content: ""; width: 16px; height: 16px; margin-top: 3px; border: 2px solid var(--ink); background: var(--paper-deep); }
@@ -486,6 +489,24 @@
 .root[data-nest] .changed li { display: grid; gap: 2px; font-size: 14px; }
 .root[data-nest] .changed li b { font-weight: 800; }
 .root[data-nest] .changed li em { font-style: normal; font-weight: 800; }
+/* The weekly review (stage 17): sections, and each piece of advice with its mark and the records' check. */
+.root[data-nest] .wSection { display: grid; gap: 8px; min-width: 0; }
+.root[data-nest] .wList { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.root[data-nest] .wItem { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); }
+.root[data-nest] .wItem[data-state="done"], .root[data-nest] .wItem[data-state="no"] { background: var(--paper); }
+.root[data-nest] .wHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.root[data-nest] .wTitle { font-size: 15px; font-weight: 800; line-height: 1.35; }
+.root[data-nest] .wCheck { margin: 0; padding: 6px 8px; border-left: 3px solid var(--ink-line); color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .wVerified { border-left-color: var(--emerald); color: var(--ink); }
+.root[data-nest] .wBtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.root[data-nest] .wKeep { display: grid; gap: 8px; justify-items: start; }
+/* Stage 18: handing a piece of advice to the AI Operator — the question it will ask, and the button. */
+.root[data-nest] .wHand { display: grid; gap: 4px; justify-items: start; padding: 8px 10px; border: 1.5px dashed var(--ink-line); background: var(--paper); font-size: 13.5px; }
+/* Stage 17 part 2: a roadmap step's mark and the records' check, under the step. */
+/* Stage 19: the consent on the price screen — read as plainly as the price itself. */
+.root[data-nest] .offerAgree { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1.5px solid var(--ink); background: var(--paper); color: var(--ink); font-size: 14.5px; font-weight: 600; line-height: 1.45; }
+.root[data-nest] .offerAgree input { flex: none; width: 20px; height: 20px; margin-top: 1px; accent-color: var(--accent); }
+.root[data-nest] .gTrack { display: grid; gap: 6px; justify-items: start; margin-top: 6px; padding-top: 8px; border-top: 1.5px dashed var(--ink-line); }
 .root[data-nest] .progress { font-size: 14.5px; }
 @media (max-width: 768px) {
   .root[data-nest] .tabs button { flex: 1 1 50%; border-top: 2px solid var(--ink); }

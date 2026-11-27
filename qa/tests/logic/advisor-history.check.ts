@@ -161,7 +161,7 @@ function main() {
     ok(!/getOpenAI|adviseFrom|reportFrom/.test(readFn), "the action calls no model itself — only historyServer's readColumns");
     const cols = readFn.slice(0, readFn.indexOf("let mapping"));
     ok((readFn.match(/readColumns\(/g) ?? []).length === 1 && cols.includes("readColumns("), "part 2: the AI is asked only at the columns step — never for the months or for keep");
-    ok(/if \(asked\.length && \(await readMeter\(\)\)\.open\) \{/.test(cols) && cols.indexOf("askAbout(") < cols.indexOf("readColumns(") && /if \(read\.cents > 0\) await addSpend\(read\.cents\)/.test(cols), "only when the rules left a column unnamed, inside today's limit, and what it cost is counted");
+    ok(/if \(asked\.length && \(await readMeter\(new Date\(\), g\.org\)\)\.open\) \{/.test(cols) && cols.indexOf("askAbout(") < cols.indexOf("readColumns(") && /if \(read\.cents > 0\) await addSpend\(read\.cents, new Date\(\), g\.org\)/.test(cols), "only when the rules left a column unnamed, inside today's limit, and what it cost is counted");
     ok(/let guesses: Guess\[\] = ruled;/.test(cols) && /if \(read\.ok\) \{\s*guesses = applyAiGuesses\(ruled, asked, read\.raw\);/.test(cols), "an AI that fails or says nothing leaves the rules' guesses as they were");
     const hs = code("src/lib/advisor/historyServer.ts");
     ok(/^import "server-only";/.test(read("src/lib/advisor/historyServer.ts")) && !/from "@\/lib\/db"|db\.|organizationId|syncState/.test(hs), "the column reader is server-only and touches no database and no company");
@@ -175,7 +175,7 @@ function main() {
     ok(/Each file&apos;s sums stay its own — they are never added together/.test(ui) && /overlaps\(record\)\.length/.test(ui) && /Take these sums away/.test(ui), "overlaps are said — worked out on what is kept now, so taking a file away clears them; a file's sums can be taken away");
     ok(/<AdvisorHistory view=\{view\.history\} hidden=\{tab !== "business"\} \/>/.test(code("src/components/v3/advisor/advisor-page.tsx")), "on My business");
     ok(/only what you confirm: a sum for each month/.test(HISTORY_INTRO) && /no customer name or row is kept/.test(HISTORY_INTRO), "the page says what is kept, and what is not");
-    ok(ADVISOR_STAGE.now >= 16 && ADVISOR_TODAY.some((l) => /bring in a past job list/.test(l) && /Only the monthly sums are kept/.test(l)) && ADVISOR_NOT_YET.some((l) => /not yet used in the health report/.test(l) && /PDFs are not read/.test(l)), "stage 16; what works today and what is not there yet say so");
+    ok(ADVISOR_STAGE.now >= 16 && ADVISOR_TODAY.some((l) => /bring in a past job list/.test(l) && /Only the monthly sums are kept/.test(l)) && ADVISOR_NOT_YET.some((l) => /never set against JobFlex's as one record/.test(l) && /PDFs are not read/.test(l)), "stage 16; what works today and what is not there yet say so");
   }
 
   console.log(failed.length ? `advisor-history: ${failed.length} of ${n} FAILED` : `advisor-history: ${n} checks ok`);
