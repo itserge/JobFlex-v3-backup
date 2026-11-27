@@ -9,7 +9,7 @@ import { parseTradeTypes } from "@/lib/tradeTypes";
 import { cleanFocus, goalName, type FocusRecord } from "./focus";
 import { asOfLabel, dataState, dayLabel, knownFacts, knownTiles, placeOf, ASK_YOU, type DataState, type KnownFact, type KnownRaw } from "./known";
 import { WINDOW_LABEL, aging, metrics, money, type Aging, type Metric, type NumbersRaw, type WindowDays } from "./numbers";
-import { readNumbers } from "./numbersServer";
+import { readNumbers, readSpan } from "./numbersServer";
 import { sourcesForAdvice } from "./evidenceServer";
 import { decisionView, type DecisionView, type KeptDecision } from "./decision";
 import { HEALTH_AREAS, frameOf, healthView, trendsOf, type HealthView, type Trends } from "./health";
@@ -19,7 +19,8 @@ import { reportView, type KeptReport, type ReportView } from "./report";
 import { cleanGrowth, growthView, type GrowthRecord } from "./growth";
 import { cleanHistory, overlaps, type HistoryRecord } from "./history";
 import { fileFigures, pastOf, quietRisk } from "./pastFile";
-import { roadmapOf } from "./roadmap";
+import { roadmapOf, type Roadmap } from "./roadmap";
+import { dueSteps, spansNeeded, trackOf, type Span } from "./track";
 import { cleanFollow, cleanWeekly, goalsOf, weeklyView, type Candidate, type FollowRecord, type WeeklyInput, type WeeklyRecord, type WeeklyView } from "./weekly";
 import { AREA_NAME, FACT_WORD, TOPICS, assemble, isTopic, readyFor, snapshotView, type KeptSnapshot, type SnapFact, type SnapSource, type SnapshotView, type ToldFact } from "./snapshot";
 import { draftView, type Draft, type DraftView } from "./understand";
@@ -97,7 +98,7 @@ export async function writeGrowth(org: string, rec: GrowthRecord): Promise<void>
  * told it, and whether two of their figures disagree. The page runs ./growth growthView on it, so a tapped answer
  * shows at once — the same way Ready to grow does.
  */
-export type GrowthInput = { record: GrowthRecord; nums: NumbersRaw; told: ToldFact[]; disagree: boolean; /** The company's clock, for the roadmap's dates. */ timezone: string | null };
+export type GrowthInput = { record: GrowthRecord; nums: NumbersRaw; told: ToldFact[]; disagree: boolean; /** The company's clock, for the roadmap's dates. */ timezone: string | null; /** Stage 17 part 2: the records for following the plan, and the owner's marks on its steps. */ spans?: Record<string, Span>; follow?: FollowRecord };
 
 // ── stage 16: past records from a file — only the confirmed monthly sums, one row per company ───────────────────────
 const historyKey = (org: string) => `advisor:history:${org}`;
@@ -160,21 +161,35 @@ export function candidatesOf(kept: KeptSnapshot | null, report: KeptReport | nul
   return out;
 }
 
-export type WeeklyParts = { now: Date; raw: KnownRaw; nums90: NumbersRaw; facts90: SnapFact[]; focus: FocusRecord; kept: KeptSnapshot | null; report: KeptReport | null; progress: Progress; growth: GrowthRecord; history: HistoryRecord; all: ToldFact[]; saved: SavedFact[]; follow: FollowRecord; weekly: WeeklyRecord; uncertain: number };
+export type WeeklyParts = { now: Date; raw: KnownRaw; nums90: NumbersRaw; facts90: SnapFact[]; focus: FocusRecord; kept: KeptSnapshot | null; report: KeptReport | null; progress: Progress; growth: GrowthRecord; history: HistoryRecord; all: ToldFact[]; saved: SavedFact[]; follow: FollowRecord; weekly: WeeklyRecord; uncertain: number; spans: Record<string, Span> };
 
-/** Everything the weekly review is worked out from, out of what has been read already. Pure. */
-export function weeklyInputOf(p: WeeklyParts): WeeklyInput {
-  const tz = p.raw.company.timezone;
-  // Goals progress: the focus, and the Growth target with where the business is now — the Growth tab's own code, on
-  // the answers given — and the roadmap's steps due in the next seven days.
+/** The Growth plan as the server sees it: the Growth tab's own code, on the answers given. Pure. */
+export function planOf(p: Pick<WeeklyParts, "all" | "growth" | "nums90" | "facts90" | "history">) {
   const answers: Answers = {};
   for (const t of p.all) if (t.key.startsWith("q.") && isTopic(t.key.slice(2))) answers[t.key.slice(2) as keyof Answers] = t.text;
   const r = readiness(answers, paceOf(p.all));
   const gv = growthView(p.growth, p.nums90, p.all, r, p.facts90.some((f) => f.id === "c.jobSizeGap"), fileFigures(p.history, p.nums90.asOf));
   const plan = gv.target ? roadmapOf(gv, r, p.nums90.asOf, quietRisk(p.history, p.growth.measure)) : null;
-  const nowMs = p.now.getTime();
-  const due = (plan?.milestones ?? []).filter((m) => Date.parse(m.due) >= nowMs - 86_400_000 && Date.parse(m.due) <= nowMs + 7 * 86_400_000).map((m) => ({ title: m.title, due: dayLabel(m.due, tz), late: false }));
-  const goals = goalsOf(p.focus.primary, gv.target, gv.baseline ? { value: `${gv.baseline.value} a month`, from: FACT_WORD[gv.baseline.source] } : null, due);
+  return { r, gv, plan };
+}
+
+/** Stage 17 part 2: the records for following the plan — the spans of days its steps need, each read by the company's id. */
+export async function readSpans(org: string, plan: Roadmap | null, now: Date): Promise<Record<string, Span>> {
+  const need = plan ? spansNeeded(plan, now.toISOString()) : [];
+  const rows = await Promise.all(need.map(async (n) => [n.id, { from: n.from, to: n.to, ...(await readSpan(org, new Date(n.from), new Date(n.to))) }] as const));
+  return Object.fromEntries(rows);
+}
+
+/** Everything the weekly review is worked out from, out of what has been read already. Pure. */
+export function weeklyInputOf(p: WeeklyParts): WeeklyInput {
+  const tz = p.raw.company.timezone;
+  // Goals progress: the focus, the Growth target with where the business is now, and — once a pace is picked — the
+  // roadmap's steps due this week or past due, each with the owner's mark and the records' check (stage 17 part 2).
+  const { r, gv, plan } = planOf(p);
+  const track = trackOf(plan, gv, p.spans, p.follow, r, p.nums90.asOf);
+  const due = dueSteps(track, p.nums90.asOf).map((x) => ({ key: x.key, title: x.title, due: dayLabel(x.due, tz), late: x.late, stateWord: x.stateWord, check: x.check.text, checkKind: x.check.kind }));
+  const hold = track.hold ? { text: track.hold.text, slower: track.hold.slower ? `the ${track.hold.slower.name.toLowerCase()} pace, ${track.hold.slower.months} months` : null } : null;
+  const goals = goalsOf(p.focus.primary, gv.target, gv.baseline ? { value: `${gv.baseline.value} a month`, from: FACT_WORD[gv.baseline.source] } : null, due, { followed: track.followed, hold });
   return {
     now: p.now.toISOString(),
     tz,
@@ -188,6 +203,7 @@ export function weeklyInputOf(p: WeeklyParts): WeeklyInput {
     goals,
     told: p.saved.map((t) => ({ label: t.label, at: t.confirmedAt })),
     uncertain: p.uncertain,
+    steps: track.steps.map((x) => x.key),
   };
 }
 
@@ -198,7 +214,8 @@ export async function loadWeekly(org: string): Promise<{ input: WeeklyInput; vie
   if (!raw) return null;
   const [nums90, all, saved, kept, reports, progress, growth, history, follow, weekly] = await Promise.all([readNumbers(org, DEFAULT_WINDOW, now), toldFacts(org), savedFacts(org), latestSnapshot(org), recentReports(org, 1).catch(() => []), readProgress(org).catch(() => EMPTY_PROGRESS), readGrowth(org), readHistory(org), readFollow(org), readWeekly(org)]);
   const facts90 = snapshotFacts(focus, raw, nums90, all);
-  const input = weeklyInputOf({ now, raw, nums90, facts90, focus, kept, report: reports[0] ?? null, progress, growth, history, all, saved, follow, weekly, uncertain: frameOf(facts90).open.length });
+  const spans = await readSpans(org, planOf({ all, growth, nums90, facts90, history }).plan, now).catch(() => ({}));
+  const input = weeklyInputOf({ now, raw, nums90, facts90, focus, kept, report: reports[0] ?? null, progress, growth, history, all, saved, follow, weekly, uncertain: frameOf(facts90).open.length, spans });
   return { input, view: weeklyView(input) };
 }
 
@@ -364,11 +381,13 @@ export async function loadAdvisor(org: string, userId: string, windowDays: Windo
     past: pastPlans(progress, madeAt).map((p) => ({ label: dayLabel(p.madeAt, raw.company.timezone), done: p.done, of: p.of })),
     changes,
   };
-  const growth: GrowthInput = { record: target, nums: nums90, told: all, disagree: facts90.some((f) => f.id === "c.jobSizeGap"), timezone: raw.company.timezone };
+  // Stage 17 part 2: the records each step of a picked plan is held against.
+  const spans = await readSpans(org, planOf({ all, growth: target, nums90, facts90, history: past }).plan, now).catch(() => ({}));
+  const growth: GrowthInput = { record: target, nums: nums90, told: all, disagree: facts90.some((f) => f.id === "c.jobSizeGap"), timezone: raw.company.timezone, spans, follow };
   // Stage 17: the weekly review, from what was read above — plain code; a review that cannot be worked out is left off.
   let weekly: WeeklyView | null = null;
   try {
-    weekly = weeklyView(weeklyInputOf({ now, raw, nums90, facts90, focus, kept, report: reports[0] ?? null, progress, growth: target, history: past, all, saved: told, follow, weekly: weeks, uncertain: health?.canAnswer ?? 0 }));
+    weekly = weeklyView(weeklyInputOf({ now, raw, nums90, facts90, focus, kept, report: reports[0] ?? null, progress, growth: target, history: past, all, saved: told, follow, weekly: weeks, uncertain: health?.canAnswer ?? 0, spans }));
   } catch (err) {
     console.warn(`[advisor] weekly review: ${err instanceof Error ? err.message.slice(0, 200) : String(err)}`);
   }

@@ -153,7 +153,7 @@ function main() {
     const lib = code("src/lib/advisor/growth.ts");
     ok(!/from "@\/lib\/db"|getOpenAI|server-only|fetch\(/.test(lib), "the figures are pure code: no database, no model");
     const server = code("src/lib/advisor/server.ts");
-    ok(/const growthKey = \(org: string\) => `advisor:growth:\$\{org\}`;/.test(server) && /growth: GrowthInput = \{ record: target, nums: nums90, told: all, disagree: facts90\.some\(\(f\) => f\.id === "c\.jobSizeGap"\), timezone: raw\.company\.timezone \}/.test(server), "one row per company; the page is handed the target, the advice's own 90 days, what was told, and whether figures disagree");
+    ok(/const growthKey = \(org: string\) => `advisor:growth:\$\{org\}`;/.test(server) && /growth: GrowthInput = \{ record: target, nums: nums90, told: all, disagree: facts90\.some\(\(f\) => f\.id === "c\.jobSizeGap"\), timezone: raw\.company\.timezone, spans, follow \}/.test(server), "one row per company; the page is handed the target, the advice's own 90 days, what was told, whether figures disagree — and (stage 17 part 2) the records for following the plan and the owner's marks");
     const action = code("src/actions/advisor.ts");
     const save = action.slice(action.indexOf("export async function saveAdvisorGrowth"), action.indexOf("export type TellResult"));
     ok(save.indexOf("await gate()") < save.indexOf("applyTarget(") && /if \(next\.changed\) await writeGrowth\(g\.org, next\.record\);/.test(save) && !/getOpenAI|adviseFrom|reportFrom|db\./.test(save), "the action: the lock first, then the one row — no model, no company record");

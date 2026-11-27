@@ -208,12 +208,23 @@ export function AdvisorWeekly({ initial, done, hidden, onDone }: { initial: Week
           ) : (
             <li>No growth target set. Set one on the Growth tab to follow it here.</li>
           )}
+          {view.goals.target && !view.goals.followed ? <li data-week-follow-hint>Pick a pace on the Growth tab to follow your plan week by week.</li> : null}
           {view.goals.due.map((m) => (
-            <li key={m.title} data-week-due>
-              Due {m.due}: {m.title}
+            <li key={m.key} data-week-due={m.key} data-check={m.checkKind}>
+              <b>
+                {m.late ? "Past due" : "Due"} {m.due}: {m.title}
+              </b>{" "}
+              — {m.stateWord}. <small className={s.fine}>{m.check}</small>
             </li>
           ))}
         </ul>
+        {view.goals.hold ? (
+          <p className={cx(s.note, s.noteWarn)} data-week-hold>
+            {view.goals.hold.text}
+            {view.goals.hold.slower ? ` Or plan at ${view.goals.hold.slower} on the Growth tab.` : ""}
+          </p>
+        ) : null}
+        {view.goals.followed ? <p className={s.fine}>Mark the plan&apos;s steps on the Growth tab.</p> : null}
       </div>
 
       <div className={s.wSection} data-week-followed={view.followed.length}>

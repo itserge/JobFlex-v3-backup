@@ -6,10 +6,12 @@
 // the server's inputs and the owner's tapped answers: plain code, no AI, no score. One action is called to keep the
 // target (saveAdvisorGrowth); Ready to grow keeps its own. Stage 16 part 2b: the monthly sums kept from a past file
 // are offered as where the business is now — used only when the owner picks them (saveAdvisorStart), or when nothing
-// else gives a figure — and the file's quiet months join the roadmap's risks (lib/advisor/pastFile).
+// else gives a figure — and the file's quiet months join the roadmap's risks (lib/advisor/pastFile). Stage 17 part 2:
+// once a pace is picked, each step is marked like a piece of advice and JobFlex's records check it (lib/advisor/track);
+// a step behind, or a check that did not pass, says hold — the dates never move on their own.
 
 import { useState, useTransition } from "react";
-import { saveAdvisorGrowth, saveAdvisorPace, saveAdvisorStart } from "@/actions/advisor";
+import { markAdvisorStep, saveAdvisorGrowth, saveAdvisorPace, saveAdvisorStart } from "@/actions/advisor";
 import { GROWTH_INTRO, MEASURES, PACE_RULE, TARGET_MAX, TARGET_MIN, growthView, type MeasureId } from "@/lib/advisor/growth";
 import type { HistoryRecord } from "@/lib/advisor/history";
 import { money } from "@/lib/advisor/numbers";
@@ -17,6 +19,8 @@ import { fileFigures, quietRisk } from "@/lib/advisor/pastFile";
 import { readiness, type Answers, type Pace } from "@/lib/advisor/readiness";
 import type { GrowthInput } from "@/lib/advisor/server";
 import { ROADMAP_NOTE, roadmapOf, type Milestone } from "@/lib/advisor/roadmap";
+import { trackOf, type StepTrack } from "@/lib/advisor/track";
+import { EMPTY_FOLLOW, LATER_DAYS, type FollowRecord } from "@/lib/advisor/weekly";
 import { FACT_WORD, isTopic, type ToldFact } from "@/lib/advisor/snapshot";
 import { AdvisorReady } from "./advisor-ready";
 import s from "./advisor.module.css";
@@ -58,6 +62,22 @@ export function AdvisorGrowth({ input, history, answers, pace, hidden, onAnswere
   // Worked out on the page, on the answers it holds now. "Today" is when the server read the records, so the server's
   // render and the browser's agree on every date.
   const plan = view && input ? roadmapOf(view, ready, input.nums.asOf, quietRisk(history, record?.measure ?? null)) : null;
+  const [follow, setFollow] = useState<FollowRecord>(input?.follow ?? EMPTY_FOLLOW);
+  const [laterFor, setLaterFor] = useState<string | null>(null);
+  const track = input ? trackOf(plan, view, input.spans ?? {}, follow, ready, input.nums.asOf) : null;
+  const stepOf = (id: string): StepTrack | null => track?.steps.find((x) => x.id === id) ?? null;
+  const markStep = (key: string, state: string, days?: number) =>
+    start(async () => {
+      setError(null);
+      setSaved(false);
+      try {
+        const res = await markAdvisorStep(key, state, days ?? null);
+        if (!res.ok) return setError(res.error);
+        setFollow(res.follow);
+      } catch {
+        setError("That did not go through. Check the connection and try again.");
+      }
+    });
   const startFrom = (from: "file" | "records") =>
     start(async () => {
       setError(null);
@@ -243,6 +263,21 @@ export function AdvisorGrowth({ input, history, answers, pace, hidden, onAnswere
                       From {dayOf(plan.start, input.timezone)}. {ROADMAP_NOTE}
                     </p>
                     {plan.note ? <p className={s.note}>{plan.note}</p> : null}
+                    {track?.hold ? (
+                      <div className={cx(s.note, s.noteWarn)} role="status" data-growth-hold>
+                        <p>{track.hold.text}</p>
+                        {track.hold.slower ? (
+                          <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={() => choose(track.hold!.slower!.id)} data-growth-slower={track.hold.slower.id}>
+                            Plan at the {track.hold.slower.name.toLowerCase()} pace instead ({track.hold.slower.months} months)
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {plan.chosen ? null : (
+                      <p className={s.fine} data-growth-follow-hint>
+                        Pick a pace above to follow this plan week by week: mark each step, and JobFlex&apos;s records check the growth steps and the target.
+                      </p>
+                    )}
                     {WHEN.map((w) => {
                       const rows = plan.milestones.filter((m) => m.when === w.id);
                       return rows.length ? (
@@ -287,6 +322,68 @@ export function AdvisorGrowth({ input, history, answers, pace, hidden, onAnswere
                                     Open {m.link.name}
                                   </a>
                                 ) : null}
+                                {(() => {
+                                  const t = stepOf(m.id);
+                                  if (!t) return null;
+                                  return (
+                                    <div className={s.gTrack} data-step={t.key} data-state={t.state} data-check={t.check.kind}>
+                                      <span className={cx(s.tag, t.check.kind === "behind" ? s.tUnknown : t.state === "done" ? (t.check.kind === "verified" ? s.tRec : s.tCalc) : t.state === "no" || t.state === "later" ? s.tUnknown : null)} data-step-state>
+                                        {t.stateWord}
+                                        {t.until ? ` until ${dayOf(t.until, input.timezone)}` : ""}
+                                      </span>
+                                      <p className={cx(s.wCheck, t.check.kind === "verified" && s.wVerified)} data-step-check={t.check.kind}>
+                                        {t.check.kind === "verified" ? "Verified in JobFlex: " : t.check.kind === "behind" ? "Behind in JobFlex: " : t.check.kind === "onTheWay" ? "So far in JobFlex: " : ""}
+                                        {t.check.text}
+                                      </p>
+                                      <div className={s.wBtns}>
+                                        {t.state !== "doing" && t.state !== "done" ? (
+                                          <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={() => markStep(t.key, "doing")} data-step-mark="doing">
+                                            Doing
+                                          </button>
+                                        ) : null}
+                                        {t.state !== "done" ? (
+                                          <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={() => markStep(t.key, "done")} data-step-mark="done">
+                                            {t.kind === "check" ? "Passed" : "Done"}
+                                          </button>
+                                        ) : null}
+                                        {t.state !== "later" && t.state !== "done" ? (
+                                          <button className={cx(s.btn, s.small)} type="button" disabled={busy} aria-expanded={laterFor === t.key} onClick={() => setLaterFor(laterFor === t.key ? null : t.key)} data-step-mark="later">
+                                            Put off…
+                                          </button>
+                                        ) : null}
+                                        {t.state !== "no" && t.state !== "done" ? (
+                                          <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={() => markStep(t.key, "no")} data-step-mark="no">
+                                            {t.kind === "check" ? "Did not pass" : "Not for me"}
+                                          </button>
+                                        ) : null}
+                                        {t.state !== "open" ? (
+                                          <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={() => markStep(t.key, "open")} data-step-mark="open">
+                                            Take the mark off
+                                          </button>
+                                        ) : null}
+                                      </div>
+                                      {laterFor === t.key ? (
+                                        <div className={s.chips} role="group" aria-label="Put it off for">
+                                          {LATER_DAYS.map((d) => (
+                                            <button
+                                              key={d}
+                                              className={s.chip}
+                                              type="button"
+                                              disabled={busy}
+                                              onClick={() => {
+                                                setLaterFor(null);
+                                                markStep(t.key, "later", d);
+                                              }}
+                                              data-step-later={d}
+                                            >
+                                              {d === 7 ? "A week" : d === 14 ? "Two weeks" : "A month"}
+                                            </button>
+                                          ))}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })()}
                               </li>
                             ))}
                           </ol>

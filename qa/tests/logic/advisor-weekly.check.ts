@@ -104,7 +104,7 @@ function main() {
     eq(v.changed.map((c) => [c.name, c.was, c.now]), [["n.owed", "$30,000 owed; $25,000 late", "$26,000 owed; $20,000 late"]], "what changed since the advice — trade notes and a file's sums are never a change");
     eq(v.money, { late: "$20,000 is late, on 2 invoices past their due date.", owed: "$26,000 is owed to you on 4 unpaid invoices.", open: "2 proposals sent and still waiting for an answer.", none: null }, "money at risk and money waiting, from JobFlex's invoices and proposals");
     eq([v.learned, v.uncertain], [["Monthly sales"], 3], "what it learned since the advice, and how many questions are still open");
-    eq(v.goals, { focus: "Increase my profit", target: "$300,000 a month, counted as work completed", now: "about $100,000 a month", nowFrom: "You told me", due: [] }, "the goal: the focus and the Growth target with where the business is");
+    eq(v.goals, { focus: "Increase my profit", target: "$300,000 a month, counted as work completed", now: "about $100,000 a month", nowFrom: "You told me", due: [], followed: false, hold: null }, "the goal: the focus and the Growth target with where the business is");
   }
   {
     // A week of marks: one ticked on Today, one Doing with late money paid since, one put off that has come back, one not for me, one first.

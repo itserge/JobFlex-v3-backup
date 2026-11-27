@@ -18,7 +18,7 @@ import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
 import { loadWeekly, readFocus, readFollow, readGrowth, readHistory, readKnown, readProgress, readTrends, readWeekly, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeFollow, writeGrowth, writeHistory, writeProgress, writeWeekly, type ShownReport } from "@/lib/advisor/server";
-import { applyFirst, applyFollow, keepWeek, measuresOf, weekToKeep, type WeeklyView } from "@/lib/advisor/weekly";
+import { applyFirst, applyFollow, keepWeek, measuresOf, weekToKeep, type FollowRecord, type WeeklyView } from "@/lib/advisor/weekly";
 import { applyAiGuesses, askAbout, guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
 import { readColumns } from "@/lib/advisor/historyServer";
 import { pastOf } from "@/lib/advisor/pastFile";
@@ -518,6 +518,32 @@ export async function markAdvisorFollow(key: string, state: string, days: number
     return { ok: true, weekly: fresh.view, done: await adviceDone(g.org) };
   } catch (err) {
     logServerError("advisor:follow", err, { kind: "action", organizationId: g.org });
+    return { ok: false, error: "That did not save. Try again." };
+  }
+}
+
+export type StepResult = { ok: true; follow: FollowRecord; weekly: WeeklyView } | { ok: false; error: string };
+
+/**
+ * The owner's mark on one step of their Growth roadmap (stage 17 part 2 — the founder's choice: marked like advice,
+ * the records verify): Doing, Done, Put off, Not for me (on a check: did not pass), or back. Only a step of the plan
+ * at the pace they picked; only the Advisor's own row is written; the plan's dates never move.
+ */
+export async function markAdvisorStep(key: string, state: string, days: number | null = null): Promise<StepResult> {
+  const g = await gate();
+  if (!g.ok) return g;
+  try {
+    const loaded = await loadWeekly(g.org);
+    if (!loaded) return { ok: false, error: "Not found." };
+    if (!(loaded.input.steps ?? []).includes(key)) return { ok: false, error: "That step is not in your plan as it is now. Reload the page." };
+    const next = applyFollow(await readFollow(g.org), key, state, { days, who: g.userId, now: new Date().toISOString(), measures: measuresOf(loaded.input.nums) });
+    if (!next.ok) return next;
+    if (next.changed) await writeFollow(g.org, next.record);
+    const fresh = await loadWeekly(g.org);
+    if (!fresh) return { ok: false, error: "Not found." };
+    return { ok: true, follow: next.record, weekly: fresh.view };
+  } catch (err) {
+    logServerError("advisor:step", err, { kind: "action", organizationId: g.org });
     return { ok: false, error: "That did not save. Try again." };
   }
 }
