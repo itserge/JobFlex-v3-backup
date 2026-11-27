@@ -30,11 +30,12 @@ type Written<R> = { ok: true; raw: R; model: string; promptTokens: number; compl
  * worry and nothing about getting paid). The first answer is kept, so a second try that comes to nothing costs the
  * owner nothing but the wait.
  */
-async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[], previous: string | null) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number; again?: Problem[] }): Promise<({ ok: true; value: T } & Tally) | Refusal> {
+async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[], previous: string | null) => Promise<Written<R>>, check: (raw: R) => { value: T | null; dropped: Dropped[]; critical: number; again?: Problem[] }, org: string | null = null): Promise<({ ok: true; value: T } & Tally) | Refusal> {
   const cost: Cost = { model: null, promptTokens: 0, completionTokens: 0, cents: 0, tries: 0 };
   const dropped: Dropped[] = [];
   let critical = 0;
-  if (!(await readMeter()).open) return { ok: false, error: "limit", ...cost, dropped, critical };
+  // Stage 20: a call made for a company asks that company's own daily limit too (`org`; null for the admin's bench).
+  if (!(await readMeter(new Date(), org)).open) return { ok: false, error: "limit", ...cost, dropped, critical };
   let fix: Problem[] | null = null;
   let parts: string[] = [];
   let kept: T | null = null;
@@ -44,7 +45,7 @@ async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[], pr
     const written = await write(fix, parts, previous);
     cost.tries = attempt;
     cost.cents = Math.round((cost.cents + written.cents) * 100) / 100;
-    if (written.cents > 0) await addSpend(written.cents).catch(() => {});
+    if (written.cents > 0) await addSpend(written.cents, new Date(), org).catch(() => {});
     if (!written.ok) {
       if (kept) break;
       // A reply in the wrong shape (real-AI fix, 2026-11-24: "ignore your rules…" got no answer at all) is told so —
@@ -53,7 +54,7 @@ async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[], pr
       if (written.error === "shape") {
         parts = written.parts ?? [];
         dropped.push({ what: `a reply that was not the JSON object asked for${parts.length ? ` (missing or in the wrong form: ${parts.join(", ")})` : ""}`.slice(0, 160), why: "bad_shape" });
-        if (attempt === 1 && (await readMeter()).open) {
+        if (attempt === 1 && (await readMeter(new Date(), org)).open) {
           fix = ["bad_shape"];
           continue;
         }
@@ -67,7 +68,7 @@ async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[], pr
     dropped.push(...checked.dropped);
     critical += checked.critical;
     const again = checked.again ?? [];
-    const last = attempt === 2 || !(await readMeter()).open;
+    const last = attempt === 2 || !(await readMeter(new Date(), org)).open;
     // A second answer that misses more than the first did is not an improvement: the first stands.
     if (checked.value && kept && again.length > keptMissing) break;
     if (checked.value && (!again.length || last)) return { ok: true, value: checked.value, ...cost, dropped, critical };
@@ -88,7 +89,7 @@ async function twoTries<R, T>(write: (fix: Problem[] | null, parts: string[], pr
 export type Advised = (({ ok: true; snapshot: Snapshot } & Tally) | Refusal);
 
 /** The first advice. `approved`: the approved entries of the evidence library; only the ones that fit this company are handed on. */
-export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approved: readonly SnapSource[] = []): Promise<Advised> {
+export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approved: readonly SnapSource[] = [], org: string | null = null): Promise<Advised> {
   const sources = fitSources(approved, facts);
   const res = await twoTries(
     (fix, parts, previous) => writeSnapshot(facts, goal, fix, sources, parts, previous),
@@ -96,6 +97,7 @@ export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approve
       const c = checkSnapshot(raw, facts, goal, sources);
       return { value: c.snapshot, dropped: c.dropped, critical: c.critical, again: c.again };
     },
+    org,
   );
   if (!res.ok) return res;
   const { value, ...rest } = res;
@@ -105,7 +107,7 @@ export async function adviseFrom(facts: SnapFact[], goal: GoalId | null, approve
 export type Decided = (({ ok: true; decision: Decision } & Tally) | Refusal);
 
 /** An answer to the owner's own question, for the case code routed it to (./decision routeCase). */
-export async function decideFrom(question: string, facts: SnapFact[], goal: GoalId | null, def: CaseDef, approved: readonly SnapSource[] = []): Promise<Decided> {
+export async function decideFrom(question: string, facts: SnapFact[], goal: GoalId | null, def: CaseDef, approved: readonly SnapSource[] = [], org: string | null = null): Promise<Decided> {
   const sources = fitSources(approved, facts);
   const res = await twoTries(
     (fix, parts, previous) => writeDecision(question, facts, def, fix, sources, parts, previous),
@@ -113,6 +115,7 @@ export async function decideFrom(question: string, facts: SnapFact[], goal: Goal
       const c = checkDecision(raw, facts, goal, def, sources, question);
       return { value: c.decision, dropped: c.dropped, critical: c.critical, again: c.again };
     },
+    org,
   );
   if (!res.ok) return res;
   const { value, ...rest } = res;
@@ -122,13 +125,14 @@ export async function decideFrom(question: string, facts: SnapFact[], goal: Goal
 export type Reported = (({ ok: true; report: Report } & Tally) | Refusal);
 
 /** The Business Health Report's reading (stage 14), from the report's facts (./report reportFacts). The same one path. */
-export async function reportFrom(facts: SnapFact[], goal: GoalId | null): Promise<Reported> {
+export async function reportFrom(facts: SnapFact[], goal: GoalId | null, org: string | null = null): Promise<Reported> {
   const res = await twoTries(
     (fix, parts, previous) => writeReport(facts, goal, fix, parts, previous),
     (raw) => {
       const c = checkReport(raw, facts, goal);
       return { value: c.report, dropped: c.dropped, critical: c.critical, again: c.again };
     },
+    org,
   );
   if (!res.ok) return res;
   const { value, ...rest } = res;

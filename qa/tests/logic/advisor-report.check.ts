@@ -183,7 +183,7 @@ function main() {
     ok(/samplingOptions\(0, ADVISOR_SEED\)/.test(srv) && /\{ timeout: MODEL_CALL_MS, maxRetries: 0 \}/.test(srv) && /error: "shape", cents, parts: shapeParts\(parsed\.error\)/.test(srv), "the same seed, the same time limit and the same wrong-shape handling as the Advisor's other writers");
     const action = code("src/actions/advisor.ts");
     const make = action.slice(action.indexOf("export async function makeAdvisorReport"), action.indexOf("export async function answerAdvisorQuestion"));
-    const order = ["await gate()", "readyFor(told", "readTrends(g.org, raw, nums, now), readHistory(g.org)", "reportFacts(snapshotFacts(focus, raw, nums, told), trends, pastOf(history, now.toISOString())?.facts ?? [])", "await reportFrom(facts, focus.primary)", "await keepReport("].map((x) => make.indexOf(x));
+    const order = ["await gate()", "readyFor(told", "readTrends(g.org, raw, nums, now), readHistory(g.org)", "reportFacts(snapshotFacts(focus, raw, nums, told), trends, pastOf(history, now.toISOString())?.facts ?? [])", "await reportFrom(facts, focus.primary, g.org)", "await keepReport("].map((x) => make.indexOf(x));
     ok(order.every((i) => i >= 0) && order.every((i, k) => k === 0 || i > order[k - 1]), "the action: the lock, enough to go on, the facts with the comparisons and the past file's sums, the one shared path (limit, model, price, checks), kept — in that order");
     ok(/REPORT_REFUSED/.test(make) && /LIMIT_REACHED_ADVICE/.test(make) && /facts, report: written\.report/.test(make) && !/\.(update|delete|upsert)\w*\(/.test(make), "a refused report is neither shown nor kept; a kept one carries its facts; nothing else is written");
     const profile = code("src/lib/advisor/profile.ts");
