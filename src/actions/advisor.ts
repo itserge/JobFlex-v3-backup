@@ -18,7 +18,8 @@ import { dataState } from "@/lib/advisor/known";
 import { DEFAULT_WINDOW } from "@/lib/advisor/numbers";
 import { readNumbers } from "@/lib/advisor/numbersServer";
 import { readFocus, readGrowth, readHistory, readKnown, readProgress, readTrends, shownDecision, shownReport, shownSnapshot, snapshotFacts, writeFocus, writeGrowth, writeHistory, writeProgress, type ShownReport } from "@/lib/advisor/server";
-import { guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
+import { applyAiGuesses, askAbout, guessColumn, isUse, keepImport, removeImport, summarize, type Guess, type HistSummary, type HistoryRecord } from "@/lib/advisor/history";
+import { readColumns } from "@/lib/advisor/historyServer";
 import { ImportFileError, tablesOf } from "@/lib/import/server";
 import { applyPace, applyTarget, type GrowthRecord } from "@/lib/advisor/growth";
 import { doneFor, tick } from "@/lib/advisor/today";
@@ -125,7 +126,7 @@ export async function saveAdvisorPace(pace: string): Promise<GrowthResult> {
 const SAMPLE_ROWS = 5;
 const SAMPLE_CELL = 40;
 export type HistoryRead =
-  | { ok: true; step: "columns"; file: string; sheets: { name: string; rows: number; more: boolean }[]; sheet: number; headers: string[]; guesses: Guess[]; sample: string[][] }
+  | { ok: true; step: "columns"; file: string; sheets: { name: string; rows: number; more: boolean }[]; sheet: number; headers: string[]; guesses: Guess[]; sample: string[][]; /** Stage 16 part 2: how many columns an AI suggested a use for; null when no AI was asked. */ ai: number | null }
   | { ok: true; step: "summary"; file: string; summary: HistSummary }
   | { ok: true; step: "kept"; record: HistoryRecord }
   | { ok: false; error: string };
@@ -133,8 +134,10 @@ export type HistoryRead =
 /**
  * A past file, read (stage 16; the founder's choices: CSV and Excel, only confirmed monthly sums kept). One action,
  * three steps, the file sent each time and never stored: "columns" — its sheets and, for the one picked, each column's
- * header, a guess and a few cells; "summary" — with the columns as the owner set them, the months and what was left
- * out; "keep" — the same, kept as monthly sums in one SyncState row. The lock first. No model, no company record.
+ * header, a guess and a few cells — the rules' guess, and for a column they could not name, inside today's limit, an
+ * AI's suggestion (part 2; ./history askAbout says what it is shown); "summary" — with the columns as the owner set
+ * them, the months and what was left out; "keep" — the same, kept as monthly sums in one SyncState row. The lock
+ * first. No company record; a model only at "columns".
  */
 export async function readAdvisorHistory(form: FormData): Promise<HistoryRead> {
   const g = await gate();
@@ -149,8 +152,21 @@ export async function readAdvisorHistory(form: FormData): Promise<HistoryRead> {
     const at = Number.isInteger(sheetAt) && sheetAt >= 0 && sheetAt < tables.length ? sheetAt : 0;
     const { name, table } = tables[at];
     if (step === "columns") {
-      const guesses = table.headers.map((h, i) => guessColumn(h, table.rows.slice(0, 50).map((r) => r[i] ?? "")));
-      return { ok: true, step: "columns", file: name, sheets: tables.map((t) => ({ name: t.name, rows: t.table.rows.length, more: Boolean(t.table.more) })), sheet: at, headers: table.headers.map((h) => h.slice(0, 80)), guesses, sample: table.rows.slice(0, SAMPLE_ROWS).map((r) => table.headers.map((_, i) => (r[i] ?? "").slice(0, SAMPLE_CELL))) };
+      const ruled = table.headers.map((h, i) => guessColumn(h, table.rows.slice(0, 50).map((r) => r[i] ?? "")));
+      // Part 2 (the founder's "rules, then AI, then you"): the columns the rules were not sure of — their headers and a
+      // few cells, nothing else — go to an AI inside today's limit. Its answer is a suggestion the owner still checks.
+      const asked = askAbout(table.headers, table.rows.slice(0, 50), ruled);
+      let guesses: Guess[] = ruled;
+      let ai: number | null = null;
+      if (asked.length && (await readMeter()).open) {
+        const read = await readColumns(asked);
+        if (read.cents > 0) await addSpend(read.cents).catch(() => {});
+        if (read.ok) {
+          guesses = applyAiGuesses(ruled, asked, read.raw);
+          ai = guesses.filter((x, i) => x !== ruled[i]).length;
+        }
+      }
+      return { ok: true, step: "columns", file: name, sheets: tables.map((t) => ({ name: t.name, rows: t.table.rows.length, more: Boolean(t.table.more) })), sheet: at, headers: table.headers.map((h) => h.slice(0, 80)), guesses, sample: table.rows.slice(0, SAMPLE_ROWS).map((r) => table.headers.map((_, i) => (r[i] ?? "").slice(0, SAMPLE_CELL))), ai };
     }
     let mapping: unknown;
     try {
