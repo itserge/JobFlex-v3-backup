@@ -4,10 +4,14 @@
 // what changed since last time, up to three things that need a decision, money at risk, the goal, what happened to the
 // advice already given, what can wait, and what the Advisor learned. Every line is lib/advisor/weekly, worked out on
 // the server by plain code — no AI. The owner marks each piece of advice (Doing, Done, Put off, Not for me, Do this
-// first) and keeps the week ("Done with this week"); nothing is sent to anyone.
+// first) and keeps the week ("Done with this week"); nothing is sent to anyone. Stage 18: where one of the AI
+// Operator's look-ups fits a piece of advice (lib/advisor/handoff), "Hand to AI Operator" opens the Operator with that
+// question in its box — the Operator's own door (components/v3/assistant/events) — and notes when; nothing more.
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { firstAdvisorFollow, keepAdvisorWeek, markAdvisorFollow, readAdvisorWeekly, type WeeklyResult } from "@/actions/advisor";
+import { firstAdvisorFollow, handAdvisorItem, keepAdvisorWeek, markAdvisorFollow, readAdvisorWeekly, type WeeklyResult } from "@/actions/advisor";
+import { openAssistant } from "@/components/v3/assistant/events";
+import { HANDOFF_NOTE } from "@/lib/advisor/handoff";
 import { LATER_DAYS, WEEKLY_INTRO, type WeekItem, type WeeklyView } from "@/lib/advisor/weekly";
 import s from "./advisor.module.css";
 
@@ -18,7 +22,7 @@ const day = (iso: string) => `${MONTHS[new Date(iso).getUTCMonth()]} ${new Date(
 const LATER_WORD: Record<number, string> = { 7: "A week", 14: "Two weeks", 30: "A month" };
 const CHECK_LEAD = { verified: "Verified in JobFlex: ", notYet: "Not in JobFlex's records yet: ", cannot: "" } as const;
 
-function Item({ x, busy, first, onMark, onFirst }: { x: WeekItem; busy: boolean; first: boolean; onMark: (key: string, state: string, days?: number) => void; onFirst: (key: string, on: boolean) => void }) {
+function Item({ x, busy, first, onMark, onFirst, onHand }: { x: WeekItem; busy: boolean; first: boolean; onMark: (key: string, state: string, days?: number) => void; onFirst: (key: string, on: boolean) => void; onHand: (key: string, request: string, opener: HTMLElement) => void }) {
   const [later, setLater] = useState(false);
   const tone = x.state === "done" ? (x.check.kind === "verified" ? s.tRec : s.tCalc) : x.state === "no" || x.state === "later" ? s.tUnknown : null;
   return (
@@ -73,6 +77,22 @@ function Item({ x, busy, first, onMark, onFirst }: { x: WeekItem; busy: boolean;
           </button>
         ) : null}
       </div>
+      {x.handoff && x.state !== "done" && x.state !== "no" ? (
+        <div className={s.wHand} data-week-handoff={x.key}>
+          <span>
+            Asks the AI Operator: <b>“{x.handoff.request}”</b>
+          </span>
+          <button className={cx(s.btn, s.small)} type="button" disabled={busy} onClick={(e) => onHand(x.key, x.handoff!.request, e.currentTarget)} data-week-hand>
+            Hand to AI Operator
+          </button>
+          {x.handoff.handedAt ? (
+            <small className={s.fine} data-week-handed>
+              Handed to the AI Operator on {day(x.handoff.handedAt)}.
+            </small>
+          ) : null}
+          <small className={s.fine}>{HANDOFF_NOTE}</small>
+        </div>
+      ) : null}
       {later ? (
         <div className={s.chips} role="group" aria-label="Put it off for">
           {LATER_DAYS.map((d) => (
@@ -132,6 +152,11 @@ export function AdvisorWeekly({ initial, done, hidden, onDone }: { initial: Week
     });
   const mark = (key: string, state: string, days?: number) => run(() => markAdvisorFollow(key, state, days ?? null));
   const first = (key: string, on: boolean) => run(() => firstAdvisorFollow(key, on));
+  // The Operator opens on the press itself, with the look-up in its box; then the hand-off is noted.
+  const hand = (key: string, request: string, opener: HTMLElement) => {
+    openAssistant(opener, request);
+    run(() => handAdvisorItem(key));
+  };
 
   if (!view) {
     return (
@@ -146,7 +171,7 @@ export function AdvisorWeekly({ initial, done, hidden, onDone }: { initial: Week
   const list = (items: WeekItem[], withFirst: boolean) => (
     <ul className={s.wList}>
       {items.map((x) => (
-        <Item key={x.key} x={x} busy={busy} first={withFirst} onMark={mark} onFirst={first} />
+        <Item key={x.key} x={x} busy={busy} first={withFirst} onMark={mark} onFirst={first} onHand={hand} />
       ))}
     </ul>
   );
