@@ -90,7 +90,7 @@ export const pushLog = (log: AdvisorLogRow[], row: AdvisorLogRow): AdvisorLogRow
 
 // ── where the build stands, said on the page and in Admin ────────────────────
 
-export const ADVISOR_STAGE = { now: 16, of: 25, name: "Your past records: monthly sums from a file, used on Health and Growth" } as const;
+export const ADVISOR_STAGE = { now: 17, of: 25, name: "The weekly review: what changed, what to decide, and how your advice went" } as const;
 
 export const ADVISOR_TODAY: readonly string[] = [
   "Only the testers named in Admin see the Advisor, and one switch there turns it off at once.",
@@ -112,6 +112,7 @@ export const ADVISOR_TODAY: readonly string[] = [
   "On other JobFlex pages a small black “Advisor” button stands in the bottom-right corner, above Help and the AI Operator’s button. It opens Talk / Type / Open full Advisor — the same conversation as this page — and it can be hidden for today.",
   "On a job or a proposal, the button offers to read it: tick “Ask about this job” and it reads that one record from JobFlex — its status, dates and money, never the client’s name or address. If it cannot read it, it says so instead of guessing.",
   "You mark a priority done (or undo it) on Today, and see what changed since your advice: what you told it since, and JobFlex’s own counts — compared by plain code. A new advice starts a new plan; the old one is kept.",
+  "Under it on Today, a weekly review: what changed since last time, up to three things that need a decision, money at risk and money waiting, your goal, what happened to the advice you were given, what can wait, and what it learned — worked out by plain code, no AI. You mark each piece of advice Doing, Done, Put off or Not for me, or Do this first; where JobFlex's records can check it (late money, how fast new leads hear back, costs recorded on jobs), it says whether they show it. “Done with this week” keeps the week, and next week is set beside it.",
   "A Health report tab sorts every fact into eight areas of the business — sales, profit, cash, operations, team, jobs and changes, marketing, and what the business leans on — as what JobFlex recorded, what you told it and what is not known. It says in words what each area stands on, lets you answer a missing thing with a tap, and sets the last 90 days beside the 90 days before where the records carry a comparison. Plain code builds it; it gives no score.",
   "On that tab, “Write my health report” has the Advisor read those facts: where the business stands, what is working and what is a risk in each area, how soon each matters, the top three things to do, what it costs to leave them, and a plan for 7, 30 and 90 days — with the facts each part stands on shown under it. Code checks every line against your facts; money that is late comes first, and cash comes first when cash is your worry. Each report is kept with its date, and a new one is set beside the one before: what changed in the facts, where each area moved among the top three, and how soon each matters now.",
   "It uses no number that is not in your facts, names no source it has not checked, and gives no profit figure or score.",
@@ -126,7 +127,7 @@ export const ADVISOR_NOT_YET: readonly string[] = [
   "A health report attaches no outside source yet.",
   "The trade notes for lawn care and landscaping, painting, concrete and plumbing are first drafts, and other trades have none yet: their advice is written without them.",
   "“Ready to grow?” reads only your answers, not your JobFlex records yet. The Growth tab cannot say what extra work ties up in cash: JobFlex does not hold what a job costs before it is paid. A question outside the six gets a general answer, by the same rules.",
-  "It sends no reminders: it waits for you to come back. A weekly review comes in Phase 2.",
+  "It sends no reminders and no weekly email: the weekly review waits on Today for you to come back. It does not yet follow the Growth roadmap's steps one by one, and most advice cannot be checked against JobFlex's records — it rests on your word.",
   "No profit figure: without the cost of every job and your overhead it would be a guess.",
   "It does not talk back, and it hears English only for now. The floating button reads only a job or a proposal; on any other page it answers general questions and says so. JobFlex has no invoice page of its own yet for it to read.",
   "No price, no billing, no emails to anyone. Those stay off until you release it.",

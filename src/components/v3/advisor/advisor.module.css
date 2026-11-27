@@ -489,6 +489,17 @@
 .root[data-nest] .changed li { display: grid; gap: 2px; font-size: 14px; }
 .root[data-nest] .changed li b { font-weight: 800; }
 .root[data-nest] .changed li em { font-style: normal; font-weight: 800; }
+/* The weekly review (stage 17): sections, and each piece of advice with its mark and the records' check. */
+.root[data-nest] .wSection { display: grid; gap: 8px; min-width: 0; }
+.root[data-nest] .wList { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.root[data-nest] .wItem { display: grid; gap: 6px; min-width: 0; padding: 10px 12px; border: 1.5px solid var(--ink-line); background: var(--paper-deep); }
+.root[data-nest] .wItem[data-state="done"], .root[data-nest] .wItem[data-state="no"] { background: var(--paper); }
+.root[data-nest] .wHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.root[data-nest] .wTitle { font-size: 15px; font-weight: 800; line-height: 1.35; }
+.root[data-nest] .wCheck { margin: 0; padding: 6px 8px; border-left: 3px solid var(--ink-line); color: var(--ink-muted); font-size: 13px; }
+.root[data-nest] .wVerified { border-left-color: var(--emerald); color: var(--ink); }
+.root[data-nest] .wBtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.root[data-nest] .wKeep { display: grid; gap: 8px; justify-items: start; }
 .root[data-nest] .progress { font-size: 14.5px; }
 @media (max-width: 768px) {
   .root[data-nest] .tabs button { flex: 1 1 50%; border-top: 2px solid var(--ink); }
