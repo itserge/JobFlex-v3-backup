@@ -4,11 +4,12 @@
 // a money spreadsheet, CSV or Excel: read, shown column by column for the owner to set, then as months with what was
 // left out — and only on "Keep these monthly sums" kept, as sums. The file travels with each step (packed when it is
 // a big CSV, as the client import does) and is never stored. lib/advisor/history holds every rule; actions/advisor
-// readAdvisorHistory / removeAdvisorHistory are the only calls.
+// readAdvisorHistory / removeAdvisorHistory are the only calls. Part 2: for a column the rules could not name, an AI's
+// suggestion is shown as one — marked, and set by the owner like every other column.
 
 import { useRef, useState, useTransition } from "react";
 import { readAdvisorHistory, removeAdvisorHistory, type HistoryRead } from "@/actions/advisor";
-import { HISTORY_INTRO, MEASURE_NAME, MEASURE_USES, USES, monthName, overlaps, type Guess, type HistMeasure, type HistSummary, type HistoryRecord, type UseId } from "@/lib/advisor/history";
+import { AI_SUGGESTED, HISTORY_INTRO, MEASURE_NAME, MEASURE_USES, USES, monthName, overlaps, type Guess, type HistMeasure, type HistSummary, type HistoryRecord, type UseId } from "@/lib/advisor/history";
 import { money } from "@/lib/advisor/numbers";
 import type { HistoryView } from "@/lib/advisor/server";
 import s from "./advisor.module.css";
@@ -116,7 +117,7 @@ export function AdvisorHistory({ view, hidden }: { view: HistoryView | null; hid
     <section className={s.card} data-advisor-history hidden={hidden} aria-busy={busy}>
       <div className={s.cardHead}>
         <h2>Your past records</h2>
-        <span className={s.sub}>Read by plain code — not by AI</span>
+        <span className={s.sub}>Read by rules — an AI only suggests the columns they cannot name</span>
       </div>
       <p className={s.sub} data-history-intro>
         {HISTORY_INTRO}
@@ -154,9 +155,14 @@ export function AdvisorHistory({ view, hidden }: { view: HistoryView | null; hid
             </label>
           ) : null}
           <span className={s.lab}>What each column is — check every one</span>
+          {read.ai ? (
+            <p className={cx(s.note, s.noteWarn)} data-history-ai={read.ai}>
+              An AI suggested what {read.ai === 1 ? "1 column is" : `${read.ai} columns are`}, from their names and a few sums or values — never names or addresses. Check {read.ai === 1 ? "it" : "them"} like the rest.
+            </p>
+          ) : null}
           <ul className={s.hCols}>
             {read.headers.map((h, i) => (
-              <li key={`${i}:${h}`} data-history-column={i} data-sure={read.guesses[i].sure ? "yes" : "no"}>
+              <li key={`${i}:${h}`} data-history-column={i} data-sure={read.guesses[i].sure ? "yes" : "no"} data-by={read.guesses[i].why === AI_SUGGESTED ? "ai" : "rules"}>
                 <div>
                   <b>{h || `Column ${i + 1}`}</b>
                   <small>{read.sample.map((r) => r[i]).filter(Boolean).slice(0, 2).join(" · ") || "empty"}</small>
