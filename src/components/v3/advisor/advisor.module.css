@@ -267,6 +267,9 @@
 /* A trade note is what to look at in this kind of work, not something about the company: dotted, and muted. */
 .root[data-nest] .src[data-src="trade"] { border-style: dotted; }
 .root[data-nest] .src[data-src="trade"] b { color: var(--ink-muted); }
+/* A past file's sum is the past, from another record than JobFlex: set apart by a thick left edge. */
+.root[data-nest] .src[data-src="file"], .root[data-nest] .hFact[data-src="file"], .root[data-nest] .gRow[data-src="file"] { border-left: 4px solid var(--ink-muted); }
+.root[data-nest] .src[data-src="file"] b, .root[data-nest] .hFact[data-src="file"] b, .root[data-nest] .gRow[data-src="file"] b { color: var(--ink-muted); }
 .root[data-nest] .todo { display: grid; gap: 7px; margin-top: 4px; }
 .root[data-nest] .todo li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 15px; }
 .root[data-nest] .todo li::before { content: ""; width: 16px; height: 16px; margin-top: 3px; border: 2px solid var(--ink); background: var(--paper-deep); }
