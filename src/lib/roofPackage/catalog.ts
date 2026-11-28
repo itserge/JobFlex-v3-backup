@@ -438,7 +438,33 @@ export const VALLEY_FOR_FAMILY: Record<RoofFamily, string | null> = {
   shake: "open_w24",
   "low-slope": null,
 };
-export function likeForLikeSystem(family: RoofFamily, lists: CatalogLists): RoofSystem | null {
+/**
+ * The exact system a material word names, inside its family (2026-11-27 — owner: "if its tile roof then suggest tile
+ * material … make it smart"): a clay roof stays CLAY, not the concrete tile the family starts on; "stone-coated" stays
+ * stone-coated. Null when the word names only the family ("Tile", "Metal") — the family's usual one then.
+ */
+export function systemIdForMaterial(word: string | null | undefined): string | null {
+  const w = (word ?? "").trim().toLowerCase();
+  const fam = familyOfMaterial(w);
+  if (fam === "tile") {
+    if (/concrete|cement/.test(w)) return "concrete_tile";
+    if (/clay|terra.?cotta|barrel|spanish|mission/.test(w)) return "clay_tile";
+  }
+  if (fam === "metal") {
+    if (/stone.?coat/.test(w)) return "stone_coated_steel";
+    if (/standing|seam/.test(w)) return "standing_seam";
+    if (/shingle|shake/.test(w)) return "metal_shingle";
+    if (/corrugat|exposed|ribbed|r.?panel|\bpanel/.test(w)) return "metal_panel";
+  }
+  if (fam === "shake" && /shingle|sawn/.test(w)) return "cedar_shingle";
+  return null;
+}
+
+export function likeForLikeSystem(family: RoofFamily, lists: CatalogLists, material?: string | null): RoofSystem | null {
+  // the very system the word names, when the catalog has it in this family
+  const named = material ? systemIdForMaterial(material) : null;
+  const exact = named ? lists.systems.find((x) => x.id === named && x.family === family) : null;
+  if (exact) return exact;
   for (const id of LIKE_FOR_LIKE[family]) {
     const s = lists.systems.find((x) => x.id === id);
     if (s) return s;
