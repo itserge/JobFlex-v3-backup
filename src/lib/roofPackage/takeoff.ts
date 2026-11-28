@@ -112,6 +112,9 @@ export interface RoofFacts {
    * start like-for-like from it.
    */
   existingMaterial?: string | null;
+  /** "photo": the material above was read off the roof's aerial photo by the AI, not said by the aerial data
+   *  (lib/roofReport/photoMaterial) — the report says so beside it. */
+  existingMaterialFrom?: "photo" | null;
   /** The job's US state (two letters) — the roof's address, else the shop's own: the brand picker ranks for it
    *  (lib/roofPackage/brands). Not part of the price. */
   state?: string | null;
@@ -810,7 +813,8 @@ export function openingSystem(facts: RoofFacts, lists: CatalogLists = BUILTIN_LI
       steepDefault
     );
   }
-  return (fam ? likeForLikeSystem(fam, lists) : null) ?? steepDefault;
+  // like for like down to the very material: clay stays clay (catalog systemIdForMaterial)
+  return (fam ? likeForLikeSystem(fam, lists, facts.existingMaterial) : null) ?? steepDefault;
 }
 
 /** The spec the builder opens with for THIS roof: catalog defaults, facts

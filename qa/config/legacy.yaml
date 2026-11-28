@@ -313,6 +313,7 @@ scripts:
   - { file: lead-reroute-test.ts, suite: logic, kind: check, status: live }
   - { file: lead-scope.check.ts, suite: logic, kind: check, status: live }
   - { file: likeForLike.check.ts, suite: logic, kind: check, status: live }
+  - { file: roof-photo-material.check.ts, suite: logic, kind: check, status: live, note: "the roof report's material read off its cover photo when EagleView names none (2026-11-27, owner: \"if its tile roof then suggest tile material or make smart\"): only a sure answer on the list is used, a guess / unknown / flat membrane says nothing, every word lands on the system the estimator prices, one kept row a roof." }
   - { file: lowSlope.check.ts, suite: logic, kind: check, status: live }
   - { file: models.check.ts, suite: logic, kind: check, status: live }
   - { file: office-screen.check.ts, suite: logic, kind: check, status: live }
