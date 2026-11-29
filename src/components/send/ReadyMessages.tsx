@@ -10,6 +10,10 @@ import type { ReadyMessage } from "@/lib/proposals/sendMessages";
 
 const MAX = 4000;
 
+/** The two sheets' width: as wide as the window allows on a desk, so the email sits beside the words (two columns from
+ *  ~900px of sheet, send-sheets.css); a phone's sheet is the screen's width, the side panel keeps its own. */
+export const WIDE = "min(1240px, 100%)";
+
 export function ReadyMessages({
   messages,
   value,

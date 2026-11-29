@@ -17,7 +17,7 @@ import * as React from "react";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import { previewProposalSend, sendProposal, type ProposalSendPreview } from "@/actions/proposals";
 import { ensureCompanyName } from "@/components/company-name/company-name-gate";
-import { ReadyMessages, sendError } from "./ReadyMessages";
+import { ReadyMessages, sendError, WIDE } from "./ReadyMessages";
 import "./send-sheets.css";
 
 export interface ProposalSendTarget {
@@ -187,7 +187,7 @@ function SendSheet({ target, onClose, onSent }: { target: ProposalSendTarget; on
       onClose={close}
       title={pv && pv.change.kind !== "first" ? `Send "${target.title}" again` : `Send "${target.title}"`}
       description="A branded email with the proposal link. Nothing goes until you press Send."
-      width="min(620px, 100%)"
+      width={WIDE}
       footer={
         <>
           <button className="bps-btn bps-btn--ghost" type="button" onClick={close} disabled={busy}>
@@ -203,7 +203,13 @@ function SendSheet({ target, onClose, onSent }: { target: ProposalSendTarget; on
         </>
       }
     >
-      <div className="snd-stack" data-send-sheet>
+      {/* TWO COLUMNS WHEN THERE IS ROOM (owner, 2026-11-29: "too small pop out for email, make smart"): the words on
+          the left, the email itself on the right — always shown, following the typing. A phone or the project page's
+          side panel is too narrow: one column, the email behind "Preview the email" (send-sheets.css, a container
+          query on the sheet's own width). */}
+      <div className="snd-split" data-send-sheet>
+      <div className="snd-split-grid">
+      <div className="snd-stack">
         <div className="snd-row">
           {!target.clientId ? (
             <label className="bps-fld">
@@ -270,26 +276,33 @@ function SendSheet({ target, onClose, onSent }: { target: ProposalSendTarget; on
 
         {pv?.text ? <p className="bps-hint">{pv.text}</p> : null}
 
-        <div className="snd-mail">
-          <button type="button" className="snd-toggle" onClick={() => setShowMail((v) => !v)} disabled={!pv} aria-expanded={showMail} data-send-preview-toggle>
-            {showMail ? "Hide the email" : "Preview the email"}
-          </button>
-          {showMail && pv ? (
-            <>
-              <div className="snd-mail-head">
-                <span className="snd-subj">{pv.subject}</span>
-                <span className="bps-hint">To: {typed || "nobody — no email, it is marked sent"}</span>
-              </div>
-              <iframe className={`snd-frame${loading ? " is-stale" : ""}`} title="The email the client gets" srcDoc={pv.html} sandbox="" data-send-preview />
-            </>
-          ) : null}
-        </div>
-
         {err ? (
           <p className="bps-err" role="alert">
             {err}
           </p>
         ) : null}
+      </div>
+
+        <div className={`snd-mail snd-col-mail${showMail ? "" : " is-collapsed"}`}>
+          <button type="button" className="snd-toggle" onClick={() => setShowMail((v) => !v)} disabled={!pv} aria-expanded={showMail} data-send-preview-toggle>
+            {showMail ? "Hide the email" : "Preview the email"}
+          </button>
+          <div className="snd-mail-body">
+            <span className="snd-mail-k">The email {who === "the client" ? "the client gets" : `${who} gets`}</span>
+            {pv ? (
+              <>
+                <div className="snd-mail-head">
+                  <span className="snd-subj">{pv.subject}</span>
+                  <span className="bps-hint">To: {typed || "nobody — no email, it is marked sent"}</span>
+                </div>
+                <iframe className={`snd-frame${loading ? " is-stale" : ""}`} title="The email the client gets" srcDoc={pv.html} sandbox="" data-send-preview />
+              </>
+            ) : (
+              <p className="bps-note">{pvErr || "Building the email…"}</p>
+            )}
+          </div>
+        </div>
+      </div>
       </div>
     </BlueprintSheet>
   );

@@ -11,7 +11,7 @@
 import * as React from "react";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import { previewInstallmentInvoice, sendInstallmentInvoice } from "@/actions/notify";
-import { ReadyMessages, sendError } from "./ReadyMessages";
+import { ReadyMessages, sendError, WIDE } from "./ReadyMessages";
 import "./send-sheets.css";
 
 export interface InvoiceAsk {
@@ -114,7 +114,7 @@ function PreviewSheet({ ask, onClose, onSent, onBack }: Omit<PreviewProps, "ask"
       onClose={close}
       title={pv?.ok ? `Invoice · ${pv.label}` : "Invoice"}
       description="Check it before it goes — this is exactly what the client gets."
-      width="min(620px, 100%)"
+      width={WIDE}
       footer={
         <>
           <button className="bps-btn bps-btn--ghost" type="button" onClick={onBack ?? close} disabled={busy} data-invoice-back>
@@ -130,7 +130,11 @@ function PreviewSheet({ ask, onClose, onSent, onBack }: Omit<PreviewProps, "ask"
         </>
       }
     >
-      <div className="snd-stack" data-invoice-preview>
+      {/* Two columns when there is room (2026-11-29, "too small … make smart"): the facts and the words on the left,
+          the email on the right; one column on a phone or in the side panel (send-sheets.css). */}
+      <div className="snd-split" data-invoice-preview>
+      <div className="snd-split-grid">
+      <div className="snd-stack">
         {ask.step ? <span className="snd-step">{ask.step}</span> : null}
         {!pv && !err ? <p className="bps-note">Building the invoice…</p> : null}
         {pv?.ok ? (
@@ -168,15 +172,6 @@ function PreviewSheet({ ask, onClose, onSent, onBack }: Omit<PreviewProps, "ask"
               />
             ) : null}
 
-            {pv.to ? (
-              <div className="snd-mail">
-                <div className="snd-mail-head">
-                  <span className="snd-subj">{pv.subject}</span>
-                  <span className="bps-hint">To: {pv.to}</span>
-                </div>
-                <iframe className={`snd-frame${loading ? " is-stale" : ""}`} title="The invoice email the client gets" srcDoc={pv.html} sandbox="" data-invoice-preview-mail />
-              </div>
-            ) : null}
           </>
         ) : null}
 
@@ -185,6 +180,20 @@ function PreviewSheet({ ask, onClose, onSent, onBack }: Omit<PreviewProps, "ask"
             {err}
           </p>
         ) : null}
+      </div>
+        {pv?.ok && pv.to ? (
+          <div className="snd-mail snd-col-mail">
+            <div className="snd-mail-body">
+              <span className="snd-mail-k">The email the client gets</span>
+              <div className="snd-mail-head">
+                <span className="snd-subj">{pv.subject}</span>
+                <span className="bps-hint">To: {pv.to}</span>
+              </div>
+              <iframe className={`snd-frame${loading ? " is-stale" : ""}`} title="The invoice email the client gets" srcDoc={pv.html} sandbox="" data-invoice-preview-mail />
+            </div>
+          </div>
+        ) : null}
+      </div>
       </div>
     </BlueprintSheet>
   );
