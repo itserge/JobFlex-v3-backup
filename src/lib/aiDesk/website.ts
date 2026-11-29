@@ -42,6 +42,211 @@ export function pageWords(html: string, max = 6000): string {
   return text.slice(0, max);
 }
 
+/* ── A SITE DRAWN BY JAVASCRIPT (2026-11-28, owner on epoxyfoxflooring.com: "why it can't take info from the web about
+ * the company and what they do") ──
+ * Many small-business sites now (Lovable, Bolt, Vite + React, Vue) send an empty page — `<div id="root"></div>` — and
+ * draw every word in the visitor's browser. The server reads the page without running it, so the body has no words,
+ * every inner address returns the same empty page, and the desk said "there were no words on it to read". Two places
+ * still hold the business:
+ *   · the page's head: its title, its description, and the facts it gives search engines (schema.org JSON-LD —
+ *     the name, hours, towns served, services). `headFacts` reads them, for every site;
+ *   · the site's own script file, where the page's words sit as quoted text. `appScripts` finds it (same site only)
+ *     and `scriptWords` keeps the lines that read like a person wrote them — no code, no class names, no library
+ *     messages. Only when the pages themselves had (almost) no words.
+ * No browser is run and nothing leaves for a third party: the same server fetch, the same address checks. */
+
+const BUSINESS_TYPE = /business|organization|contractor|service|store|company|plumber|electrician|roofing|hvac|locksmith|mover|painter|landscap|clean|repair|home|corporation/i;
+const DAY = /(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i;
+
+function unescapeHtml(s: string): string {
+  return s
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0?39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function metaContent(html: string, key: string): string {
+  const tags = html.match(/<meta\b[^>]*>/gi) ?? [];
+  for (const t of tags) {
+    if (!new RegExp(`(?:name|property)=["']${key.replace(/[.:]/g, "\\$&")}["']`, "i").test(t)) continue;
+    const c = /content=["']([^"']*)["']/i.exec(t)?.[1];
+    if (c?.trim()) return unescapeHtml(c);
+  }
+  return "";
+}
+
+/** Every object inside a JSON-LD value — arrays and @graph opened up. */
+function ldObjects(v: unknown, out: Array<Record<string, unknown>> = [], depth = 0): Array<Record<string, unknown>> {
+  if (depth > 6 || out.length > 60) return out;
+  if (Array.isArray(v)) for (const x of v) ldObjects(x, out, depth + 1);
+  else if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    out.push(o);
+    if (o["@graph"]) ldObjects(o["@graph"], out, depth + 1);
+  }
+  return out;
+}
+
+const ldText = (v: unknown): string => (typeof v === "string" ? unescapeHtml(v) : typeof v === "number" ? String(v) : "");
+/** A name out of a string or an object that has one ({"@type":"City","name":"Kirkland"}). */
+const ldName = (v: unknown): string => ldText(v) || (v && typeof v === "object" ? ldText((v as Record<string, unknown>).name) : "");
+const ldList = (v: unknown): string[] => (Array.isArray(v) ? v : v == null ? [] : [v]).map(ldName).filter(Boolean);
+
+function ldHours(o: Record<string, unknown>): string[] {
+  const out = ldList(o.openingHours);
+  for (const spec of Array.isArray(o.openingHoursSpecification) ? o.openingHoursSpecification : o.openingHoursSpecification ? [o.openingHoursSpecification] : []) {
+    if (!spec || typeof spec !== "object") continue;
+    const s = spec as Record<string, unknown>;
+    const days = (Array.isArray(s.dayOfWeek) ? s.dayOfWeek : [s.dayOfWeek]).map((d) => DAY.exec(String(d ?? ""))?.[1]).filter((d): d is string => !!d);
+    const opens = ldText(s.opens);
+    const closes = ldText(s.closes);
+    if (days.length && (opens || closes)) out.push(`${days.join(", ")}: ${opens || "?"}–${closes || "?"}`);
+  }
+  return out;
+}
+
+/** What an offer or a catalogue names — the services the business lists for search engines. */
+function ldServices(o: Record<string, unknown>): string[] {
+  const out: string[] = [...ldList(o.serviceType), ...ldList(o.knowsAbout)];
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 4 || !v || typeof v !== "object") return;
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, depth + 1));
+    const x = v as Record<string, unknown>;
+    const n = ldName(x.itemOffered) || ldText(x.name);
+    if (n && depth > 0) out.push(n);
+    for (const k of ["itemListElement", "hasOfferCatalog", "makesOffer", "itemOffered", "offers"]) if (x[k] && typeof x[k] === "object") walk(x[k], depth + 1);
+  };
+  walk({ makesOffer: o.makesOffer, hasOfferCatalog: o.hasOfferCatalog, offers: o.offers }, 0);
+  return out;
+}
+
+/**
+ * The page head's facts as lines: the title, the description, and the business facts given to search engines —
+ * name, description, where it is based (town only), hours, towns served, services, price range. No phone, email or
+ * street (those are on file, and the description never carries them). Empty when the head says nothing.
+ */
+export function headFacts(html: string): string {
+  const src = (html || "").slice(0, 900_000);
+  const lines: string[] = [];
+  const title = unescapeHtml(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(src)?.[1] ?? "");
+  if (title) lines.push(`Page title: ${title}`);
+  const description = metaContent(src, "description") || metaContent(src, "og:description");
+  if (description) lines.push(`Page description: ${description}`);
+  for (const m of src.matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    let data: unknown;
+    try {
+      data = JSON.parse(m[1].trim());
+    } catch {
+      continue;
+    }
+    for (const o of ldObjects(data)) {
+      const type = ldList(o["@type"]).join(" ");
+      if (!BUSINESS_TYPE.test(type) && !o.openingHoursSpecification && !o.areaServed) continue;
+      const name = ldText(o.name);
+      if (name) lines.push(`Business name: ${name}`);
+      const about = ldText(o.description) || ldText(o.slogan);
+      if (about && about !== description) lines.push(`About: ${about}`);
+      const addr = o.address && typeof o.address === "object" ? (o.address as Record<string, unknown>) : null;
+      const town = addr ? [ldText(addr.addressLocality), ldText(addr.addressRegion)].filter(Boolean).join(", ") : "";
+      if (town) lines.push(`Based in: ${town}`);
+      const hours = ldHours(o);
+      if (hours.length) lines.push(`Hours: ${hours.join("; ")}`);
+      const area = ldList(o.areaServed);
+      if (area.length) lines.push(`Areas served: ${area.slice(0, 80).join(", ")}`);
+      const services = Array.from(new Set(ldServices(o)));
+      if (services.length) lines.push(`Services: ${services.slice(0, 40).join(", ")}`);
+      const price = ldText(o.priceRange);
+      if (price) lines.push(`Price range: ${price}`);
+      const founded = ldText(o.foundingDate);
+      if (founded) lines.push(`Founded: ${founded}`);
+    }
+  }
+  return Array.from(new Set(lines)).join("\n").slice(0, 4000);
+}
+
+/** The page's own script files (same site), app code first — where a JavaScript-drawn site keeps its words. */
+export function appScripts(html: string, pageUrl: string, max = 2): string[] {
+  let base: URL;
+  try {
+    base = new URL(pageUrl);
+  } catch {
+    return [];
+  }
+  const found: Array<{ url: string; score: number }> = [];
+  for (const m of (html || "").slice(0, 900_000).matchAll(/<script\b([^>]*)\bsrc=["']([^"']+)["']([^>]*)>/gi)) {
+    let u: URL;
+    try {
+      u = new URL(m[2], base);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(u.protocol) || siteDomain(u.hostname) !== siteDomain(base.hostname)) continue;
+    if (!/\.m?js$/i.test(u.pathname)) continue;
+    // A module script or an app bundle (/assets/index-…, /static/js/main…) beats a vendor file or an analytics tag.
+    const attrs = `${m[1]} ${m[3]}`;
+    const score = (/type=["']module["']/i.test(attrs) ? 0 : 2) + (/\/(assets|static\/js|js|dist|build)\//i.test(u.pathname) ? 0 : 1) + (/vendor|polyfill|analytics|gtag|pixel|chunk-vendors|runtime/i.test(u.pathname) ? 3 : 0);
+    if (!found.some((f) => f.url === u.toString())) found.push({ url: u.toString(), score });
+  }
+  return found.sort((a, b) => a.score - b.score).slice(0, Math.max(0, max)).map((f) => f.url);
+}
+
+/** Words only a developer writes: a line with one is code talking (React, the router, the browser), not the business.
+ *  Kept to terms no contractor's page uses — "window", "element", "provider", "promise", "children" stay readable. */
+const CODE_TALK = /\b(react|router|sidecar|redux|webpack|vite|polyfill|undefined|null|NaN|arguments?|deprecated|exception|props|callback|listener|iterator|prototype|constructor|json|href|stylesheet|selector|DOM|localStorage|sessionStorage|endpoint|minified|suspense|hydrat\w*|serializ\w*|reducer|middleware|typeof|instanceof|use(Effect|State|Ref|Memo|Context|Callback|LayoutEffect)|private member|accessor|enumerable|is not a function|is not defined|element type|generating stack|stack trace|unexpected application error)\b/i;
+
+/** One quoted string of the script as a line a visitor would read — or null. */
+function humanLine(raw: string): string | null {
+  const s = raw.replace(/\s+/g, " ").trim();
+  if (s.length < 12 || s.length > 600) return null;
+  if (/[{}<>=;|\\]|=>|\$\{|:\/\/|^\W/.test(s)) return null;
+  if (!/^[A-Z0-9"'“(]/.test(s)) return null;
+  const words = s.split(" ");
+  if (words.length < 3) return null;
+  // Mostly letters: an SVG path, a date format or a base64 run is not.
+  const letters = (s.match(/[A-Za-z]/g) ?? []).length;
+  if (letters / s.length < 0.6) return null;
+  // A list of class names ("flex items-center px-4") is not a sentence.
+  const classy = words.filter((w) => /^[a-z0-9]+([-:/[\].][a-z0-9\]%#]+)+$/.test(w)).length;
+  if (classy / words.length > 0.3) return null;
+  if (CODE_TALK.test(s)) return null;
+  return s;
+}
+
+/**
+ * The words a JavaScript-drawn site shows, out of its script file: its quoted text that reads like a person wrote it
+ * (headings, paragraphs, service names, steps), in the order the file has them, each once. Empty when none.
+ */
+export function scriptWords(js: string, max = 9000): string {
+  const src = (js || "").slice(0, 3_000_000);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const keep = (line: string | null) => {
+    if (!line) return;
+    const k = line.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(line);
+  };
+  // "…" with JSON escapes, and `…` with no ${} in it (a minifier's choice when the words hold both quotes).
+  for (const m of src.matchAll(/"((?:[^"\\\n]|\\.){12,600})"|`([^`$\\]{12,600})`/g)) {
+    let text = m[2] ?? "";
+    if (m[1] != null) {
+      try {
+        text = JSON.parse(`"${m[1]}"`) as string;
+      } catch {
+        continue;
+      }
+    }
+    keep(humanLine(text));
+    if (out.join("\n").length > max) break;
+  }
+  return out.join("\n").slice(0, max);
+}
+
 /** What a link says about the page behind it, best first: what they do, who they are, what callers ask, what it costs, where. */
 const WORTH: ReadonlyArray<RegExp> = [
   /services?|what[\s-]?we[\s-]?do|our[\s-]?work|solutions|products/,
@@ -109,7 +314,7 @@ export function websitePrompt(companyName: string, pages: ReadonlyArray<{ url: s
   return [
     `THE COMPANY: ${companyName}`,
     "",
-    "ITS WEBSITE (menus and footers included — read past them):",
+    "ITS WEBSITE (menus and footers included — read past them; a site drawn by JavaScript comes as its search-engine details and its loose lines of text, in no set order):",
     blocks.join("\n\n"),
     "",
     'Answer with JSON: {"description": "", "name": "", "kind": ""}',

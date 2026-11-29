@@ -22,6 +22,8 @@ import { contactLinks, emailsIn, emailScore, pickEmail, siteDomain, siteUrl, typ
 
 const PAGE_BYTES = 700_000;
 const PAGE_MS = 6_000;
+const SCRIPT_BYTES = 3_000_000;
+const SCRIPT_MS = 8_000;
 const MAX_REDIRECTS = 4;
 
 function privateV4(ip: string): boolean {
@@ -59,8 +61,12 @@ async function openable(u: URL): Promise<boolean> {
   }
 }
 
-/** One page's text, or null — never throws. Redirects are followed by hand so each hop is checked. */
-export async function pageText(url: string): Promise<{ url: string; html: string } | null> {
+/** One page's text, or null — never throws. Redirects are followed by hand so each hop is checked.
+ *  `script` (2026-11-28, the AI desk reading a site drawn by JavaScript — lib/aiDesk/website appScripts): the site's
+ *  own script file instead of a page — a JavaScript type is accepted, up to 3 MB, eight seconds. Same address checks. */
+export async function pageText(url: string, opts?: { script?: boolean }): Promise<{ url: string; html: string } | null> {
+  const bytes = opts?.script ? SCRIPT_BYTES : PAGE_BYTES;
+  const types = opts?.script ? /javascript|ecmascript|text\/plain/i : /text\/html|application\/xhtml|text\/plain/i;
   let at: URL;
   try {
     at = new URL(url);
@@ -71,7 +77,7 @@ export async function pageText(url: string): Promise<{ url: string; html: string
     if (!(await openable(at))) return null;
     let res: Response;
     try {
-      res = await fetch(at, { redirect: "manual", signal: AbortSignal.timeout(PAGE_MS), cache: "no-store", headers: { "User-Agent": "Mozilla/5.0 (compatible; contact-page-reader/1.0)", Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5", "Accept-Language": "en-US,en;q=0.8" } });
+      res = await fetch(at, { redirect: "manual", signal: AbortSignal.timeout(opts?.script ? SCRIPT_MS : PAGE_MS), cache: "no-store", headers: { "User-Agent": "Mozilla/5.0 (compatible; contact-page-reader/1.0)", Accept: opts?.script ? "application/javascript,text/javascript;q=0.9,*/*;q=0.5" : "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5", "Accept-Language": "en-US,en;q=0.8" } });
     } catch {
       return null;
     }
@@ -86,7 +92,7 @@ export async function pageText(url: string): Promise<{ url: string; html: string
       }
       continue;
     }
-    if (!res.ok || !/text\/html|application\/xhtml|text\/plain/i.test(res.headers.get("content-type") ?? "text/html")) {
+    if (!res.ok || !types.test(res.headers.get("content-type") ?? (opts?.script ? "text/javascript" : "text/html"))) {
       await res.body?.cancel().catch(() => {});
       return null;
     }
@@ -96,7 +102,7 @@ export async function pageText(url: string): Promise<{ url: string; html: string
     const chunks: Uint8Array[] = [];
     let got = 0;
     try {
-      while (got < PAGE_BYTES) {
+      while (got < bytes) {
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value);
@@ -107,7 +113,7 @@ export async function pageText(url: string): Promise<{ url: string; html: string
     } finally {
       await reader.cancel().catch(() => {});
     }
-    return { url: at.toString(), html: Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8").slice(0, PAGE_BYTES) };
+    return { url: at.toString(), html: Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8").slice(0, bytes) };
   }
   return null;
 }
