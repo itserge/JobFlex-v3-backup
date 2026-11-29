@@ -22,7 +22,12 @@ function log(what: string, err: unknown) {
 
 /** "Ridgeline Roofing: your proposal "Roof replacement" ($11,306.52) is ready — review it here: <link>. Reply STOP to opt out."
  *  Owner (2026-10-09): the text invites a review, not an acceptance — the page is where they read it over and decide. */
-export function clientProposalText(org: string | null, title: string, total: number, link: string): string {
+export function clientProposalText(org: string | null, title: string, total: number, link: string, update?: { kind: "discount" | "updated"; off: number } | null): string {
+  // Sent again, changed (2026-11-28, lib/proposals/sendChange): the text says what the email says.
+  if (update?.kind === "discount" && update.off > 0) {
+    return brand(org, `good news — ${money(update.off)} off your proposal "${clip(title, 50)}". New total ${money(total)} — review and accept it here: ${link} Reply STOP to opt out.`);
+  }
+  if (update) return brand(org, `your updated proposal "${clip(title, 50)}" (${money(total)}) is ready — review and accept it here: ${link} Reply STOP to opt out.`);
   return brand(org, `your proposal "${clip(title, 50)}" (${money(total)}) is ready — review it here: ${link} Reply STOP to opt out.`);
 }
 
@@ -33,7 +38,7 @@ export function clientReminderText(org: string | null, slot: { title: string; st
 }
 
 /** The proposal just went out by email; the client's phone gets the link too. */
-export async function textClientProposalSent(proposalId: string): Promise<void> {
+export async function textClientProposalSent(proposalId: string, update?: { kind: "discount" | "updated"; off: number } | null): Promise<void> {
   try {
     const p = await db.proposal.findUnique({
       where: { id: proposalId },
@@ -43,7 +48,7 @@ export async function textClientProposalSent(proposalId: string): Promise<void> 
     const to = toE164(p.client.phone);
     if (!to) return;
     const link = `${await appBaseUrl()}/portal/q/${p.publicId}`;
-    await sendText({ organizationId: p.organizationId, to, body: clientProposalText(p.organization.name, p.title, p.total, link), kind: "client-proposal" });
+    await sendText({ organizationId: p.organizationId, to, body: clientProposalText(p.organization.name, p.title, p.total, link, update), kind: "client-proposal" });
   } catch (err) {
     log("proposal", err);
   }

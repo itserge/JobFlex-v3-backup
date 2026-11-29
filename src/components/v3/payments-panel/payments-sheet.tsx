@@ -14,7 +14,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import { markInstallmentPaid, recordRemainingPayment, unmarkInstallmentPaid } from "@/actions/installments";
-import { getInvoiceOptions, notifyPaymentReminder, sendInstallmentInvoice, setProposalReminders } from "@/actions/notify";
+import { getInvoiceOptions, notifyPaymentReminder, setProposalReminders } from "@/actions/notify";
+import { InvoicePreviewSheet, type InvoiceAsk } from "@/components/send/InvoicePreviewSheet";
 import {
   addPayment,
   getPaymentsPanel,
@@ -70,6 +71,8 @@ export function PaymentsSheet() {
   const [adding, setAdding] = useState<{ label: string; amount: string; pct: boolean; due: string } | null>(null);
   const [orderNote, setOrderNote] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
+  /** The invoice before it goes (2026-11-28): the rail opens components/send/InvoicePreviewSheet in this sheet's place. */
+  const [invPreview, setInvPreview] = useState<InvoiceAsk | null>(null);
 
   const load = useCallback(async (id: string) => {
     try {
@@ -97,6 +100,7 @@ export function PaymentsSheet() {
       setAdding(null);
       setOrderNote("");
       setPreview(null);
+      setInvPreview(null);
       setOpen(true);
       let id = d.proposalId ?? null;
       if (!id && d.jobId) id = await proposalOfJob(d.jobId).catch(() => null);
@@ -326,14 +330,7 @@ export function PaymentsSheet() {
                   className="bps-chip"
                   disabled={!!busy || !ok}
                   title={ok ? undefined : m === "bank" ? "Add bank details in Settings → Payments" : "Connect Stripe, Square or Stax in Settings → Payments"}
-                  onClick={() =>
-                    void act(`inv-${s.id}`, async () => {
-                      const r = await sendInstallmentInvoice(p.proposalId, stageId, m);
-                      setInvoicing(null);
-                      if (!r.ok) return { bad: r.error ?? "The invoice didn't go out." };
-                      return `Invoice ${r.number ? `${r.number} ` : ""}for ${money(r.amount)} — email ${r.email}, text ${r.sms}.`;
-                    })
-                  }
+                  onClick={() => setInvPreview({ proposalId: p.proposalId, installmentId: stageId, method: m })}
                   data-pay-invoice-rail={m}
                 >
                   {label}
@@ -392,7 +389,8 @@ export function PaymentsSheet() {
   }
 
   return (
-    <BlueprintSheet open={open} onClose={close} title={title} description={sub} width="min(720px, 100%)">
+    <>
+    <BlueprintSheet open={open && !invPreview} onClose={close} title={title} description={sub} width="min(720px, 100%)">
       <div className="pps" data-payments-sheet>
         {loadErr ? <p className="bps-err">{loadErr}</p> : null}
         {!p && !loadErr ? <p className="bps-note">Opening…</p> : null}
@@ -612,5 +610,16 @@ export function PaymentsSheet() {
         ) : null}
       </div>
     </BlueprintSheet>
+    <InvoicePreviewSheet
+      ask={open ? invPreview : null}
+      onClose={() => setInvPreview(null)}
+      onBack={() => setInvPreview(null)}
+      onSent={(r) => {
+        setInvPreview(null);
+        setInvoicing(null);
+        void act("inv-sent", async () => `Invoice ${r.number ? `${r.number} ` : ""}for ${money(r.amount)} — email ${r.email}, text ${r.sms}.`);
+      }}
+    />
+    </>
   );
 }

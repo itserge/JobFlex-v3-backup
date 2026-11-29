@@ -13,7 +13,8 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { addPaymentRequest } from "@/actions/proposals";
-import { notifyPaymentReminder, sendInstallmentInvoice } from "@/actions/notify";
+import { notifyPaymentReminder } from "@/actions/notify";
+import { InvoicePreviewSheet, type InvoiceAsk, type InvoiceSent } from "@/components/send/InvoicePreviewSheet";
 import { markInstallmentPaid, recordRemainingPayment } from "@/actions/installments";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import type { PdDraws, PdPayments, PdPayStage } from "@/components/v3/project-detail-blueprint/project-detail-data";
@@ -148,13 +149,20 @@ export function ProjectPaymentsCard({ payments, canManage, draws, projectId }: {
     }
   }
 
-  const invoice = (proposalId: string, st: PdPayStage) =>
-    run(`inv:${st.id}`, async () => {
-      const r = await sendInstallmentInvoice(proposalId, st.synthetic ? null : st.id, "any");
-      if (!r.ok) throw new Error(r.error ?? "The invoice was not sent");
-      const where = [r.email === "sent" ? "email" : null, r.sms === "sent" ? "text" : null].filter(Boolean).join(" and ");
-      return `Invoice${r.number ? ` ${r.number}` : ""} for ${exact(r.amount)} sent${where ? ` by ${where}` : ""}.`;
-    });
+  // THE INVOICE BEFORE IT GOES (owner, 2026-11-28): the button opens the preview (components/send/InvoicePreviewSheet),
+  // which sends; this card says what went.
+  const [invPreview, setInvPreview] = useState<InvoiceAsk | null>(null);
+  const invoice = (proposalId: string, st: PdPayStage) => {
+    setError(null);
+    setNote(null);
+    setInvPreview({ proposalId, installmentId: st.synthetic ? null : st.id, method: "any" });
+  };
+  function invoiceSent(r: InvoiceSent) {
+    setInvPreview(null);
+    const where = [r.email === "sent" ? "email" : null, r.sms === "sent" ? "text" : null].filter(Boolean).join(" and ");
+    setNote(`Invoice${r.number ? ` ${r.number}` : ""} for ${exact(r.amount)} sent${where ? ` by ${where}` : ""}.`);
+    refresh();
+  }
 
   const remind = (proposalId: string, st: PdPayStage) =>
     run(`rem:${st.id}`, async () => {
@@ -222,13 +230,10 @@ export function ProjectPaymentsCard({ payments, canManage, draws, projectId }: {
     setAskErr(null);
     try {
       const { installmentId } = await addPaymentRequest({ proposalId: askFor, label, amount: amt, isPercent: unit === "pct" });
-      let msg = `${label} added to ${payments.find((p) => p.proposalId === askFor)?.title ?? "the proposal"}.`;
-      if (sendNow) {
-        const r = await sendInstallmentInvoice(askFor, installmentId, "any");
-        msg = r.ok ? `${label} — invoice for ${exact(r.amount)} sent to the client.` : `${label} added, but the invoice was not sent: ${r.error}`;
-      }
       setAsking(false);
-      setNote(msg);
+      setNote(`${label} added to ${payments.find((p) => p.proposalId === askFor)?.title ?? "the proposal"}.`);
+      // "Add & send invoice": the payment is on the schedule; the invoice is checked in the preview before it goes.
+      if (sendNow) setInvPreview({ proposalId: askFor, installmentId, method: "any" });
       refresh();
     } catch (e) {
       setAskErr(e instanceof Error ? e.message : "Could not add the payment");
@@ -418,7 +423,7 @@ export function ProjectPaymentsCard({ payments, canManage, draws, projectId }: {
               Cancel
             </button>
             <button type="button" className="bps-btn bps-btn--primary" onClick={saveAsk} disabled={busy === "ask"} data-pay-request-save>
-              {busy === "ask" ? "Saving…" : sendNow ? "Add & send invoice" : "Add payment"}
+              {busy === "ask" ? "Saving…" : sendNow ? "Add & preview invoice" : "Add payment"}
             </button>
           </>
         }
@@ -645,6 +650,7 @@ export function ProjectPaymentsCard({ payments, canManage, draws, projectId }: {
           </BlueprintSheet>
         </>
       ) : null}
+      <InvoicePreviewSheet ask={invPreview} onClose={() => setInvPreview(null)} onSent={invoiceSent} />
     </div>
   );
 }

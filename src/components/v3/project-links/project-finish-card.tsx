@@ -10,7 +10,7 @@
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Camera } from "lucide-react";
-import { sendInstallmentInvoice } from "@/actions/notify";
+import { InvoicePreviewSheet, type InvoiceAsk, type InvoiceSent } from "@/components/send/InvoicePreviewSheet";
 import {
   addProjectInspection,
   addPunchList,
@@ -60,6 +60,25 @@ export function ProjectFinishCard({ projectId, finish, jobs, payments = [], canM
   const owedOn = payments.filter((p) => p.remaining > 0.5);
   const [expanded, setExpanded] = useState(here || doneCount > 0 || finish.punchItems.length > 0);
   const refresh = () => startTransition(() => router.refresh());
+  /** The final invoices, previewed one at a time (components/send/InvoicePreviewSheet): which proposal is up, and what went. */
+  const [final, setFinal] = useState<{ queue: string[]; at: number; lines: string[] } | null>(null);
+  const finalAsk: InvoiceAsk | null =
+    final && final.queue[final.at]
+      ? { proposalId: final.queue[final.at], installmentId: null, method: "any", step: final.queue.length > 1 ? `${final.at + 1} of ${final.queue.length}` : undefined }
+      : null;
+  function finalDone(lines: string[]) {
+    setFinal(null);
+    if (lines.length) {
+      setNote(lines.join("\n"));
+      refresh();
+    }
+  }
+  function finalSent(r: InvoiceSent) {
+    if (!final) return;
+    const lines = [...final.lines, `${r.label} ${money(r.amount)} — ${[r.email === "sent" ? "emailed" : null, r.sms === "sent" ? "texted" : null].filter(Boolean).join(" and ") || "link made"}: ${r.href}`];
+    if (final.at + 1 < final.queue.length) setFinal({ ...final, at: final.at + 1, lines });
+    else finalDone(lines);
+  }
 
   async function run(key: string, fn: () => Promise<void>) {
     setBusy(key);
@@ -191,19 +210,13 @@ export function ProjectFinishCard({ projectId, finish, jobs, payments = [], canM
             className={s.btnSm}
             disabled={busy !== null}
             data-final-invoice
-            onClick={() =>
-              void run("invoice", async () => {
-                const lines: string[] = [];
-                for (const p of owedOn) {
-                  const r = await sendInstallmentInvoice(p.proposalId, null, "any");
-                  if (!r.ok) throw new Error(r.error ?? "Could not send the invoice");
-                  lines.push(`${r.label} ${money(r.amount)} — ${[r.email ? "emailed" : null, r.sms ? "texted" : null].filter(Boolean).join(" and ") || "link made"}: ${r.href}`);
-                }
-                setNote(lines.join("\n"));
-              })
-            }
+            onClick={() => {
+              // Each balance is checked in the preview before it goes, one after the other (2026-11-28).
+              setErr(null);
+              setFinal({ queue: owedOn.map((p) => p.proposalId), at: 0, lines: [] });
+            }}
           >
-            {busy === "invoice" ? "Sending…" : `Invoice ${money(owedOn.reduce((n, p) => n + p.remaining, 0))}`}
+            {`Invoice ${money(owedOn.reduce((n, p) => n + p.remaining, 0))}`}
           </button>
         ) : null;
       case "review":
@@ -516,6 +529,7 @@ export function ProjectFinishCard({ projectId, finish, jobs, payments = [], canM
           </div>
         ) : null}
       </BlueprintSheet>
+      <InvoicePreviewSheet ask={finalAsk} onClose={() => finalDone(final?.lines ?? [])} onSent={finalSent} />
     </div>
   );
 }

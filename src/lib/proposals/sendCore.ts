@@ -15,6 +15,8 @@ import { logServerError } from "@/lib/server-events";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { findClientForLead } from "@/lib/leadClient";
 import { snapshotProposal } from "@/lib/proposals/snapshot";
+import { isUpdate, sendChange, type SendChangeKind } from "@/lib/proposals/sendChange";
+import { MESSAGE_MAX } from "@/lib/proposals/sendMessages";
 
 /** Who a send goes to, typed at the send (owner, 2026-10-13). Both optional: a
  *  send with neither mails the client record's address, as it always did. */
@@ -35,6 +37,19 @@ export interface SendActor {
   proposalScope: { ownerId?: string };
 }
 
+/** The Send box's choices (owner, 2026-11-28). Both optional: a send with neither is the one it always was, with the
+ *  smart parts on — an update says it is one, and a client who had accepted is asked to accept it again. */
+export const sendOptsInput = z
+  .object({
+    /** The message in the box — a ready one (lib/proposals/sendMessages) or the office's own words. */
+    message: z.string().max(MESSAGE_MAX).optional(),
+    /** false = a changed proposal the client accepted goes as a copy and stays accepted. Default: ask again. */
+    reaccept: z.boolean().optional(),
+  })
+  .optional();
+
+export type SendOpts = z.infer<typeof sendOptsInput>;
+
 /** Where it went: `to` null = marked sent, nothing mailed (no email on file, or
  *  email not configured here). */
 export interface SendResult {
@@ -42,6 +57,38 @@ export interface SendResult {
   to: string | null;
   clientId: string | null;
   client: string | null;
+  /** The status the send left (a client who had accepted an update is waiting again: SENT). */
+  status: string;
+  /** What the client was told changed (lib/proposals/sendChange). */
+  change: SendChangeKind;
+  /** The client's earlier acceptance was set aside and they are asked to accept the update. */
+  reopened: boolean;
+}
+
+/** The statuses a client's acceptance leads to. */
+const SIGNED = new Set(["ACCEPTED", "COMPLETED", "PAID"]);
+
+/**
+ * WHAT THIS SEND WILL BE — the send and the Send box read the same answer.
+ *   · `change`: against what the client last saw (the latest "sent" or "accepted" snapshot);
+ *   · `canReopen`: they accepted, the work is not finished or paid, and the proposal changed — the update asks them to
+ *     accept again (owner, 2026-11-28: "he needs to re-accept, the updated client"). Finished or paid work is never
+ *     reopened: a change there is a change order;
+ *   · `signed`: accepted, completed or paid.
+ */
+export async function sendPlan(proposal: { id: string; status: string; sentAt: Date | null; total: number; discountTotal: number }) {
+  const [seen, lines] = await Promise.all([
+    db.pricingSnapshot.findFirst({
+      where: { proposalId: proposal.id, reason: { in: ["sent", "accepted"] } },
+      orderBy: { createdAt: "desc" },
+      select: { total: true, discountTotal: true, lineItemsJson: true, createdAt: true },
+    }),
+    db.lineItem.findMany({ where: { proposalId: proposal.id }, orderBy: { position: "asc" }, select: { name: true, quantity: true, unitPrice: true, total: true } }),
+  ]);
+  const change = sendChange(seen, { total: proposal.total, discountTotal: proposal.discountTotal, lineItems: lines }, Boolean(proposal.sentAt));
+  const signed = SIGNED.has(proposal.status);
+  const canReopen = proposal.status === "ACCEPTED" && isUpdate(change.kind);
+  return { change, signed, canReopen };
 }
 
 function revalidate(paths: Array<string | null>) {
@@ -113,7 +160,7 @@ async function settleRecipient(
   return { clientId: client.id, name: client.name };
 }
 
-export async function sendProposalAs(actor: SendActor, id: string, to?: SendTo): Promise<SendResult> {
+export async function sendProposalAs(actor: SendActor, id: string, to?: SendTo, opts?: SendOpts): Promise<SendResult> {
   const { organizationId, userId, proposalScope } = actor;
   let p = await db.proposal.findFirst({
     where: { id, organizationId, ...proposalScope },
@@ -126,6 +173,10 @@ export async function sendProposalAs(actor: SendActor, id: string, to?: SendTo):
     if (!p) throw new Error("Not found");
   }
 
+  // What changed since the client last saw it, and whether a client who accepted is asked to accept the update.
+  const { change, signed, canReopen } = await sendPlan(p);
+  const reopen = canReopen && opts?.reaccept !== false;
+
   // Send the client email FIRST — only record the proposal as SENT if it
   // actually went out (with the transport retry from emailRetry.ts). If the
   // provider fails after retries, notifyProposalSent throws: we surface a clear
@@ -135,7 +186,15 @@ export async function sendProposalAs(actor: SendActor, id: string, to?: SendTo):
   // setups still mark the proposal SENT exactly as before.
   try {
     const { notifyProposalSent } = await import("@/lib/notify");
-    await notifyProposalSent({ proposalId: id });
+    await notifyProposalSent({
+      proposalId: id,
+      message: opts?.message ?? null,
+      // A signed proposal that stays signed is a copy, whatever changed — never "please accept".
+      change: signed && !reopen ? { ...change, kind: "same" } : change,
+      reaccept: reopen,
+      acceptedOn: p.acceptedAt,
+      copy: signed && !reopen,
+    });
   } catch (err) {
     // Not marking SENT. The contractor gets the friendly line; the cause goes to the log.
     logServerError("proposals.sendProposal:email", err, { kind: "action", organizationId });
@@ -146,15 +205,29 @@ export async function sendProposalAs(actor: SendActor, id: string, to?: SendTo):
 
   // A send again never undoes what the client did (2026-10-23): one they have opened stays VIEWED, and a signed
   // contract keeps its status — the menu's Send to client used to turn an accepted proposal back into SENT.
-  const signed = p.status === "ACCEPTED" || p.status === "COMPLETED" || p.status === "PAID";
-  const keep = signed || p.status === "VIEWED";
+  // THE ONE EXCEPTION IS AN UPDATE THEY MUST ACCEPT (owner, 2026-11-28): it waits for them again — SENT, the earlier
+  // acceptance kept in the activity line below. Money they paid stays paid (the stages keep their status) and the job
+  // stays; accepting the update makes no second job (lib/jobFromProposal finds the one there).
+  const keep = (signed && !reopen) || p.status === "VIEWED";
+  const status = reopen ? "SENT" : keep ? p.status : "SENT";
   await db.proposal.update({
     where: { id },
-    data: keep ? { sentAt: new Date() } : { status: "SENT", sentAt: new Date() },
+    data: reopen
+      ? { status: "SENT", sentAt: new Date(), acceptedAt: null, acceptedIp: null }
+      : keep
+        ? { sentAt: new Date() }
+        : { status: "SENT", sentAt: new Date() },
   });
   await snapshotProposal(id, "sent");
   // A re-send of an already sent proposal is not a second activation.
   if (!p.sentAt) trackActivation("proposal_sent", organizationId);
+  const who = p.client?.name ?? p.client?.email ?? "client";
+  const moved =
+    change.kind === "discount" && change.was != null
+      ? ` with a ${money(change.off)} discount (was ${money(change.was)}, now ${money(change.now)})`
+      : change.kind === "updated" && change.was != null && Math.round(change.was * 100) !== Math.round(change.now * 100)
+        ? ` (was ${money(change.was)}, now ${money(change.now)})`
+        : "";
   await db.activityEvent.create({
     data: {
       organizationId,
@@ -162,13 +235,24 @@ export async function sendProposalAs(actor: SendActor, id: string, to?: SendTo):
       proposalId: id,
       clientId: p.clientId,
       kind: "SENT",
-      summary: `Sent "${p.title}" to ${p.client?.name ?? p.client?.email ?? "client"}`,
+      summary: reopen
+        ? `Sent the updated "${p.title}" to ${who}${moved} and asked them to accept it again${p.acceptedAt ? ` — they had accepted it on ${shortDay(p.acceptedAt)}` : ""}`
+        : isUpdate(change.kind) && !signed
+          ? `Sent the updated "${p.title}" to ${who}${moved}`
+          : `Sent "${p.title}" to ${who}`,
+      // The portal reads `change` for its "Updated" note; `accepted` keeps the earlier acceptance on record.
+      meta: JSON.stringify({
+        change: { kind: signed && !reopen ? "same" : change.kind, was: change.was, now: change.now, off: change.off },
+        reopened: reopen,
+        ...(reopen ? { accepted: { at: p.acceptedAt?.toISOString() ?? null, ip: p.acceptedIp ?? null } } : {}),
+        message: Boolean(opts?.message?.trim()),
+      }),
     },
   });
 
   // Follow-up scheduling stays best-effort — it must never undo a confirmed send. A signed contract sent
-  // again is a copy for the client's records, not an offer to chase.
-  if (!signed) {
+  // again is a copy for the client's records, not an offer to chase — unless it now waits for them again.
+  if (!signed || reopen) {
     try {
       const { scheduleFollowUpsFor } = await import("@/lib/followUps/engine");
       await scheduleFollowUpsFor(id, "SENT");
@@ -179,5 +263,13 @@ export async function sendProposalAs(actor: SendActor, id: string, to?: SendTo):
 
   revalidate(["/dashboard/proposals", `/dashboard/proposals/${id}`, p.clientId ? `/dashboard/clients/${p.clientId}` : null]);
   // Where it went, so the screen can say it: null = marked sent, nothing mailed.
-  return { ok: true, to: p.client?.email ?? null, clientId: p.clientId, client: p.client?.name ?? null };
+  return { ok: true, to: p.client?.email ?? null, clientId: p.clientId, client: p.client?.name ?? null, status, change: signed && !reopen ? "same" : change.kind, reopened: reopen };
+}
+
+function money(n: number): string {
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: n % 1 === 0 ? 0 : 2 }).format(n);
+}
+
+function shortDay(d: Date): string {
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(d);
 }

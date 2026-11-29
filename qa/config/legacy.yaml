@@ -313,6 +313,7 @@ scripts:
   - { file: lead-reroute-test.ts, suite: logic, kind: check, status: live }
   - { file: lead-scope.check.ts, suite: logic, kind: check, status: live }
   - { file: likeForLike.check.ts, suite: logic, kind: check, status: live }
+  - { file: proposal-send-smart.check.ts, suite: logic, kind: check, status: live, note: "the smart send (2026-11-28, owner: \"if its discount then say hay here is discount for you … when sanding invoice show pre view before\" + \"he need to reaccepted updated client\"): what changed since the client last saw it, the ready message that fits, the discount / update / copy email, the invoice's own words with the bank details after them, the client's text and the page's Updated note." }
   - { file: roof-photo-material.check.ts, suite: logic, kind: check, status: live, note: "the roof report's material read off its cover photo when EagleView names none (2026-11-27, owner: \"if its tile roof then suggest tile material or make smart\"): only a sure answer on the list is used, a guess / unknown / flat membrane says nothing, every word lands on the system the estimator prices, one kept row a roof." }
   - { file: lowSlope.check.ts, suite: logic, kind: check, status: live }
   - { file: models.check.ts, suite: logic, kind: check, status: live }

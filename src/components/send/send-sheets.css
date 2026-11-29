@@ -1,0 +1,94 @@
+/* THE SEND BOX AND THE INVOICE PREVIEW (2026-11-28) — see ProposalSendSheet.tsx and InvoicePreviewSheet.tsx.
+ *
+ * Global and prefixed `snd-`, for the reason blueprint-sheet.css gives: both sheets portal to <body> inside `.bps`, so
+ * a page's CSS module could not reach them. Every colour is a sheet token (`--bps-*`).
+ */
+
+.snd-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.snd-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.snd-row > .bps-fld { flex: 1 1 200px; }
+
+/* What changed since the client last saw it — the line that makes the send "smart". */
+.snd-change {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1.5px solid var(--bps-hair);
+  border-radius: var(--bps-radius);
+  box-shadow: inset 3px 0 0 var(--bps-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--bps-ink);
+}
+.snd-change b { font-weight: 800; }
+.snd-change--discount {
+  border-color: var(--bps-success);
+  box-shadow: inset 3px 0 0 var(--bps-success);
+  background: color-mix(in srgb, var(--bps-success) 8%, transparent);
+}
+.snd-change--updated { border-color: var(--bps-blue); box-shadow: inset 3px 0 0 var(--bps-blue); }
+.snd-change--signed { border-color: var(--bps-warning); box-shadow: inset 3px 0 0 var(--bps-warning); }
+
+/* "Ask Jane to accept the update" — a 44px row, the box and its words both the target. */
+.snd-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--bps-ink);
+  border-radius: var(--bps-radius);
+  cursor: pointer;
+}
+.snd-check input { width: 18px; height: 18px; margin: 1px 0 0; flex: 0 0 auto; accent-color: var(--bps-blue); }
+.snd-check b { display: block; font-size: 13px; font-weight: 800; }
+.snd-check span span { display: block; margin-top: 2px; font-size: 12px; color: var(--bps-muted); }
+
+.snd-msg { min-height: 150px; line-height: 1.5; }
+
+/* Who it goes to, the amount, the text. */
+.snd-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 12.5px; }
+.snd-facts dt {
+  font-family: var(--bps-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--bps-muted);
+  padding-top: 2px;
+}
+.snd-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.snd-facts .snd-sms { display: block; margin-top: 2px; color: var(--bps-muted); font-size: 12px; }
+
+/* The email itself. */
+.snd-mail { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.snd-mail-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 10px; }
+.snd-subj { font-weight: 800; font-size: 13.5px; overflow-wrap: anywhere; }
+.snd-frame {
+  display: block;
+  width: 100%;
+  height: 460px;
+  border: 1.5px solid var(--bps-hair);
+  border-radius: var(--bps-radius);
+  background: var(--bps-paper);
+}
+.snd-frame.is-stale { opacity: 0.55; transition: opacity 0.15s; }
+.snd-toggle {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--bps-blue);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.snd-toggle:disabled { color: var(--bps-muted); cursor: default; }
+.snd-step { font-family: var(--bps-mono); font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--bps-muted); }
+
+@media (max-width: 768px) {
+  .snd-stack .bps-chip { height: 44px; }
+  .snd-frame { height: 380px; }
+}
