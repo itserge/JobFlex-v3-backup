@@ -26,7 +26,7 @@ import { friendlyAIError, getOpenAI, isOpenAIEnabled, resolveOpenAIModel, sampli
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { notePaidCall } from "@/lib/trialMeter";
 import { readDeskSettings, saveDeskSettings } from "@/lib/aiDesk/numbers";
-import { cleanWebsiteRead, pageWords, siteName, sitePages, WEBSITE_PREVIEW_MS, WEBSITE_SYSTEM, websitePreviewRows, websitePrompt, type WebsitePreview } from "@/lib/aiDesk/website";
+import { appScripts, cleanWebsiteRead, headFacts, pageWords, scriptWords, siteName, sitePages, WEBSITE_PREVIEW_MS, WEBSITE_SYSTEM, websitePreviewRows, websitePrompt, type WebsitePreview } from "@/lib/aiDesk/website";
 import { siteUrl } from "@/lib/subFinder/email";
 import { db } from "@/lib/db";
 import { toE164 } from "@/lib/phone";
@@ -104,14 +104,33 @@ async function readSite(organizationId: string, actorId: string, facts: CompanyF
   const home = await pageText(start);
   if (!home) return { ok: false, error: `${siteName(start)} didn't open from here — check the address, or describe your business in the box instead.` };
   const more = (await Promise.all(sitePages(home.html, home.url, 3).map((u) => pageText(u)))).filter((x): x is { url: string; html: string } => !!x);
-  const pages = [home, ...more].map((x) => ({ url: x.url, text: pageWords(x.html) })).filter((x) => x.text.length > 80);
-  if (!pages.length) return { ok: false, error: `${siteName(start)} opened, but there were no words on it to read — describe your business in the box instead.` };
+  const read = [home, ...more].map((x) => ({ url: x.url, text: pageWords(x.html) })).filter((x) => x.text.length > 80);
+  // A SITE DRAWN BY JAVASCRIPT (2026-11-28, owner on epoxyfoxflooring.com): its pages come back empty. What the head
+  // gives search engines is read for every site; the site's own script file only when the pages had (almost) no words.
+  const head = headFacts(home.html);
+  const thin = read.reduce((n, p) => n + p.text.length, 0) < 400;
+  let drawn = "";
+  if (thin) {
+    for (const src of appScripts(home.html, home.url, 2)) {
+      const js = await pageText(src, { script: true });
+      drawn = [drawn, js ? scriptWords(js.html) : ""].filter(Boolean).join("\n");
+      if (drawn.length > 4000) break;
+    }
+  }
+  const pages = [
+    ...(head.length > 40 ? [{ url: `${home.url} (what the site tells search engines)`, text: head }] : []),
+    ...read,
+    ...(drawn.length > 80 ? [{ url: `${home.url} (the words its pages show, from the site's script)`, text: drawn }] : []),
+  ];
+  if (!read.length && !drawn && head.length <= 40) return { ok: false, error: `${siteName(start)} opened, but there were no words on it to read — describe your business in the box instead.` };
   try {
     const { text, name, kind } = cleanWebsiteRead(await askJson(WEBSITE_SYSTEM, websitePrompt(facts.name, pages), 0.2));
     if (!text) return { ok: false, error: `${siteName(start)} doesn't say much about the business — describe it in the box instead.` };
     void notePaidCall("openai", "desk-website", { orgId: organizationId }).catch(() => null);
-    await logActivity({ organizationId, actorId, kind: TRAIL_KINDS.SETTINGS, summary: `Read ${siteName(home.url)} for the AI desk's description (${pages.length} page${pages.length === 1 ? "" : "s"})` });
-    return { ok: true, text, name, kind, site: siteName(home.url), pages: pages.length };
+    // The pages of the site itself (a JavaScript-drawn one is one page); the head and the script are not pages.
+    const count = Math.max(read.length, 1);
+    await logActivity({ organizationId, actorId, kind: TRAIL_KINDS.SETTINGS, summary: `Read ${siteName(home.url)} for the AI desk's description (${count} page${count === 1 ? "" : "s"}${drawn ? ", drawn by JavaScript" : ""})` });
+    return { ok: true, text, name, kind, site: siteName(home.url), pages: count };
   } catch (err) {
     return { ok: false, error: friendlyAIError(err, "reading your website") };
   }
