@@ -92,3 +92,29 @@
   .snd-stack .bps-chip { height: 44px; }
   .snd-frame { height: 380px; }
 }
+
+/* TWO COLUMNS WHEN THE SHEET HAS ROOM (owner, 2026-11-29: "too small pop out for email, make smart"). The sheets open
+ * as wide as the window allows; a container query on the sheet's own width — not the window's — decides, so the
+ * project page's side panel (at most 704px) and a phone stay one column with "Preview the email", and a desk gets the
+ * words on the left and the email on the right, always shown and following the typing. */
+.snd-split { container-type: inline-size; min-width: 0; }
+.snd-split-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.snd-mail-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.snd-col-mail.is-collapsed .snd-mail-body { display: none; }
+.snd-mail-k {
+  font-family: var(--bps-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--bps-muted);
+}
+
+@container (min-width: 900px) {
+  .snd-split-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 24px; }
+  .snd-col-mail { position: sticky; top: 0; }
+  .snd-col-mail.is-collapsed .snd-mail-body { display: flex; }
+  .snd-split .snd-toggle { display: none; }
+  .snd-split .snd-frame { height: min(calc(100vh - 290px), 820px); min-height: 420px; }
+  .snd-split .snd-msg { min-height: 260px; }
+}
