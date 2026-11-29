@@ -50,6 +50,7 @@ import { buildPortalPayModel } from "@/lib/payments/portalModel";
 import { syncLoanForPublicId } from "@/lib/financing/service";
 import { formatAvg, orgPublicRating, publicReviewsPath } from "@/lib/reviews/publicSummary";
 import { StarsInline } from "@/components/reviews/StarsInline";
+import { updateNote } from "@/lib/proposals/sendChange";
 import { PortalActions } from "./portal-actions";
 import { PortalPayment } from "./portal-payment";
 import { PortalReveal } from "./portal-reveal";
@@ -95,6 +96,7 @@ export default async function PublicProposalPortal({
       lineItems: { orderBy: { position: "asc" } },
       installments: { orderBy: { position: "asc" } },
       changeOrders: { where: { status: { in: ["SENT", "APPROVED"] } }, orderBy: { createdAt: "asc" }, select: { id: true, number: true, title: true, status: true, total: true, amount: true, publicToken: true } },
+      discounts: { take: 1, select: { label: true } },
       client: true,
       organization: {
         // paymentSettingsJson decides WHICH pay buttons this client is offered:
@@ -193,6 +195,13 @@ export default async function PublicProposalPortal({
   const org = proposal.organization;
   // What the client can pay, and how — resolved once, shared by both trees.
   const payModel = await buildPortalPayModel(publicId, proposal, org, { money, longDate });
+  // SENT AGAIN, UPDATED (2026-11-28): while it waits for them, the page says what the email said — "Updated — a
+  // discount for you", was / now — from the last send's activity line (lib/proposals/sendCore).
+  const lastSend = await db.activityEvent
+    .findFirst({ where: { proposalId: proposal.id, kind: "SENT" }, orderBy: { createdAt: "desc" }, select: { meta: true } })
+    .catch(() => null);
+  const update = updateNote(lastSend?.meta, proposal.status, money);
+  const discountTotal = proposal.discountTotal > 0 ? proposal.discountTotal : 0;
   // The contractor's public standing (not-hidden reviews only), under their
   // name in the header, linking to /r/<slug>. Absent when there is none —
   // "no reviews" has no place on a sales document.
@@ -239,6 +248,7 @@ export default async function PublicProposalPortal({
     terms: orgTerms,
     rating,
     pictures,
+    update,
   });
 
   return (
@@ -303,6 +313,13 @@ export default async function PublicProposalPortal({
               <div className="total"><span>Total</span><b>{money(proposal.total)}</b></div>
               <div><span>Valid until</span><b>{longDate(proposal.validUntil)}</b></div>
             </div>
+            {update ? (
+              <div className={`pv-upd pv-upd--${update.kind}`} role="note" data-proposal-update={update.kind}>
+                <b>{update.title}</b>
+                {update.figures ? <span className="pv-upd-fig">{update.figures}</span> : null}
+                <span>{update.ask}</span>
+              </div>
+            ) : null}
 
             {sceneShot && (
               <FenceSceneFigure className="pv-scene" src={sceneShot.src} poster={sceneShot.poster ?? null} caption={sceneShot.caption} facts={sceneShot.facts} />
@@ -392,6 +409,13 @@ export default async function PublicProposalPortal({
             })}
             <div className="pv-tot">
               <div className="pv-tot-r"><span>Subtotal</span><b>{money(proposal.subtotal)}</b></div>
+              {/* The order discount (2026-11-28): without its row the lines never added up to the total. */}
+              {discountTotal > 0 ? (
+                <div className="pv-tot-r pv-tot-r--off" data-proposal-discount>
+                  <span>{proposal.discounts[0]?.label?.trim() || "Discount"}</span>
+                  <b>{`−${money(discountTotal)}`}</b>
+                </div>
+              ) : null}
               {/* Always show the tax line — at 0% it reads "Tax · 0.0%" / $0. */}
               <div className="pv-tot-r">
                 <span>{`Tax · ${(proposal.taxRate * 100).toFixed(1)}%`}</span>

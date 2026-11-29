@@ -182,48 +182,15 @@ export function ProposalsContent({ rows, office = false }: { rows: ProposalRow[]
       <div id="pMatHost" data-island="materials"></div>
       {/* React island host — ChangeOrderSheet mounts here on "Change order". */}
       <div id="pCoHost" data-island="change-order"></div>
+      {/* React island hosts (2026-11-28) — the Send box and the invoice preview (components/send). Both portal to
+          <body>, so the hosts only own the React roots. */}
+      <div id="pSendHost" data-island="send"></div>
+      <div id="pInvHost" data-island="invoice-preview"></div>
 
       {/* DIALOGS — position:fixed overlays, so their place at the end of the
           fragment changes no layout. */}
-      <div className="mdl pmdl" id="sendMdl">
-        <div className="mdl-bg" data-mdl="send"></div>
-        <div className="mdl-box">
-          <div className="mdl-head mdl-head--row">
-            <span id="sendTitle">Send to client</span>
-            <button className="mdl-x" type="button" data-mdl="send" aria-label="Close dialog">
-              <svg className="ic">
-                <use href="#i-x" />
-              </svg>
-            </button>
-          </div>
-          <div className="mdl-body">
-            {/* A proposal with no client yet (owner, 2026-10-13): the send names
-                one — shown by the behavior module only for those. */}
-            <div className="mf is-hidden" id="sendNameRow">
-              <label className="mf-lbl" htmlFor="sendName">Client name</label>
-              <input className="mf-in" id="sendName" type="text" autoComplete="off" placeholder="Jane Cooper" />
-            </div>
-            <div className="mf">
-              <label className="mf-lbl" htmlFor="sendEmail">Client email</label>
-              <input className="mf-in" id="sendEmail" type="email" autoComplete="off" placeholder="client@example.com" />
-            </div>
-            {/* What the send actually does, in the drawing-annotation voice. */}
-            <div className="mf-note" id="sendNote"></div>
-            <div className="mf-err is-hidden" id="sendErr" role="alert"></div>
-          </div>
-          <div className="mdl-foot">
-            <button className="btn btn-ghost btn--sm" type="button" data-mdl="send">Cancel</button>
-            <button className="btn btn-primary btn--sm" type="button" id="sendOk">
-              <svg className="ic">
-                <use href="#i-send" />
-              </svg>
-              <span data-save-lbl>Send proposal</span>
-            </button>
-          </div>
-        </div>
-      </div>
 
-      {/* Send invoice — which rail the client pays on. Filled by the behavior module. */}
+      {/* Send invoice — which rail the client pays on; the rail opens the preview. Filled by the behavior module. */}
       <div className="mdl pmdl" id="invMdl">
         <div className="mdl-bg" data-mdl="inv"></div>
         <div className="mdl-box">

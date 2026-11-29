@@ -24,7 +24,8 @@
 import * as React from "react";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import { toast } from "@/components/ui/toast-store";
-import { getInvoiceOptions, sendInstallmentInvoice } from "@/actions/notify";
+import { getInvoiceOptions } from "@/actions/notify";
+import { InvoicePreviewSheet, type InvoiceAsk, type InvoiceSent } from "@/components/send/InvoicePreviewSheet";
 
 export interface InvoiceTarget {
   /** Proposal id — what the invoice is raised against. */
@@ -60,8 +61,9 @@ export function InvoiceSheet({
   const owed = targets.find((t) => t.id === proposalId)?.owed;
   const [method, setMethod] = React.useState<Method>("any");
   const [rails, setRails] = React.useState<{ card: boolean; bank: boolean } | null>(null);
-  const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState("");
+  /** The invoice before it goes (components/send/InvoicePreviewSheet) — it sends, this sheet only fills the ask. */
+  const [preview, setPreview] = React.useState<InvoiceAsk | null>(null);
 
   // The rails the shop can actually take money on, read once per opening.
   React.useEffect(() => {
@@ -82,57 +84,51 @@ export function InvoiceSheet({
   }, [open, rails]);
 
   const close = () => {
-    if (busy) return;
     setErr("");
     onClose();
   };
 
-  async function send() {
+  /** The form is filled: the preview opens in this sheet's place (2026-11-28) and sends from there. */
+  function review() {
     if (!proposalId) {
       setErr("Pick the proposal to invoice.");
       return;
     }
-    setBusy(true);
     setErr("");
-    try {
-      const res = await sendInstallmentInvoice(proposalId, null, method);
-      if (!res.ok) {
-        setErr(res.error ?? "The invoice could not be sent.");
-        return;
-      }
-      // Say what actually reached the client — a proposal with no email on
-      // file still raises the invoice, and the contractor should know.
-      const where = [res.email === "sent" ? "emailed" : null, res.sms === "sent" ? "texted" : null].filter(Boolean).join(" and ");
-      // The number is the row it just wrote into the Invoices tab — name it,
-      // so the contractor knows what to look for there.
-      toast.success(res.number ? `${res.number} sent` : "Invoice sent", `${res.label} · $${res.amount.toLocaleString("en-US")}${where ? ` · ${where}` : " · no contact on file"}`);
-      onSent?.();
-      onClose();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "The invoice could not be sent.");
-    } finally {
-      setBusy(false);
-    }
+    setPreview({ proposalId, installmentId: null, method });
+  }
+
+  function sent(res: InvoiceSent) {
+    // Say what actually reached the client — a proposal with no email on
+    // file still raises the invoice, and the contractor should know.
+    const where = [res.email === "sent" ? "emailed" : null, res.sms === "sent" ? "texted" : null].filter(Boolean).join(" and ");
+    // The number is the row it just wrote into the Invoices tab — name it,
+    // so the contractor knows what to look for there.
+    toast.success(res.number ? `${res.number} sent` : "Invoice sent", `${res.label} · $${res.amount.toLocaleString("en-US")}${where ? ` · ${where}` : " · no contact on file"}`);
+    setPreview(null);
+    onSent?.();
+    onClose();
   }
 
   return (
+    <>
     <BlueprintSheet
-      open={open}
+      open={open && !preview}
       onClose={close}
       title="Send an invoice"
       description="Bills the balance still owing on the proposal, on the rail you pick"
       width="min(420px, 100%)"
       footer={
         <>
-          <button className="bps-btn bps-btn--ghost" type="button" onClick={close} disabled={busy}>
+          <button className="bps-btn bps-btn--ghost" type="button" onClick={close}>
             Cancel
           </button>
-          <button className="bps-btn bps-btn--primary" type="button" onClick={() => void send()} disabled={busy || !proposalId}>
+          <button className="bps-btn bps-btn--primary" type="button" onClick={review} disabled={!proposalId} data-invoice-review>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M22 2L11 13" />
               <path d="M22 2l-7 20-4-9-9-4 20-7z" />
             </svg>
-            <span>{busy ? "Sending…" : "Send invoice"}</span>
+            <span>Preview invoice</span>
           </button>
         </>
       }
@@ -146,7 +142,7 @@ export function InvoiceSheet({
         <div className="bps-form">
           <label className="bps-fld bps-fld--wide">
             <span>Proposal</span>
-            <select className="bps-in" value={proposalId} onChange={(e) => setPicked(e.target.value)} disabled={busy}>
+            <select className="bps-in" value={proposalId} onChange={(e) => setPicked(e.target.value)}>
               {targets.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
@@ -162,7 +158,7 @@ export function InvoiceSheet({
 
           <label className="bps-fld bps-fld--wide">
             <span>Pay by</span>
-            <select className="bps-in" value={method} onChange={(e) => setMethod(e.target.value as Method)} disabled={busy}>
+            <select className="bps-in" value={method} onChange={(e) => setMethod(e.target.value as Method)}>
               {rails?.card !== false && <option value="card">Card</option>}
               {rails?.bank !== false && <option value="bank">Bank transfer</option>}
               <option value="any">Let the client choose</option>
@@ -177,5 +173,7 @@ export function InvoiceSheet({
         </div>
       )}
     </BlueprintSheet>
+    <InvoicePreviewSheet ask={open ? preview : null} onClose={() => setPreview(null)} onBack={() => setPreview(null)} onSent={sent} />
+    </>
   );
 }

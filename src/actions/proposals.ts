@@ -24,7 +24,11 @@ import { parseProposalPhotos } from "@/components/v3/proposals-c/types";
 import { trackActivation, trackProposalCreated } from "@/lib/activation-events";
 import { applyMemberDiscount } from "@/lib/servicePlanBook";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
-import { sendProposalAs, sendToInput } from "@/lib/proposals/sendCore";
+import { sendOptsInput, sendPlan, sendProposalAs, sendToInput } from "@/lib/proposals/sendCore";
+import type { SendChangeKind } from "@/lib/proposals/sendChange";
+import { MESSAGE_MAX, proposalMessages, type ReadyMessage } from "@/lib/proposals/sendMessages";
+import { toE164 } from "@/lib/phone";
+import { prettyPhone } from "@/lib/aiDesk/shared";
 import { snapshotProposal } from "@/lib/proposals/snapshot";
 
 const lineItemSchema = z.object({
@@ -467,10 +471,89 @@ export async function saveProposal(raw: unknown) {
   return { id: created.id, publicId: created.publicId };
 }
 
-export async function sendProposal(id: string, rawTo?: unknown) {
+/** `rawOpts` (2026-11-28): the Send box's message and its "ask them to accept again" — lib/proposals/sendCore. */
+export async function sendProposal(id: string, rawTo?: unknown, rawOpts?: unknown) {
   const { organizationId, user, proposalScope } = await requireProposalStaff();
   // The send itself lives in lib/proposals/sendCore (2026-11-04), shared with the JobFlex Assistant.
-  return sendProposalAs({ organizationId, userId: user.id, proposalScope }, id, sendToInput.parse(rawTo));
+  return sendProposalAs({ organizationId, userId: user.id, proposalScope }, id, sendToInput.parse(rawTo), sendOptsInput.parse(rawOpts));
+}
+
+const previewSendInput = z
+  .object({
+    message: z.string().max(MESSAGE_MAX).optional(),
+    reaccept: z.boolean().optional(),
+    email: z.string().trim().max(200).optional(),
+    name: z.string().trim().max(120).optional(),
+  })
+  .optional();
+
+/** What the Send box shows before anything goes (owner, 2026-11-28). */
+export interface ProposalSendPreview {
+  subject: string;
+  html: string;
+  to: string | null;
+  change: { kind: SendChangeKind; was: number | null; now: number; off: number; seenOn: string | null };
+  /** "no" — not accepted; "accepted" — accepted, and an update asks them again; "done" — finished or paid. */
+  signed: "no" | "accepted" | "done";
+  /** Accepted and changed: the box offers "ask them to accept the update". */
+  canReopen: boolean;
+  reaccept: boolean;
+  acceptedOn: string | null;
+  messages: ReadyMessage[];
+  suggested: string;
+  /** The words the preview used — the suggested ready message when the box sent none. */
+  message: string;
+  /** "A text with the link also goes to …" — null when no text goes. */
+  text: string | null;
+}
+
+/**
+ * THE SEND BOX'S PREVIEW — read only. What changed since the client last saw it, the ready messages that fit, and
+ * the email exactly as the send would build it (lib/notify proposalEmail) with the words in the box. Nothing is sent
+ * and nothing is written.
+ */
+export async function previewProposalSend(id: string, raw?: unknown): Promise<ProposalSendPreview> {
+  const { organizationId, proposalScope } = await requireProposalStaff();
+  const o = previewSendInput.parse(raw) ?? {};
+  const p = await db.proposal.findFirst({
+    where: { id, organizationId, ...proposalScope },
+    include: { client: true, organization: { select: { name: true, smsClientsOn: true } } },
+  });
+  if (!p) throw new Error("Not found");
+  const { change, signed, canReopen } = await sendPlan(p);
+  const reaccept = canReopen && o.reaccept !== false;
+  const copy = signed && !reaccept;
+  const told = copy ? { ...change, kind: "same" as const } : change;
+  const clientName = o.name?.trim() || p.client?.name || "";
+  const { previewProposalEmail, ownProposalTemplate, formatUSD } = await import("@/lib/notify");
+  const { appBaseUrl } = await import("@/lib/appUrl");
+  const template = await ownProposalTemplate(organizationId, {
+    client_name: clientName || "there",
+    total: formatUSD(p.total),
+    link: `${await appBaseUrl()}/portal/q/${p.publicId}`,
+    org: p.organization.name,
+    title: p.title,
+  });
+  const set = proposalMessages({ clientName, org: p.organization.name, title: p.title, change: told, reaccept, copy, template });
+  const message = o.message ?? set.messages.find((m) => m.id === set.suggested)?.body ?? "";
+  const mail = await previewProposalEmail({ proposalId: id, message, change: told, reaccept, acceptedOn: p.acceptedAt, copy, as: { email: o.email, name: o.name } });
+  if (!mail) throw new Error("Not found");
+  const day = (d: Date | null) => (d ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(d) : null);
+  const phone = toE164(p.client?.phone);
+  return {
+    subject: mail.subject,
+    html: mail.html,
+    to: mail.to,
+    change: { kind: told.kind, was: told.was, now: told.now, off: told.off, seenOn: day(told.seenAt) },
+    signed: !signed ? "no" : p.status === "ACCEPTED" ? "accepted" : "done",
+    canReopen,
+    reaccept,
+    acceptedOn: day(p.acceptedAt),
+    messages: set.messages,
+    suggested: set.suggested,
+    message,
+    text: phone && p.organization.smsClientsOn ? `A text with the link also goes to ${prettyPhone(phone)}, if they agreed to texts.` : null,
+  };
 }
 
 export type StatusResult =

@@ -3,7 +3,9 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { requireManager } from "@/lib/orgContext";
 import { sendPaymentReminder } from "@/lib/payments/reminders";
-import { sendInvoice, invoiceOptionsFor, type InvoiceMethod } from "@/lib/payments/invoices";
+import { z } from "zod";
+import { sendInvoice, invoiceOptionsFor, previewInvoice, type InvoiceMethod } from "@/lib/payments/invoices";
+import { MESSAGE_MAX } from "@/lib/proposals/sendMessages";
 // The customer/worker-facing senders live in src/lib/notify.ts (plain module,
 // not invokable as actions) and are called only from the guarded actions /
 // token-gated routes that own the resource. Only the payment reminder is
@@ -38,10 +40,20 @@ export async function setProposalReminders(proposalId: string, on: boolean | nul
   return { ok: true as const, remindersOn: on };
 }
 
-/** Invoice one stage (or the remaining balance) on a chosen rail — card, bank transfer, or the client's choice. */
-export async function sendInstallmentInvoice(proposalId: string, installmentId: string | null, method: InvoiceMethod) {
+const messageInput = z.string().max(MESSAGE_MAX).nullish();
+const methodInput = z.enum(["card", "bank", "any"]);
+
+/** Invoice one stage (or the remaining balance) on a chosen rail — card, bank transfer, or the client's choice.
+ *  `message` (2026-11-28): the words from the invoice preview's box; absent = the house line. */
+export async function sendInstallmentInvoice(proposalId: string, installmentId: string | null, method: InvoiceMethod, message?: string | null) {
   const { organizationId, user } = await requireManager();
-  return sendInvoice({ proposalId, installmentId, method, organizationId, actorId: user.id });
+  return sendInvoice({ proposalId, installmentId, method: methodInput.parse(method), organizationId, actorId: user.id, message: messageInput.parse(message) });
+}
+
+/** The invoice before it goes — the email, the text, the ready messages. Read only (lib/payments/invoices previewInvoice). */
+export async function previewInstallmentInvoice(proposalId: string, installmentId: string | null, method: InvoiceMethod, message?: string | null) {
+  const { organizationId } = await requireManager();
+  return previewInvoice({ proposalId, installmentId, method: methodInput.parse(method), organizationId, message: messageInput.parse(message) });
 }
 
 export async function getInvoiceOptions() {

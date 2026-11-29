@@ -25,6 +25,7 @@
 // can offer. The pay routes derive every amount server-side again.
 
 import type { PortalPayModel } from "@/lib/payments/portalModel";
+import type { UpdateNote } from "@/lib/proposals/sendChange";
 import { clientSplit, splitCaption } from "@/lib/pricing/markup";
 import { proposalLogoHref } from "@/lib/orgLogo";
 import { measureWords } from "@/lib/measureWords";
@@ -117,6 +118,11 @@ export type PortalView = {
   /** The client's own job in pictures — the fence's 3D and layout, the
    *  roof from the air (2026-09-23) — or none. */
   pictures: PortalPicture[];
+  /** The order discount as its own total row ("Thanksgiving discount", "−$500") — null when there is none. */
+  discountLabel: string | null;
+  discountAmount: string | null;
+  /** "Updated — a discount for you" while an updated proposal waits for them (lib/proposals/sendChange). */
+  update: UpdateNote | null;
 };
 
 /** The shape buildPortalView needs — structural, so this module never has to
@@ -127,6 +133,9 @@ type ProposalRow = {
   title: string;
   total: number;
   subtotal: number;
+  /** Absent on an older caller = no discount row. */
+  discountTotal?: number | null;
+  discounts?: Array<{ label: string }>;
   taxRate: number;
   taxTotal: number;
   description: string | null;
@@ -169,13 +178,17 @@ export function buildPortalView(
   proposal: ProposalRow,
   fmt: Fmt,
   /** Built by the caller, which already has the row + org connections. */
-  extras: { pay: PortalPayModel; terms: string; rating?: PortalRating | null; pictures?: PortalPicture[] },
+  extras: { pay: PortalPayModel; terms: string; rating?: PortalRating | null; pictures?: PortalPicture[]; update?: UpdateNote | null },
 ): PortalView {
   const { money, longDate } = fmt;
   const org = proposal.organization;
   const phone = org.phone?.trim() || null;
+  const discount = (proposal.discountTotal ?? 0) > 0 ? (proposal.discountTotal as number) : 0;
 
   return {
+    discountLabel: discount ? proposal.discounts?.[0]?.label?.trim() || "Discount" : null,
+    discountAmount: discount ? `−${money(discount)}` : null,
+    update: extras.update ?? null,
     pay: extras.pay,
     terms: extras.terms,
     rating: extras.rating ?? null,

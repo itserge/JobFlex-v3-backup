@@ -356,6 +356,13 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
                 <b>{view.validUntil}</b>
               </div>
             </div>
+            {view.update ? (
+              <div className={`mpc-upd mpc-upd--${view.update.kind}`} role="note" data-proposal-update={view.update.kind}>
+                <b>{view.update.title}</b>
+                {view.update.figures ? <span className="mpc-upd-fig">{view.update.figures}</span> : null}
+                <span>{view.update.ask}</span>
+              </div>
+            ) : null}
 
             {/* THE CLIENT'S OWN JOB IN PICTURES — the fence's 3D and traced
                 layout, the roof from the air with one pin on the house (never
@@ -474,6 +481,12 @@ export function MobileProposalClient({ view }: { view: PortalView }) {
                 <span>Subtotal</span>
                 <b>{view.subtotalLabel}</b>
               </div>
+              {view.discountLabel && view.discountAmount ? (
+                <div className="mpc-tot-r mpc-tot-r--off" data-proposal-discount>
+                  <span>{view.discountLabel}</span>
+                  <b>{view.discountAmount}</b>
+                </div>
+              ) : null}
               <div className="mpc-tot-r">
                 <span>{view.taxLabel}</span>
                 <b>{view.taxAmount}</b>
