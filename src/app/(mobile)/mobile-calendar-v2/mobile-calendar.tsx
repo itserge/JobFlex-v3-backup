@@ -2633,9 +2633,10 @@ function CalendarBoard({ book }: { book: CalendarBook }) {
               );
             })
           ) : (
-            <div className={styles.qempty}>
-              <div className={styles.emptyT}>Everyone has confirmed</div>
-              <div className={styles.emptyS}>All crew assignments have been accepted.</div>
+            // No request at all is not "everyone confirmed" (audit brief 06, DEL-004 — as the desk's Crew inbox).
+            <div className={styles.qempty} data-inbox-empty>
+              <div className={styles.emptyT}>No crew requests yet</div>
+              <div className={styles.emptyS}>When you put someone on a job, they get a request to accept in their worker portal. Their answers show here.</div>
             </div>
           )}
         </div>

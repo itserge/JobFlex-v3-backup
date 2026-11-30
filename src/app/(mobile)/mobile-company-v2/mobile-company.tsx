@@ -1518,10 +1518,11 @@ function CompanyBoard({ seed }: { seed: CompanySeed }) {
                 }}
               >
                 <span className={styles.tgTxt}>
-                  <span className={styles.tgT}>Publish public profile</span>
+                  {/* Said as it is (audit brief 06) — the desk's Company page says the same. */}
+                  <span className={styles.tgT}>Use these on the public profile when it launches</span>
                   <span className={styles.tgH}>
-                    When on, your customizations below appear on the public form. When off, the
-                    form falls back to JobFlex defaults.
+                    Coming soon — turning this on publishes nothing yet. Your public lead form keeps
+                    the JobFlex defaults until the public profile launches.
                   </span>
                 </span>
                 <span className={styles.tgl} />
