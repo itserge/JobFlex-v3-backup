@@ -112,6 +112,29 @@ export function visitKindFromTitle(title: string | null | undefined): VisitKind 
   return /tune/.test(t) ? "both" : "other";
 }
 
+/**
+ * ANOTHER TRADE'S VISIT (audit brief 05, 2026-11-30). The visit page is the HVAC one — the units on file and the
+ * tune-up readings — and the Calendar offered it on every appointment: a lawn job's "Visit page" asked for the
+ * thermostat, the filter and the blower. A visit is another trade's when the proposal it was booked from says so (its
+ * own `trade`, never a name matched), or when its title names lawn, roof, fence or deck work. A plan visit or a
+ * report on file is HVAC whatever the words. Returns the trade's word, or null for a visit the HVAC page fits.
+ */
+export function otherTradeOfVisit(input: { title?: string | null; proposalTrade?: string | null; planVisit?: boolean; report?: boolean }): string | null {
+  if (input.planVisit || input.report) return null;
+  const trade = (input.proposalTrade ?? "").trim().toLowerCase();
+  if (/^(hvac|heating|cooling)$/.test(trade)) return null;
+  if (/^(lawn|lawns|landscape|landscaping|yard)$/.test(trade)) return "Lawn";
+  if (/^(roof|roofs|roofing)$/.test(trade)) return "Roofing";
+  if (/^(fence|fences|fencing)$/.test(trade)) return "Fence";
+  if (/^(deck|decks|decking)$/.test(trade)) return "Deck";
+  const t = (input.title ?? "").toLowerCase();
+  if (/\blawn|\bmow|\byard\b|landscap/.test(t)) return "Lawn";
+  if (/\broof/.test(t)) return "Roofing";
+  if (/\bfenc/.test(t)) return "Fence";
+  if (/\bdeck\b/.test(t)) return "Deck";
+  return null;
+}
+
 export interface Finding {
   text: string;
   severity: "info" | "watch" | "fix" | "urgent";

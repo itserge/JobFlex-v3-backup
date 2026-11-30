@@ -57,55 +57,79 @@ import {
   type JobDetailRecord,
 } from "./job-detail-data";
 import { isPageLocked } from "@/lib/customPageAccess";
+import { wallInstant, wallParts, zoneName } from "@/lib/companyClock";
+import { DEFAULT_TIMEZONE } from "@/lib/usTimezone";
 
 const MONTHS = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/** "Aug 11" */
-function day(d: Date): string {
-  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+// ON THE COMPANY'S CLOCK (audit brief 05, CAL-001, 2026-11-30). These ran on the server's own clock — UTC on the
+// live site — so a roof dispatch the Calendar drew at 9:30 AM read 5:30 PM here, and a 5:15 PM deck install read
+// 1:15 AM the next day; "Add to schedule" on a job with no dates booked tomorrow 9:00–2:00 UTC (1:00–6:00 AM in
+// California). Every day and time on this page is now read on the company's clock (Organization.timezone), and the
+// dispatch lines say which clock that is. The stored instants never change.
+type Clock = { tz: string; zone: string; day(d: Date): string; dayYear(d: Date): string; clock(d: Date): string; sameDay(a: Date, b: Date): boolean; month(d: Date): number; date(d: Date): number };
+function clockOn(tz: string): Clock {
+  const at = (d: Date) => wallParts(d, tz);
+  const day = (d: Date) => {
+    const p = at(d);
+    return `${MONTHS[p.m - 1]} ${p.d}`;
+  };
+  return {
+    tz,
+    zone: zoneName(tz),
+    /** "Aug 11" */
+    day,
+    /** "Aug 11, 2026" */
+    dayYear: (d) => `${day(d)}, ${at(d).y}`,
+    /** "7:00 AM" */
+    clock: (d) => {
+      const { h, min } = at(d);
+      const ampm = h < 12 ? "AM" : "PM";
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      return `${h12}:${String(min).padStart(2, "0")} ${ampm}`;
+    },
+    sameDay: (a, b) => {
+      const x = at(a);
+      const y = at(b);
+      return x.y === y.y && x.m === y.m && x.d === y.d;
+    },
+    month: (d) => at(d).m,
+    date: (d) => at(d).d,
+  };
 }
-/** "Aug 11, 2026" */
-function dayYear(d: Date): string {
-  return `${day(d)}, ${d.getFullYear()}`;
-}
-/** "7:00 AM" */
-function clock(d: Date): string {
-  const h = d.getHours();
-  const m = d.getMinutes();
-  const ampm = h < 12 ? "AM" : "PM";
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${String(m).padStart(2, "0")} ${ampm}`;
-}
-function sameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
+/** The company's zone; an unreadable one falls back to the zone every company starts on. */
+async function companyClock(organizationId: string): Promise<Clock> {
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }).catch(() => null);
+  const tz = org?.timezone?.trim() || DEFAULT_TIMEZONE;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return clockOn(tz);
+  } catch {
+    return clockOn(DEFAULT_TIMEZONE);
+  }
 }
 
 /** Page head: the job's own span. */
-function headDates(startsAt: Date | null, endsAt: Date | null): string {
+function headDates(c: Clock, startsAt: Date | null, endsAt: Date | null): string {
   if (!startsAt && !endsAt) return "No dates yet";
-  if (startsAt && endsAt && !sameDay(startsAt, endsAt)) {
-    return `${day(startsAt)} → ${dayYear(endsAt)}`;
+  if (startsAt && endsAt && !c.sameDay(startsAt, endsAt)) {
+    return `${c.day(startsAt)} → ${c.dayYear(endsAt)}`;
   }
   const only = (startsAt ?? endsAt)!;
-  return dayYear(only);
+  return c.dayYear(only);
 }
 
 /** Overview's Dates cell — the same span, terser ("Aug 11 → 14"). */
-function fieldDates(startsAt: Date | null, endsAt: Date | null): string {
+function fieldDates(c: Clock, startsAt: Date | null, endsAt: Date | null): string {
   if (!startsAt && !endsAt) return "—";
-  if (startsAt && endsAt && !sameDay(startsAt, endsAt)) {
-    const tail =
-      startsAt.getMonth() === endsAt.getMonth() ? String(endsAt.getDate()) : day(endsAt);
-    return `${day(startsAt)} → ${tail}`;
+  if (startsAt && endsAt && !c.sameDay(startsAt, endsAt)) {
+    const tail = c.month(startsAt) === c.month(endsAt) ? String(c.date(endsAt)) : c.day(endsAt);
+    return `${c.day(startsAt)} → ${tail}`;
   }
-  return day((startsAt ?? endsAt)!);
+  return c.day((startsAt ?? endsAt)!);
 }
 
 /** WorkerProfile.specialties is a JSON array in a TEXT column. */
@@ -135,7 +159,7 @@ function telHref(phone: string | null): string | null {
  * 9:00–2:00, which is the span `scheduleJobFromTray` has always used for a job
  * dropped on the calendar with no time of its own.
  */
-function bookingWindow(startsAt: Date | null, endsAt: Date | null): JdBooking {
+function bookingWindow(c: Clock, startsAt: Date | null, endsAt: Date | null): JdBooking {
   const now = new Date();
   let start: Date;
   let end: Date;
@@ -146,30 +170,30 @@ function bookingWindow(startsAt: Date | null, endsAt: Date | null): JdBooking {
         ? new Date(endsAt)
         : new Date(start.getTime() + 4 * 60 * 60 * 1000);
   } else {
-    start = new Date(now);
-    start.setDate(start.getDate() + 1);
-    start.setHours(9, 0, 0, 0);
-    end = new Date(start);
-    end.setHours(14, 0, 0, 0);
+    // Tomorrow 9:00–2:00 on the company's clock (it was the server's: 9:00 UTC).
+    const today = wallParts(now, c.tz);
+    const tomorrow = new Date(Date.UTC(today.y, today.m - 1, today.d + 1));
+    const [y, m, d] = [tomorrow.getUTCFullYear(), tomorrow.getUTCMonth() + 1, tomorrow.getUTCDate()];
+    start = wallInstant(y, m, d, 9, 0, c.tz);
+    end = wallInstant(y, m, d, 14, 0, c.tz);
   }
-  const span = sameDay(start, end)
-    ? `${day(start)} · ${clock(start)} – ${clock(end)}`
-    : `${day(start)} ${clock(start)} → ${day(end)} ${clock(end)}`;
+  const span = c.sameDay(start, end)
+    ? `${c.day(start)} · ${c.clock(start)} – ${c.clock(end)}`
+    : `${c.day(start)} ${c.clock(start)} → ${c.day(end)} ${c.clock(end)}`;
   return { startsAtISO: start.toISOString(), endsAtISO: end.toISOString(), label: span };
 }
 
 /** One event's date line — "Aug 11 · 7:00 AM". */
-function eventWhen(startsAt: Date): string {
-  return `${day(startsAt)} · ${clock(startsAt)}`;
+function eventWhen(c: Clock, startsAt: Date): string {
+  return `${c.day(startsAt)} · ${c.clock(startsAt)}`;
 }
 
 /** Its second line: the author's note if there is one, else the span. */
-function eventMeta(startsAt: Date, endsAt: Date, notes: string | null): string | null {
+function eventMeta(c: Clock, startsAt: Date, endsAt: Date, notes: string | null): string | null {
   const trimmed = notes?.trim();
-  if (trimmed) return trimmed;
-  return sameDay(startsAt, endsAt)
-    ? `until ${clock(endsAt)}`
-    : `until ${day(endsAt)} · ${clock(endsAt)}`;
+  const until = c.sameDay(startsAt, endsAt) ? `until ${c.clock(endsAt)}` : `until ${c.day(endsAt)} · ${c.clock(endsAt)}`;
+  // The span and its clock, always: the note used to replace them, and the line named no zone at all.
+  return [`${until} ${c.zone}`, trimmed].filter(Boolean).join(" · ");
 }
 
 /**
@@ -194,6 +218,7 @@ async function trailFor(
   jobId: string,
   proposalId: string | null,
   opts: { noMoney: boolean },
+  clk: Clock,
 ): Promise<{ rows: JdTrailRow[]; photoBy: Map<string, JdWho>; expenseBy: Map<string, JdWho> }> {
   const photoBy = new Map<string, JdWho>();
   const expenseBy = new Map<string, JdWho>();
@@ -225,7 +250,7 @@ async function trailFor(
           /* a row without readable meta is still a row */
         }
       }
-      return { id: e.id, kind: e.kind, summary: e.summary, at: eventWhen(e.createdAt), who };
+      return { id: e.id, kind: e.kind, summary: e.summary, at: eventWhen(clk, e.createdAt), who };
     });
     return { rows, photoBy, expenseBy };
   } catch {
@@ -350,6 +375,7 @@ export async function loadJobDetail(
     },
   });
   if (!job || job.organizationId !== organizationId) return null;
+  const clk = await companyClock(organizationId);
 
   // The assign control's candidates: the org's roster minus whoever is already
   // on this job. A worker who DECLINED the org invite is not on the team, so
@@ -372,8 +398,8 @@ export async function loadJobDetail(
   const events: JdEvent[] = job.events.map((e) => ({
     id: e.id,
     title: e.title,
-    when: eventWhen(e.startsAt),
-    meta: eventMeta(e.startsAt, e.endsAt, e.notes),
+    when: eventWhen(clk, e.startsAt),
+    meta: eventMeta(clk, e.startsAt, e.endsAt, e.notes),
   }));
 
   const crew: JdCrew[] = job.assignments.map((a) => ({
@@ -459,14 +485,14 @@ export async function loadJobDetail(
     title: c.title,
     meta:
       (c.reason ?? c.description)?.trim() ||
-      (c.status === "APPROVED" && c.approvedName ? `approved by ${c.approvedName}` : `logged ${day(c.createdAt)}`),
+      (c.status === "APPROVED" && c.approvedName ? `approved by ${c.approvedName}` : `logged ${clk.day(c.createdAt)}`),
     // Tax-inclusive when itemized; the legacy signed amount otherwise.
     amount: c.total ?? c.amount,
     state: CHANGE_STATE[c.status] ?? "draft",
     publicToken: c.publicToken,
   }));
 
-  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: false });
+  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: false }, clk);
 
   const photos: JdPhoto[] = job.photos.map((p) => ({
     id: p.id,
@@ -474,14 +500,14 @@ export async function loadJobDetail(
     url: mediaHref(p.url) ?? p.url,
     kind: p.kind ? p.kind.charAt(0) + p.kind.slice(1).toLowerCase() : "Photo",
     media: mediaOf(p).media,
-    caption: p.caption?.trim() || `Added ${day(p.createdAt)}`,
+    caption: p.caption?.trim() || `Added ${clk.day(p.createdAt)}`,
     by: trail.photoBy.get(p.id) ?? null,
   }));
 
   const expenses: JdExpense[] = job.expenses.map((e) => ({
     id: e.id,
     vendor: e.category,
-    meta: e.note?.trim() || `logged ${day(e.createdAt)}`,
+    meta: e.note?.trim() || `logged ${clk.day(e.createdAt)}`,
     amount: e.amount,
     status: e.status,
     paidBy: e.paidBy,
@@ -499,9 +525,9 @@ export async function loadJobDetail(
     id: job.id,
     title: job.title,
     status: STATUS_TO_KEY[job.status] ?? "sch",
-    dates: headDates(job.startsAt, job.endsAt),
+    dates: headDates(clk, job.startsAt, job.endsAt),
     undated: !job.startsAt && !job.endsAt,
-    fieldDates: fieldDates(job.startsAt, job.endsAt),
+    fieldDates: fieldDates(clk, job.startsAt, job.endsAt),
     clientName: job.client?.name ?? null,
     scopeOfWork: job.scopeOfWork?.trim() || null,
     notes: job.notes?.trim() || null,
@@ -541,7 +567,7 @@ export async function loadJobDetail(
     loadedAt: job.materialsLoadedAt ? job.materialsLoadedAt.toISOString() : null,
     picked: pickedRows(cost),
     roster,
-    booking: bookingWindow(job.startsAt, job.endsAt),
+    booking: bookingWindow(clk, job.startsAt, job.endsAt),
     canWrite: isOwnerOrManager(role),
     canPhotos: isOwnerOrManager(role),
     viewer: "manager",
@@ -607,6 +633,7 @@ async function loadWorkerScoped(
     },
   });
   if (!job) return null;
+  const clk = await companyClock(organizationId);
 
   const addressLine =
     [job.client?.address, job.client?.city, job.client?.state, job.client?.zip]
@@ -617,8 +644,8 @@ async function loadWorkerScoped(
   const events: JdEvent[] = job.events.map((e) => ({
     id: e.id,
     title: e.title,
-    when: eventWhen(e.startsAt),
-    meta: eventMeta(e.startsAt, e.endsAt, e.notes),
+    when: eventWhen(clk, e.startsAt),
+    meta: eventMeta(clk, e.startsAt, e.endsAt, e.notes),
   }));
 
   const crew: JdCrew[] = job.assignments.map((a) => ({
@@ -635,7 +662,7 @@ async function loadWorkerScoped(
   }));
 
   // The crew's trail: who did what on the job, minus the rows that name money.
-  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: true });
+  const trail = await trailFor(organizationId, job.id, job.proposalId, { noMoney: true }, clk);
   const pickTrade = job.proposal ? linkedTradeOf({ ...job.proposal, inventoryLinked: job.proposalId ? ((await inventoryLinkOf(organizationId, [job.proposalId])).get(job.proposalId) ?? null) : null }) : null;
 
   const photos: JdPhoto[] = job.photos.map((p) => ({
@@ -644,7 +671,7 @@ async function loadWorkerScoped(
     url: mediaHref(p.url) ?? p.url,
     kind: p.kind ? p.kind.charAt(0) + p.kind.slice(1).toLowerCase() : "Photo",
     media: mediaOf(p).media,
-    caption: p.caption?.trim() || `Added ${day(p.createdAt)}`,
+    caption: p.caption?.trim() || `Added ${clk.day(p.createdAt)}`,
     by: trail.photoBy.get(p.id) ?? null,
   }));
 
@@ -657,9 +684,9 @@ async function loadWorkerScoped(
     // The crew calls the rep first (2026-11-10) — the one office line the crew must read before starting.
     callFirst: await callFirstOf(organizationId, job.proposalId),
     status: STATUS_TO_KEY[job.status] ?? "sch",
-    dates: headDates(job.startsAt, job.endsAt),
+    dates: headDates(clk, job.startsAt, job.endsAt),
     undated: !job.startsAt && !job.endsAt,
-    fieldDates: fieldDates(job.startsAt, job.endsAt),
+    fieldDates: fieldDates(clk, job.startsAt, job.endsAt),
     clientName: job.client?.name ?? null,
     scopeOfWork: job.scopeOfWork?.trim() || null,
     notes: job.notes?.trim() || null,
@@ -694,7 +721,7 @@ async function loadWorkerScoped(
     roster: [],
     // Never read — `canWrite` is false, so nothing on this edition books
     // anything — but the shape is the shape.
-    booking: bookingWindow(job.startsAt, job.endsAt),
+    booking: bookingWindow(clk, job.startsAt, job.endsAt),
     canWrite: false,
     // A worker only reaches this loader through their own assignment, and the
     // crew documents the work: photos are theirs to add (upload re-checks the

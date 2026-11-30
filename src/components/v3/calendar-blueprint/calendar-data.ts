@@ -67,6 +67,12 @@ export type CalEvent = {
   member?: boolean;
   leadId?: string;
   clientId?: string;
+  /** Appointment only — the proposal it was booked from (its own `proposalId`, never matched by name): the sheet
+   *  opens it (audit brief 05, 2026-11-30). */
+  proposalId?: string;
+  /** Appointment only — another trade's visit (lib/equipment otherTradeOfVisit: "Lawn", "Roofing"…): the HVAC
+   *  visit page (equipment and tune-up readings) is not offered for it. */
+  otherTrade?: string;
   /** The AI desk call that booked it. */
   callSid?: string;
   /**
