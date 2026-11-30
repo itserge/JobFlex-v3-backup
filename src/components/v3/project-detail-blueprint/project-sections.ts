@@ -121,7 +121,7 @@ export function sectionOfItem(item: Pick<OvItem, "key" | "act" | "alt">): WorkSe
   return null;
 }
 
-export type Waiting = { n: number; tone: "red" | "amber" | null; first: OvItem | null };
+export type Waiting = { n: number; tone: "red" | "amber" | null; first: OvItem | null; keys?: string[] };
 
 /** How many of the "Do now" rows (the ones not put off with "Not now") wait in each section; the control panel counts them all. */
 export function waitingBySection(overview: Overview | null | undefined, snoozes: Snoozes = {}): Record<SectionId, Waiting> {
@@ -131,6 +131,7 @@ export function waitingBySection(overview: Overview | null | undefined, snoozes:
   const add = (id: SectionId, x: OvItem) => {
     const w = out[id];
     w.n++;
+    (w.keys ??= []).push(x.key);
     if (x.tone === "red") w.tone = "red";
     else if (!w.tone) w.tone = "amber";
     // the most urgent row first: red before amber, then the Overview's own order
@@ -317,14 +318,38 @@ function buyingTile(x: TileInput): Tile {
   const subs = x.subs ? (quotes.length ? `Quotes: ${join([asked ? `${asked} asked` : null, quoted ? `${quoted} in` : null, hired ? `${hired} hired` : null]) || plural(quotes.length, "quote")}` : "No quotes asked yet") : null;
   const busy = !!(toBuy || onWay || quotes.length);
   const lines = [order, subs].filter(Boolean) as string[];
+  // THE DECISIONS FIRST (audit brief 07, UI-001, 2026-11-30): with a payment to record and a quote to compare, the
+  // card's bold line read "Nothing to order yet" under a "2 need you" badge. When something waits here, the headline
+  // names it ("Payment to record · quote to compare"); the materials and quotes status stay below. Opening the card
+  // only shows the work — recording a payment or awarding a quote keeps its own button.
+  const decisions = buyingDecisions(x.waiting.buying.keys ?? []);
   return {
     id: "buying",
     name: SECTION_NAME.buying,
     ...toned(x.waiting.buying, { tone: busy ? "go" : "idle", state: busy ? "Under way" : "Nothing yet" }),
-    headline: lines[0] ?? "Nothing to order yet",
-    lines: lines.slice(1),
+    headline: decisions ?? lines[0] ?? "Nothing to order yet",
+    lines: decisions ? lines : lines.slice(1),
     bar: null,
   };
+}
+
+/** "Payment to record · quote to compare" — what waits on Buying & subs, by its Do now rows' kinds, in the order the
+ *  office acts on them; null when nothing waits there. */
+export function buyingDecisions(keys: readonly string[]): string | null {
+  const kinds = new Set(keys.map((k) => k.split(":")[0]));
+  const said = [
+    kinds.has("sub-pay") ? "payment to record" : null,
+    kinds.has("sub-inv") ? "invoice to review" : null,
+    kinds.has("quotes-in") ? "quote to compare" : null,
+    kinds.has("contract-send") ? "contract to send" : null,
+    kinds.has("contract") ? "contract to get signed" : null,
+    kinds.has("order") ? "materials to order" : null,
+    kinds.has("delivery") ? "delivery running late" : null,
+    kinds.has("quotes-overdue") ? "quote overdue" : null,
+  ].filter((w): w is string => !!w);
+  if (!said.length) return null;
+  const line = said.slice(0, 3).join(" · ");
+  return line.charAt(0).toUpperCase() + line.slice(1) + (said.length > 3 ? ` · ${said.length - 3} more` : "");
 }
 
 function moneyTile(x: TileInput): Tile {
