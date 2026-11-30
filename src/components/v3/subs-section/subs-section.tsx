@@ -16,6 +16,7 @@ import { SheetsOnTheSide } from "@/components/ui/BlueprintSheet";
 import { RequestSheet, newRequestDraft, planFilesOf, requestDraftFor, type RequestDraft } from "@/components/v3/project-links/request-sheet";
 import type { ContractorRow, DocRow } from "@/lib/projectSubs/server";
 import { QUOTE_LABEL, contractorFlags, dollars, insuranceWords, quoteStatusOf, requestNo } from "@/lib/projectSubs/shared";
+import { QUOTES_LIST_KEY, quotesReturnHref } from "@/lib/projectSubs/quotesPlace";
 import { SubsFind } from "./subs-find";
 import { SubsContracts } from "./subs-contracts";
 import { SubsInvoices, SubsPayments } from "./subs-invoices";
@@ -42,6 +43,18 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [tab, setTab] = useState<SubsTab>(initialInvoice ? "invoices" : initialTab);
+  // "Quotes & Proposals" goes back to the queue as it was left in this tab — its status, trade, project, amount,
+  // date and sort (audit CON-002, 2026-11-30; lib/projectSubs/quotesPlace). Nothing kept: the whole queue.
+  const [quotesHref, setQuotesHref] = useState(hrefs.quotes);
+  useEffect(() => {
+    try {
+      const kept = quotesReturnHref(window.sessionStorage.getItem(QUOTES_LIST_KEY), hrefs.quotes);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from this tab's storage after hydration
+      if (kept) setQuotesHref(kept);
+    } catch {
+      /* storage off: the whole queue */
+    }
+  }, [hrefs.quotes]);
   // The page's note keeps the whole of what happened; the invoice's panel says the part its blocks do not.
   const [note, setNote] = useState<string | null>(initialNews?.note ?? initialNews?.words ?? null);
   // Back from Stripe's card page: the payment is recorded (the page did it); the address loses Stripe's session so a
@@ -108,7 +121,7 @@ export function SubsSection({ read, canManage, initialTab, hrefs, signerName = "
           <a className={h.btnSm} href={hrefs.directory} style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
             Company directory
           </a>
-          <a className={h.btnSm} href={hrefs.quotes} style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
+          <a className={h.btnSm} href={quotesHref} style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }} data-subs-quotes-link>
             Quotes &amp; Proposals
           </a>
           {canManage ? (

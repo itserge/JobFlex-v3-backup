@@ -8,6 +8,7 @@ import { isOwnerOrManager, requireOrg, NoOrgError, UnauthorizedError } from "@/l
 import { companyQuotes } from "@/lib/projectSubs/server";
 import { inboundReview } from "@/lib/subInbound/server";
 import { QuotesPage } from "@/components/v3/subs-company/quotes-page";
+import { readQuotesPlace } from "@/lib/projectSubs/quotesPlace";
 import { MarkNavSeen } from "@/components/layout/MarkNavSeen";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, viewportFit: "cover", themeColor: "#0a0a0a" };
 
-export default async function MobileQuotesPage() {
+export default async function MobileQuotesPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   // A paid feature (owner, 2026-11-09): the Free plan sees the plan's card here, before anything is read.
   const planGate = await customPageGate("subcontractors", { handheld: true });
   if (planGate) return planGate;
@@ -39,7 +40,7 @@ export default async function MobileQuotesPage() {
   return (
     <main style={{ padding: "calc(12px + env(safe-area-inset-top, 0px)) 12px calc(24px + env(safe-area-inset-bottom, 0px))", background: "var(--paper, #f6f5f1)", minHeight: "100dvh" }}>
       <MarkNavSeen surface="quotes" />
-      <QuotesPage rows={read.quotes} inbox={inbox} canManage={isOwnerOrManager(role)} projectHref="/mobile-project-subs-v1/{id}?tab=quotes" />
+      <QuotesPage rows={read.quotes} inbox={inbox} canManage={isOwnerOrManager(role)} projectHref="/mobile-project-subs-v1/{id}?tab=quotes" place={readQuotesPlace(await searchParams)} />
     </main>
   );
 }

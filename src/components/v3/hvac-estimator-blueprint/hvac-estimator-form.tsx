@@ -2988,6 +2988,9 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
                     {r.actual && <span className={cx("mono", "rrow-m")}>you quoted: {r.actual.tons ? `${r.actual.tons} t` : "—"} · {r.actual.price ? money(r.actual.price) : "—"}{r.actual.notes ? ` · ${r.actual.notes}` : ""}</span>}
                     <span className={cx("rrow-v")}>{money(r.subtotal)}</span>
                   </button>
+                  {/* Audit brief 03 (2026-11-30): an estimate that became a proposal opens it from here — the row itself
+                      still reopens the estimate for its technical review. */}
+                  {r.proposalId ? <Link className={cx("link", "rrow-act")} href={`/dashboard/manual-blueprint?proposal=${encodeURIComponent(r.proposalId)}` as Route} data-hvac-recent-proposal>Open the proposal</Link> : null}
                   <button type="button" className={cx("link", "rrow-act")} onClick={() => { setActualFor(actualFor === r.id ? null : r.id); setActualDraft({ tons: r.actual?.tons ? String(r.actual.tons) : "", price: r.actual?.price ? String(r.actual.price) : "", notes: r.actual?.notes ?? "" }); }}>{r.actual ? "Edit what you quoted" : "What did you end up quoting?"}</button>
                 </div>
                 {actualFor === r.id && (
@@ -3012,6 +3015,7 @@ export function HvacEstimatorForm({ aiEnabled, initialAddress, leads = [], webHv
           <BlueprintSheet open onClose={() => setRowSheet(null)} title={shortTitle(r)} description={`${shortMeta(r)} · ${money(r.subtotal)}`}>
             <div className={cx("rs-acts")}>
               <button type="button" className="bps-btn bps-btn--primary" onClick={() => { setRowSheet(null); void reopen(r.id); }}>Reopen</button>
+              {r.proposalId ? <Link className="bps-btn bps-btn--ghost" href={`/dashboard/manual-blueprint?proposal=${encodeURIComponent(r.proposalId)}` as Route} onClick={() => setRowSheet(null)} data-hvac-recent-proposal>Open the proposal</Link> : null}
               <button type="button" className="bps-btn bps-btn--ghost" onClick={() => { setRowSheet(null); setRecentOpen(true); setActualFor(r.id); setActualDraft({ tons: r.actual?.tons ? String(r.actual.tons) : "", price: r.actual?.price ? String(r.actual.price) : "", notes: r.actual?.notes ?? "" }); }}>{r.actual ? "Edit what you quoted" : "What did you end up quoting?"}</button>
             </div>
           </BlueprintSheet>

@@ -29,6 +29,7 @@ import { TourChip } from "@/components/v3/onboarding-tour/tour-chip";
 import { SmartHelpRow } from "@/components/v3/smarthelp/smarthelp-row";
 import { AssistantRow } from "@/components/v3/assistant/assistant-row";
 import { UpgradePlanCard } from "./upgrade-plan-card";
+import { inventoryHref, inventoryTradeOf, TRADES } from "@/lib/inventory";
 
 export { NAV_SECTIONS };
 
@@ -168,7 +169,15 @@ export function Sidebar({
     // then the name, with "Soon" right after it on the same line.
     const tool = child ? undefined : item.tool;
     const soonMark = !!item.soon && !item.locked;
-    return item.href === "#" ? (
+    // THE STOCK BADGE IS ITS OWN DOOR (audit CON-003, 2026-11-30). An inventory row's count is the stock that is low
+    // (lib/inventoryBoard lowStockCounts: below its reorder level, or short for sold work), and it was a "3 new" pill
+    // inside the row that opens the price book — two more clicks to what needs ordering. The badge is now a link of
+    // its own to the trade's Stock list on Needs ordering (`?tab=stock&group=ORDER`), named for what it counts;
+    // the inventory's name still opens the price book. Opening it orders, counts and loads nothing.
+    const stockTrade = child && !item.locked && !soonMark && (badges[item.href] ?? 0) > 0 ? inventoryTradeOf(item.href) : null;
+    const stockN = stockTrade ? badges[item.href] : 0;
+    const stockWords = stockTrade ? `${stockN} ${TRADES.find((t) => t.id === stockTrade)?.noun ?? stockTrade} item${stockN === 1 ? "" : "s"} low on stock · open what to order` : "";
+    const row = item.href === "#" ? (
                 <a key={item.label} className="sb-link" href="#" {...tipProps(item.label)}>
                   <svg className="ic">
                     <use href={`#${item.icon}`} />
@@ -187,7 +196,7 @@ export function Sidebar({
                   href={item.href as Route}
                   onClick={(e) => onRowClick(e, item.href)}
                   {...tipProps(
-                    (badges[item.href] ?? 0) > 0 ? `${item.label} · ${badges[item.href]} new` : item.locked ? `${item.label} · not in your plan` : item.soon ? `${item.label} · coming soon` : quota ? `${item.label} · ${quota.text}` : item.label,
+                    stockTrade ? `${item.label} · price book` : (badges[item.href] ?? 0) > 0 ? `${item.label} · ${badges[item.href]} new` : item.locked ? `${item.label} · not in your plan` : item.soon ? `${item.label} · coming soon` : quota ? `${item.label} · ${quota.text}` : item.label,
                   )}
                 >
                   {tool ? (
@@ -231,7 +240,7 @@ export function Sidebar({
                     </svg>
                   ) : (
                     <>
-                      {(badges[item.href] ?? 0) > 0 && (
+                      {!stockTrade && (badges[item.href] ?? 0) > 0 && (
                         <span className="sb-badge" aria-label={`${badges[item.href]} new`}>
                           {badges[item.href] > 99 ? "99+" : badges[item.href]}
                         </span>
@@ -255,6 +264,22 @@ export function Sidebar({
                   {!child && <span className="sb-slot sb-slot-c" aria-hidden="true" />}
                 </Link>
               );
+    if (!stockTrade) return row;
+    return (
+      <div key={item.label} className="sb-subrow">
+        {row}
+        <Link
+          className="sb-badge sb-badge-link"
+          href={`${inventoryHref(stockTrade, "stock")}&group=ORDER` as Route}
+          aria-label={stockWords}
+          title={stockWords}
+          data-sb-stock={stockTrade}
+          onClick={(e) => onRowClick(e, item.href)}
+        >
+          {stockN > 99 ? "99+" : stockN}
+        </Link>
+      </div>
+    );
   };
 
   // A row, or an estimator with the rows folded under it.
