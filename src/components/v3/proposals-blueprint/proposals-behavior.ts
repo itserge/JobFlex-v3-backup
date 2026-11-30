@@ -1150,7 +1150,11 @@ export function initProposalsContent(
       '<div class="pjob-foot-l">' +
       // Real: the scheduling surface. An anchor, not a handler, so ⌘-click and
       // "open in new tab" behave — the same shape the Pressroom edition uses.
-      '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar"><svg class="ic"><use href="#i-cal"/></svg>Schedule</a>' +
+      // A sold job still waiting for a day (audit brief 05, 2026-11-30): its own "Ready to book" card on the Calendar,
+      // its first open times shown — the whole calendar opened before, and the card had to be found.
+      (p.placeJobId
+        ? '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar?place=' + encodeURIComponent(p.placeJobId) + '" title="Its card on the Calendar, with the first open times" data-place-job><svg class="ic"><use href="#i-cal"/></svg>Book a time</a>'
+        : '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar"><svg class="ic"><use href="#i-cal"/></svg>Schedule</a>') +
       // Real (2026-09-13): invoice the outstanding balance on a chosen rail —
       // card, bank transfer, or the client's choice (the invoice dialog).
       '<button class="btn btn--accent btn--sm" type="button" data-act="invoice"' +

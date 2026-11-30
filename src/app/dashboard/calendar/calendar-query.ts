@@ -27,6 +27,7 @@ import { aptSourceKey, bookedLine, parseAptSource, visitVia } from "@/lib/calend
 import { deskHoursKey, expandWindows, parseDeskHours } from "@/lib/deskHours";
 import { companyClockView } from "@/lib/companyClockServer";
 import { DEFAULT_REPAIR_HOURS } from "@/lib/repairs/shared";
+import { otherTradeOfVisit } from "@/lib/equipment";
 import type {
   CalEvent,
   CalKind,
@@ -183,7 +184,8 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
       include: {
         lead: { select: { name: true, projectType: true, phone: true, address: true, city: true, state: true } },
         client: { select: { name: true, phone: true, address: true, city: true, state: true } },
-        proposal: { select: { title: true } },
+        proposal: { select: { id: true, title: true, trade: true } },
+        report: { select: { id: true } },
         assignments: { select: { workerId: true } },
         // How the visit was booked (lib/calendar/visitVia): the booking page or
         // the AI desk leave a Booking, a service plan a ServicePlanVisit.
@@ -409,6 +411,10 @@ export async function buildCalendarSeed(): Promise<CalendarSeed> {
       member: a.booking?.member || undefined,
       leadId: a.leadId ?? undefined,
       clientId: a.clientId ?? undefined,
+      // The proposal it was booked from, by its own link (audit brief 05) — and whether it is another trade's visit,
+      // so the sheet does not offer the HVAC visit page for a lawn job.
+      proposalId: a.proposal?.id ?? undefined,
+      otherTrade: otherTradeOfVisit({ title: a.title, proposalTrade: a.proposal?.trade ?? null, planVisit: !!a.planVisit, report: !!a.report }) ?? undefined,
       callSid: marker?.callSid ?? undefined,
     };
   });

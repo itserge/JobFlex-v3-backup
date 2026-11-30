@@ -21,6 +21,7 @@ export function VisitContent({ v, appUrl }: { v: VisitView; appUrl: string }) {
   const kind: VisitKind = v.report?.kind ?? v.kind;
   const fields = readingFieldsFor(kind);
   const r = v.report;
+  if (v.otherTrade) return <OtherTradeVisit v={v} when={when} />;
   return (
     <>
       <div className={cx("page-head")}>
@@ -107,6 +108,49 @@ export function VisitContent({ v, appUrl }: { v: VisitView; appUrl: string }) {
           </form>
         </section>
       </div>
+    </>
+  );
+}
+
+/** ANOTHER TRADE'S VISIT (audit brief 05, 2026-11-30): a lawn job opened here was asked for the thermostat, the filter
+ *  and the blower. It gets who and where, its notes, the proposal it was booked from (by its own link) and its week on
+ *  the Calendar — no HVAC readings, no "Price the repair". */
+function OtherTradeVisit({ v, when }: { v: VisitView; when: string }) {
+  let day = "";
+  try {
+    day = v.appointment.startsAt.toLocaleDateString("en-CA", { timeZone: v.timeZone });
+  } catch {
+    day = v.appointment.startsAt.toISOString().slice(0, 10);
+  }
+  const notes = v.appointment.notes?.trim() ?? "";
+  return (
+    <>
+      <div className={cx("page-head")}>
+        <div>
+          <div className={cx("kicker")}>{v.otherTrade} visit · {when}</div>
+          <h1 className={cx("page-title")}>{v.appointment.title}</h1>
+        </div>
+        <div className={cx("page-actions")}>
+          {v.proposal && <Link className={cx("btn", "btn-primary")} href={`/dashboard/proposals/${v.proposal.id}` as Route} data-visit-proposal>Open proposal</Link>}
+          {v.client?.id && <Link className={cx("btn", "btn-ghost")} href={`/dashboard/client-detail?client=${v.client.id}` as Route}>Client</Link>}
+          <Link className={cx("btn", "btn-ghost")} href={`/dashboard/calendar?date=${encodeURIComponent(day)}&view=week&ev=apt:${encodeURIComponent(v.appointment.id)}` as Route} data-visit-calendar>Show on Calendar</Link>
+        </div>
+      </div>
+      <section className={cx("card")} data-visit-who data-visit-trade={v.otherTrade ?? ""}>
+        <div className={cx("card-h")}><div className={cx("card-t")}>{v.client?.name ?? "No client on the visit"}</div><div className={cx("card-s")}>{v.appointment.status.toLowerCase()}</div></div>
+        {v.client && (
+          <div className={cx("hint")} style={{ fontSize: 13, color: "var(--ink)" }}>
+            {v.client.address || "no address on file"}
+            <br />
+            {[v.client.phone, v.client.email].filter(Boolean).join(" · ") || "no phone or email"}
+          </div>
+        )}
+        <div className={cx("sec-h")} style={{ marginTop: 14 }}>Visit notes</div>
+        {notes ? <pre className={cx("hint")} style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0 }}>{notes}</pre> : <div className={cx("hint")}>No notes yet — write them on the visit&apos;s sheet in the Calendar.</div>}
+        <p className={cx("hint")} style={{ marginTop: 14 }} data-visit-other-note>
+          A {v.otherTrade?.toLowerCase()} visit: the HVAC tune-up report is not for it. Its time, crew and notes are on the Calendar{v.proposal ? `; the work is on the proposal “${v.proposal.title}”` : " — it was not booked from a proposal"}.
+        </p>
+      </section>
     </>
   );
 }

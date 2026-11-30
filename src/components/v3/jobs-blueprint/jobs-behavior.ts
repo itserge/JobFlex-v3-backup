@@ -200,6 +200,37 @@ export function initJobsContent(
 
   const jstate = { tab: "ALL" as "ALL" | JobStatus, page: 1, menuId: null as string | null };
 
+  // THE QUEUE SURVIVES A JOB (audit brief 05, DEL-006, 2026-11-30). Scheduled → open a job → browser Back came back
+  // on All. The tab and the page ride in the address (`?status=scheduled&page=2`, replaceState — the Leads list's way),
+  // so Back and Forward land on the same queue; its rows are always today's (a job whose status changed meanwhile
+  // shows only under its new tab). A fresh Jobs (the sidebar) opens on All.
+  (function readQueueAddress() {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const want = (q.get("status") ?? "").toUpperCase();
+      const tab = JOB_TABS.find((t) => t.key === want && t.key !== "ALL");
+      if (tab) jstate.tab = tab.key as JobStatus;
+      const page = Number(q.get("page"));
+      if (Number.isInteger(page) && page > 1 && page < 10000) jstate.page = page;
+    } catch {
+      /* the address is a convenience */
+    }
+  })();
+  function keepQueueInAddress() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname !== "/dashboard/jobs" && url.pathname !== "/dashboard/jobs/") return;
+      url.searchParams.delete("status");
+      url.searchParams.delete("page");
+      if (jstate.tab !== "ALL") url.searchParams.set("status", jstate.tab.toLowerCase());
+      if (jstate.page > 1) url.searchParams.set("page", String(jstate.page));
+      const next = url.pathname + url.search + url.hash;
+      if (next !== window.location.pathname + window.location.search + window.location.hash) window.history.replaceState(window.history.state, "", next);
+    } catch {
+      /* the address is a convenience */
+    }
+  }
+
   function statusLabel(s: string) {
     return s.charAt(0) + s.slice(1).toLowerCase().replace("_", " ");
   }
@@ -316,7 +347,7 @@ export function initJobsContent(
       whenHtml(j) +
       "</td>" +
       '<td class="num" data-cell="crew">' +
-      crewStack(j.crew) +
+      crewCell(j) +
       "</td>" +
       // Both affordances share ONE cell. They used to sit in two separate
       // <td>s, which put 32px of cell padding between them (16 right + 16
@@ -362,11 +393,24 @@ export function initJobsContent(
       ? '<span class="j-await">awaiting crew</span>'
       : "";
   }
+  // WHAT A "SCHEDULED" JOB STILL WAITS FOR (audit brief 05, 2026-11-30): an accepted install read Scheduled in Jobs
+  // while it had no day and no crew. Beside the status, an open job with no day says "Choose a time" and one with
+  // nobody on it "Assign crew" (the office's view; a crew member reads the plain "Unscheduled" / "—").
+  function stillOpen(j: Job) {
+    return !workerView && (j.status === "SCHEDULED" || j.status === "IN_PROGRESS");
+  }
+  function noTimeWords(j: Job) {
+    return stillOpen(j) ? "Choose a time" : "Unscheduled";
+  }
+  function crewCell(j: Job) {
+    if (j.crew.length || !stillOpen(j)) return crewStack(j.crew);
+    return '<span class="crew-none crew-ask">Assign crew</span>';
+  }
   function whenHtml(j: Job) {
     const range = rangeLabel(j);
     return range
       ? '<div class="j-date">' + range + '</div><div class="j-rel">' + (relLabel(j.start) || "") + "</div>"
-      : '<span class="j-unsched">Unscheduled</span>';
+      : '<span class="j-unsched">' + noTimeWords(j) + "</span>";
   }
   function cardHtml(j: Job) {
     const range = rangeLabel(j);
@@ -403,7 +447,7 @@ export function initJobsContent(
       // into the card in place, the way the status pill already is.
       '<div class="jcard-bot">' +
       '<span class="jcard-when" data-cell="when"><svg class="ic"><use href="#i-cal"/></svg>' +
-      (range || "Unscheduled") +
+      (range || noTimeWords(j)) +
       "</span>" +
       // Empty rather than absent: an inline span with no children takes no
       // space in the `space-between` row, and the patch has somewhere to land.
@@ -495,6 +539,7 @@ export function initJobsContent(
       closeMenu();
       $$("#jTabs .jtab").forEach((t) => t.classList.toggle("on", t === b));
       renderRows();
+      keepQueueInAddress();
     });
   }
   const pagerEl = $("#jobsPager");
@@ -505,6 +550,7 @@ export function initJobsContent(
       jstate.page += b.dataset.pg === "next" ? 1 : -1;
       closeMenu();
       renderRows();
+      keepQueueInAddress();
     });
   }
 
@@ -714,6 +760,11 @@ export function initJobsContent(
       rowEl.style.setProperty("--acc", ACCENT[next]);
       const cell = rowEl.querySelector<HTMLElement>('[data-cell="status"]');
       if (cell) cell.innerHTML = statusPill(j) + awaitHint(j);
+      // "Choose a time" / "Assign crew" are an open job's words: a finished or canceled one says them no more.
+      const when = rowEl.querySelector<HTMLElement>('[data-cell="when"]');
+      if (when && !j.start) when.innerHTML = whenHtml(j);
+      const crew = rowEl.querySelector<HTMLElement>('[data-cell="crew"]');
+      if (crew) crew.innerHTML = crewCell(j);
     }
     if (cardEl) {
       cardEl.style.setProperty("--acc", ACCENT[next]);
@@ -772,7 +823,7 @@ export function initJobsContent(
   function applyCrew(j: Job) {
     const rowEl = root.querySelector<HTMLElement>('#jobsBody .prow[data-id="' + sel(j.id) + '"]');
     const cell = rowEl?.querySelector<HTMLElement>('[data-cell="crew"]');
-    if (cell) cell.innerHTML = crewStack(j.crew);
+    if (cell) cell.innerHTML = crewCell(j);
     const cardEl = root.querySelector<HTMLElement>('#jobsCards .jcard[data-id="' + sel(j.id) + '"]');
     const slot = cardEl?.querySelector<HTMLElement>('[data-cell="crew"]');
     if (slot) slot.innerHTML = j.crew.length ? crewStack(j.crew) : "";
@@ -1272,6 +1323,7 @@ export function initJobsContent(
           patchTabCounts();
           $$("#jTabs .jtab").forEach((t) => t.classList.toggle("on", t.dataset.t === "ALL"));
           renderRows();
+          keepQueueInAddress();
         } catch (err) {
           if (!alive) return;
           setSaving(false);
@@ -1369,9 +1421,11 @@ export function initJobsContent(
       }
       const hint = $("#jSchedHint");
       if (hint) {
+        // Which thing moves (audit brief 05, 2026-11-30): the job's window, not a crew's visit on the Calendar — each
+        // of those keeps its own day, time and crew, and is moved on the Calendar.
         hint.textContent = j.start
-          ? "Moves the job's own window. Leave Ends empty for a single day."
-          : "Puts the job on the calendar at 9am and creates its event.";
+          ? "Moves the job's own start and end. Each crew visit already on the Calendar keeps its own day, time and crew — move those on the Calendar. Leave Ends empty for a single day."
+          : "Puts the job on the calendar 9am–2pm (your company's clock) and creates its event.";
       }
       const title = $("#jSchedTitle");
       if (title) title.textContent = j.start ? "Reschedule job" : "Schedule job";
@@ -1426,7 +1480,8 @@ export function initJobsContent(
               // scheduled for Sep 15 got a Sep 14 calendar event. (The calendar
               // page's own drag-to-tray caller passes a bare day and still
               // carries this.)
-              await scheduleJobFromTray(j.id, (dayAtLocal(start, 9) as Date).toISOString());
+              // The typed day ("YYYY-MM-DD" when it reads as one); the action books 9:00–14:00 on the company's clock.
+              await scheduleJobFromTray(j.id, /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : (dayAtLocal(start, 9) as Date).toISOString());
               // It defaults to a 9am–2pm single day; widen it only if the user
               // asked for a span, rather than firing a second write every time.
               if (end && end !== start) {
@@ -1622,6 +1677,8 @@ export function initJobsContent(
   // ================= INITIALIZATION =================
   safe("init", function () {
     renderJobs();
+    // A page past the end (jobs moved on meanwhile) was drawn as the last one there is: the address follows.
+    keepQueueInAddress();
   });
 
   // ================= MOTION SYSTEM — BALANCED (package 02) =================

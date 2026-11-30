@@ -19,8 +19,9 @@ import type { Metadata } from "next";
 import { requireOrg, isWorkerRole, isOwnerOrManager, NoOrgError, UnauthorizedError } from "@/lib/orgContext";
 import { db } from "@/lib/db";
 import { JobsContent } from "@/components/v3/jobs-blueprint/jobs-content";
+import { wallParts } from "@/lib/companyClock";
+import { DEFAULT_TIMEZONE } from "@/lib/usTimezone";
 import {
-  toDay,
   type Job,
   type JobClientOption,
   type JobCrewOption,
@@ -77,6 +78,8 @@ export default async function JobsPage() {
       include: {
         client: { select: { name: true } },
         assignments: { include: { worker: { select: { id: true, displayName: true } } } },
+        // Its visits on the Calendar, for a job whose own window was never set (audit brief 05, 2026-11-30).
+        events: { orderBy: { startsAt: "asc" }, select: { startsAt: true, endsAt: true } },
       },
     }),
     db.client.findMany({
@@ -116,13 +119,23 @@ export default async function JobsPage() {
         }),
   ]);
 
+  // THE DAYS ON THE COMPANY'S CLOCK (audit brief 05, CAL-001, 2026-11-30): `toDay` read the server's own clock — UTC
+  // on the live site — so a Friday-evening install was listed on Saturday. A job whose own window was never set, but
+  // that is on the Calendar, shows its visits' days (it read "Unscheduled" over a booked visit).
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }).catch(() => null);
+  const tz = org?.timezone?.trim() || DEFAULT_TIMEZONE;
+  const companyDay = (d: Date | null | undefined): string | null => {
+    if (!d) return null;
+    const p = wallParts(d, tz);
+    return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+  };
   const entries: Job[] = jobs.map((j) => ({
     id: j.id,
     title: j.title,
     client: j.client?.name ?? null,
     status: j.status as JobStatus,
-    start: toDay(j.startsAt),
-    end: toDay(j.endsAt),
+    start: companyDay(j.startsAt ?? j.events[0]?.startsAt),
+    end: companyDay(j.startsAt ? j.endsAt : j.events[j.events.length - 1]?.endsAt),
     crew: j.assignments.map((a) => a.worker.displayName),
     // The row menu's crew editor writes with these: `assignWorker` takes the
     // worker id, `unassignAssignment` takes the assignment id.

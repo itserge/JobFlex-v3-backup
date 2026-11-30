@@ -97,6 +97,9 @@ export async function readProposalBook(): Promise<ProposalRow[]> {
       // The project a proposal is filed under (2026-09-18) — the list chains
       // a project's proposals together under its name.
       project: { select: { id: true, name: true } },
+      // Its sold job still waiting for a day — the same rule the Calendar's "Ready to book" list reads
+      // (app/dashboard/calendar/calendar-query: scheduled or under way, nothing on the calendar yet).
+      jobs: { where: { status: { in: ["SCHEDULED", "IN_PROGRESS"] }, events: { none: {} } }, select: { id: true }, take: 1 },
       installments: { orderBy: { position: "asc" }, include: { payment: { select: { provider: true } } } },
       changeOrders: { where: { status: { in: ["DRAFT", "SENT", "APPROVED"] } }, select: { status: true, total: true, amount: true } },
       lineItems: {
@@ -208,6 +211,7 @@ export async function readProposalBook(): Promise<ProposalRow[]> {
       clientId: p.clientId,
       projectId: p.project?.id ?? null,
       projectName: p.project?.name ?? null,
+      placeJobId: p.jobs[0]?.id ?? null,
       clientEmail: p.client?.email ?? null,
       city: p.client?.city ?? "",
       status: p.status,
