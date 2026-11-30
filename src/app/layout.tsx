@@ -12,6 +12,7 @@ import { pixelLive, pixelSnippet } from "@/lib/ads/pixelPick";
 import { EXISTING_PIXEL_ID } from "@/lib/ads/shared";
 import { PostHogCapture } from "@/components/providers/posthog-capture";
 import { CookieBanner } from "@/components/consent/cookie-banner";
+import { PixelFence } from "@/components/consent/pixel-fence";
 import { ActionHaltBanner } from "@/components/action-halt-banner";
 
 /* Bundle the official variable fonts so local and production builds never
@@ -84,7 +85,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
             CONSENT (owner, 2026-11-30): the snippet itself asks lib/consent — nothing of Meta's loads or is sent
             without marketing consent, and it follows `jf:consent` without a reload. Meta's <noscript> image is gone
-            for the same reason: a page without JavaScript cannot ask, so it sends nothing. */}
+            for the same reason: a page without JavaScript cannot ask, so it sends nothing.
+            NEVER on a page for people who are not our own visitors — a contractor's client, a homeowner, a crew
+            member, a partner (lib/outsidePages): the snippet stops there before anything, whatever the consent. */}
         {pixelLive() ? (
           <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />
         ) : null}
@@ -114,6 +117,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* Shown to every visitor until they choose (owner, 2026-11-30); the
             footer's "Cookie settings" opens it again. */}
         <CookieBanner />
+        {/* A client's, homeowner's or crew member's page never has the Pixel speaking (lib/outsidePages). Renders null. */}
+        <PixelFence />
         <ToastHostLazy />
         {/* A server action that never reached our code — a page from an older build, a sign-in that ran out, a body
             Vercel refused (lib/actionGuard): "JobFlex was just updated. Reload to continue." / "Your session expired

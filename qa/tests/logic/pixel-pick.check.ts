@@ -95,6 +95,10 @@ check("snippet: counts a landing visit only on /", snip.includes("if(location.pa
   check("snippet: …unless the person said yes themselves", loads(`jf_region=notice; jf_consent=${yes}`, true));
   check("snippet: listens for the choice, revokes and grants without a reload", snip.includes("addEventListener('jf:consent'") && snip.includes("fbq('consent','revoke')") && snip.includes("fbq('consent','grant')"));
   check("snippet: no un-gated start", snip.includes("if(jfMk())begin();") && snip.includes("if(done)return;if(!jfMk())"));
+  // PAGES FOR PEOPLE WHO ARE NOT OUR OWN VISITORS (owner, 2026-11-30; lib/outsidePages): never, even after a yes.
+  const outside = ["/portal/q/abc", "/p/t", "/q/t/deposits", "/w/t", "/b/t", "/c/t", "/l/t", "/s/t", "/buy/t", "/book/acme", "/plan/t", "/request/t", "/home", "/home/k/project/t", "/homeowner/price/roof", "/r/acme", "/influencer/login", "/investors/t"];
+  check("snippet: no Pixel on a client's, homeowner's, crew member's or partner's page — with a yes too", outside.every((p) => run(p, `jf_region=notice; jf_consent=${yes}`).length === 0));
+  check("snippet: …and our own pages with a like first letter keep it", ["/pricing", "/cost/roof", "/security", "/switch", "/roof-report", "/blog", "/privacy"].every((p) => run(p, "jf_region=notice").some((src) => src.includes("fbevents.js"))));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall good");

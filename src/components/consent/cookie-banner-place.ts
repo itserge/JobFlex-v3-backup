@@ -97,9 +97,13 @@ export function bottomFloor(self: Element, left: number, right: number, vh: numb
  *  a form's fields, and anything a page marks `data-cookie-keep`. */
 const KEPT = 'a[data-cta], .lp-trial-cta, button[type="submit"], input:not([type="hidden"]), textarea, select, [data-cookie-keep]';
 
-/** True when a strip between y `top` and `bottom` (x `left`…`right`) would lie over one of those, as the page stands. */
-export function coversKept(self: Element, left: number, right: number, top: number, bottom: number): boolean {
-  for (const el of Array.from(document.querySelectorAll(KEPT))) {
+/** On a client's page (lib/outsidePages) every button and the signature box are kept clear — Accept, Sign, Pay. */
+const KEPT_OUTSIDE = `${KEPT}, button, [role="button"], a[class*="btn"], canvas`;
+
+/** True when a strip between y `top` and `bottom` (x `left`…`right`) would lie over one of those, as the page stands.
+ *  `everyButton`: the wider list of a client's page. */
+export function coversKept(self: Element, left: number, right: number, top: number, bottom: number, everyButton = false): boolean {
+  for (const el of Array.from(document.querySelectorAll(everyButton ? KEPT_OUTSIDE : KEPT))) {
     if (self.contains(el)) continue;
     const r = el.getBoundingClientRect();
     if (r.width < 8 || r.height < 8) continue;

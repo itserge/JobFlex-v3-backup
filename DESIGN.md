@@ -1447,7 +1447,11 @@ it steps aside while a phone's keyboard is up. It finds its place by
 reading the page ([cookie-banner-place.ts](src/components/consent/cookie-banner-place.ts)),
 so no page positions it; a page may mark a block `data-cookie-keep` to be
 left uncovered. Its user-agent test is only "never show a robot the
-notice" — not a layout switch.
+notice" — not a layout switch. On a page for a contractor's
+client, a homeowner, a crew member or a partner
+([outsidePages.ts](src/lib/outsidePages.ts)) it reads "We use cookies to run
+this page and measure how it works.", keeps clear of every button and the
+signature box, and steps aside while one passes under it.
 
 ## Implementation and review
 

@@ -18,6 +18,7 @@
 import type { PixelMap } from "@/lib/ads/pixelMap";
 import { KEY_PAGE_PREFIXES } from "@/lib/keyPages";
 import { MARKETING_OK_JS } from "@/lib/consent";
+import { OUTSIDE_PAGE_RE } from "@/lib/outsidePages";
 
 /** The cookie that binds a person to a Pixel (the Pixel id itself). */
 export const PIXEL_COOKIE = "jf_px";
@@ -125,9 +126,11 @@ const MAP_STORE_MS = 60_000;
 export function pixelSnippet(fallback: string): string {
   const d = ID.test(fallback) ? fallback : "";
   // A page whose address is its key (lib/keyPages — a roof report buyer's page): no Pixel is loaded on it, so Meta is
-  // never told that address.
+  // never told that address. A page for people who are not JobFlex's own visitors (lib/outsidePages — a contractor's
+  // client, a homeowner, a crew member, a subcontractor, a partner): no Pixel either, whatever the consent, and the
+  // snippet stops before it reads or writes the binding — it does not even listen for a later yes.
   return `
-(function(){if(${JSON.stringify(KEY_PAGE_PREFIXES)}.some(function(p){return location.pathname.indexOf(p)===0;}))return;var F='${d}',done=false,began=false,held,PX=null,quiet=false;${PIXEL_PICK_JS}${MARKETING_OK_JS}
+(function(){if(new RegExp(${JSON.stringify(OUTSIDE_PAGE_RE)}).test(location.pathname))return;if(${JSON.stringify(KEY_PAGE_PREFIXES)}.some(function(p){return location.pathname.indexOf(p)===0;}))return;var F='${d}',done=false,began=false,held,PX=null,quiet=false;${PIXEL_PICK_JS}${MARKETING_OK_JS}
 function ck(){var m=document.cookie.match(/(?:^|; )${PIXEL_COOKIE}=(\\d{10,20})(?:;|$)/);return m?m[1]:null;}
 function hn(){var e=document.querySelector('meta[name="${PIXEL_HINT_NAME}"]');return e?e.getAttribute('content'):null;}
 function go(M){if(done)return;if(!jfMk()){held=M||held||null;return;}done=true;
