@@ -85,27 +85,59 @@ export const TEXT_MIN = 3;
 // ── what the model must hand back ────────────────────────────────────────────
 
 // A real model writes `"list": null` for what it leaves out, and now and then a number as "80000": neither is a reason
-// to throw the whole answer away. One malformed field is dropped and the rest stand; an answer that is not this shape
-// at all is refused whole.
-const opt = <T extends z.ZodTypeAny>(t: T) => t.nullish().transform((v): z.output<T> | undefined => v ?? undefined);
-const num = z.union([z.number(), z.string().regex(/^\s*\d+(\.\d+)?\s*$/).transform(Number)]);
+// to throw the whole answer away. An answer that is not this shape at all is refused whole.
+//
+// THE FORM IS FORGIVEN, NEVER THE WORDS (the founder's first real try, 2026-11-27: he said "we do custom closets" and
+// was told "I could not pick a fact out of that" — the model's answer came back in a form these lines threw away
+// before the owner's words were ever looked at). A trade written as plain words instead of a list, a number written
+// "$80,000", "true" in quotes, "trade" for "trades": each is taken as meant. What the field SAYS is then checked against
+// the owner's own words by `checkProposal`, exactly as before; a field only a model could have made up still dies there.
+const textOf = (max: number) => (v: unknown): string | undefined => (typeof v === "string" ? v.slice(0, max) : Array.isArray(v) && v.length && v.every((x) => typeof x === "string") ? v.join(", ").slice(0, max) : undefined);
+const listOf = (v: unknown): string[] | undefined => {
+  const items = typeof v === "string" ? v.split(/\s*[,;\n]\s*/) : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  const out = items.map((x) => x.trim().slice(0, 80)).filter(Boolean).slice(0, 20);
+  return out.length ? out : undefined;
+};
+const numOf = (v: unknown): number | undefined => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v !== "string") return undefined;
+  const s = v.replace(/[\s$,]/g, "");
+  return /^\d+(\.\d+)?$/.test(s) ? Number(s) : undefined;
+};
+const yesOf = (v: unknown): boolean | undefined => (v === true || v === "true" ? true : v === false || v === "false" ? false : undefined);
+const anyOf = <T>(read: (v: unknown) => T | undefined) => z.unknown().transform(read);
+
+/** The field a model meant: "trades", "Trade", "lead_sources", "crew" — or null for one that is not on the list. */
+const ID_ALIASES: Record<string, FieldId> = { employees: "people", staff: "people", subcontractors: "subs", location: "area", worries: "worry", averagejob: "avgJob" };
+export function fieldIdOf(raw: unknown): FieldId | null {
+  if (typeof raw !== "string") return null;
+  const k = raw.toLowerCase().replace(/[^a-z]/g, "");
+  if (!k) return null;
+  for (const id of FIELD_IDS) {
+    const f = id.toLowerCase();
+    if (k === f || k === `${f}s` || `${k}s` === f) return id;
+  }
+  return ID_ALIASES[k] ?? null;
+}
+
 const fieldSchema = z.object({
-  id: z.string().max(40),
-  quote: z.string().max(600),
-  list: opt(z.array(z.string().max(80)).max(20)),
-  text: opt(z.string().max(300)),
-  n: opt(num),
-  min: opt(num),
-  max: opt(num),
-  approx: opt(z.boolean()),
-  yes: opt(z.boolean()),
-  meaning: opt(z.string().max(40)),
-  relation: opt(z.string().max(40)),
+  id: z.unknown().transform((v) => fieldIdOf(v) ?? (typeof v === "string" ? v.slice(0, 40) : "")),
+  quote: anyOf(textOf(600)),
+  list: anyOf(listOf),
+  text: anyOf(textOf(300)),
+  n: anyOf(numOf),
+  min: anyOf(numOf),
+  max: anyOf(numOf),
+  approx: anyOf(yesOf),
+  yes: anyOf(yesOf),
+  meaning: anyOf(textOf(40)),
+  relation: anyOf(textOf(40)),
 });
 
 export const proposalSchema = z.object({ fields: z.array(z.unknown()).max(200) }).transform((p) => ({
   fields: p.fields
     .flatMap((f) => {
+      if (!f || typeof f !== "object" || Array.isArray(f)) return [];
       const one = fieldSchema.safeParse(f);
       return one.success ? [one.data] : [];
     })
@@ -246,6 +278,7 @@ export function numberSaid(n: number, quote: string): boolean {
 // ── finding the model's quote in the owner's own words ───────────────────────
 
 type Tok = { w: string; a: number; b: number };
+const FILLERS = new Set(["uh", "uhh", "uhm", "um", "umm", "er", "erm", "ah", "eh", "hmm", "mm", "mhm"]);
 /** The words and numbers of a text, each with where it sits. "80,000" is one number; "I'm" is one word. */
 function toks(s: string): Tok[] {
   const out: Tok[] = [];
@@ -294,8 +327,10 @@ export function sameWord(a: string, b: string): boolean {
  * are not there one after another. Punctuation and capitals do not matter; an exact run of words is looked for first.
  */
 export function findQuote(text: string, quote: string): string | null {
-  const t = toks(text);
-  const q = toks(quote);
+  // A recording is written down with its "uh"s and "um"s; a model copying a quote often leaves them out. They are
+  // skipped on both sides — the words kept are still the owner's, cut from their text, the "uh" included.
+  const t = toks(text).filter((x) => !FILLERS.has(x.w));
+  const q = toks(quote).filter((x) => !FILLERS.has(x.w));
   if (!q.length || q.length > t.length || q.map((x) => x.w).join("").length < 2) return null;
   for (const exact of [true, false]) {
     for (let i = 0; i + q.length <= t.length; i++) {
@@ -337,22 +372,51 @@ const RELATION_SAID: Record<PeopleRelation, RegExp> = {
  * The numbers are checked against the owner's own words for the quote, not the model's copy of them.
  */
 export function checkProposal(text: string, proposal: Proposal, from: DraftField["from"] = "owner_text"): DraftField[] {
+  return readProposal(text, proposal, from).fields;
+}
+
+/**
+ * Why a field the model offered was not kept — kept with the Advisor's reply, so the next "I could not pick a fact out
+ * of that" says what went wrong. Field names and reasons only: never the model's text, never the owner's.
+ */
+export const DROP_WHYS = ["shape", "unknown", "repeat", "quote", "value"] as const;
+export type DropWhy = (typeof DROP_WHYS)[number];
+export type Dropped = { id: FieldId | null; why: DropWhy };
+
+/** `checkProposal`, with the reason for every field it did not keep. */
+export function readProposal(text: string, proposal: Proposal, from: DraftField["from"] = "owner_text"): { fields: DraftField[]; dropped: Dropped[] } {
   const whole = norm(text);
   const textWords = [...new Set(longWords(text))];
   const out: DraftField[] = [];
+  const dropped: Dropped[] = [];
   const seen = new Set<string>();
   for (const f of proposal.fields) {
-    if (!isFieldId(f.id) || seen.has(f.id)) continue;
-    const said = findQuote(text, f.quote ?? "");
-    if (!said) continue;
-    const quote = clip(said, 300);
+    if (!isFieldId(f.id)) {
+      dropped.push({ id: null, why: "unknown" });
+      continue;
+    }
+    if (seen.has(f.id)) {
+      dropped.push({ id: f.id, why: "repeat" });
+      continue;
+    }
     const kind = FIELD_META[f.id].kind;
+    // A list written as text, or a text written as a list, is read as the kind the field is.
+    const list = f.list ?? (f.text ? listOf(f.text) : undefined) ?? [];
+    const textSaid = f.text ?? (f.list ? f.list.join(", ") : "");
+    // A trade, a lead source or a worry whose quote the model reworded — or left out — may stand on the item's own
+    // words, when those words are in the owner's text one after another. Never a number: a number needs its quote.
+    const said = findQuote(text, f.quote ?? "") ?? (kind === "list" ? list.map((x) => findQuote(text, x)).find((x) => x) ?? null : kind === "text" ? findQuote(text, textSaid) : null);
+    if (!said) {
+      dropped.push({ id: f.id, why: "quote" });
+      continue;
+    }
+    const quote = clip(said, 300);
     let value: FieldValue | null = null;
     if (kind === "list") {
-      const items = [...new Set((f.list ?? []).map((x) => clip(x, 40)).filter((x) => x.length >= 2 && (stems(x).some((st) => whole.includes(st)) || longWords(x).some((w) => textWords.some((y) => sameWord(w, y))))))].slice(0, 8);
+      const items = [...new Set(list.map((x) => clip(x, 40)).filter((x) => x.length >= 2 && (stems(x).some((st) => whole.includes(st)) || longWords(x).some((w) => textWords.some((y) => sameWord(w, y))))))].slice(0, 8);
       if (items.length) value = { kind, items };
     } else if (kind === "text") {
-      const t = clip(f.text ?? "", 120);
+      const t = clip(textSaid, 120);
       if (t.length >= 2 && sharesWord(t, quote)) value = { kind, text: t };
     } else if (kind === "count") {
       const n = f.n;
@@ -364,14 +428,17 @@ export function checkProposal(text: string, proposal: Proposal, from: DraftField
     } else if (kind === "yesno") {
       if (typeof f.yes === "boolean") value = { kind, yes: f.yes };
     }
-    if (!value) continue;
+    if (!value) {
+      dropped.push({ id: f.id, why: "value" });
+      continue;
+    }
     seen.add(f.id);
     const field: DraftField = { id: f.id, value, quote, on: true, from, was: null };
     if (f.id === "monthlySales" && (SALES_MEANINGS as readonly string[]).includes(f.meaning ?? "") && MEANING_SAID[f.meaning as SalesMeaning].test(quote)) field.meaning = f.meaning as SalesMeaning;
     if (f.id === "people" && (f.relation === "crews" || f.relation === "extra") && RELATION_SAID[f.relation].test(quote)) field.relation = f.relation;
     out.push(field);
   }
-  return out.sort((a, b) => FIELD_IDS.indexOf(a.id) - FIELD_IDS.indexOf(b.id));
+  return { fields: out.sort((a, b) => FIELD_IDS.indexOf(a.id) - FIELD_IDS.indexOf(b.id)), dropped };
 }
 
 // ── how a field reads ────────────────────────────────────────────────────────
