@@ -964,6 +964,8 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
   const [resume, setResume] = React.useState<DeckDraftRow | null>(null);
   React.useEffect(() => {
     if (opened || preview) return;
+    // The address names the deck that was open (Back, audit EST-001): that one opens instead (below).
+    if (new URLSearchParams(window.location.search).get("draft")) return;
     try {
       if (sessionStorage.getItem("jf-deck-resume-off")) return;
     } catch {
@@ -1090,9 +1092,9 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     const res = await listDeckDrafts();
     setDrafts(res.ok ? res.drafts : []);
   };
-  const openDraft = async (id: string) => {
+  const openDraft = async (id: string): Promise<boolean> => {
     const res = await loadDeckDraft(id);
-    if (!res.ok) return;
+    if (!res.ok) return false;
     dirty.current = false;
     setBeforePhoto(null);
     setDesign(res.draft.design);
@@ -1111,6 +1113,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     if (res.client) setInbox((list) => list.filter((l) => l.token !== res.client?.token));
     setDraftsOpen(false);
     go("size");
+    return true;
   };
   const removeDraft = async (id: string) => {
     await deleteDeckDraft(id);
@@ -1120,7 +1123,35 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     }
     void refreshDrafts();
   };
+  // THE OPEN DECK SURVIVES BACK (audit EST-001, 2026-11-30). Drafts → Open swapped the design in place and left the
+  // address plain, so Video estimator → browser Back came back on the default 16 × 12 deck with an empty name. The
+  // open draft now rides in the address (`?draft=`, replaceState); a deck that comes back without it — the router can
+  // redraw this page from the copy it kept before the draft was opened — opens it again here, and a draft that is gone
+  // (deleted) is said so before the default design is read as that deck. Opening it saves, sends and changes nothing.
+  const [backState, setBackState] = React.useState<"opening" | "gone" | null>(null);
+  const cameFor = React.useRef<string | null>(null);
+  const backNote =
+    backState === "opening" ? (
+      <div className="v1-resume" role="status" data-deck-back="opening">
+        <span className="v1-resume-text">Opening the deck you had open…</span>
+      </div>
+    ) : backState === "gone" ? (
+      <div className="v1-resume v1-resume-gone" role="status" data-deck-back="gone">
+        <span className="v1-resume-text">
+          <b>The deck you had open is no longer available</b> — it may have been deleted. What you see is a new design, not that deck.
+        </span>
+        <span className="v1-resume-acts">
+          <button type="button" className="v1-btn v1-btn-primary v1-btn-sm" onClick={() => { setBackState(null); setDraftsOpen(true); void refreshDrafts(); }} data-deck-back-drafts>
+            Open Drafts
+          </button>
+          <button type="button" className="v1-btn v1-btn-sm" onClick={() => setBackState(null)} data-deck-back-ok>
+            OK
+          </button>
+        </span>
+      </div>
+    ) : null;
   const startFresh = () => {
+    setBackState(null);
     dirty.current = false;
     setBeforePhoto(null);
     setFrozen(null);
@@ -1595,6 +1626,41 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     if (key !== "checks" && key !== "package") setV2Step(key);
     requestAnimationFrame(() => requestAnimationFrame(() => goNow(to)));
   }, [newLook, goNow]);
+  // The open deck in the address, and again on Back (audit EST-001 — see backState above). After `go`: opening a draft
+  // glides to its size.
+  React.useEffect(() => {
+    const want = new URLSearchParams(window.location.search).get("draft");
+    if (!want || want === opened?.draftId || !/^[A-Za-z0-9_-]{1,64}$/.test(want)) return;
+    cameFor.current = want;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once, as the studio opens on an address that names a draft
+    setBackState("opening");
+    void openDraft(want)
+      .catch(() => false)
+      .then((ok) => {
+        cameFor.current = null;
+        setBackState(ok ? null : "gone");
+        if (!ok) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("draft");
+          window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+        }
+      });
+    // Once, when the studio opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  React.useEffect(() => {
+    if (cameFor.current) return;
+    const url = new URL(window.location.href);
+    if (url.pathname.replace(/\/+$/, "") !== "/dashboard/deck-estimator") return;
+    if (draftId) {
+      if (url.searchParams.get("draft") === draftId && !url.searchParams.has("proposal")) return;
+      url.searchParams.set("draft", draftId);
+      // The draft carries its proposal (loadDeckDraft), so `?proposal=` would only open a second way in.
+      url.searchParams.delete("proposal");
+    } else if (url.searchParams.has("draft")) url.searchParams.delete("draft");
+    else return;
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }, [draftId]);
 
   /** Send to client from anywhere in the form (owner, 2026-10-22: "I don't see the option in the Deck Studio to send the
    *  design to the client"): the panel opens at the finish, under the package, and is brought into view. */
@@ -4409,6 +4475,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
           </span>
         </div>
       ) : null}
+      {backNote}
 
           {v2Tab === "design" ? (
             <>
@@ -5032,6 +5099,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
           </span>
         </div>
       ) : null}
+      {backNote}
       <div className="v1-work">
         <FieldScope.Provider value={rootScope}>
           <div className="v1-q" role="region" aria-label="Design the deck">

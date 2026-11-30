@@ -714,6 +714,18 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on, .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on:hover { color: var(--blueprint); background: var(--accent-soft); font-weight: 700; }
 .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on .ic { color: var(--blueprint); }
 .jf-blueprint .sb .sb-sub .sb-link.sb-sub-on::before { content: ""; position: absolute; left: -13px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: var(--blueprint); }
+/* An inventory row with low stock (audit CON-003, 2026-11-30): the count is a link of its own, laid where the
+   row's badge sat — the name still opens the price book, the count opens Stock on what needs ordering. The pill
+   keeps its 18px plate; an invisible frame around it makes the target 44px tall. */
+.jf-blueprint .sb .sb-subrow { position: relative; }
+.jf-blueprint .sb .sb-subrow > .sb-link { padding-right: 38px; }
+.jf-blueprint .sb .sb-subrow > .sb-badge-link {
+  position: absolute; right: 20px; top: 50%; transform: translateY(-50%); z-index: 2;
+  text-decoration: none; cursor: pointer;
+}
+.jf-blueprint .sb .sb-subrow > .sb-badge-link::after { content: ""; position: absolute; inset: -13px -10px; }
+.jf-blueprint .sb .sb-subrow > .sb-badge-link:hover { background: var(--ink); border-color: var(--ink); }
+.jf-blueprint .sb .sb-subrow > .sb-badge-link:focus-visible { outline: 2px solid var(--blueprint); outline-offset: 3px; }
 
 /* ── THE TOOL BAY (owner, 2026-10-12: "make it look advanced … so it doesn't
    look like all the buttons in a sidebar"; rows redrawn 2026-10-16; restored

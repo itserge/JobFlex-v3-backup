@@ -65,7 +65,8 @@ import { MDL_EXIT_MS, closeMdl, openMdl } from "@/components/v3/blueprint-shell/
 import { mountIsland, type Island } from "@/components/v3/blueprint-shell/react-island";
 import { clientProposalUrl } from "@/lib/proposalLink";
 import { whoHtml } from "@/lib/team/who";
-import { familyCounts, kindWord, type WorkFamily } from "@/lib/proposalKind";
+import { familyCounts, kindWord, toolCounts, type ProposalTool, type WorkFamily } from "@/lib/proposalKind";
+import { proposalsPlaceSearch, readProposalsPlace, type ProposalsTab } from "@/lib/proposals/listPlace";
 import { renderCardC, type CardKit } from "./cards";
 import {
   PAGE_ACC,
@@ -200,6 +201,8 @@ export function initProposalsContent(
     filter: "ALL",
     /** The type bar's pick (2026-10-17): every tab, chip and figure narrows to one family of work. */
     kind: "ALL" as "ALL" | WorkFamily,
+    /** "Made with" (audit WORK-009, 2026-11-30): the tool that made it — Blueprint estimator, Smart Proposal… */
+    tool: "ALL" as "ALL" | ProposalTool,
     pageAll: 1,
     pageAcc: 1,
     pageDone: 1,
@@ -424,7 +427,13 @@ export function initProposalsContent(
    *  filtering this list; it was removed with the box rather than left as a
    *  filter nothing can set. */
   function book() {
-    return pstate.kind === "ALL" ? proposalsData : proposalsData.filter((p) => (p.kind?.family ?? "other") === pstate.kind);
+    return byTool(byKind(proposalsData));
+  }
+  function byKind(list: ProposalRow[]) {
+    return pstate.kind === "ALL" ? list : list.filter((p) => (p.kind?.family ?? "other") === pstate.kind);
+  }
+  function byTool(list: ProposalRow[]) {
+    return pstate.tool === "ALL" ? list : list.filter((p) => (p.kind?.tool ?? "manual") === pstate.tool);
   }
   /** WHAT KIND (2026-10-17, lib/proposalKind): a square in the work's colour and the work's one word (owner,
    *  2026-10-20: "Roof", the tool that made it only in the tooltip). Above the title on the row and the cards. */
@@ -442,17 +451,21 @@ export function initProposalsContent(
   function renderKinds() {
     const dd = $("#pKinds");
     if (!dd) return;
-    const fams = familyCounts(proposalsData.map((p) => ({ family: p.kind?.family ?? "other" })));
-    if (pstate.kind !== "ALL" && !fams.some((f) => f.key === pstate.kind)) pstate.kind = "ALL";
+    // Every family the book holds is listed; each count is under the "Made with" pick, so the two menus agree.
+    const everyFam = familyCounts(proposalsData.map((p) => ({ family: p.kind?.family ?? "other" })));
+    if (pstate.kind !== "ALL" && !everyFam.some((f) => f.key === pstate.kind)) pstate.kind = "ALL";
     const menu = $("#pKindsMenu");
-    if (fams.length < 2) {
+    if (everyFam.length < 2) {
       setKindsOpen(false);
       dd.hidden = true;
       if (menu) menu.innerHTML = "";
       return;
     }
     dd.hidden = false;
-    const all = { key: "ALL", label: "All types", count: proposalsData.length };
+    const under = byTool(proposalsData);
+    const facet = new Map(familyCounts(under.map((p) => ({ family: p.kind?.family ?? "other" }))).map((f) => [f.key, f.count]));
+    const fams = everyFam.map((f) => ({ ...f, count: facet.get(f.key) ?? 0 }));
+    const all = { key: "ALL", label: "All types", count: under.length };
     const now = pstate.kind === "ALL" ? all : fams.find((f) => f.key === pstate.kind) ?? all;
     const dot = (key: string) =>
       key === "ALL" ? '<i class="flt-dot flt-dot--none" aria-hidden="true"></i>' : '<i class="flt-dot" data-fam="' + key + '" aria-hidden="true"></i>';
@@ -478,6 +491,58 @@ export function initProposalsContent(
     if (!dd) return;
     dd.classList.toggle("open", open);
     dd.querySelector(".flt-drop-btn")?.setAttribute("aria-expanded", String(open));
+    if (open) setToolsOpen(false);
+  }
+  /** "Made with" beside Type (audit WORK-009, 2026-11-30): each tool the book holds, counted under the Type pick —
+   *  drawn only when proposals were made more than one way. */
+  function renderTools() {
+    const dd = $("#pTools");
+    if (!dd) return;
+    const everyTool = toolCounts(proposalsData.map((p) => ({ tool: p.kind?.tool ?? "manual" })));
+    if (pstate.tool !== "ALL" && !everyTool.some((t) => t.key === pstate.tool)) pstate.tool = "ALL";
+    const menu = $("#pToolsMenu");
+    if (everyTool.length < 2) {
+      setToolsOpen(false);
+      dd.hidden = true;
+      if (menu) menu.innerHTML = "";
+      return;
+    }
+    dd.hidden = false;
+    const under = byKind(proposalsData);
+    const facet = new Map(toolCounts(under.map((p) => ({ tool: p.kind?.tool ?? "manual" }))).map((t) => [t.key, t.count]));
+    const tools = everyTool.map((t) => ({ ...t, count: facet.get(t.key) ?? 0 }));
+    const all = { key: "ALL", label: "Any tool", count: under.length };
+    const now = pstate.tool === "ALL" ? all : tools.find((t) => t.key === pstate.tool) ?? all;
+    const dot = (key: string) => (key === "ALL" ? '<i class="flt-dot flt-dot--none" aria-hidden="true"></i>' : '<i class="flt-dot" data-tool="' + key + '" aria-hidden="true"></i>');
+    const face = dd.querySelector<HTMLElement>(".flt-face");
+    if (face) face.innerHTML = (now.key === "ALL" ? "Any" : dot(now.key) + esc(now.label)) + ' <span class="flt-n">' + now.count + "</span>";
+    dd.classList.toggle("is-set", pstate.tool !== "ALL");
+    if (menu) {
+      menu.innerHTML = [all, ...tools]
+        .map((t) => {
+          const sel = pstate.tool === t.key;
+          return (
+            '<button class="flt-item' + (sel ? " active" : "") + '" type="button" role="option" aria-selected="' + sel + '" data-t="' + t.key + '">' +
+            dot(t.key) + esc(t.label) + '<span class="flt-n">' + t.count + "</span></button>"
+          );
+        })
+        .join("");
+    }
+  }
+  function setToolsOpen(open: boolean) {
+    const dd = $("#pTools");
+    if (!dd) return;
+    dd.classList.toggle("open", open);
+    dd.querySelector(".flt-drop-btn")?.setAttribute("aria-expanded", String(open));
+    if (open) setKindsOpen(false);
+  }
+  /** The list's choices into the address (no navigation), so browser Back from an opened proposal lands here again
+   *  (audit WORK-009, lib/proposals/listPlace). Only while this sheet is the page on screen. */
+  function keepPlace() {
+    if (window.location.pathname.replace(/\/+$/, "") !== "/dashboard/proposals") return;
+    const page = pstate.tab === "accepted" ? pstate.pageAcc : pstate.tab === "completed" ? pstate.pageDone : pstate.pageAll;
+    const search = proposalsPlaceSearch(window.location.search, { tab: pstate.tab as ProposalsTab, kind: pstate.kind, tool: pstate.tool, status: pstate.filter, page });
+    if (search !== window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname + search + window.location.hash);
   }
   function filteredAll() {
     const base = book();
@@ -1276,6 +1341,7 @@ export function initProposalsContent(
   }
   function renderProposals(stagger = false) {
     renderKinds();
+    renderTools();
     renderKpis();
     renderTabCounts();
     renderChipCounts();
@@ -1291,6 +1357,7 @@ export function initProposalsContent(
    */
   function repaintExcept(acted: "all" | "acc" | "done") {
     renderKinds();
+    renderTools();
     renderKpis();
     renderTabCounts();
     renderChipCounts();
@@ -1750,6 +1817,11 @@ export function initProposalsContent(
   $("#pTabs")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>(".ptab");
     if (!btn || btn.classList.contains("active")) return;
+    showTab(btn);
+    keepPlace();
+  });
+  /** One tab on screen: its button, its panel, its masthead; its rows arrive the first time it is shown. */
+  function showTab(btn: HTMLElement) {
     pstate.tab = btn.dataset.tab || "all";
     root.querySelectorAll<HTMLElement>("#pTabs .ptab").forEach((t) => t.classList.toggle("active", t === btn));
     $$(".ppanel").forEach((pn) => pn.classList.toggle("is-hidden", pn.dataset.panel !== pstate.tab));
@@ -1765,7 +1837,7 @@ export function initProposalsContent(
         pstate.tab === "accepted" ? $("#propStack") : pstate.tab === "completed" ? $("#doneStack") : $("#propTableBody");
       if (stack) staggerIn(Array.from(stack.querySelectorAll<HTMLElement>(".prow, .prow-pay, .pjob, .psheet")));
     }
-  });
+  }
   // Through `on` (2026-10-20): a raw listener outlived a re-mount (StrictMode's second mount in development),
   // and the two of them toggled the menu open and shut on one click.
   const kindsDd = $("#pKinds");
@@ -1787,17 +1859,47 @@ export function initProposalsContent(
     pstate.pageDone = 1;
     // Narrowing by type is a repaint, not a list arriving — silently, every panel and figure at once.
     renderProposals();
+    keepPlace();
+  });
+  const toolsDd = $("#pTools");
+  if (toolsDd) on(toolsDd, "click", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest(".flt-drop-btn")) {
+      setToolsOpen(!$("#pTools")?.classList.contains("open"));
+      return;
+    }
+    const item = target.closest<HTMLElement>("[data-t]");
+    if (!item) return;
+    setToolsOpen(false);
+    $<HTMLButtonElement>("#pTools .flt-drop-btn")?.focus();
+    const t = (item.dataset.t || "ALL") as "ALL" | ProposalTool;
+    if (t === pstate.tool) return;
+    pstate.tool = t;
+    pstate.pageAll = 1;
+    pstate.pageAcc = 1;
+    pstate.pageDone = 1;
+    renderProposals();
+    keepPlace();
   });
   // The Type menu closes on a click anywhere else and on Escape (focus back on its button).
   on(document, "pointerdown", (e) => {
     const dd = $("#pKinds");
     if (dd?.classList.contains("open") && !dd.contains(e.target as Node)) setKindsOpen(false);
+    const tt = $("#pTools");
+    if (tt?.classList.contains("open") && !tt.contains(e.target as Node)) setToolsOpen(false);
   });
   on(document, "keydown", (e) => {
+    if ((e as KeyboardEvent).key !== "Escape") return;
     const dd = $("#pKinds");
-    if ((e as KeyboardEvent).key !== "Escape" || !dd?.classList.contains("open")) return;
-    setKindsOpen(false);
-    dd.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    if (dd?.classList.contains("open")) {
+      setKindsOpen(false);
+      dd.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    }
+    const tt = $("#pTools");
+    if (tt?.classList.contains("open")) {
+      setToolsOpen(false);
+      tt.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    }
   });
   $("#pChips")?.addEventListener("click", (e) => {
     const chip = (e.target as HTMLElement).closest<HTMLElement>("[data-f]");
@@ -1807,6 +1909,7 @@ export function initProposalsContent(
     root.querySelectorAll<HTMLElement>("#pChips [data-f]").forEach((c) => c.classList.toggle("active", c === chip));
     // A filter toggle is NOT a list arriving — it repaints silently.
     renderAll();
+    keepPlace();
   });
 
   on(document, "click", (e) => {
@@ -1900,6 +2003,7 @@ export function initProposalsContent(
         pstate.pageDone += d;
         renderDone(true);
       }
+      keepPlace();
       return;
     }
 
@@ -2578,8 +2682,21 @@ export function initProposalsContent(
   }
 
   // ================= INITIALIZATION =================
+  // Where the list was left (audit WORK-009): the address's tab, Type, Made with, status and page. A page past the
+  // end is clamped by the pagers to the last one there is, and the address follows.
+  const cameTo = readProposalsPlace(window.location.search);
+  pstate.kind = cameTo.kind;
+  pstate.tool = cameTo.tool;
+  pstate.filter = cameTo.status;
+  root.querySelectorAll<HTMLElement>("#pChips [data-f]").forEach((c) => c.classList.toggle("active", c.dataset.f === pstate.filter));
+  if (cameTo.tab === "accepted") pstate.pageAcc = cameTo.page;
+  else if (cameTo.tab === "completed") pstate.pageDone = cameTo.page;
+  else pstate.pageAll = cameTo.page;
   renderProposals();
   pstate.revealed.all = true;
+  const cameTab = cameTo.tab === "all" ? null : root.querySelector<HTMLElement>(`#pTabs .ptab[data-tab="${cameTo.tab}"]`);
+  if (cameTab) showTab(cameTab);
+  keepPlace();
 
   // The mobile nav drawer and FLUID SCALE belong to the persistent chrome and
   // now live in components/v3/blueprint-shell/shell-behavior.ts.

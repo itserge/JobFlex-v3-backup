@@ -888,6 +888,7 @@ export function LawnEstimator({ initialDraftId, initialClientId, initialProposal
         clearingRead={measures.clearing ?? null}
         stateCode={spot?.state ?? null}
         ownRate={ownRate}
+        quick={manual !== null}
       />
       <button type="button" className={s.link} onClick={() => setShowRates((v) => !v)} data-lawn-rates-toggle>
         {showRates ? w.hidePrices : w.myPrices}

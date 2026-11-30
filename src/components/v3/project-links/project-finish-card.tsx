@@ -30,7 +30,7 @@ import { setTaskDone } from "@/actions/projectStages";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import type { PdFinish, PdPayments } from "@/components/v3/project-detail-blueprint/project-detail-data";
 import { uploadJobMedia } from "@/lib/media/uploadJobMedia";
-import { atFinishLine, finishSteps, warrantyDefault, type FinishStep } from "@/lib/projectFinish/shared";
+import { finishReadiness, finishSteps, warrantyDefault, type FinishStep } from "@/lib/projectFinish/shared";
 import { addWorkDays, dayLabelLong } from "@/lib/projectTimeline/shared";
 import s from "./project-hub.module.css";
 
@@ -53,8 +53,15 @@ export function ProjectFinishCard({ projectId, finish, jobs, payments = [], canM
 
   const steps = finishSteps(finish);
   const doneCount = steps.filter((x) => x.state === "done").length;
-  const nextStep = steps.find((x) => x.state === "next") ?? null;
-  const here = atFinishLine(finish);
+  // "Next" only once the work is over (audit brief 04, CON-006, 2026-11-30): in demolition, or with no stages and no
+  // job, the closeout's first open step is not the crew's next move — the card says what it is for, and what is on site.
+  const readiness = finishReadiness(finish);
+  const here = readiness === "ready";
+  // The work is over (or the project is finished and the last steps are left): the closeout's open step IS next.
+  const closing = here || readiness === "finished";
+  const nextStep = closing ? (steps.find((x) => x.state === "next") ?? null) : null;
+  const shownState = (st: FinishStep["state"]): FinishStep["state"] => (st === "next" && !closing ? "todo" : st);
+  const onSite = finish.onSite ?? [];
   const open = finish.punchItems.filter((p) => !(p.id in ticked ? ticked[p.id] : p.done));
   const closed = finish.punchItems.filter((p) => (p.id in ticked ? ticked[p.id] : p.done));
   const owedOn = payments.filter((p) => p.remaining > 0.5);
@@ -306,8 +313,9 @@ export function ProjectFinishCard({ projectId, finish, jobs, payments = [], canM
               "Every step done"
             ) : (
               <>
+                {closing ? null : "Closeout checklist · "}
                 <b>{doneCount}</b> of {steps.length} steps{nextStep ? ` · next: ${nextStep.label.toLowerCase()}` : ""}
-                {!here && !doneCount ? " · after the last stage" : ""}
+                {readiness === "working" ? " · for after the last stage" : readiness === "unknown" ? " · for when the work is done — no stages or jobs yet say how far it is" : ""}
               </>
             )}
           </span>
@@ -323,12 +331,18 @@ export function ProjectFinishCard({ projectId, finish, jobs, payments = [], canM
           </div>
         </div>
 
+        {readiness === "working" && onSite.length ? (
+          <p className={s.headSub} data-finish-on-site>
+            On site now: {onSite.map((x) => `${x.name}${x.total ? ` (${x.done} of ${x.total} tasks)` : ""}`).join(", ")} — the Stages card has the work; this list is for the end.
+          </p>
+        ) : null}
+
         {expanded ? (
           <div className={s.steps} data-finish-steps>
             {steps.map((step) => (
-              <div key={step.key} className={`${s.step} ${step.state === "done" ? s.isDone : step.state === "next" ? s.isActive : ""}`} data-finish-step={step.key} data-step-state={step.state}>
+              <div key={step.key} className={`${s.step} ${shownState(step.state) === "done" ? s.isDone : shownState(step.state) === "next" ? s.isActive : ""}`} data-finish-step={step.key} data-step-state={shownState(step.state)}>
                 <span className={s.mark} aria-hidden="true">
-                  {step.state === "done" ? "✓" : step.state === "next" ? "▶" : ""}
+                  {step.state === "done" ? "✓" : shownState(step.state) === "next" ? "▶" : ""}
                 </span>
                 <span className={s.stepLabel}>{step.label}</span>
                 <span className={s.stepDetail}>{step.detail}</span>

@@ -4,7 +4,7 @@
 // project, by amount and by date, sorted — each with its versions and the document that opens in the viewer, and the
 // project's Subcontractors section one tap away. Read-only here; the writes live on the project.
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { attachInboundEmail, ignoreInboundEmail } from "@/actions/projectSubs";
 import { DocViewer, type ViewerDoc } from "@/components/v3/docs/doc-viewer";
@@ -14,31 +14,67 @@ import type { InboundRow } from "@/lib/subInbound/server";
 import { QUOTE_LABEL, QUOTE_STATUSES, dollars, quoteStatusOf, requestNo } from "@/lib/projectSubs/shared";
 import { REVIEW_LABEL, reviewStatusOf } from "@/lib/subQuotes/shared";
 import { docSize } from "@/lib/subDocs/shared";
+import { QUOTES_LIST_KEY, QUOTES_START, quotesPlaceSearch, readQuotesPlace, type QuoteSort, type QuotesPlace } from "@/lib/projectSubs/quotesPlace";
 import h from "@/components/v3/project-links/project-hub.module.css";
 import s from "@/components/v3/subs-section/subs.module.css";
 
 const longDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-type Sort = "newest" | "oldest" | "amount-desc" | "amount-asc" | "company";
+type Sort = QuoteSort;
 
 // `projectHref` is a pattern with `{id}` for the project's id, not a function: the server pages render this client
 // component and React Server Components cannot pass a function across that line.
 // Part 2 (2026-11-08): `inbox` is the mail to match — letters that reached the inbound address but fit no open
 // request, a stranger's address, or a closed request; a manager attaches one to a quote or sets it aside.
-export function QuotesPage({ rows, inbox, canManage, projectHref }: { rows: CompanyQuoteRow[]; inbox: InboundRow[]; canManage: boolean; projectHref: string }) {
+// `place` (audit CON-002, 2026-11-30): the queue's choices read from the address by the server page, so Back and the
+// project desk's "Quotes & Proposals" land on the same filtered queue (lib/projectSubs/quotesPlace).
+export function QuotesPage({ rows, inbox, canManage, projectHref, place = QUOTES_START }: { rows: CompanyQuoteRow[]; inbox: InboundRow[]; canManage: boolean; projectHref: string; place?: QuotesPlace }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [attachTo, setAttachTo] = useState<Record<string, string>>({});
-  const [q, setQ] = useState("");
-  const [trade, setTrade] = useState("");
-  const [status, setStatus] = useState("");
-  const [project, setProject] = useState("");
-  const [min, setMin] = useState("");
-  const [max, setMax] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [sort, setSort] = useState<Sort>("newest");
+  const [q, setQ] = useState(place.q);
+  const [trade, setTrade] = useState(place.trade);
+  const [status, setStatus] = useState(place.status);
+  const [project, setProject] = useState(place.project);
+  const [min, setMin] = useState(place.min);
+  const [max, setMax] = useState(place.max);
+  const [from, setFrom] = useState(place.from);
+  const [to, setTo] = useState(place.to);
+  const [sort, setSort] = useState<Sort>(place.sort);
+  // Every choice into the address (no navigation) and into this tab for the project desk's way back. The first run
+  // takes the address's choices when they differ from the ones the page was drawn with: browser Back can redraw the
+  // page from the copy the router kept from the visit before the choices were made, while the address has them.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (!arrived.current) {
+      arrived.current = true;
+      const there = readQuotesPlace(new URLSearchParams(window.location.search));
+      const here: QuotesPlace = { q, project, trade, status, min, max, from, to, sort };
+      if ((Object.keys(there) as Array<keyof QuotesPlace>).some((k) => there[k] !== here[k])) {
+        /* eslint-disable react-hooks/set-state-in-effect -- read once from the address after hydration */
+        setQ(there.q);
+        setProject(there.project);
+        setTrade(there.trade);
+        setStatus(there.status);
+        setMin(there.min);
+        setMax(there.max);
+        setFrom(there.from);
+        setTo(there.to);
+        setSort(there.sort);
+        /* eslint-enable react-hooks/set-state-in-effect */
+        return;
+      }
+    }
+    const path = window.location.pathname;
+    const search = quotesPlaceSearch(window.location.search, { q, project, trade, status, min, max, from, to, sort });
+    if (search !== window.location.search) window.history.replaceState(window.history.state, "", path + search + window.location.hash);
+    try {
+      window.sessionStorage.setItem(QUOTES_LIST_KEY, path + search);
+    } catch {
+      /* storage off (a private window): Back still works from the address */
+    }
+  }, [q, project, trade, status, min, max, from, to, sort]);
   const [viewing, setViewing] = useState<{ doc: ViewerDoc; versionId: string | null } | null>(null);
   const viewingVersion = viewing?.versionId ? (rows.flatMap((r) => r.versions).find((v) => v.id === viewing.versionId) ?? null) : null;
   const openQuotes = useMemo(() => rows.filter((r) => ["ASKED", "VIEWED", "QUOTED", "REVISION", "AWARDED"].includes(r.status)), [rows]);
@@ -59,6 +95,10 @@ export function QuotesPage({ rows, inbox, canManage, projectHref }: { rows: Comp
 
   const trades = useMemo(() => [...new Set(rows.map((r) => r.contractorTrade).filter((x): x is string => Boolean(x)))].sort(), [rows]);
   const projects = useMemo(() => [...new Map(rows.map((r) => [r.projectId, r.projectName])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [rows]);
+  // A kept project or trade with no quote left in the list (deleted, or no longer this person's to see) narrows
+  // nothing: the menu would show "Every project" over an empty table otherwise.
+  const projectNow = project && projects.some(([id]) => id === project) ? project : "";
+  const tradeNow = trade && trades.includes(trade) ? trade : "";
 
   const shown = useMemo(() => {
     const words = q.trim().toLowerCase();
@@ -69,9 +109,9 @@ export function QuotesPage({ rows, inbox, canManage, projectHref }: { rows: Comp
         const hay = `${r.contractorName} ${r.projectName} ${r.requestNumber ? requestNo(r.requestNumber) : ""} ${r.stageName ?? ""} ${r.versions.map((v) => v.document?.name ?? "").join(" ")}`.toLowerCase();
         if (!hay.includes(words)) return false;
       }
-      if (trade && r.contractorTrade !== trade) return false;
+      if (tradeNow && r.contractorTrade !== tradeNow) return false;
       if (status && r.status !== status) return false;
-      if (project && r.projectId !== project) return false;
+      if (projectNow && r.projectId !== projectNow) return false;
       if (lo != null && (r.amount == null || r.amount < lo)) return false;
       if (hi != null && (r.amount == null || r.amount > hi)) return false;
       const day = r.askedAt.slice(0, 10);
@@ -87,7 +127,7 @@ export function QuotesPage({ rows, inbox, canManage, projectHref }: { rows: Comp
       company: (a, b) => a.contractorName.localeCompare(b.contractorName),
     };
     return [...list].sort(by[sort]);
-  }, [rows, q, trade, status, project, min, max, from, to, sort]);
+  }, [rows, q, tradeNow, status, projectNow, min, max, from, to, sort]);
 
   const total = shown.reduce((n, r) => n + (r.amount ?? 0), 0);
 
@@ -180,7 +220,7 @@ export function QuotesPage({ rows, inbox, canManage, projectHref }: { rows: Comp
 
       <div className={s.filters} data-quotes-filters>
         <input type="search" placeholder="Company, project, RFQ number, file name" value={q} onChange={(e) => setQ(e.target.value)} data-quotes-search />
-        <select value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project" data-quotes-filter-project>
+        <select value={projectNow} onChange={(e) => setProject(e.target.value)} aria-label="Project" data-quotes-filter-project>
           <option value="">Every project</option>
           {projects.map(([id, name]) => (
             <option key={id} value={id}>
@@ -188,7 +228,7 @@ export function QuotesPage({ rows, inbox, canManage, projectHref }: { rows: Comp
             </option>
           ))}
         </select>
-        <select value={trade} onChange={(e) => setTrade(e.target.value)} aria-label="Trade" data-quotes-filter-trade>
+        <select value={tradeNow} onChange={(e) => setTrade(e.target.value)} aria-label="Trade" data-quotes-filter-trade>
           <option value="">Every trade</option>
           {trades.map((t) => (
             <option key={t} value={t}>

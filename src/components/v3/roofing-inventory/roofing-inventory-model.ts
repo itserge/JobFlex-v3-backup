@@ -7,7 +7,7 @@ import { setProposalInventoryLink } from "@/actions/inventoryLink";
 import type { BoardBuyJob, BoardProposal, BoardSupplier, TradeBoardData } from "@/lib/inventoryBoard";
 import type { StockFacts, StockMove } from "@/lib/inventoryDashboard";
 import { groupByCategory } from "@/lib/inventoryCategories";
-import { isStocked, pickList, stockMatches, type BuyLine, type StockLine, type StockRow } from "@/lib/inventory";
+import { isStocked, pickList, stockMatches, TRADES, type BuyLine, type StockLine, type StockRow } from "@/lib/inventory";
 
 /** `embedded`: drawn inside a trade's inventory page (/dashboard/<trade>-estimator/inventory), which owns the page head — no back link, no h1. */
 export type RoofingInventoryProps = { data: TradeBoardData; facts: StockFacts; canWrite: boolean; embedded?: boolean };
@@ -97,7 +97,9 @@ export function useRoofingInventory({ data, facts, canWrite }: RoofingInventoryP
   const [ptab, setPtab] = useState<ProposalFilter>("ALL");
   const [q, setQ] = useState("");
   const search = useDeferredValue(q);
-  const tradeLabel = data.trade === "roof" ? "Roofing" : data.trade === "fence" ? "Fence" : "HVAC";
+  // The trade's own name (lib/inventory TRADES). Audit EST-003 (2026-11-30): Deck fell through to "HVAC", so Deck
+  // inventory's stock checklist said "Set up your HVAC stock list" over a list of deck parts.
+  const tradeLabel = TRADES.find((t) => t.id === data.trade)?.label ?? "HVAC";
   const estimatorHref = `/dashboard/${data.trade}-estimator` as const;
   const [itemPanel, setItemPanel] = useState<ItemPanel | null>(null);
   const [supplierOpen, setSupplierOpen] = useState(false);
