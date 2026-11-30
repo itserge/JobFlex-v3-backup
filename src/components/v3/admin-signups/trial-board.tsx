@@ -253,6 +253,11 @@ export function TrialBoardContent({ initial, ledger }: { initial: TrialBoard; le
                     {r.paidHow ? PAID_HOW_LABEL[r.paidHow] : "Paying"}
                   </span>
                   {planPrice(r) && <span>{planPrice(r)}</span>}
+                  {r.paidHow === "paid-after-failing" && r.firstCharge ? (
+                    <span data-paid-after>
+                      {r.firstCharge.tries} failed {r.firstCharge.tries === 1 ? "try" : "tries"} from {dayInline(r.firstCharge.failedAt, now)}
+                    </span>
+                  ) : null}
                 </div>
                 <div className={b.listWhen}>
                   <b>{r.paidFrom !== null ? dayWords(r.paidFrom, now) : "—"}</b>
