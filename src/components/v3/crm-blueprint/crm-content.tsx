@@ -98,9 +98,11 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
 
       {/* CRM TABS (Smart CRM part 1, 2026-11-08): the four screens first — Today · Inbox · Pipeline · Customers —
           then the working panels (Office · Overview · Workflows · Follow-up queue) behind them. Inbox and Pipeline
-          go to their pages: the client Inbox (part 2) and the Pipeline (part 3). */}
+          go to their pages: the client Inbox (part 2) and the Pipeline (part 3).  The three landing views say what they are
+          for on hover (audit WORK-004: Today = what to do next, Office = the company, Overview = sales at a glance);
+          the chosen tab rides in the address (lib/crm/sheet) so Back from the Inbox or a client returns to it. */}
       <nav className="crm-tabs" id="crmTabs">
-        <button className="crm-tab active" type="button" data-tab="today" data-crm-tab="today">
+        <button className="crm-tab active" type="button" data-tab="today" data-crm-tab="today" title="What needs you today: money, sales, schedule, clients, team">
           <svg className="ic">
             <use href="#i-cal" />
           </svg>
@@ -125,14 +127,14 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
             </button>
           </>
         )}
-        <button className="crm-tab" type="button" data-tab="customers">
+        <button className="crm-tab" type="button" data-tab="customers" title="Everyone with at least one proposal">
           <svg className="ic">
             <use href="#i-users" />
           </svg>
           Customers
         </button>
         {brief.office && (
-          <button className="crm-tab" type="button" data-tab="office" data-crm-tab="office">
+          <button className="crm-tab" type="button" data-tab="office" data-crm-tab="office" title="How the company is doing: crews, visits, money, reply speed, lead sources">
             <svg className="ic">
               <use href="#i-chart" />
             </svg>
@@ -148,7 +150,7 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
             Win back
           </button>
         )}
-        <button className="crm-tab" type="button" data-tab="overview">
+        <button className="crm-tab" type="button" data-tab="overview" title="Sales at a glance: fresh leads, what needs you, recent activity">
           <svg className="ic">
             <use href="#i-grid" />
           </svg>
@@ -224,6 +226,15 @@ export function CrmContent({ data, brief, desk }: { data: CrmContentData; brief:
       {/* ========== CUSTOMER BOOK ========== */}
       <section className="ppanel is-hidden" data-panel="customers">
         <div className="cb-tiles" id="cbTiles"></div>
+        {/* Who is on this list, said where the list is chosen (audit WORK-008): the book is people with a proposal;
+            a contact without one is on Clients — one press away, not a second search. The behavior module's
+            `[data-nav]` handler takes the button. */}
+        <p className="cb-note" data-crm-book-note>
+          Everyone with at least one proposal. A contact with no proposal yet is in
+          <button type="button" className="cb-note-link" data-nav="/dashboard/clients">
+            Clients
+          </button>
+        </p>
         <div className="cb-filters">
           <div className="cb-chips" id="cbChips"></div>
           <span className="cb-caption" id="cbCaption"></span>
