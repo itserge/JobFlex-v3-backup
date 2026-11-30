@@ -100,6 +100,29 @@ const hourWords = (at: Date, tz: string): string => {
   }
 };
 
+/**
+ * A day's working window on a company's clock (audit brief 05, CAL-001, 2026-11-30): "drop a job on a day" books
+ * 9:00–14:00 — and those hours were set with the server's own clock (UTC on the live site), so the visit landed at
+ * 1:00–6:00 AM in California. A bare "YYYY-MM-DD" is that day; an instant is the day it falls on on the company's
+ * clock. Null for anything unreadable.
+ */
+export function companyDayWindow(dayOrInstant: string, tz: string, fromHour = 9, toHour = 14): { startsAt: Date; endsAt: Date; day: string } | null {
+  const raw = (dayOrInstant ?? "").trim();
+  const bare = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  let y: number, m: number, d: number;
+  if (bare) {
+    [y, m, d] = [Number(bare[1]), Number(bare[2]), Number(bare[3])];
+    const check = new Date(Date.UTC(y, m - 1, d));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
+  } else {
+    const at = new Date(raw);
+    if (!raw || Number.isNaN(at.getTime())) return null;
+    ({ y, m, d } = wallParts(at, tz));
+  }
+  const day = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  return { startsAt: wallInstant(y, m, d, fromHour, 0, tz), endsAt: wallInstant(y, m, d, toHour, 0, tz), day };
+}
+
 /** "Tue, Nov 24 · 10:00 AM" on a zone's clock. */
 export function dayTimeWords(at: Date, tz: string): string {
   try {
