@@ -86,7 +86,7 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
   const has = ids.length > 0;
 
   const grantIds = orgs.filter((o) => o.subscription?.provider === "MANUAL" && o.subscription.status === "ACTIVE").map((o) => o.id);
-  const [grantRows, cardlessRows, proposals, sent, roofs, hvacs, briefs, clients, leads, jobs, views, lastActs, valued] = await Promise.all([
+  const [grantRows, cardlessRows, proposals, sent, roofs, hvacs, briefs, clients, leads, jobs, views, lastActs, valued, firstFails] = await Promise.all([
     grantIds.length ? safe(db.syncState.findMany({ where: { key: { in: grantIds.map((id) => `planGrant:${id}`) } }, select: { key: true, cursor: true } }), []) : [],
     has ? safe(db.syncState.findMany({ where: { key: { in: ids.map(cardlessKey) } }, select: { key: true, cursor: true } }), []) : [],
     has ? safe(db.proposal.groupBy({ by: ["organizationId"], where: inOrgs, _count: { _all: true } }), []) : [],
@@ -114,6 +114,17 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
       ),
       null,
     ),
+    // The first charges after a trial that failed (lib/paymentFailures), to date a payer by the day the money came.
+    has
+      ? safe(
+          db.paymentFailure.findMany({
+            where: { ...inOrgs, isTrialEnd: true, ignored: false },
+            select: { organizationId: true, stripeInvoiceId: true, createdAt: true, recoveredAt: true },
+            orderBy: { createdAt: "asc" },
+          }),
+          [],
+        )
+      : [],
   ]);
 
   const cardless = new Map<string, CardlessRecord>();
@@ -145,6 +156,17 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
     seen.set(v.organizationId, e);
   }
   const actedBy = new Map(lastActs.map((r) => [r.organizationId, r._max.createdAt?.getTime() ?? 0]));
+  // Each company's first failed first-charge bill: its first failure, its failed tries, when it was paid in the end.
+  const firstChargeBy = new Map<string, { invoice: string; failedAt: number; tries: number; paidAt: number | null }>();
+  for (const f of firstFails) {
+    if (!f.organizationId) continue;
+    const e = firstChargeBy.get(f.organizationId);
+    if (!e) firstChargeBy.set(f.organizationId, { invoice: f.stripeInvoiceId, failedAt: f.createdAt.getTime(), tries: 1, paidAt: f.recoveredAt?.getTime() ?? null });
+    else if (e.invoice === f.stripeInvoiceId) {
+      e.tries += 1;
+      if (f.recoveredAt) e.paidAt = Math.max(e.paidAt ?? 0, f.recoveredAt.getTime());
+    }
+  }
 
   const accounts: BoardAccount[] = orgs.map((o) => {
     const sub = o.subscription;
@@ -174,6 +196,10 @@ export async function readTrialBoard(now = Date.now()): Promise<TrialBoard> {
       cardless: rec
         ? { startedAt: ms(rec.startedAt), endsAt: ms(rec.endsAt), cardAt: ms(rec.cardAt), endedAt: ms(rec.endedAt), restartedAt: ms(rec.restartedAt), test: rec.mode === "test" }
         : null,
+      firstCharge: (() => {
+        const f = firstChargeBy.get(o.id);
+        return f ? { failedAt: f.failedAt, tries: f.tries, paidAt: f.paidAt } : null;
+      })(),
       monthlyCents: value?.monthlyCents ?? null,
       chance: value?.chance ?? null,
       tierLabel: value?.tier ? TIER_LABEL[value.tier] : null,
