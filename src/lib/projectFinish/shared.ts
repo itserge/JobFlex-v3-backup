@@ -36,6 +36,11 @@ export type FinishRead = {
   stagesDone: boolean;
   /** Jobs still open on the project (not completed, not canceled). */
   jobsOpen: number;
+  /** Jobs on the project, canceled ones left out (audit brief 04, CON-006, 2026-11-30): with no stages, "no job open"
+   *  only says the work is over when there was a job. Absent on older readers = the old rule (no job open = over). */
+  jobsTotal?: number;
+  /** The stages under way, in their order, with their ticked tasks — the card says them apart from the closeout. */
+  onSite?: Array<{ name: string; done: number; total: number }>;
   punch: { open: number; total: number; withPhoto: number };
   finalInspection: { id: string; name: string; date: string | null; result: string; resultAt: string | null; readyNote: string | null } | null;
   signedOffAt: string | null;
@@ -132,11 +137,23 @@ export function warrantyDefault(fromIso: string): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** True once the work itself is over and the finish line is what is left: every stage done (or no stages and no
- *  job open), the project not finished yet. */
-export function atFinishLine(r: Pick<FinishRead, "status" | "stageCount" | "stagesDone" | "jobsOpen">): boolean {
-  if (r.status === "COMPLETED" || r.status === "ARCHIVED") return false;
-  return r.stageCount ? r.stagesDone : r.jobsOpen === 0;
+/** True once the work itself is over and the finish line is what is left: every stage done (or no stages and every
+ *  job closed), the project not finished yet. */
+export function atFinishLine(r: Pick<FinishRead, "status" | "stageCount" | "stagesDone" | "jobsOpen" | "jobsTotal">): boolean {
+  return finishReadiness(r) === "ready";
+}
+
+/** Where the work stands against the closeout (audit brief 04, CON-006, 2026-11-30). A remodel in demolition, or one
+ *  with no stages and no jobs yet, used to be told "final inspection next" — the closeout's first open step read as the
+ *  crew's next move. Now: "ready" — the work is over, the closeout is next; "working" — stages are still open;
+ *  "unknown" — no stages and no job, so nothing says how far the work is (the checklist is there for planning, never
+ *  "next"); "finished". */
+export type FinishReadiness = "ready" | "working" | "unknown" | "finished";
+export function finishReadiness(r: Pick<FinishRead, "status" | "stageCount" | "stagesDone" | "jobsOpen" | "jobsTotal">): FinishReadiness {
+  if (r.status === "COMPLETED" || r.status === "ARCHIVED") return "finished";
+  if (r.stageCount) return r.stagesDone ? "ready" : "working";
+  if (r.jobsOpen > 0) return "working";
+  return r.jobsTotal === 0 ? "unknown" : "ready";
 }
 
 export type FinishFlag = { kind: "punch" | "finish"; text: string };

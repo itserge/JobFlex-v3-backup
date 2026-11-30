@@ -56,7 +56,7 @@ const stage = (id: string, name: string, status: string, startsAt: string | null
   const late = o.doNow.find((x) => x.key === "late:s2");
   check("a stage 4 days late is red, 'At risk', '4 days behind'", o.tone === "red" && o.word === "At risk" && o.behind === 4 && o.line.startsWith("4 days behind") && late?.tone === "red" && late.text === "Rough-in 4 days late", o);
   check("its button moves the dates; the other says it's done", late?.act?.t === "go" && late.act.card === "timeline" && late.alt?.t === "stage-done", late);
-  check("the sub-line names the stage, the % and the count", o.sub.startsWith("Rough-in · 40% done · ") && /thing/.test(o.sub), o.sub);
+  check("the sub-line names the stage under way, the next one, the % and the count (audit brief 04)", o.sub.startsWith("Rough-in under way · next: Drywall · 40% done · ") && /thing/.test(o.sub), o.sub);
   const road = roadOf(base({ stages: [stage("s1", "Demo", "DONE", day(-20), day(-15)), stage("s2", "Rough-in", "ACTIVE", day(-10), day(-4)), stage("s3", "Drywall", "PLANNED", day(3), day(8))] }));
   check("the road: done, late, to do", road.map((x) => x.state).join(",") === "done,late,todo", road);
 }

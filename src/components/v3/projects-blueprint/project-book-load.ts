@@ -117,6 +117,7 @@ export async function loadProjectBook(organizationId: string): Promise<Project[]
           stageCount: stages.length,
           stagesDone: stages.every((s) => s.status === "DONE"),
           jobsOpen: p.jobs.filter((j) => j.status !== "COMPLETED" && j.status !== "CANCELED").length,
+          jobsTotal: p.jobs.filter((j) => j.status !== "CANCELED").length,
           punch: { open: p.punchItems.filter((x) => !x.doneAt).length, total: p.punchItems.length, withPhoto: p.punchItems.filter((x) => x.photoId).length },
           finalInspection: (() => {
             const fi = p.inspections.find((i) => i.isFinal);

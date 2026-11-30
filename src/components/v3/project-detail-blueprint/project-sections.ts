@@ -10,7 +10,7 @@
 // pure half: which card lives in which section, which "Do now" row belongs where, and the tiles' words — read off what
 // the page already loads; nothing new is asked of the server.
 
-import { dayWord, dollars, shortDay, visibleItems, type OvCard, type OvItem, type Overview, type Snoozes } from "@/lib/projectOverview/shared";
+import { dayWord, dollars, shortDay, stagesNowWords, visibleItems, type OvCard, type OvItem, type Overview, type Snoozes } from "@/lib/projectOverview/shared";
 import { toBuyQty } from "@/lib/projectBuying/shared";
 import type { PlanRow } from "@/lib/projectPlans/server";
 import { proposalTone, type PdBudget, type PdBuying, type PdField, type PdFinish, type PdJob, type PdPayments, type PdPhases, type PdProposal, type PdSelections, type PdShare, type PdStages, type PdSubs, type PdTimeline } from "./project-detail-data";
@@ -87,6 +87,7 @@ const KEY_SECTION: Record<string, WorkSection> = {
   "insp-soon": "schedule",
   late: "stages",
   start: "stages",
+  ticked: "stages",
   "no-stages": "stages",
   order: "buying",
   delivery: "buying",
@@ -213,7 +214,15 @@ function stagesTile(x: TileInput): Tile {
   const list = x.stages?.stages ?? [];
   const done = list.filter((s) => s.status === "DONE").length;
   const late = list.filter((s) => s.status !== "DONE" && s.endsAt && iso(s.endsAt)! < x.today).length;
-  const now = list.find((s) => s.status === "ACTIVE") ?? list.find((s) => s.status !== "DONE") ?? null;
+  // Every stage under way, with its ticked tasks, and the next planned one on its own line (audit brief 04, CON-005):
+  // the card named the first running stage only, so a second crew's stage was found only inside the list.
+  const [goingWords, nextWords] = (() => {
+    const w = stagesNowWords(list);
+    const going = w.find((x) => x.endsWith(" under way")) ?? null;
+    const next = w.find((x) => x.startsWith("next: ")) ?? null;
+    return [going, next ? `Next: ${next.slice(6)}` : null];
+  })();
+  const now = list.find((s) => s.status !== "DONE") ?? null;
   const plans = x.plans ? (x.plans.length ? plural(x.plans.length, "building plan") : "No building plans yet") : null;
   const phase = x.kind === "NEW_BUILD" && x.phases?.current ? `Phase: ${x.phases.current.name}` : null;
   const w = x.waiting.stages;
@@ -227,8 +236,8 @@ function stagesTile(x: TileInput): Tile {
     id: "stages",
     name: SECTION_NAME.stages,
     ...toned(w, { tone: late ? "amber" : "go", state: late ? `${late} running late` : "Under way" }),
-    headline: `${now!.name} now · ${done} of ${list.length} done`,
-    lines: [phase, plans].filter(Boolean) as string[],
+    headline: `${goingWords ?? `${now!.name} next`} · ${done} of ${list.length} done`,
+    lines: [goingWords ? nextWords : null, phase, plans].filter(Boolean) as string[],
     bar: x.stages?.done ?? Math.round((done / list.length) * 100),
   };
 }
