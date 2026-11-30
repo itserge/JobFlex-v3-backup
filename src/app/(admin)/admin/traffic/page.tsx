@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { getLiveTraffic, getSignupAttribution, getSignupLedger, getTrafficDashboard } from "@/actions/trafficDashboard";
 import { AdminTrafficContent } from "@/components/v3/admin-traffic/admin-traffic-content";
+import { CookieChoices } from "@/components/v3/admin-traffic/cookie-choices";
 import { emptyTrafficReport } from "@/lib/traffic-server";
 import { parseTrafficFilters } from "@/lib/traffic-query";
 
@@ -39,6 +40,8 @@ export default async function AdminTrafficPage() {
         </nav>
       ) : null}
       <AdminTrafficContent data={data} deferred={!ready} signups={signups} live={live} ledger={ledger} />
+      {/* The cookie notice in numbers (owner, 2026-11-30; lib/consentStats). */}
+      <CookieChoices />
     </>
   );
 }

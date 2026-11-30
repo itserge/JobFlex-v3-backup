@@ -17,6 +17,7 @@
 // Only digits ever reach the page or the cookie.
 import type { PixelMap } from "@/lib/ads/pixelMap";
 import { KEY_PAGE_PREFIXES } from "@/lib/keyPages";
+import { MARKETING_OK_JS } from "@/lib/consent";
 
 /** The cookie that binds a person to a Pixel (the Pixel id itself). */
 export const PIXEL_COOKIE = "jf_px";
@@ -113,22 +114,29 @@ const MAP_STORE_MS = 60_000;
  *  within minutes, no deploy) — or from this tab's copy of it when it is under a minute old, so the sign-up page
  *  after the landing has its Pixel at once; if it does not come within 3 s, the server's word or the bound Pixel, else
  *  `fallback` (the Pixel the site has always loaded). The script is async and runs after the page is interactive — it
- *  never holds the sign-up form. A landing visit (PageView on /) is counted for the panel (api/pixel-beacon). */
+ *  never holds the sign-up form. A landing visit (PageView on /) is counted for the panel (api/pixel-beacon).
+ *
+ *  CONSENT (owner, 2026-11-30; lib/consent): nothing of Meta's is loaded, no cookie of the Pixel's is written and no
+ *  event is sent unless marketing is allowed (jfMk — the visitor's own record, else the country's model, else GPC).
+ *  The snippet listens to `jf:consent`: a yes starts the Pixel on this page without a reload (its PageView is this
+ *  page's, nothing earlier is sent); a no revokes it (fbq consent revoke), takes window.__jfPixel away so
+ *  lib/ads/pixelClient sends nothing, and lib/consent removes _fbp / _fbc. The binding (jf_px) is written only with
+ *  the first allowed load. */
 export function pixelSnippet(fallback: string): string {
   const d = ID.test(fallback) ? fallback : "";
   // A page whose address is its key (lib/keyPages — a roof report buyer's page): no Pixel is loaded on it, so Meta is
   // never told that address.
   return `
-(function(){if(${JSON.stringify(KEY_PAGE_PREFIXES)}.some(function(p){return location.pathname.indexOf(p)===0;}))return;var F='${d}',done=false;${PIXEL_PICK_JS}
+(function(){if(${JSON.stringify(KEY_PAGE_PREFIXES)}.some(function(p){return location.pathname.indexOf(p)===0;}))return;var F='${d}',done=false,began=false,held,PX=null,quiet=false;${PIXEL_PICK_JS}${MARKETING_OK_JS}
 function ck(){var m=document.cookie.match(/(?:^|; )${PIXEL_COOKIE}=(\\d{10,20})(?:;|$)/);return m?m[1]:null;}
 function hn(){var e=document.querySelector('meta[name="${PIXEL_HINT_NAME}"]');return e?e.getAttribute('content'):null;}
-function go(M){if(done)return;done=true;
+function go(M){if(done)return;if(!jfMk()){held=M||held||null;return;}done=true;
 if(M&&(typeof M.d!=='string'||!M.w||!M.p))M=null;
 var c=ck(),r=jfPick(M,c,location.search,location.pathname,hn(),F),px=r.px||F;
 if(!px)return;
 if(r.bind&&r.bind!==c){try{document.cookie='${PIXEL_COOKIE}='+r.bind+'; path=/; max-age=${PIXEL_MAX_AGE_S}; samesite=lax'+(location.protocol==='https:'?'; secure':'');}catch(e){}}
 if(/^fallback/.test(r.why)&&window.console)console.info('[metaPixel] '+r.why+' — '+px);
-window.__jfPixel=px;window.__jfPixelWhy=r.why;
+PX=px;window.__jfPixel=px;window.__jfPixelWhy=r.why;
 !function(f,b,e,v,n,t,s)
 {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
 n.callMethod.apply(n,arguments):n.queue.push(arguments)};
@@ -141,9 +149,13 @@ fbq('init', px);
 fbq('trackSingle', px, 'PageView');
 try{window.dispatchEvent(new CustomEvent('jf:pixel',{detail:px}));}catch(e){}
 if(location.pathname==='/'){try{navigator.sendBeacon('/api/pixel-beacon',JSON.stringify({px:px,ev:'PageView'}));}catch(e){}}}
-var K='${MAP_STORE}',S=null;try{var o=JSON.parse(sessionStorage.getItem(K)||'null');if(o&&o.M&&Date.now()-o.at<${MAP_STORE_MS})S=o.M;}catch(e){}
+function begin(){if(began)return;began=true;var K='${MAP_STORE}',S=null;try{var o=JSON.parse(sessionStorage.getItem(K)||'null');if(o&&o.M&&Date.now()-o.at<${MAP_STORE_MS})S=o.M;}catch(e){}
 if(S)go(S);else setTimeout(function(){go(null);},3000);
-try{fetch('/api/pixel-map',{credentials:'omit'}).then(function(r){return r.ok?r.json():null;}).then(function(M){try{if(M&&typeof M.d==='string'&&M.w&&M.p)sessionStorage.setItem(K,JSON.stringify({at:Date.now(),M:M}));}catch(e){}go(M);},function(){go(null);});}catch(e){go(null);}
+try{fetch('/api/pixel-map',{credentials:'omit'}).then(function(r){return r.ok?r.json():null;}).then(function(M){try{if(M&&typeof M.d==='string'&&M.w&&M.p)sessionStorage.setItem(K,JSON.stringify({at:Date.now(),M:M}));}catch(e){}go(M);},function(){go(null);});}catch(e){go(null);}}
+window.addEventListener('jf:consent',function(e){var ok=!!(e&&e.detail&&e.detail.marketing===true);
+if(ok){if(!began)begin();else if(!done){if(held!==undefined)go(held);}else if(quiet&&window.fbq){quiet=false;window.__jfPixel=PX;try{fbq('consent','grant');}catch(x){}}}
+else if(done&&!quiet){quiet=true;try{delete window.__jfPixel;}catch(x){window.__jfPixel=undefined;}try{if(window.fbq)fbq('consent','revoke');}catch(x){}}});
+if(jfMk())begin();
 })();
 `;
 }

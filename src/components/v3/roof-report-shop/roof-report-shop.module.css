@@ -146,8 +146,9 @@
 .foot { padding-top: 20px; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 .foot .footRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 28px; }
 .foot .footNav { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 15px; font-weight: 500; }
-.foot .footNav a { display: inline-flex; min-height: 44px; align-items: center; color: rgba(255, 255, 255, 0.7); text-decoration: none; }
-.foot .footNav a:hover { color: #fff; }
+.foot .footNav a, .foot .footNav button { display: inline-flex; min-height: 44px; align-items: center; color: rgba(255, 255, 255, 0.7); text-decoration: none; }
+.foot .footNav button { font: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; }
+.foot .footNav a:hover, .foot .footNav button:hover { color: #fff; }
 .foot .fine { margin: 10px 0 0; max-width: 64em; font-size: 13px; line-height: 1.6; color: rgba(255, 255, 255, 0.6); }
 
 /* ══ A BUYER'S OWN PAGE (/roof-report/my/<token>) ══════════════════════════════════════════════════════════════ */

@@ -113,6 +113,8 @@ function flushByBeacon() {
   if (!KEY || available || !queued.length || typeof navigator === "undefined" || !navigator.sendBeacon) return;
   const path = window.location.pathname;
   if (path === "/admin" || path.startsWith("/admin/") || isKeyPage(path) || isQaVisitor()) { queued.length = 0; return; }
+  // The capture provider's own rule (before_send): no analytics consent, nothing sent — the beacon is no way round it.
+  if (!effectiveConsent().analytics) { queued.length = 0; return; }
   const id = distinctId();
   const now = new Date().toISOString();
   const batch = queued.splice(0).map((q) => ({

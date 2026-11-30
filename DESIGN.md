@@ -1431,6 +1431,24 @@ content-only public pages with no app state; anything with a signed-in
 shell keeps the switch. The same exception covers the homeowner portal `/home/*`
 (owner, 2026-10-31).
 
+The cookie strip (owner, 2026-11-30 —
+[cookie-banner.tsx](src/components/consent/cookie-banner.tsx)) is the one
+site-wide notice: a white card in a 1.5px ink frame, square corners, 13px
+text in one or two lines on a phone and two equal 40px buttons in a row —
+"Accept all" ink-filled, "Essential only" outlined — about 96px tall at
+390px; on the desk the same card, at most 27rem wide, in a bottom
+corner. It is a strip, never a dialog: no scrim, no scroll lock, no close
+cross, and the page under it stays live. It is `position: fixed` and fades
+in, so it moves nothing. It stands at the bottom above whatever already
+holds that edge (a sticky bar, the sign-up sheet, the tab bar, a floating
+button) and goes to the top of the screen where the bottom would cover the
+page's main button or a form's fields, or a sheet leaves no room above it;
+it steps aside while a phone's keyboard is up. It finds its place by
+reading the page ([cookie-banner-place.ts](src/components/consent/cookie-banner-place.ts)),
+so no page positions it; a page may mark a block `data-cookie-keep` to be
+left uncovered. Its user-agent test is only "never show a robot the
+notice" — not a layout switch.
+
 ## Implementation and review
 
 Deck estimator (owner refinements, 2026-10-18): use one continuous scrolling

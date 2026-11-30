@@ -80,17 +80,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             names (components/meta-pixel-hint). Only that Pixel is initialised and every event is sent to it by id
             (trackSingle): PageView here, Lead (lib/metaLead), CompleteRegistration and StartTrial (dashboard
             layout) through lib/ads/pixelClient; the server's copies (lib/ads/capi) carry the same event ids. Every page of the live site only
-            (VERCEL_ENV=production: not preview, not local, not the QA Lab), no consent gate; a stand off Vercel may
-            turn it on with META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
-            The <noscript> image (no JavaScript, so no pick) is the default's. */}
+            (VERCEL_ENV=production: not preview, not local, not the QA Lab); a stand off Vercel may turn it on with
+            META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
+            CONSENT (owner, 2026-11-30): the snippet itself asks lib/consent — nothing of Meta's loads or is sent
+            without marketing consent, and it follows `jf:consent` without a reload. Meta's <noscript> image is gone
+            for the same reason: a page without JavaScript cannot ask, so it sends nothing. */}
         {pixelLive() ? (
-          <>
-            <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />
-            <noscript>
-              {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text -- Meta's tag as given, no attributes added */}
-              <img height="1" width="1" style={{ display: "none" }} src={`https://www.facebook.com/tr?id=${EXISTING_PIXEL_ID}&ev=PageView&noscript=1`} />
-            </noscript>
-          </>
+          <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />
         ) : null}
         {/* End Meta Pixel Code */}
       </head>
@@ -115,8 +111,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Suspense fallback={null}>
           <PostHogCapture />
         </Suspense>
-        {/* Opens by itself only in the opt-in countries while no choice is
-            recorded; the footer's "Cookie settings" opens it for everyone. */}
+        {/* Shown to every visitor until they choose (owner, 2026-11-30); the
+            footer's "Cookie settings" opens it again. */}
         <CookieBanner />
         <ToastHostLazy />
         {/* A server action that never reached our code — a page from an older build, a sign-in that ran out, a body
