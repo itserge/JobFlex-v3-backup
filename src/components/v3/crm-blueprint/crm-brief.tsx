@@ -13,10 +13,11 @@
 // flips it back and says why. The parent re-mounts the panel with
 // `key={today.dayKey}` so a new day starts clean.
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { setCrmCheck } from "@/actions/crmBrief";
 import { GROUP_LABEL, money, moneyShort, type CheckGroup, type OfficeBrief, type Stat, type TodayBrief, type TodayCheck, type Tone } from "@/lib/crm/brief";
+import { readUrgentOnly, urgentOnly, urgentOpen, urgentSearch } from "@/lib/crm/sheet";
 import { Who } from "@/components/v3/who/who";
 import s from "./crm-brief.module.css";
 
@@ -79,6 +80,13 @@ function Ring({ done, total, clear }: { done: number; total: number; clear: bool
 
 export type GotoTab = "queue" | "workflows" | "customers";
 
+// "N can't wait" as asked for in the address (lib/crm/sheet, audit WORK-020). Read through useSyncExternalStore so a
+// reload on `?urgent=1` hydrates as the server drew it (everything) and narrows right after; the address is only ever
+// changed by this panel's own buttons, so there is nothing to subscribe to.
+const noUrgentSub = () => () => {};
+const urgentAsked = () => readUrgentOnly(window.location.search);
+const urgentOnServer = () => false;
+
 /**
  * @param extra the CRM desk band (./crm-agent: follow-ups waiting for a yes + the promise tracker), drawn under the
  *   head and above the checks.
@@ -132,17 +140,30 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
   const total = today.checks.length;
   const doneN = today.checks.filter((c) => done.has(c.key)).length;
   const clear = total > 0 && doneN === total;
-  const urgent = today.checks.filter((c) => c.tone === "danger" && !done.has(c.key)).length;
-  const line =
-    total === 0
-      ? today.line
-      : clear
-        ? `All ${total} checked. Desk is clear.`
-        : urgent
-          ? `${total - doneN} thing${total - doneN === 1 ? "" : "s"} to check · ${urgent} can't wait`
-          : `${total - doneN} thing${total - doneN === 1 ? "" : "s"} to check · nothing on fire`;
+  const urgent = urgentOpen(today.checks, done);
+  const things = `${total - doneN} thing${total - doneN === 1 ? "" : "s"} to check`;
+  const line = total === 0 ? today.line : clear ? `All ${total} checked. Desk is clear.` : urgent ? `${things} · ${urgent} can't wait` : `${things} · nothing on fire`;
 
-  const groups = today.groups.map((g) => ({ ...g, done: today.checks.filter((c) => c.group === g.key && done.has(c.key)).length }));
+  // THE COUNT OPENS ITS CARDS (audit WORK-020, 2026-11-29): "3 can't wait" was plain text, and on a large screen all
+  // three sat below the first screen. One press shows only those cards — the cards themselves, in their groups, with
+  // their reason, action and record links; nothing is ticked by looking. A ticked one stays in the short list (it
+  // must not jump away under the finger); when the last is ticked there is nothing left to narrow to and the whole
+  // sheet is back.
+  const asked = useSyncExternalStore(noUrgentSub, urgentAsked, urgentOnServer);
+  const [picked, setPicked] = useState<boolean | null>(null);
+  const onlyUrgent = urgent > 0 && (picked ?? asked);
+  const askUrgent = useCallback((on: boolean) => {
+    setPicked(on);
+    try {
+      const url = new URL(window.location.href);
+      window.history.replaceState(window.history.state, "", url.pathname + urgentSearch(url.search, on) + url.hash);
+    } catch {
+      /* an address this browser won't rewrite: the list still narrows, Back just shows everything */
+    }
+  }, []);
+  const shown = onlyUrgent ? urgentOnly(today.checks) : today.checks;
+
+  const groups = today.groups.map((g) => ({ ...g, done: today.checks.filter((c) => c.group === g.key && done.has(c.key)).length, shown: shown.filter((c) => c.group === g.key) }));
 
   return (
     <div className={`${s.brief} ${s.today}`} data-crm-today data-day={today.dayKey} data-total={total} data-done={doneN}>
@@ -151,12 +172,47 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
           <div className={s.kicker}>Today · what to check</div>
           <h2 className={s.h}>{today.heading}</h2>
           <p className={s.line} data-crm-line>
-            {line}
+            {urgent > 0 && !clear ? (
+              <>
+                {things} ·{" "}
+                <button type="button" className={`${s.urgentBtn} ${onlyUrgent ? s.urgentOn : ""}`} aria-pressed={onlyUrgent} onClick={() => askUrgent(!onlyUrgent)} title={onlyUrgent ? "Show everything again" : "Show only the ones that can't wait"} data-crm-urgent={urgent}>
+                  {urgent} can&apos;t wait
+                  <Ic id={onlyUrgent ? "check" : "arrow"} className={s.icSm} />
+                </button>
+              </>
+            ) : (
+              line
+            )}
           </p>
+          {onlyUrgent && (
+            <p className={s.urgentNote} data-crm-urgent-note>
+              Showing only what can&apos;t wait.
+              <button type="button" className={s.urgentAll} onClick={() => askUrgent(false)} data-crm-urgent-all>
+                Show all {total}
+              </button>
+            </p>
+          )}
           {groups.length > 0 && (
             <nav className={s.rail} aria-label="Groups">
               {groups.map((g) => (
-                <a key={g.key} href={`#crm-group-${g.key}`} className={`${s.railChip} ${g.done === g.count ? s.railDone : ""}`} data-crm-group-chip={g.key}>
+                <a
+                  key={g.key}
+                  href={`#crm-group-${g.key}`}
+                  className={`${s.railChip} ${g.done === g.count ? s.railDone : ""}`}
+                  data-crm-group-chip={g.key}
+                  // While only the urgent cards show, a group may not be on the sheet: its shortcut brings everything
+                  // back first, then goes to the group as it always did.
+                  onClick={
+                    onlyUrgent
+                      ? (e) => {
+                          e.preventDefault();
+                          askUrgent(false);
+                          const id = `crm-group-${g.key}`;
+                          requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ block: "start" })));
+                        }
+                      : undefined
+                  }
+                >
                   <Ic id={GROUP_ICON[g.key]} className={s.icSm} />
                   {g.label}
                   <b>
@@ -176,7 +232,9 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
         </div>
       )}
 
-      {extra}
+      {/* The desk band keeps its place in the tree (it holds its own loaded state) and only moves on screen: while the
+          short list is asked for, the cards come right under the head and the band goes below them. */}
+      {extra ? <div className={`${s.extraWrap} ${onlyUrgent ? s.extraLast : ""}`}>{extra}</div> : null}
 
       {total === 0 ? (
         extraOpen > 0 ? null : (
@@ -187,19 +245,15 @@ export function TodayPanel({ today, onGoto, extra, extraOpen = 0 }: { today: Tod
         </div>
         )
       ) : (
-        groups.map((g) => (
+        groups.filter((g) => g.shown.length > 0).map((g) => (
           <section key={g.key} id={`crm-group-${g.key}`} className={s.group} data-crm-group={g.key}>
             <h3 className={s.groupH}>
               <Ic id={GROUP_ICON[g.key]} className={s.icSm} />
               {GROUP_LABEL[g.key]}
-              <span className={s.groupN}>
-                {g.done}/{g.count}
-              </span>
+              <span className={s.groupN}>{onlyUrgent ? `${g.shown.length} of ${g.count}` : `${g.done}/${g.count}`}</span>
             </h3>
             <ul className={s.cards}>
-              {today.checks
-                .filter((c) => c.group === g.key)
-                .map((c, i) => (
+              {g.shown.map((c, i) => (
                   <CheckCard key={c.key} check={c} i={i} done={done.has(c.key)} busy={busy === c.key} expanded={open.has(c.key)} onToggleOpen={() => setOpen((p) => { const n = new Set(p); if (n.has(c.key)) n.delete(c.key); else n.add(c.key); return n; })} onTick={(v) => tick(c.key, v)} onGoto={onGoto} />
                 ))}
             </ul>

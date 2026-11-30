@@ -76,6 +76,7 @@ import { getCrmSnapshot } from "./crm-snapshot";
 import { getCrmBrief } from "@/actions/crmBrief";
 import { moneyShort, type CrmBrief } from "@/lib/crm/brief";
 import { OfficePanel, TodayPanel } from "@/components/v3/crm-blueprint/crm-brief";
+import { CRM_PATH, crmPlaceSearch, deskTabOf, overviewRows, phoneTabOf, readCrmPlace } from "@/lib/crm/sheet";
 import { CompanyPulse } from "@/components/v3/crm-blueprint/company-pulse";
 import { AgentDesk } from "@/components/v3/crm-blueprint/crm-agent";
 import { WinBackPanel } from "@/components/v3/crm-blueprint/win-back";
@@ -110,7 +111,7 @@ import {
   type TabKey,
 } from "./crm-data";
 
-const EMPTY_STATS: CrmStats = { won: 0, lost: 0, active: 0, conversations: 0 };
+const EMPTY_STATS: CrmStats = { won: 0, lost: 0, active: 0, teamChats: 0, needsAnswer: null };
 const EMPTY_ORG: PreviewOrg = { name: "Your company", phone: null, logoUrl: null };
 
 const prefersReducedMotion = () =>
@@ -803,53 +804,21 @@ export function MobileCrm() {
   /* ---------- What needs you — the donor's action rows ------------------
      `go` switches a tab on this page; `nav` leaves for another page. Every row
      does one or the other — none of them is decoration. */
-  const actionRows = useMemo(() => {
-    const rows: Array<{
-      tone: string;
-      icon: string;
-      t: string;
-      h: string;
-      go: TabKey | null;
-      nav?: string;
-    }> = [];
-    if (dueNow.length > 0) {
-      rows.push({
-        tone: styles.toneDanger,
-        icon: "i-cal",
-        t: `${dueNow.length} follow-up${dueNow.length === 1 ? "" : "s"} overdue`,
-        h: "Run or mark done in the queue",
-        go: "queue",
-      });
-    }
-    if (active > 0) {
-      rows.push({
-        tone: styles.toneBp,
-        icon: "i-target",
-        t: `${active} lead${active === 1 ? "" : "s"} still in motion`,
-        h: "Push them forward in the pipeline",
-        go: null,
-        nav: "/dashboard/leads",
-      });
-    }
-    if (stats.conversations > 0) {
-      rows.push({
-        tone: "",
-        icon: "i-msg",
-        t: `${stats.conversations} conversation${stats.conversations === 1 ? "" : "s"}`,
-        h: "Open the shared inbox",
-        go: null,
-        nav: "/dashboard/messages",
-      });
-    }
-    rows.push({
-      tone: "",
-      icon: "i-chart",
-      t: "Quote → close optimization",
-      h: "Tighten your follow-up workflow rules",
-      go: "rules",
-    });
-    return rows;
-  }, [dueNow.length, active, stats.conversations]);
+  const actionRows = useMemo(
+    () =>
+      // Built once for both editions (lib/crm/sheet, audit brief 02): each row names whose conversations it counts
+      // and opens the place it names. The phone's Leads page opens on its list, so no board is promised here.
+      overviewRows({ due: dueNow.length, active, needsAnswer: stats.needsAnswer, teamChats: stats.teamChats }, { board: false }).map((r) => ({
+        key: r.key,
+        tone: r.tone === "danger" ? styles.toneDanger : r.tone === "accent" ? styles.toneBp : "",
+        icon: r.icon,
+        t: r.title,
+        h: r.hint,
+        go: r.go ? (phoneTabOf(r.go) as TabKey) : null,
+        nav: r.nav ?? undefined,
+      })),
+    [dueNow.length, active, stats.needsAnswer, stats.teamChats],
+  );
 
   /** `typedRoutes` is on, so `push` wants a Route; every href here is a
    *  literal owned by this module. */
@@ -1127,26 +1096,42 @@ export function MobileCrm() {
     setBookPage(1);
   };
 
+  /* The tab rides in the address (audit WORK-003: Win back → Inbox → Back landed on Today), under the desk's names so
+     one link serves both editions (lib/crm/sheet). Written without a navigation; a fresh CRM still opens on Today. */
   const goTab = (next: TabKey) => {
     setTab(next);
     setFilterOpen(false);
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname.replace(/\/+$/, "") !== CRM_PATH) return;
+      const place = readCrmPlace(url.search);
+      const to = url.pathname + crmPlaceSearch(url.search, { ...place, tab: deskTabOf(next) }) + url.hash;
+      if (to !== url.pathname + url.search + url.hash) window.history.replaceState(window.history.state, "", to);
+    } catch {
+      /* an address this browser won't rewrite: the tab still switches */
+    }
   };
 
   /* The Office and Win back tabs are the office's alone; a sales rep or an
      estimator never sees them (lib/crm/brief decides who is who). */
   const tabs = useMemo(() => TABS.filter((t) => (t.key !== "office" && t.key !== "back") || !!brief?.office), [brief?.office]);
-  /* A link may open the page on the Office tab (2026-11-10: the Monday report's button → ?tab=office) — once, when
-     the read says this person has one. */
-  const linkTab = useRef<string | null>(null);
+  /* A link may open the page on one of its tabs (2026-11-10: the Monday report's button → ?tab=office; 2026-11-29:
+     Back from the Inbox or a client → the tab they left) — once, when the read says this person has that tab. */
+  const linkTab = useRef<TabKey | null>(null);
   useEffect(() => {
-    linkTab.current = new URLSearchParams(window.location.search).get("tab");
+    const asked = phoneTabOf(readCrmPlace(window.location.search).tab) as TabKey;
+    linkTab.current = asked === "today" ? null : asked;
   }, []);
   const hasOffice = !!brief?.office;
+  const briefRead = !!brief;
   useEffect(() => {
-    if (!hasOffice || linkTab.current !== "office") return;
+    const asked = linkTab.current;
+    if (!asked || !briefRead) return;
     linkTab.current = null;
-    setTab("office");
-  }, [hasOffice]);
+    // Office and Win back are the office's alone: a sales rep following an owner's link stays on Today.
+    if ((asked === "office" || asked === "back") && !hasOffice) return;
+    setTab(asked);
+  }, [briefRead, hasOffice]);
   const tabIndex = Math.max(0, tabs.findIndex((t) => t.key === tab));
   const anyOverlay = Boolean(sheetView) || ruleOpen;
   /* Panels wait for the read. Rendering them first would print "Book is
@@ -1217,6 +1202,7 @@ export function MobileCrm() {
                 className={`${styles.tab} ${tab === t.key ? styles.active : ""}`}
                 type="button"
                 aria-current={tab === t.key ? "page" : undefined}
+                data-crm-phone-tab={t.key}
                 onClick={(e) => {
                   goTab(t.key);
                   /* Seven tabs scroll sideways on a phone: keep the chosen one whole. */
@@ -1334,8 +1320,9 @@ export function MobileCrm() {
               <div className={styles.arows}>
                 {actionRows.map((r) => (
                   <button
-                    key={r.t}
+                    key={r.key}
                     className={styles.arow}
+                    data-crm-shortcut={r.key}
                     type="button"
                     onClick={() => (r.go ? goTab(r.go) : r.nav ? go(r.nav) : undefined)}
                   >

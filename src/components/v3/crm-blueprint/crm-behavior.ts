@@ -68,6 +68,7 @@ import {
   type FollowUpRule,
   type QueueItem,
 } from "./crm-data";
+import { CRM_PATH, crmPlaceSearch, overviewRows, readCrmPlace, talkTile, type CrmTab, type QueueTab } from "@/lib/crm/sheet";
 
 export type CrmContentOptions = {
   /** The org's real CRM rows, read server-side. REQUIRED — there is no fixture
@@ -190,12 +191,21 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   /** The server's clock at render — "next send in 5 h" hydrates as rendered. */
   const renderedAt = live.renderedAt;
 
+  // ================= THE PLACE SURVIVES LEAVING (audit WORK-003 / WORK-008, 2026-11-29) =================
+  // Win back → Inbox → browser Back came back to Today, and so did Customers → a client's record → Back: the tab
+  // lived only in this module. The tab, the Customers status chips and the queue's filter now ride in the address
+  // (`?tab=winback`, `?tab=customers&cb=SENT`; replaceState, the Leads list's way), so Back lands where the person
+  // left. A fresh CRM (the sidebar) carries none of them and still opens on Today. lib/crm/sheet reads and writes it.
+  const cameTo = readCrmPlace(window.location.search);
+  const bookStatuses = new Set(customersData.map((c) => c.top));
+
   /** True while any write is in flight, so a double click cannot fire twice. */
   const crm = {
     // Today is the first tab now (lib/crm/brief); the overview panel starts hidden.
     tab: "today",
-    cbFilter: [] as string[],
-    qTab: "ALL",
+    // Only a status the book really has: a chip that isn't drawn could never be switched off.
+    cbFilter: cameTo.cb.filter((st) => bookStatuses.has(st)),
+    qTab: cameTo.q as string,
     qPage: 1,
     editing: null as string | null,
     creating: false,
@@ -248,6 +258,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     const active = stats.active;
     const rate = won + lost > 0 ? (won / (won + lost)) * 100 : 0;
     const due = dueNow().length;
+    const talk = talkTile(stats);
     const cards: Array<{
       lbl: string;
       val: string;
@@ -263,7 +274,8 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       },
       { lbl: "Active leads", val: String(active) },
       { lbl: "Follow-ups due", val: String(due) },
-      { lbl: "Shared inbox", val: String(stats.conversations) },
+      // Was "Shared inbox" = every team chat in the company (audit WORK-012); lib/crm/sheet says what it is now.
+      { lbl: talk.label, val: String(talk.value) },
     ];
     const grid = $("#statGrid");
     if (!grid) return;
@@ -320,77 +332,32 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
   }
 
   function renderActions() {
-    const due = dueNow().length;
-    const active = stats.active;
-    // `go` switches a tab on this sheet; `nav` leaves for another page. The two
-    // middle rows used to carry `data-flash="Opened"` — a 1600ms label swap
-    // that opened nothing. They are the classic overview's links now.
-    const rows: Array<{
-      show: boolean;
-      tone: string;
-      ic: string;
-      t: string;
-      h: string;
-      go: string | null;
-      nav?: string;
-    }> = [
-      {
-        show: due > 0,
-        tone: "danger",
-        ic: "i-cal",
-        t: due + " follow-up" + (due === 1 ? "" : "s") + " overdue",
-        h: "Run or mark done in the queue",
-        go: "queue",
-      },
-      {
-        show: active > 0,
-        tone: "accent",
-        ic: "i-target",
-        t: active + " lead" + (active === 1 ? "" : "s") + " still in motion",
-        h: "Push them forward in the kanban",
-        go: null,
-        nav: "/dashboard/leads",
-      },
-      {
-        show: stats.conversations > 0,
-        tone: "",
-        ic: "i-msg",
-        t: stats.conversations + " conversation" + (stats.conversations === 1 ? "" : "s"),
-        h: "Open the shared inbox",
-        go: null,
-        nav: "/dashboard/messages",
-      },
-      {
-        show: true,
-        tone: "",
-        ic: "i-chart",
-        t: "Quote → close optimization",
-        h: "Tighten your follow-up workflow rules",
-        go: "workflows",
-      },
-    ];
+    // `go` switches a tab on this sheet; `nav` leaves for another page. The rows are built in lib/crm/sheet for this
+    // sheet and the phone (audit brief 02): the leads row opens the board it names, and the two conversation rows
+    // each say whose conversations they count — clients waiting for an answer → the Inbox on that filter, this
+    // person's team chats → Messages. ("Open the shared inbox" used to count every team chat and open Messages.)
+    const rows = overviewRows({ due: dueNow().length, active: stats.active, needsAnswer: stats.needsAnswer, teamChats: stats.teamChats });
     const list = $("#actionList");
     if (!list) return;
     list.innerHTML = rows
-      .filter(function (r) {
-        return r.show;
-      })
       .map(function (r) {
         return (
           '<li><button class="arow' +
           (r.tone ? " arow--" + r.tone : "") +
-          '" type="button"' +
+          '" type="button" data-crm-shortcut="' +
+          r.key +
+          '"' +
           (r.go ? ' data-goto="' + r.go + '"' : "") +
-          (r.nav ? ' data-nav="' + r.nav + '"' : "") +
+          (r.nav ? ' data-nav="' + escapeAttr(r.nav) + '"' : "") +
           ">" +
           '<span class="arow-ic"><svg class="ic"><use href="#' +
-          r.ic +
+          r.icon +
           '"/></svg></span>' +
           '<span class="arow-txt"><span class="arow-t" style="display:block">' +
-          r.t +
+          escapeAttr(r.title) +
           "</span>" +
           '<span class="arow-h" style="display:block">' +
-          r.h +
+          escapeAttr(r.hint) +
           "</span></span>" +
           '<svg class="ic arow-go"><use href="#i-arrow"/></svg></button></li>'
         );
@@ -955,6 +922,18 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     });
   }
 
+  /** Write the place into the address — no navigation, and never while another page is on screen. */
+  function keepPlaceInAddress() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname.replace(/\/+$/, "") !== CRM_PATH) return;
+      const to = url.pathname + crmPlaceSearch(url.search, { tab: crm.tab as CrmTab, cb: crm.cbFilter, q: crm.qTab as QueueTab }) + url.hash;
+      if (to !== url.pathname + url.search + url.hash) window.history.replaceState(window.history.state, "", to);
+    } catch {
+      /* an address this browser won't rewrite: the sheet still works, Back just opens on Today */
+    }
+  }
+
   function switchTab(name: string) {
     crm.tab = name;
     $$("#crmTabs .crm-tab").forEach(function (t) {
@@ -967,6 +946,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
     // The preview frame was scaled against a zero-width stage while the panel
     // was `display: none`; measure it now that it has a column to fit.
     if (name === "workflows") fitPreviewFrame();
+    keepPlaceInAddress();
   }
 
   const crmTabs = $("#crmTabs");
@@ -981,8 +961,15 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
 
   // A link may open the sheet on one of its tabs (2026-11-10: the Monday report's button → ?tab=office). Only a
   // tab that is really on the bar — a sales rep following an owner's link has no Office tab and stays on Today.
-  const wanted = new URLSearchParams(window.location.search).get("tab");
-  if (wanted && /^[a-z]+$/.test(wanted) && wanted !== crm.tab && document.querySelector(`#crmTabs .crm-tab[data-tab="${wanted}"]`)) switchTab(wanted);
+  // Since 2026-11-29 it is also how Back finds the tab the person left (see THE PLACE SURVIVES LEAVING above).
+  const wanted = cameTo.tab;
+  if (wanted !== crm.tab && document.querySelector(`#crmTabs .crm-tab[data-tab="${wanted}"]`)) switchTab(wanted);
+  // The queue's filter the address asked for: its button, not All, is the pressed one.
+  if (crm.qTab !== "ALL") {
+    $$("#qTabs .ptab").forEach(function (t) {
+      t.classList.toggle("active", t.dataset.q === crm.qTab);
+    });
+  }
 
   const cbChips = $("#cbChips");
   if (cbChips) {
@@ -1001,6 +988,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
       }
       renderCbChips();
       renderCbTable();
+      keepPlaceInAddress();
     });
   }
 
@@ -1017,6 +1005,7 @@ export function initCrmContent(content: HTMLElement, options: CrmContentOptions)
         t.classList.toggle("active", t === btn);
       });
       renderQueue();
+      keepPlaceInAddress();
     });
   }
 

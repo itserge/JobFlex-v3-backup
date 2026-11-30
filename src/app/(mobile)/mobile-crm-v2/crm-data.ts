@@ -87,7 +87,10 @@ export type CrmStats = {
   won: number;
   lost: number;
   active: number;
-  conversations: number;
+  /** Team chats this person is in — what Messages shows them (lib/crm/sheetServer). */
+  teamChats: number;
+  /** Client threads waiting for an answer (the Inbox's "Needs answer"). Null = no Inbox on this plan. */
+  needsAnswer: number | null;
 };
 
 /** The whole live payload, exactly what `getCrmSnapshot()` returns. */

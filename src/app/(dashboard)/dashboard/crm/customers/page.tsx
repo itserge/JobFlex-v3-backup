@@ -9,7 +9,8 @@ export default async function CustomerBookPage() {
   const { organizationId } = await requireOrg();
 
   const clients = await db.client.findMany({
-    where: { organizationId },
+    // A deleted client is out of the book, as on Clients (audit brief 02, 2026-11-29).
+    where: { organizationId, deletedAt: null },
     include: {
       proposals: {
         select: { id: true, total: true, status: true, createdAt: true },
