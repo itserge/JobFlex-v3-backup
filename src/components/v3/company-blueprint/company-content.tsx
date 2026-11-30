@@ -331,17 +331,19 @@ export function CompanyContent({ org, activity, members, canEdit, nameUnset = fa
           <div className="co-body">
             <div className="toggle-row">
               <div>
-                <div className="tg-t">Publish public profile</div>
-                <div className="tg-h">
-                  When on, your customizations below appear on the public form. When off, the form falls back to
-                  JobFlex defaults.
+                {/* Said as it is (audit brief 06, 2026-11-30): no public page reads these settings yet, so the switch
+                    publishes nothing today — it saves the choice for when the public profile launches. */}
+                <div className="tg-t">Use these on the public profile when it launches</div>
+                <div className="tg-h" data-landing-soon>
+                  Coming soon — turning this on publishes nothing yet. Your public lead form keeps the JobFlex defaults
+                  until the public profile launches; the title and subtitle below are saved for it.
                 </div>
               </div>
               <button
                 className={"tgl" + (org.publicProfileEnabled ? " on" : "")}
                 type="button"
                 id="publicToggle"
-                aria-label="Publish public profile"
+                aria-label="Use these on the public profile when it launches"
               ></button>
             </div>
             <label className="cf cf-wide">

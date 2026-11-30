@@ -2399,7 +2399,9 @@ export function initCalendarContent(
             ? '<button class="btn btn-primary btn--sm" type="button" data-act="confirm"><svg class="ic"><use href="#i-check"/></svg>Mark accepted</button>'
             : "") +
           "</div></div>";
-      }).join("") : '<div class="pempty"><b>Everyone has confirmed</b><br>All crew assignments have been accepted.</div>');
+      // No request at all is not "everyone confirmed" (audit brief 06, DEL-004, 2026-11-30): a job with no crew read
+      // as handled. Requests appear here once someone is put on a job.
+      }).join("") : '<div class="pempty" data-inbox-empty><b>No crew requests yet</b><br>When you put someone on a job — Jobs → Assign crew, or a pick from the first open times — they get a request to accept in their worker portal. Their answers, accepted or declined, show here.</div>');
   }
   function readCrew() {
     return cal.form.crew.slice();

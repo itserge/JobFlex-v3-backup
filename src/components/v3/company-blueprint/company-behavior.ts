@@ -636,14 +636,34 @@ export function initCompanyContent(
     on(coTabs, "click", (e) => {
       const b = (e.target as HTMLElement).closest<HTMLElement>(".co-tab");
       if (!b || b.classList.contains("active")) return;
-      co.tab = b.dataset.tab ?? "";
-      $$("#coTabs .co-tab").forEach(function (t) {
-        t.classList.toggle("active", t === b);
-      });
-      $$(".ppanel").forEach(function (p) {
-        p.classList.toggle("is-hidden", p.dataset.panel !== co.tab);
-      });
+      showTab(b);
+      keepTabInAddress();
     });
+  }
+  /** One tab on screen: its button and its panel. */
+  function showTab(b: HTMLElement) {
+    co.tab = b.dataset.tab ?? "";
+    $$("#coTabs .co-tab").forEach(function (t) {
+      t.classList.toggle("active", t === b);
+    });
+    $$(".ppanel").forEach(function (p) {
+      p.classList.toggle("is-hidden", p.dataset.panel !== co.tab);
+    });
+  }
+  // THE TAB SURVIVES WORKERS (audit brief 06, DEL-007, 2026-11-30): Company → Team → Open Workers → browser Back came
+  // back on Branding. The tab rides in the address (`?tab=team`, replaceState), so Back and Forward land on it; a
+  // fresh Company still opens on Branding. Viewing a tab saves nothing.
+  function keepTabInAddress() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname !== "/dashboard/company" && url.pathname !== "/dashboard/company/") return;
+      if (co.tab && co.tab !== "branding") url.searchParams.set("tab", co.tab);
+      else url.searchParams.delete("tab");
+      const next = url.pathname + url.search + url.hash;
+      if (next !== window.location.pathname + window.location.search + window.location.hash) window.history.replaceState(window.history.state, "", next);
+    } catch {
+      /* the address is a convenience */
+    }
   }
 
   // Branding: field edits -> preview + autosave
@@ -890,6 +910,14 @@ export function initCompanyContent(
   // ================= INITIALIZATION =================
   safe("init", function () {
     renderCompany();
+    // The tab the address names (`?tab=team` — Back from Workers), else Branding.
+    try {
+      const want = new URLSearchParams(window.location.search).get("tab");
+      const b = want && /^[a-z]{2,20}$/.test(want) ? root.querySelector<HTMLElement>('#coTabs .co-tab[data-tab="' + want + '"]') : null;
+      if (b && !b.classList.contains("active")) showTab(b);
+    } catch {
+      /* the address is a convenience */
+    }
     if (!canEdit) {
       // Limited roles (worker / sales / estimator) can read the sheet; the
       // actions would reject every write, so say that once instead of turning
