@@ -40,6 +40,21 @@ export const STATUS_BUTTONS: Array<[StatusKey, string]> = [
   ["can", "Canceled"],
 ];
 
+/**
+ * WHAT "COMPLETED" ALSO DOES, said beside it (audit brief 07, DEL-002, 2026-11-30). The Jobs row menu said "also asks
+ * the client for a review"; the job's own Completed button said nothing. The rule (actions/jobs updateJob →
+ * lib/reviewRequestInternal, lib/reviews/requestForProposal): the first time a job is completed, one review request is
+ * made for it — emailed to the client when there is an email on file, else left on Reviews to send by hand. There is
+ * no setting that turns it off, and completing again makes no second request.
+ */
+export function completeWords(contact: { name: string; email: string | null } | null): string {
+  const who = contact?.name?.trim() || "the client";
+  const email = contact?.email?.trim();
+  return email
+    ? `Completed also emails ${who} a review request (${email}) — once per job.`
+    : `Completed also makes a review request for ${who} — there is no email on file, so it waits on Reviews for you to send. Once per job.`;
+}
+
 /** `Job.status` values, exactly as `updateJob`'s zod schema accepts them. */
 export type JobStatusValue = "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELED";
 
