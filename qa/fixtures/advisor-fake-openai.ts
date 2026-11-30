@@ -105,6 +105,21 @@ function advisorAnswer(said: string): { status: number; content: string } {
         ],
       }),
     };
+  // The founder's first real try (2026-11-27), spoken: the forms a real model slips into — a trade as plain words, not
+  // a list; "lead_sources"; a quote copied without the "uh"; a stray non-field — plus a figure nobody said.
+  if (/custom closets/i.test(said))
+    return {
+      status: 200,
+      content: JSON.stringify({
+        fields: [
+          { id: "trade", quote: "we do custom closets, and we sell them", list: "custom closets" },
+          { id: "lead_sources", quote: "we advertise", list: "advertising" },
+          { id: "suppliers", quote: "we order from manufacturers", list: ["manufacturers"] },
+          "closets",
+          { id: "monthlySales", quote: "we sell them", min: "$60,000", max: "$60,000" },
+        ],
+      }),
+    };
   if (/three crews/i.test(said)) return { status: 200, content: JSON.stringify({ fields: [{ id: "crews", quote: "three crews", n: 3 }] }) };
   if (/120 thousand/i.test(said)) return { status: 200, content: JSON.stringify({ fields: [{ id: "monthlySales", quote: "120 thousand", min: 120000, max: 120000, approx: false }] }) };
   return { status: 200, content: JSON.stringify({ fields: [] }) };

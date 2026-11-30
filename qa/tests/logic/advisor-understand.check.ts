@@ -229,7 +229,7 @@ function main() {
     ok(/content: UNDERSTAND_SYSTEM/.test(srv) && /THE CONTRACTOR'S TEXT:\\n\$\{said\}/.test(srv), "what is sent: the instructions and the owner's words");
     ok(!/organization|company|client|email|phone/i.test(srv.replace(/^\/\/.*$/gm, "").replace(/THE CONTRACTOR'S TEXT/g, "")), "no company name, client, email or phone goes with it");
     ok(/const said = text\.slice\(0, TEXT_MAX\);/.test(srv) && TEXT_MAX === 4000, "at most 4,000 characters are sent");
-    ok(/checkProposal\(said, parsed\.data, from\)/.test(srv), "what comes back goes through the check before it is anything");
+    ok(/readProposal\(said, parsed\.data, from\)/.test(srv) && /fields: read\.fields/.test(srv), "what comes back goes through the check before it is anything");
     ok(/cents = openAiChatCents\(model, promptTokens, completionTokens\);/.test(srv), "each call is priced from its own token counts");
     const action = read("src/actions/advisor.ts");
     const tell = action.slice(action.indexOf("export async function tellAdvisor("), action.indexOf("/** An answer to a question"));
