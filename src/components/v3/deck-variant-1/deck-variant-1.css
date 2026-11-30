@@ -991,6 +991,8 @@
 .jf-deck-v1 .v1-resume { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 10px; padding: 10px 14px; border: 1px solid var(--v1-line, #d9d4ca); border-left: 4px solid var(--v1-accent, #1854a0); border-radius: var(--r-sm); background: var(--v1-paper, #fff); font-size: 14px; }
 .jf-deck-v1 .v1-resume-text b { margin-right: 6px; }
 .jf-deck-v1 .v1-resume-acts { display: flex; gap: 8px; }
+/* The deck that was open is gone (audit EST-001, 2026-11-30): said in the warning colour before the default design reads as it. */
+.jf-deck-v1 .v1-resume-gone { border-left-color: var(--amber); background: color-mix(in srgb, var(--amber) 8%, var(--mark-paper)); }
 @media (max-width: 768px) { .jf-deck-v1 .v1-resume { margin: 0 12px 10px; } }
 
 /* ── THE PART CARD (2026-11-09; deck-v1-pick.tsx): a part touched in the 3D, what it does, what can be done with it ── */

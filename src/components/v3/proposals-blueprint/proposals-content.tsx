@@ -100,15 +100,30 @@ export function ProposalsContent({ rows, office = false }: { rows: ProposalRow[]
             Completed<span className="ptab-count" data-count="completed">0</span>
           </button>
         </div>
-        <div className="flt-drop flt-drop--bp flt-drop--end" id="pKinds" hidden>
-          <button className="flt-drop-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="pKindsMenu">
-            <span className="flt-key">Type</span>
-            <span className="flt-face"></span>
-            <svg className="ic">
-              <use href="#i-chev" />
-            </svg>
-          </button>
-          <div className="flt-menu" id="pKindsMenu" role="listbox" aria-label="Type of work"></div>
+        {/* MADE WITH (audit WORK-009, 2026-11-30): the tool that made each proposal — Blueprint estimator, Smart
+            Proposal, a template… — beside Type, which narrows by the work. Painted by renderTools; hidden while
+            every proposal was made the same way. Both picks, the tab, the status and the page ride in the address. */}
+        <div className="ptabs-drops">
+          <div className="flt-drop flt-drop--bp flt-drop--end" id="pTools" hidden>
+            <button className="flt-drop-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="pToolsMenu">
+              <span className="flt-key">Made with</span>
+              <span className="flt-face"></span>
+              <svg className="ic">
+                <use href="#i-chev" />
+              </svg>
+            </button>
+            <div className="flt-menu" id="pToolsMenu" role="listbox" aria-label="The tool that made the proposal"></div>
+          </div>
+          <div className="flt-drop flt-drop--bp flt-drop--end" id="pKinds" hidden>
+            <button className="flt-drop-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="pKindsMenu">
+              <span className="flt-key">Type</span>
+              <span className="flt-face"></span>
+              <svg className="ic">
+                <use href="#i-chev" />
+              </svg>
+            </button>
+            <div className="flt-menu" id="pKindsMenu" role="listbox" aria-label="Type of work"></div>
+          </div>
         </div>
       </div>
 

@@ -416,6 +416,8 @@ export interface HvacEstimateSummary {
   actual: HvacActual | null;
   permit: "none" | "requested" | "attached";
   approvedReportUrl: string | null;
+  /** The proposal this estimate became, while it still exists (audit brief 03, 2026-11-30: the Recent row opens it). */
+  proposalId?: string | null;
 }
 
 export async function saveHvacEstimate(raw: unknown): Promise<{ ok: true; id: string } | Fail> {
@@ -483,11 +485,14 @@ export async function listHvacEstimates(): Promise<HvacEstimateSummary[]> {
   const { organizationId } = await requireEstimatorOrManager();
   await requirePage(organizationId, "hvac-estimator");
   try {
-    const rows = await db.hvacEstimate.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 12, select: { id: true, address: true, status: true, subtotal: true, createdAt: true, draftJson: true, sizedTons: true, jobKind: true, actualJson: true, permitJson: true, approvedReportUrl: true } });
+    const rows = await db.hvacEstimate.findMany({ where: { organizationId }, orderBy: { createdAt: "desc" }, take: 12, select: { id: true, address: true, status: true, subtotal: true, createdAt: true, draftJson: true, sizedTons: true, jobKind: true, actualJson: true, permitJson: true, approvedReportUrl: true, proposalId: true } });
+    // A deleted proposal leaves its id behind on the estimate: only the ones still in this company get a link.
+    const linked = rows.map((r) => r.proposalId).filter((x): x is string => !!x);
+    const alive = new Set(linked.length ? (await db.proposal.findMany({ where: { organizationId, id: { in: linked } }, select: { id: true } })).map((p) => p.id) : []);
     return rows.map((r) => {
       const title = String(parseJson<{ title?: string }>(r.draftJson)?.title ?? "");
       const permit = parseJson<HvacPermit>(r.permitJson);
-      return { id: r.id, address: r.address, status: r.status, subtotal: r.subtotal, createdAt: r.createdAt.toISOString(), title, sizedTons: r.sizedTons, jobKind: r.jobKind, actual: parseJson<HvacActual>(r.actualJson), permit: r.approvedReportUrl ? "attached" : permit ? "requested" : "none", approvedReportUrl: r.approvedReportUrl };
+      return { id: r.id, address: r.address, status: r.status, subtotal: r.subtotal, createdAt: r.createdAt.toISOString(), title, sizedTons: r.sizedTons, jobKind: r.jobKind, actual: parseJson<HvacActual>(r.actualJson), permit: r.approvedReportUrl ? "attached" : permit ? "requested" : "none", approvedReportUrl: r.approvedReportUrl, proposalId: r.proposalId && alive.has(r.proposalId) ? r.proposalId : null };
     });
   } catch {
     return [];

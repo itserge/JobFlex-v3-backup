@@ -159,6 +159,21 @@ export function familyCounts(kinds: Array<Pick<ProposalKind, "family">>): Array<
   return WORK_FAMILIES.filter((f) => (n.get(f.key) ?? 0) > 0).map((f) => ({ ...f, count: n.get(f.key) ?? 0 }));
 }
 
+/** The tools in the order the "Made with" filter lists them (audit brief 03 WORK-009, 2026-11-30: a Blueprint
+ *  estimator proposal took four page turns to find — Type narrows by the work, not by the tool that made it). */
+export const PROPOSAL_TOOLS: readonly ProposalTool[] = ["deck", "roof", "fence", "hvac", "smart", "video", "blueprint", "template", "copy", "manual"];
+
+export function isProposalTool(x: string | null | undefined): x is ProposalTool {
+  return !!x && (PROPOSAL_TOOLS as readonly string[]).includes(x);
+}
+
+/** Counts per tool for the filter, tools with none left out, in the filter's order. */
+export function toolCounts(kinds: Array<Pick<ProposalKind, "tool">>): Array<{ key: ProposalTool; label: string; count: number }> {
+  const n = new Map<ProposalTool, number>();
+  for (const k of kinds) n.set(k.tool, (n.get(k.tool) ?? 0) + 1);
+  return PROPOSAL_TOOLS.filter((t) => (n.get(t) ?? 0) > 0).map((t) => ({ key: t, label: TOOL_WORDS[t], count: n.get(t) ?? 0 }));
+}
+
 /** The one word the list's tag prints (owner, 2026-10-20: "Roof", not "Roof · Manual"). "General" only means no
  *  trade could be read from the proposal, so it says how the proposal was made instead — "Manual", "Template". */
 export function kindWord(k: ProposalKind): string {
