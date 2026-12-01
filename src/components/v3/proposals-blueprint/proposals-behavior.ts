@@ -67,6 +67,7 @@ import { clientProposalUrl } from "@/lib/proposalLink";
 import { whoHtml } from "@/lib/team/who";
 import { familyCounts, kindWord, toolCounts, type ProposalTool, type WorkFamily } from "@/lib/proposalKind";
 import { proposalsPlaceSearch, readProposalsPlace, type ProposalsTab } from "@/lib/proposals/listPlace";
+import { billedShare } from "@/lib/paymentSchedule";
 import { renderCardC, type CardKit } from "./cards";
 import {
   PAGE_ACC,
@@ -1096,7 +1097,9 @@ export function initProposalsContent(
               inst.status === "PAID"
                 ? "Paid"
                 : inst.pct
-                  ? inst.amount + "% of total"
+                  ? // The share it is billed at — "40% of contract · capped from 70%" when the last stage is capped
+                    // at what is left (audit brief 08, FIN-EST-001; lib/paymentSchedule billedShare).
+                    billedShare(inst.amount, instDollars(p, inst), p.contract ?? p.total).words
                   : inst.due
                     ? "due " + esc(inst.due)
                     : "";

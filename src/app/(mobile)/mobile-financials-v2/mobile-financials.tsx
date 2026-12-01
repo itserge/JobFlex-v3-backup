@@ -673,17 +673,20 @@ export function MobileFinancials() {
   /* ---------- gauge --------------------------------------------------- */
   const gauge = useMemo(() => {
     const pct = marginPct;
-    const tone = pct >= 35 ? "ok" : pct >= 15 ? "warn" : "bad";
+    // No revenue in the 30 days: no margin to read (audit brief 08, MONEY-001 — as the desk's gauge); a dollar loss,
+    // when costs were booked, still reads as one.
+    const noRevenue = !(revenue30d > 0);
+    const tone = noRevenue ? (expenses30d > 0 ? "bad" : "none") : pct >= 35 ? "ok" : pct >= 15 ? "warn" : "bad";
     return {
       pct,
       tone,
-      color: tone === "ok" ? "var(--success)" : tone === "warn" ? "var(--warning)" : "var(--danger)",
-      label: tone === "ok" ? "Healthy" : tone === "warn" ? "Tight" : "Losing money",
-      badge: tone === "ok" ? styles.mtOk : tone === "warn" ? styles.mtWarn : styles.mtBad,
-      foot: tone === "ok" ? styles.toneOk : tone === "warn" ? styles.toneWarn : styles.toneBad,
+      color: tone === "ok" ? "var(--success)" : tone === "warn" ? "var(--warning)" : tone === "none" ? "var(--muted)" : "var(--danger)",
+      label: noRevenue ? (expenses30d > 0 ? "Costs, no revenue yet" : "No revenue in 30 days") : tone === "ok" ? "Healthy" : tone === "warn" ? "Tight" : "Losing money",
+      badge: tone === "ok" ? styles.mtOk : tone === "warn" ? styles.mtWarn : tone === "none" ? styles.mtNone : styles.mtBad,
+      foot: tone === "ok" ? styles.toneOk : tone === "warn" ? styles.toneWarn : tone === "none" ? styles.toneNone : styles.toneBad,
       off: GA_CIRC - (GA_CIRC * Math.max(0, Math.min(100, pct))) / 100,
     };
-  }, [marginPct]);
+  }, [marginPct, revenue30d, expenses30d]);
 
   const gaugeTicks = useMemo(() => {
     const at = (p: number, dist: number): [number, number] => {

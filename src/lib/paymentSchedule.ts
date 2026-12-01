@@ -84,6 +84,20 @@ export function fromMinor(minor: number): number {
   return Math.round(minor) / 100;
 }
 
+/**
+ * A percent stage's share as the owner can invoice it (audit brief 08, FIN-EST-001, 2026-11-30). A schedule set to
+ * 30%, 30%, 70% on a $100 contract bills $30, $30, $40 — the resolver caps the last stage at what is left — but the card
+ * and the Payments drawer still printed "70% of total". `amount` is the stage's resolved dollars, `contract` the
+ * contract total: when the stage is worth less than its configured share, it says "40% of contract · capped from 70%".
+ */
+export function billedShare(configuredPct: number, amount: number, contract: number): { pct: number; capped: boolean; words: string } {
+  if (!(contract > 0) || !Number.isFinite(amount)) return { pct: configuredPct, capped: false, words: `${configuredPct}% of total` };
+  const pct = Math.round((amount / contract) * 1000) / 10;
+  const capped = pct + 0.05 < configuredPct;
+  const n = (x: number) => x.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  return { pct, capped, words: capped ? `${n(pct)}% of contract · capped from ${n(configuredPct)}%` : `${n(configuredPct)}% of total` };
+}
+
 /* ============================================================
    THE %/$ UNIT TOGGLE — builder-side, but a money rule
    ============================================================

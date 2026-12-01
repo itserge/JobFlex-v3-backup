@@ -265,9 +265,20 @@ export function CompanyPricingForm() {
           <div className={styles.grid3}>
             {num("materialMarkupPct", "Materials markup", { suffix: "%" })}
             {num("overheadPct", "Overhead", { suffix: "%" })}
-            {num("profitPct", "Profit", { suffix: "%" })}
+            {num("profitPct", "Profit markup", { suffix: "%" })}
           </div>
-          <p className={styles.hint}>Leave overhead and profit at 0 when your labor rate already covers them. A permit fee is passed through at cost.</p>
+          {/* What the profit percent is applied to (audit brief 08, FIN-EST-002, 2026-11-30): a MARKUP on cost plus
+              overhead — 20% on $2,160 adds $432, 16.7% of the $2,592 price — not a margin on the sale. */}
+          <p className={styles.hint} data-cp-profit-basis>
+            {(() => {
+              const p = Number(String(draft.profitPct).replace(/[^\d.]/g, "")) || 0;
+              const share = Math.round((p / (100 + p)) * 1000) / 10;
+              return p > 0
+                ? `Profit is a markup on cost + overhead, not a margin on the sale: ${p}% on top comes to ${share.toLocaleString("en-US")}% of the selling price. `
+                : "Profit is a markup on cost + overhead, not a margin on the sale. ";
+            })()}
+            Leave overhead and profit at 0 when your labor rate already covers them. A permit fee is passed through at cost.
+          </p>
         </section>
 
         <section className={styles.group}>

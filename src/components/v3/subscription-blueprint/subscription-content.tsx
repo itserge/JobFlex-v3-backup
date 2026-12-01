@@ -274,6 +274,14 @@ export function SubscriptionContent(props: SubscriptionViewProps) {
               )}
             </span>
           </div>
+          {/* Billed plan and access basis together (audit brief 08, MONEY-002, 2026-11-30): a platform admin read
+              "Free · ended" here and "Unlimited · platform admin" only far below, in Usage. */}
+          {props.usageExempt ? (
+            <div className={cx("sub-hero-access")} data-access-basis>
+              This is the plan the company is billed for. Your own access is unlimited because you are a JobFlex platform
+              admin — it does not come from this plan.
+            </div>
+          ) : null}
         </div>
         <div className={cx("sub-hero-r")}>
           <div className={cx("sub-stamp-zone")}>

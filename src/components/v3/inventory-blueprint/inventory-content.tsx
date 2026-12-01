@@ -59,6 +59,13 @@ const ESTIMATOR_NAME: Record<TradeId, string> = { roof: "Roof estimator", fence:
 const numOr = (v: unknown, d = 0) => { const n = typeof v === "number" ? v : parseFloat(String(v ?? "")); return Number.isFinite(n) ? n : d; };
 const dateOf = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "never");
 
+/** A row's price as its unit reads (audit brief 08, FIN-EST-003, 2026-11-30): the HVAC rate card's Equipment and
+ *  Materials markups are percents — 35 read "$35.00" in the table; the fees stay dollars. */
+function priceText(r: { price: number | null; unit: string }): string {
+  if (r.price === null) return "—";
+  return r.unit === "%" ? `${r.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}%` : usd2(r.price);
+}
+
 export function InventoryContent({ data, canEditBook, canWriteStock }: InventoryContentProps) {
   const { trade, tab } = data;
   const tabs: InventoryTab[] = trade === "hvac" ? ["book", "stock", "services"] : ["book", "stock"];
@@ -192,7 +199,7 @@ function PriceBook({ data, rows, canEdit, sheet, setSheet }: { data: InventoryPa
                   const isOpen = open === key;
                   return (
                     <div key={key} role="listitem"><div className={cx("rowi")} role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : key)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(isOpen ? null : key); } }}>
-                      <div className={cx("l1")}>{r.color && <span style={{ display: "inline-block", width: 12, height: 12, background: r.color, border: "1px solid var(--ink)" }} aria-hidden="true" />}<span className={cx("t")}>{r.name}</span><span className={cx("p")}>{r.price === null ? "—" : usd2(r.price)}</span></div>
+                      <div className={cx("l1")}>{r.color && <span style={{ display: "inline-block", width: 12, height: 12, background: r.color, border: "1px solid var(--ink)" }} aria-hidden="true" />}<span className={cx("t")}>{r.name}</span><span className={cx("p")}>{priceText(r)}</span></div>
                       <div className={cx("l2")}><span>{r.specs}</span><span>/ {r.unit}</span><Standing row={r} /></div>
                       {isOpen && (
                         <div className={cx("more")}>
@@ -230,7 +237,7 @@ function PriceBook({ data, rows, canEdit, sheet, setSheet }: { data: InventoryPa
                           <td className="pt-title">{r.color && <span className={cx("sw")} style={{ background: r.color }} aria-hidden="true" />}{r.name}</td>
                           <td className="pt-mono">{r.specs}</td>
                           <td className="pt-mono">{r.unit}</td>
-                          <td className="num"><span className="pt-money">{r.price === null ? "—" : usd2(r.price)}</span></td>
+                          <td className="num"><span className="pt-money">{priceText(r)}</span></td>
                           {trade !== "hvac" && <td className="num"><span className="pt-money">{r.labor === null ? "—" : usd2(r.labor)}</span></td>}
                           <td className="c"><Standing row={r} /></td>
                           {canEdit && <td className="num"><button type="button" className="pt-open" onClick={(e) => { e.stopPropagation(); openRow(r); }} aria-label={`Edit ${r.name}`} title="Edit"><Pencil className="ic" aria-hidden="true" /></button></td>}
@@ -469,7 +476,8 @@ function EditSheet({ state, book, rows, onClose }: { state: SheetState; book: Pr
       {(state.kind === "roof-system" || state.kind === "roof-underlayment") && <RoofFields f={f} set={set} isNew={state.isNew} kind={state.kind} />}
       {state.kind === "hvac-unit" && <HvacUnitFields f={f} set={set} />}
       {state.kind === "hvac-rate" && (
-        <div className={cx("fld")}><span className={cx("lbl")}>{state.title}</span><input className={cx("in", "in-mono")} inputMode="decimal" value={str("value")} onChange={(e) => set("value", e.target.value)} aria-label={state.title} /><span className={cx("hint")}>{String(state.row?.specs ?? "")}</span></div>
+        // A markup is a percent of the cost, a fee is dollars (audit brief 08, FIN-EST-003): the unit beside the box.
+        <div className={cx("fld")}><span className={cx("lbl")}>{state.title} {state.row?.unit === "%" ? "(% of the cost)" : "($)"}</span><input className={cx("in", "in-mono")} inputMode="decimal" value={str("value")} onChange={(e) => set("value", e.target.value)} aria-label={`${state.title} ${state.row?.unit === "%" ? "percent" : "dollars"}`} /><span className={cx("hint")}>{String(state.row?.specs ?? "")}</span></div>
       )}
       {state.kind === "deck-rate" && (state.isNew ? (
         <div className={cx("note")}>The deck estimator prices every job from this book: lumber by the foot, boards, connectors, concrete, roofing, gutters, rails, stairs, the electrical, and the crew&apos;s work by the measure. Every figure here is an example until you type your own — click any row to set it. The same book is under &quot;Your prices&quot; in the estimator.</div>
