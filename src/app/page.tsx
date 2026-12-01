@@ -24,6 +24,22 @@ import { LandingE } from "@/components/v3/landing-e/landing-e-page";
 import { readLandingVariant } from "@/components/v3/landing-e/landing-variant-server";
 import { SPOTLIGHT_COOKIE, SPOTLIGHT_VISIT_COOKIE } from "@/lib/planSpotlight";
 import { noteMemberAdVisit } from "@/lib/ads/acquisition";
+import { ldJson } from "@/lib/seo/schema";
+import { publicOrigin } from "@/lib/publicUrl";
+
+/* WHO WE ARE, FOR SEARCH ENGINES (2026-12-01): the company, its address and its mark — Google reads `logo` for the
+   knowledge panel and beside the results. The mark is the white JF on the black square, 512 px, at a permanent
+   address (scripts/brand-icons.mts writes it); the address is always the live site's own (lib/publicUrl). */
+function organizationLd() {
+  const origin = publicOrigin();
+  return {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "JobFlex",
+    url: `${origin}/`,
+    logo: { "@type": "ImageObject", url: `${origin}/brand/jf-icon-512.png`, width: 512, height: 512 },
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -89,5 +105,10 @@ export default async function HomePage({
      row for 30 days, and the visit's session cookie keeps the other trades hidden until the browser closes. The hero
      never reads a cookie — no parameter is always the default page. */
   const jar = await cookies();
-  return <LandingE {...landing} inAppBrowser={inAppBrowser} rememberedTool={jar.get(SPOTLIGHT_COOKIE)?.value} visitTool={jar.get(SPOTLIGHT_VISIT_COOKIE)?.value} />;
+  return (
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(organizationLd()) }} />
+      <LandingE {...landing} inAppBrowser={inAppBrowser} rememberedTool={jar.get(SPOTLIGHT_COOKIE)?.value} visitTool={jar.get(SPOTLIGHT_VISIT_COOKIE)?.value} />
+    </>
+  );
 }

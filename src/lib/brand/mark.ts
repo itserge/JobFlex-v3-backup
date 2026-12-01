@@ -49,9 +49,6 @@ export const MARK_PATH_TINY =
 export const MARK_INK = "#0a0a0a";
 export const MARK_PAPER = "#ffffff";
 
-/** The version on the one icon whose name cannot change (/favicon.ico). Bump it with the mark. */
-export const BRAND_ICON_V = "jf2";
-
 export type MarkSvgOptions = {
   /** The glyph's colour. */
   fill: string;
