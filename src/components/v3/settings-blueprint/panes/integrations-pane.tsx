@@ -20,12 +20,13 @@ import { QuickBooksConnection } from "./quickbooks-connection";
 import { ProcessorSubpane } from "./processor-subpane";
 import { StaxSubpane } from "./stax-subpane";
 import { FinancingSubpane } from "./financing-subpane";
+import { IntegrationSummaryCard } from "./integration-summary";
 import {
   COMING_SOON_TAB, comingSoonNote, integrationSubTabs, isVisibleSubTab, PROCESSOR_OAUTH_NOTICE,
   type PaneProps, type SubTabKey,
 } from "../settings-data";
 
-export function IntegrationsPane({ data, sub: wanted, notice }: PaneProps) {
+export function IntegrationsPane({ data, sub: wanted, notice, onSub }: PaneProps) {
   const { gmail, meta, ramp, quickbooks, stripe, square, connections } = data.integrations;
   const financing = data.payments.financing;
   const tabs = integrationSubTabs({
@@ -68,10 +69,12 @@ export function IntegrationsPane({ data, sub: wanted, notice }: PaneProps) {
       <div><b>{`${names[sub]} — coming soon`}</b><span>{comingSoonNote(names[sub] ?? "")}</span></div>
     </div>}
     <div className="sub" data-tour="payments:processors">
-      {tabs.map(tab => <button key={tab.key} className={tab.key === sub ? "sub-b on" : "sub-b"} type="button" aria-pressed={tab.key === sub} onClick={() => setSub(tab.key)}>
+      {tabs.map(tab => <button key={tab.key} className={tab.key === sub ? "sub-b on" : "sub-b"} type="button" aria-pressed={tab.key === sub} onClick={() => { setSub(tab.key); onSub?.(tab.key); }}>
         {tab.label}{soon[tab.key] && <span className="sub-soon">{COMING_SOON_TAB}</span>}
       </button>)}
     </div>
+    {/* The provider at a glance (audit brief 10, SET-003): what it does, which way, where it shows up, state, next step. */}
+    <IntegrationSummaryCard sub={sub} data={data.integrations} />
     <div className={sub === "gmail" ? "subpane on" : "subpane"}><GmailConnection data={gmail} notice={notice?.gmail} /></div>
     <div className={sub === "meta" ? "subpane on" : "subpane"}><MetaConnection data={meta} /></div>
     <div className={sub === "ramp" ? "subpane on" : "subpane"}><RampConnection data={ramp} /></div>

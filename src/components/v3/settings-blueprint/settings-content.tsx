@@ -19,18 +19,16 @@
 //
 // The donor's "Help center" page action is gone: it never led anywhere.
 
-import { useState } from "react";
 import type { ComponentType } from "react";
 import { useSearchParams } from "next/navigation";
+import { useSettingsPlace } from "./settings-place";
 
 import "./settings-global.css";
 import { SettingsSprite } from "./sprite";
 import {
-  DEFAULT_RAIL,
   PAGE_TITLE,
   RAIL_ITEMS,
   RAIL_NEW_BADGE,
-  railKeyFor,
   type PaneProps,
   type RailKey,
   type SettingsData,
@@ -72,25 +70,18 @@ export function SettingsContent({
   initialPane?: RailKey;
 }) {
   const params = useSearchParams();
-  const tabParam = params.get("tab");
-  const subParam = params.get("sub");
   const notice = {
     gmail: params.get("gmail") ?? undefined,
     stripe: params.get("stripe") ?? undefined,
     square: params.get("square") ?? undefined,
     financing: params.get("financing") ?? undefined,
   };
-  // A sub-tab (?sub=stripe|gmail|…) always means Integrations / Payments.
-  const [active, setActive] = useState<RailKey>(
-    subParam && SUB_KEYS.has(subParam) ? "integrations" : (railKeyFor(tabParam) ?? initialPane ?? DEFAULT_RAIL),
-  );
-  const [sub, setSub] = useState<SubTabKey | undefined>(
-    subParam && SUB_KEYS.has(subParam) ? (subParam as SubTabKey) : undefined,
-  );
+  // The open pane (and Integrations' sub-tab) rides in the address — ?tab= / ?sub= — so Back from a page opened out of
+  // a pane comes home to it (audit brief 10, SET-005; ./settings-place). A sub-tab always means Integrations / Payments.
+  const { active, sub, show } = useSettingsPlace(initialPane, SUB_KEYS);
 
   const navigate = (rail: RailKey, next?: SubTabKey) => {
-    setActive(rail);
-    if (next) setSub(next);
+    show(rail, next);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -118,7 +109,7 @@ export function SettingsContent({
                 type="button"
                 data-p={item.key}
                 aria-current={item.key === active ? "true" : undefined}
-                onClick={() => setActive(item.key)}
+                onClick={() => show(item.key)}
               >
                 <svg className="ic">
                   <use href={`#${item.icon}`} />
@@ -144,7 +135,7 @@ export function SettingsContent({
                   <div className="pane-t">{item.label}</div>
                   {item.sub ? <div className="pane-s">{item.sub}</div> : null}
                 </div>
-                <PaneBody data={data} navigate={navigate} sub={sub} notice={notice} shown={item.key === active} />
+                <PaneBody data={data} navigate={navigate} sub={sub} onSub={(next) => show("integrations", next)} notice={notice} shown={item.key === active} />
               </div>
             );
           })}
