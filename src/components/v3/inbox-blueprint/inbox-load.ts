@@ -7,6 +7,8 @@ import { db } from "@/lib/db";
 import { inboxCounts, readThreadMessages, readThreads, threadSeen } from "@/lib/inbox/server";
 import { INBOX_FILTERS, type InboxFilter, type MessageRead } from "@/lib/inbox/shared";
 import { inboundConfig } from "@/lib/subInbound/config";
+import { phoneTextState } from "@/lib/projectMessage/server";
+import { textBlock } from "@/lib/projectMessage/shared";
 
 export type InboxThreadRow = {
   id: string;
@@ -18,6 +20,8 @@ export type InboxThreadRow = {
   unread: number;
   channel: string | null;
   mine: boolean;
+  /** Our newest text to them was not sent or failed (audit brief 09). */
+  textMissed: boolean;
 };
 
 export type InboxMessageRow = {
@@ -45,6 +49,8 @@ export type InboxOpen = {
   facts: Array<{ category: string; fact: string }>;
   canEmail: boolean;
   canText: boolean;
+  /** Why Text is greyed out, said as the one thing in the way, and where to fix it (audit brief 09) — null when it can go. */
+  textWhy: { words: string; href: string | null; fix: string | null } | null;
 };
 
 export type InboxView = {
@@ -98,6 +104,7 @@ export async function loadInbox(organizationId: string, userId: string, filterRa
     unread: t.unread,
     channel: t.lastChannel,
     mine: t.assignedToId === userId,
+    textMissed: t.textMissed,
   }));
 
   // The open thread: the one asked for, else the newest in the list.
@@ -135,7 +142,21 @@ export async function loadInbox(organizationId: string, userId: string, filterRa
         read,
         facts,
         canEmail: !!email,
-        canText: !!phone && !!org?.smsFromNumber,
+        ...(await (async () => {
+          // The same rule the sender keeps (lib/projectMessage phoneTextState — JobFlex's own line included), and the
+          // one thing in the way said with where to fix it: the client's page, the Texting page or the plan.
+          const ts = await phoneTextState(organizationId, phone).catch(() => ({ text: "off" as const, from: null }));
+          const first = t.name.split(" ")[0] || "They";
+          const block = textBlock(ts.text, first);
+          const clientHref = t.clientId ? `/dashboard/client-detail?client=${encodeURIComponent(t.clientId)}` : null;
+          const fixOf: Record<string, { href: string | null; fix: string | null }> = {
+            "no-phone": { href: clientHref, fix: clientHref ? "Open their record" : null },
+            "no-consent": { href: clientHref, fix: clientHref ? "Open their record" : null },
+            "no-number": { href: "/dashboard/texting", fix: "Open Texting" },
+            "not-on-plan": { href: "/dashboard/subscription", fix: "See plans" },
+          };
+          return { canText: ts.text === "ok", textWhy: block ? { words: block.words, ...(fixOf[ts.text] ?? { href: null, fix: null }) } : null };
+        })()),
       };
     }
   }

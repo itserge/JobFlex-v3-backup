@@ -222,6 +222,9 @@
   line-height: 0.95;
 }
 .bp :global(.content .page-actions) { display: flex; gap: 12px; flex-shrink: 0; padding-bottom: 4px; }
+/* Who this page is for (audit brief 09, 2026-11-30): the team's chat — clients are in the Inbox. */
+.bp :global(.content .mx-who) { margin-top: 10px; max-width: 62ch; font-size: 13px; line-height: 1.5; color: var(--muted); }
+.bp :global(.content .mx-who a) { color: var(--ink); font-weight: 700; text-decoration: underline; }
 .bp :global(.content .page-actions .btn .ic) { width: 20px; height: 20px; }
 
 /* ============================================================

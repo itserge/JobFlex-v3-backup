@@ -18,6 +18,7 @@ import { appBaseUrl } from "@/lib/appUrl";
 import { toE164 } from "@/lib/phone";
 import { logActivity, TRAIL_KINDS } from "@/lib/activityLog";
 import { sendText, textOffice, textOfficeNow } from "@/lib/sms/send";
+import { textingFrom } from "@/lib/sms/houseLine";
 import { clip, replyForwardLine } from "@/lib/sms/format";
 import { hasTextConsent, isTeamPhone, recordTextConsent, type ConsentSource } from "@/lib/sms/consent";
 import { leadSourceOf } from "@/lib/leads/sources";
@@ -105,6 +106,7 @@ export interface SmartBookPreview {
 export async function smartBookPreview(organizationId: string, now = new Date()): Promise<SmartBookPreview | null> {
   const [org, smart] = await Promise.all([db.organization.findFirst({ where: { id: organizationId, deletedAt: null }, select: ORG_SELECT }) as Promise<OrgRow | null>, readSmartBookSettings(organizationId)]);
   if (!org) return null;
+  org.smsFromNumber = await textingFrom(org.id, org.smsFromNumber);
   const booking = settingsOf(org);
   const service = visitFor(booking, smart.serviceKey);
   const tz = org.timezone || "America/New_York";
@@ -142,6 +144,8 @@ export async function contextOf(organizationId: string, leadId: string): Promise
     readSmartBookSettings(organizationId),
   ]);
   if (!org || !lead) return null;
+  // The number texts really go from — JobFlex's own company texts from the JobFlex line (audit brief 09).
+  org.smsFromNumber = await textingFrom(org.id, org.smsFromNumber);
   const booking = settingsOf(org);
   const service = visitFor(booking, smart.serviceKey);
   if (!service) return null;
@@ -1008,7 +1012,7 @@ export async function offerTimesByHand(leadId: string, by: By, now = new Date())
  * email with real open times, their replies read, a time of their own asked of them as the company. Nothing is
  * booked or held, nobody else hears of it, and their texts are SmartBook's for two hours (store TEST_MS).
  */
-export async function startSmartBookTest(organizationId: string, user: { id: string; name: string | null; email: string | null; smsPhone: string | null; smsVerifiedAt: Date | null }, now = new Date()): Promise<{ ok: true; by: "text" | "email" | "both" } | { ok: false; error: string }> {
+export async function startSmartBookTest(organizationId: string, user: { id: string; name: string | null; email: string | null; smsPhone: string | null; smsVerifiedAt: Date | null }, now = new Date()): Promise<{ ok: true; by: "text" | "email" | "both"; noText: string | null } | { ok: false; error: string }> {
   const leadId = testLeadId(user.id);
   await dropConv(organizationId, leadId);
   const phone = user.smsVerifiedAt && user.smsPhone ? toE164(user.smsPhone) : null;
@@ -1025,7 +1029,9 @@ export async function startSmartBookTest(organizationId: string, user: { id: str
   if (!ctx.booking.enabled) return fail("Turn on Online booking first — SmartBook offers its open hours.");
   const text = ctx.smart.text && !!phone && !!ctx.org.smsFromNumber;
   const mail = ctx.smart.email && !!email;
-  if (!text && !mail) return fail(!ctx.org.smsFromNumber ? "There's no texting number yet, and Email is off — turn Email on to test by email." : "Verify your mobile in Settings → Notifications to get the test by text, or turn Email on.");
+  // Why no text, in the order the settings page names it (lib/smartbook/settings smartBookTestWords; audit brief 09).
+  const noText = text ? null : !ctx.smart.text ? "SmartBook's texts are off" : !ctx.org.smsFromNumber ? "your company has no texting number yet (Texting page)" : "your mobile isn't verified (Settings → Notifications)";
+  if (!text && !mail) return fail(`The test can't go: ${noText}, and ${ctx.smart.email ? "your account has no email" : "Email is off"} — ${ctx.smart.email ? "fix one of them" : "turn Email on to test by email"}.`);
   const [slots, held] = await Promise.all([openSlots(ctx, now), heldFor(organizationId, leadId, now, ctx.booking.crews)]);
   const picks = pickOffers({ slots, count: ctx.smart.offers, timeZone: ctx.tz, held }).map((x) => x.startsAt.toISOString());
   const conv: Conversation = { ...draft, serviceKey: ctx.service.key, text, email: mail ? email : null, offers: picks, status: picks.length ? "offered" : "asked" };
@@ -1033,7 +1039,7 @@ export async function startSmartBookTest(organizationId: string, user: { id: str
     await firstContact(ctx, conv, now);
     await saveConv(conv);
   });
-  return { ok: true, by: text && mail ? "both" : text ? "text" : "email" };
+  return { ok: true, by: text && mail ? "both" : text ? "text" : "email", noText };
 }
 
 // ── on the phone (Batch 4: the desk's calls and SmartBook's own, lib/smartbook/phone) ─────────────────────────

@@ -240,7 +240,7 @@ function PersonRow({
         {!editing ? (
           <div className="tk-personA">
             {mobile && !texting && !row.stopped ? (
-              <button type="button" className="tk-btn" disabled={busy !== null} onClick={() => run(`${row.userId}:switch`, () => setMemberTextsOn(row.userId, true))} data-texting-turn-on>
+              <button type="button" className="tk-btn" disabled={busy !== null} onClick={() => run(`${row.userId}:switch`, () => setMemberTextsOn(row.userId, true))} title={TEXTING_COPY.turnOnHelp} data-texting-turn-on>
                 {TEXTING_COPY.turnOn}
               </button>
             ) : null}

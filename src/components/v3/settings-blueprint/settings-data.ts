@@ -1017,7 +1017,10 @@ export const TEXTING_COPY = {
   saveMobile: 'Save',
   cancel: 'Cancel',
   stopTexts: 'Stop texts',
-  turnOn: 'Text this number',
+  // "Text this number" read like a one-off test text; it turns this person's alert texts on for what comes next
+  // (audit brief 09, 2026-11-30). Nothing is texted then — only a crew member's first welcome text with the STOP line.
+  turnOn: 'Turn their alerts on',
+  turnOnHelp: 'Starts texting this person the alerts ticked for them. No test text is sent now — a crew member gets one welcome text the first time.',
   theirMobile: (name: string) => `${name.split(' ')[0]}’s mobile`,
   typedInNote: 'They get a welcome text with the STOP line the moment you save — that text is their notice.',
   all: 'All',

@@ -74,7 +74,7 @@ export async function loadReviewsProps(nextPath: string): Promise<ReviewsProps> 
       },
       orderBy: { updatedAt: "desc" },
       take: 100,
-      select: { id: true, title: true, status: true, client: { select: { name: true } } },
+      select: { id: true, title: true, status: true, clientId: true, client: { select: { name: true, email: true } } },
     }),
     db.organization.findUnique({ where: { id: organizationId }, select: { slug: true } }),
     orgPublicRating(organizationId),
@@ -103,6 +103,9 @@ export async function loadReviewsProps(nextPath: string): Promise<ReviewsProps> 
       title: j.title,
       client: j.client?.name ?? "No client",
       status: j.status,
+      // Who the request goes to (audit brief 09, AUTO-004): the job's client's email, the one the action mails.
+      clientId: j.clientId ?? null,
+      email: j.client?.email?.trim() || null,
     }))
     .sort((a, b) => Number(b.status === "COMPLETED") - Number(a.status === "COMPLETED"));
 

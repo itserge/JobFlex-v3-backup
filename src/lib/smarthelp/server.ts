@@ -26,6 +26,7 @@ import { getPaymentConnectionStatus } from "@/lib/payments/connections";
 import { getPlanDisplayName } from "@/lib/planCatalogServer";
 import { resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { readRegistration } from "@/lib/sms/registration";
+import { houseLineFor } from "@/lib/sms/houseLine";
 import { unmeteredOpenAI } from "@/lib/support/unmeteredOpenAI";
 import { readWebSettings, webEstimatorOpen } from "@/lib/webEstimatorServer";
 import { HISTORY_TURNS, cleanAnswer, helpTargets, smartHelpAnswerSchema, smartHelpSystemPrompt, smartHelpUserPrompt, type SmartHelpReply } from "./answer";
@@ -75,8 +76,14 @@ export async function readSetupState(orgId: string): Promise<SetupState> {
     }),
     // The desk's profile is written ("Describe your business").
     fact(async () => (await readDeskSettings(orgId)).profile !== null),
-    // The texting number is registered and approved.
-    fact(async () => (await readRegistration(orgId)).stage === "approved"),
+    // Texting works: the company's number is registered and approved — or it texts from a number the sender uses
+    // (lib/sms/send: its own smsFromNumber, or JobFlex's own line lent to JobFlex's own company). Audit brief 09,
+    // AUTO-003 (2026-11-30): with the lent line approved and Texting saying "Texting is on", this read "Not set up yet".
+    fact(async () => {
+      if ((await readRegistration(orgId)).stage === "approved") return true;
+      const org = await db.organization.findUnique({ where: { id: orgId }, select: { smsFromNumber: true } });
+      return !!org?.smsFromNumber || !!(await houseLineFor(orgId).catch(() => null));
+    }),
     fact(async () => {
       const s = await getPaymentConnectionStatus(orgId);
       return [s.stripe.state, s.square.state, s.stax.state].some((state) => state === "connected");

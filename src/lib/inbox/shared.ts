@@ -49,6 +49,69 @@ export function preview(s: string | null | undefined, max = 120): string {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
+/**
+ * WHAT HAPPENED TO A TEXT, IN WORDS (audit brief 09, 2026-11-30). Some outgoing texts read a bare "not sent" and the
+ * rest nothing at all, so a reply that never left read like one the client was ignoring. Each outgoing text now says
+ * what the sender recorded: why it was not sent (lib/sms/send's reasons), that it failed at the carrier, that it waits
+ * for the morning, that it went out with no delivery receipt yet, or that it was delivered. Incoming texts: nothing.
+ */
+export function textDetail(direction: string, status: string | null | undefined, error: string | null | undefined): string | null {
+  if (direction === "IN") return null;
+  const e = (error ?? "").trim();
+  const why: Record<string, string> = {
+    "no-number": "your company has no texting number",
+    "no-consent": "they haven't agreed to texts",
+    "opted-out": "they texted STOP",
+    "plan-ended": "the plan has ended",
+    "not-on-plan": "texting isn't on the plan",
+    allowance: "the month's text allowance is used",
+    trial: "texting opens when the trial becomes a plan",
+    "not-configured": "texting isn't switched on here",
+    "test-environment": "a test copy",
+  };
+  switch (status) {
+    case "SKIPPED":
+      return `not sent — ${why[e] ?? (e.startsWith("cap-") ? "today's text limit was reached" : "held back")}`;
+    case "FAILED":
+    case "UNDELIVERED":
+      return `failed${e ? ` — ${e.length > 80 ? `${e.slice(0, 79)}…` : e}` : " at the carrier"}`;
+    case "HELD":
+      return "waiting for the morning (quiet hours)";
+    case "QUEUED":
+      return "queued";
+    case "SENT":
+      return "sent · no delivery receipt yet";
+    case "DELIVERED":
+      return "delivered";
+    default:
+      return null;
+  }
+}
+
+/** A text the client never got: not sent, or failed — what the thread's warning counts. */
+export function textMissed(detail: string | null | undefined): boolean {
+  return !!detail && (detail.startsWith("not sent") || detail.startsWith("failed"));
+}
+
+/**
+ * The phones whose NEWEST outgoing text never reached them (audit brief 09, 2026-11-30): a thread said "Waiting on them"
+ * after a text that was never sent, so the list now stamps "Text not sent" whatever the thread's status. Rows come
+ * newest first; a MERGED row (folded into another) is passed over; a later text that went out clears the stamp.
+ * Keys are the last 10 digits.
+ */
+export function phonesWithMissedText(rows: ReadonlyArray<{ to: string; status: string }>): Set<string> {
+  const seen = new Set<string>();
+  const missed = new Set<string>();
+  for (const r of rows) {
+    if (r.status === "MERGED") continue;
+    const k = r.to.replace(/\D/g, "").slice(-10);
+    if (k.length < 7 || seen.has(k)) continue;
+    seen.add(k);
+    if (r.status === "SKIPPED" || r.status === "FAILED" || r.status === "UNDELIVERED") missed.add(k);
+  }
+  return missed;
+}
+
 /** The thread list's filters — the plan's words. */
 export const INBOX_FILTERS = [
   { key: "all", label: "All" },

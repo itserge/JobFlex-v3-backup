@@ -15,7 +15,7 @@ import { putPrivate, safePathname } from "@/lib/media/privateStore";
 import { sendOrgEmail, type OrgEmailResult } from "@/lib/email/orgSend";
 import { sendText, type SendTextResult } from "@/lib/sms/send";
 import { digits10, samePhone } from "@/lib/clientTimeline/shared";
-import { preview, statusAfter, threadAddress, threadTokenFromAddresses, type InboxFilter } from "./shared";
+import { phonesWithMissedText, preview, statusAfter, textDetail, threadAddress, threadTokenFromAddresses, type InboxFilter } from "./shared";
 import { readInboundMessage } from "./reader";
 
 export interface ThreadWho {
@@ -345,6 +345,8 @@ export interface ThreadListRow {
   lastDirection: string | null;
   lastChannel: string | null;
   assignedToId: string | null;
+  /** Our newest text to this person was not sent or failed (audit brief 09) — shown whatever the status says. */
+  textMissed: boolean;
 }
 
 export async function readThreads(organizationId: string, filter: InboxFilter, userId: string): Promise<ThreadListRow[]> {
@@ -358,12 +360,20 @@ export async function readThreads(organizationId: string, filter: InboxFilter, u
     ...(filter === "closed" ? { status: "CLOSED" } : {}),
     ...(filter === "all" ? { status: { not: "CLOSED" } } : {}),
   };
-  return db.clientThread.findMany({
-    where,
-    orderBy: [{ lastAt: "desc" }],
-    take: 80,
-    select: { id: true, clientId: true, name: true, status: true, urgent: true, unread: true, lastAt: true, lastPreview: true, lastDirection: true, lastChannel: true, assignedToId: true },
-  });
+  const [rows, outgoing] = await Promise.all([
+    db.clientThread.findMany({
+      where,
+      orderBy: [{ lastAt: "desc" }],
+      take: 80,
+      select: { id: true, clientId: true, name: true, status: true, urgent: true, unread: true, lastAt: true, lastPreview: true, lastDirection: true, lastChannel: true, assignedToId: true, phone: true, client: { select: { phone: true } } },
+    }),
+    // The company's outgoing texts of the last 90 days, newest first — the same kinds the thread view shows.
+    db.smsMessage
+      .findMany({ where: { organizationId, direction: "OUT", kind: { notIn: ["crew", "verify"] }, createdAt: { gte: new Date(Date.now() - 90 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 2000, select: { to: true, status: true } })
+      .catch(() => [] as Array<{ to: string; status: string }>),
+  ]);
+  const missed = phonesWithMissedText(outgoing);
+  return rows.map(({ phone, client, ...t }) => ({ ...t, textMissed: missed.has(digits10(client?.phone ?? phone)) }));
 }
 
 export async function inboxCounts(organizationId: string, userId: string): Promise<Record<InboxFilter, number>> {
@@ -398,7 +408,7 @@ export async function readThreadMessages(thread: { id: string; organizationId: s
   const [own, texts, calls, letters] = await Promise.all([
     db.clientMessage.findMany({ where: { threadId: thread.id }, orderBy: { createdAt: "desc" }, take: cap }),
     phone7.length >= 7
-      ? db.smsMessage.findMany({ where: { organizationId: thread.organizationId, kind: { notIn: ["crew", "verify"] } }, orderBy: { createdAt: "desc" }, take: 400, select: { id: true, direction: true, to: true, from: true, body: true, status: true, createdAt: true } })
+      ? db.smsMessage.findMany({ where: { organizationId: thread.organizationId, kind: { notIn: ["crew", "verify"] } }, orderBy: { createdAt: "desc" }, take: 400, select: { id: true, direction: true, to: true, from: true, body: true, status: true, error: true, createdAt: true } })
       : Promise.resolve([]),
     phone7.length >= 7
       ? db.aiPhoneCall.findMany({ where: { organizationId: thread.organizationId }, orderBy: { startedAt: "desc" }, take: 100, select: { id: true, direction: true, fromNumber: true, toNumber: true, durationSeconds: true, summary: true, transcript: true, startedAt: true } })
@@ -422,7 +432,8 @@ export async function readThreadMessages(thread: { id: string; organizationId: s
   }
   for (const m of texts) {
     if (!(samePhone(phone, m.to) || samePhone(phone, m.from))) continue;
-    out.push({ id: `sms:${m.id}`, at: m.createdAt, direction: m.direction === "IN" ? "IN" : "OUT", channel: "SMS", subject: null, body: m.body, detail: m.status === "SKIPPED" ? "not sent" : null, attachments: [] });
+    // What happened to it, in words — why it was not sent, failed, held, or sent with no receipt yet (audit brief 09).
+    out.push({ id: `sms:${m.id}`, at: m.createdAt, direction: m.direction === "IN" ? "IN" : "OUT", channel: "SMS", subject: null, body: m.body, detail: textDetail(m.direction, m.status, m.error), attachments: [] });
   }
   // The rows say OUTBOUND (lib/aiPhoneCalls); "OUT" was never written, so the desk's own calls to a person read as
   // that person calling in (2026-11-25).

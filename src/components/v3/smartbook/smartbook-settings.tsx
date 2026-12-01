@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CalendarCheck } from "lucide-react";
 import { loadSmartBookSettings, saveSmartBook, sendSmartBookTest, type SmartBookSettingsView } from "@/actions/smartBookOffice";
-import { FIRST_MESSAGE_MAX, type SmartBookSettings, type SmartBookSources } from "@/lib/smartbook/settings";
+import { FIRST_MESSAGE_MAX, smartBookTestWords, type SmartBookSettings, type SmartBookSources } from "@/lib/smartbook/settings";
 import { firstText } from "@/lib/smartbook/words";
 import styles from "./smartbook.module.css";
 
@@ -373,10 +373,10 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
               {pending && which === "test" ? "Sending…" : "Send me a test"}
             </button>
           </div>
-          <p className={styles.help}>
+          <p className={styles.help} data-smartbook-test-goes>
             {dirty
               ? "Save first — the test uses your saved settings."
-              : `The test plays you as a new lead: ${[view.me.phone ? `a text to ${view.me.phone}` : null, view.me.email ? `an email to ${view.me.email}` : null].filter(Boolean).join(" and ") || "verify your mobile in Notifications to get it"}. Nothing is booked.`}
+              : smartBookTestWords({ text: s.text, email: s.email, textingNumber: p.textingNumber, phone: view.me.phone, myEmail: view.me.email })}
           </p>
           {error ? <p className={styles.err} role="alert">{error}</p> : null}
           {saved ? <p className={styles.ok} role="status">{saved}</p> : null}

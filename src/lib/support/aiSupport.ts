@@ -39,6 +39,7 @@ import { trialExtensionEligible } from "@/lib/trialExtension";
 
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { textingFrom } from "@/lib/sms/houseLine";
 import { appBaseUrl } from "@/lib/appUrl";
 import { isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { unmeteredOpenAI } from "@/lib/support/unmeteredOpenAI";
@@ -225,7 +226,9 @@ async function accountFacts(t: TicketRow): Promise<string[]> {
   const limited = usage.filter((u) => u.limit !== null);
   if (limited.length) facts.push(`Usage this period: ${limited.map((u) => `${u.resource} ${u.used}/${u.limit}`).join(", ")}.`);
   if (proposals !== null) facts.push(`Proposals: ${proposals} in total, ${proposals30 ?? 0} in the last 30 days. Clients: ${clients ?? 0}.`);
-  facts.push(`Texting: ${org.smsFromNumber ? "has a JobFlex texting number" : "no texting number yet"}; texts to clients ${org.smsClientsOn ? "on" : "off"}. Logo ${org.logoUrl ? "uploaded" : "not uploaded"}.`);
+  // The number texts really go from: JobFlex's own company texts from the JobFlex line (lib/sms/houseLine; audit brief 09).
+  const textsFrom = await textingFrom(org.id, org.smsFromNumber);
+  facts.push(`Texting: ${textsFrom ? (org.smsFromNumber ? "has a JobFlex texting number" : "texts from JobFlex's own line") : "no texting number yet"}; texts to clients ${org.smsClientsOn ? "on" : "off"}. Logo ${org.logoUrl ? "uploaded" : "not uploaded"}.`);
   if (others.length) {
     facts.push(`Their other recent tickets: ${others.map((o) => `${supportTicketRef(o.id)} "${o.subject.slice(0, 60)}" (${o.status}, ${day(o.createdAt)})`).join("; ")}.`);
   }
