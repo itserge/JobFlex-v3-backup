@@ -16,7 +16,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
-import { INBOX_FILTERS } from "@/lib/inbox/shared";
+import { INBOX_FILTERS, textMissed } from "@/lib/inbox/shared";
 import { inboxDrafts, sendInboxReply, setInboxStatus, setInboxUrgent, takeInboxThread } from "@/actions/inbox";
 import type { InboxOpen, InboxView } from "./inbox-load";
 import styles from "./inbox.module.css";
@@ -39,8 +39,12 @@ export function InboxContent({ view }: { view: InboxView }) {
     <div className={styles.page} data-inbox="">
       <div className={cx("page-head", styles.head)}>
         <div>
-          <div className="kicker">CRM</div>
+          <div className="kicker">Customer inbox</div>
           <h1 className="page-title">Inbox</h1>
+          {/* Who it's for (audit brief 09): clients. The team's own chat is Messages. */}
+          <p className={styles.who} data-inbox-who>
+            Conversations with clients. To chat with your crew and office, use <a href="/dashboard/messages">Messages</a>.
+          </p>
         </div>
         <div className={styles.headNote}>One thread per client — texts, email, calls and portal messages</div>
       </div>
@@ -74,6 +78,11 @@ export function InboxContent({ view }: { view: InboxView }) {
                 <span className={styles.rowPrev}>{t.preview || "—"}</span>
                 <span className={styles.stamps}>
                   {t.urgent ? <span className={cx(styles.stamp, styles.bad)}>Urgent</span> : null}
+                  {t.textMissed ? (
+                    <span className={cx(styles.stamp, styles.bad)} title="Our last text to them was not sent or failed — open the thread to see why" data-inbox-row-missed>
+                      Text not sent
+                    </span>
+                  ) : null}
                   {t.channel ? <span className={styles.stamp}>{CHANNEL_WORD[t.channel] ?? t.channel}</span> : null}
                   {t.status === "NEEDS_REPLY" ? <span className={cx(styles.stamp, styles.warn)}>Needs answer</span> : null}
                   {t.status === "WAITING" ? <span className={cx(styles.stamp, styles.good)}>Waiting on them</span> : null}
@@ -157,6 +166,16 @@ function Thread({ open }: { open: InboxOpen }) {
       </div>
       {/* "Don't email" · "Don't text" for the client behind the thread (2026-11-11). */}
       {open.clientId ? <ContactStops key={open.clientId} clientId={open.clientId} variant="strip" /> : null}
+      {/* Texts that never reached them, said above the conversation whatever its status (audit brief 09, 2026-11-30):
+          a thread read "Waiting on client" after a text that was never sent. */}
+      {(() => {
+        const missed = open.messages.filter((m) => m.channel === "SMS" && textMissed(m.detail)).length;
+        return missed ? (
+          <p className={styles.missed} role="status" data-inbox-missed>
+            {missed === 1 ? "1 text here never reached them" : `${missed} texts here never reached them`} — each says why below.
+          </p>
+        ) : null;
+      })()}
 
       <div className={styles.talk} data-thread-talk="">
         {open.messages.length === 0 ? (
@@ -175,7 +194,7 @@ function Thread({ open }: { open: InboxOpen }) {
                   ))}
                 </div>
               ) : null}
-              <div className={styles.meta}>
+              <div className={cx(styles.meta, m.channel === "SMS" && textMissed(m.detail) && styles.badTxt)} data-msg-missed={m.channel === "SMS" && textMissed(m.detail) ? "" : undefined}>
                 {m.direction === "OUT" ? "You" : open.name} · {CHANNEL_WORD[m.channel] ?? m.channel} · {m.when}
                 {m.detail ? ` · ${m.detail}` : ""}
               </div>
@@ -190,7 +209,7 @@ function Thread({ open }: { open: InboxOpen }) {
             <button type="button" aria-pressed={channel === "EMAIL"} className={cx(styles.segBtn, channel === "EMAIL" && styles.segOn)} disabled={!open.canEmail} onClick={() => setChannel("EMAIL")}>
               Email
             </button>
-            <button type="button" aria-pressed={channel === "SMS"} className={cx(styles.segBtn, channel === "SMS" && styles.segOn)} disabled={!open.canText} onClick={() => setChannel("SMS")} title={open.canText ? undefined : "Needs their phone and your company's texting number"}>
+            <button type="button" aria-pressed={channel === "SMS"} className={cx(styles.segBtn, channel === "SMS" && styles.segOn)} disabled={!open.canText} onClick={() => setChannel("SMS")} title={open.textWhy?.words}>
               Text
             </button>
           </div>
@@ -198,6 +217,21 @@ function Thread({ open }: { open: InboxOpen }) {
             {drafting ? "Writing drafts…" : "3 drafts"}
           </button>
         </div>
+        {/* Why Text is greyed out — the one thing in the way and where to fix it (audit brief 09, 2026-11-30); it said
+            only "Needs their phone and your company's texting number", on hover. */}
+        {!open.canText && open.textWhy ? (
+          <p className={styles.textWhy} data-inbox-text-why>
+            Text: {open.textWhy.words}
+            {open.textWhy.href && open.textWhy.fix ? (
+              <>
+                {" "}
+                <a href={open.textWhy.href} data-inbox-text-fix>
+                  {open.textWhy.fix}
+                </a>
+              </>
+            ) : null}
+          </p>
+        ) : null}
         {drafts && drafts.length ? (
           <div className={styles.drafts} aria-label="Reply drafts">
             {drafts.map((d, i) => (

@@ -42,6 +42,9 @@ export type EligibleJob = {
   client: string;
   /** Job.status, shown beside the title so a not-yet-completed job is obvious. */
   status: string;
+  /** The job's client and their email — who the request is mailed to (actions/reviewRequests); absent on old data. */
+  clientId?: string | null;
+  email?: string | null;
 };
 
 /** Back-compat alias: the port's original row type. */

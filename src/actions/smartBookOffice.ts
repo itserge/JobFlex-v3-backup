@@ -159,7 +159,7 @@ export async function sendSmartBookTest(): Promise<{ ok: true; line: string } | 
       ? `Sent — check the text on ${phone} and your email. Reply to the text as a customer would; for the next two hours your texts go to the test.`
       : r.by === "text"
         ? `Sent — check the text on ${phone}. Reply as a customer would; for the next two hours your texts go to the test.`
-        : `Sent — check your email (${user.email}) and tap a time, or suggest your own.`;
+        : `Sent by email only — check ${user.email} and tap a time, or suggest your own.${r.noText ? ` No text: ${r.noText}.` : ""}`;
   revalidatePath("/dashboard/calendar");
   return { ok: true, line };
 }

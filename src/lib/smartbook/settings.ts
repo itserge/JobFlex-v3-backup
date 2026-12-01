@@ -106,3 +106,19 @@ export function sourceGroup(source: string | null | undefined): keyof SmartBookS
 export function sourceAllowed(settings: SmartBookSettings, group: keyof SmartBookSources | null): boolean {
   return group ? settings.sources[group] : false;
 }
+
+/**
+ * WHERE "SEND ME A TEST" REALLY GOES, AND WHY NOT THE OTHER WAY (audit brief 09, 2026-11-30). The line under the button
+ * promised "a text to … and an email to …" whenever the person had a verified mobile and an email — even with SmartBook's
+ * texts off, or no texting number, when the test (lib/smartbook/engine startSmartBookTest) sends the email only. It now
+ * names the channel the test will use and the reason a text won't go: the same three conditions the engine checks.
+ */
+export function smartBookTestWords(a: { text: boolean; email: boolean; textingNumber: boolean; phone: string | null; myEmail: string | null }): string {
+  const byText = a.text && a.textingNumber && !!a.phone;
+  const byMail = a.email && !!a.myEmail;
+  const noText = !a.text ? "texts are off above" : !a.textingNumber ? "your company has no texting number yet (Texting page)" : !a.phone ? "verify your mobile in Notifications to get the text" : null;
+  if (byText && byMail) return `The test plays you as a new lead: a text to ${a.phone} and an email to ${a.myEmail}. Nothing is booked.`;
+  if (byText) return `The test plays you as a new lead: a text to ${a.phone}${a.email ? "" : " (email is off above)"}. Nothing is booked.`;
+  if (byMail) return `The test plays you as a new lead: an email to ${a.myEmail} only — no text, because ${noText}. Nothing is booked.`;
+  return `The test can't go yet: ${noText ?? "no way to reach you"}${a.email ? (a.myEmail ? "" : ", and your account has no email") : ", and email is off above"}.`;
+}

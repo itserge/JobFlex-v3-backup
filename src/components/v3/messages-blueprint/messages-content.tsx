@@ -57,8 +57,12 @@ export function MessagesContent({
     <>
       <div className="page-head">
         <div>
-          <div className="kicker">Communication</div>
+          <div className="kicker">Team chat</div>
           <h1 className="page-title">Messages</h1>
+          {/* Who it's for (audit brief 09): the crew and the office. A client's texts and emails are in the Inbox. */}
+          <p className="mx-who" data-messages-who>
+            Chat with your crew and office. Texts and emails with clients are in the <a href="/dashboard/inbox">Inbox</a>.
+          </p>
         </div>
         <div className="page-actions">
           <button className="btn btn-primary" id="newConvBtn">

@@ -24,3 +24,14 @@ export async function houseLineFor(organizationId: string): Promise<string | nul
     .catch(() => null);
   return admin ? sender : null;
 }
+
+/**
+ * The number this company's texts really go out from (audit brief 09, 2026-11-30): its own registered number, else —
+ * for JobFlex's own company only — the JobFlex line, exactly as lib/sms/send picks it. Screens that asked only for the
+ * company's own number (SmartBook, the AI desk's "texts the confirmation", the Inbox) said "no texting number" to the
+ * one company that texts from the JobFlex line. Pass `own` when the row is already loaded.
+ */
+export async function textingFrom(organizationId: string, own?: string | null): Promise<string | null> {
+  if (own) return own;
+  return houseLineFor(organizationId).catch(() => null);
+}
