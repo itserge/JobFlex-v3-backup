@@ -473,7 +473,8 @@ export function MobileTrade({ entries, viewer }: MobileTradeProps) {
 
   /* ---------- new-post form -------------------------------------------- */
   const openNew = () => {
-    setForm({ title: "", body: "", cat: "question" });
+    // The form starts in the category the board is showing (audit brief 10, AUTO-005); from All it stays Question.
+    setForm({ title: "", body: "", cat: cat !== ALL ? cat : "question" });
     setTitleErr(false);
     setBodyErr(false);
     setFormErr("");

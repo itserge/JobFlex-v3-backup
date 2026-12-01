@@ -6,6 +6,8 @@ import { StaxSubpane } from "@/components/v3/settings-blueprint/panes/stax-subpa
 import { FinancingSubpane } from "@/components/v3/settings-blueprint/panes/financing-subpane";
 import { MetaConnection } from "@/components/v3/settings-blueprint/meta-connection";
 import { RampConnection } from "@/components/v3/settings-blueprint/panes/ramp-connection";
+import { IntegrationSummaryCard } from "@/components/v3/settings-blueprint/panes/integration-summary";
+import { useSettingsPlace } from "@/components/v3/settings-blueprint/settings-place";
 import { QuickBooksConnection } from "@/components/v3/settings-blueprint/panes/quickbooks-connection";
 
 // SETTINGS · HANDHELD — /dashboard/settings on a phone, and the standalone
@@ -96,7 +98,6 @@ import {
   BUSINESS_LABELS,
   CONNECT_ACTION,
   CURRENCY_SELECT,
-  DEFAULT_RAIL,
   DELETE_ACCOUNT_CARD,
   DELETE_ACCOUNT_MODAL,
   DELETE_ACCOUNT_ROW,
@@ -104,7 +105,6 @@ import {
   deleteAccountDesc,
   emailOnTheWay,
   sameEmail,
-  railKeyFor,
   isVisibleSubTab,
   integrationSubTabs,
   DISCONNECT_ACTION,
@@ -1068,11 +1068,14 @@ const GET_PAID_TAB = { key: "getpaid", label: "Get paid" } as const;
 function IntegrationsPane({
   data,
   sub: wanted,
+  onSub,
   notice,
   openPicker,
 }: {
   data: SettingsData;
   sub?: SubTabKey;
+  /** The person picked a sub-tab: the page writes it into the address (audit brief 10, SET-005). */
+  onSub?: (sub: SubTabKey) => void;
   notice?: OAuthNotice;
   openPicker: (p: PickerSpec) => void;
 }) {
@@ -1114,7 +1117,10 @@ function IntegrationsPane({
               className={t.key === sub ? "mst-subtab is-on" : "mst-subtab"}
               type="button"
               aria-pressed={t.key === sub}
-              onClick={() => setSub(t.key)}
+              onClick={() => {
+                setSub(t.key);
+                onSub?.(t.key);
+              }}
             >
               {t.label}
             </button>
@@ -1124,8 +1130,20 @@ function IntegrationsPane({
 
       {/* ── Get paid — "Manage" on a processor row opens its tab ── */}
       <div className={sub === "getpaid" ? "mst-subpane is-on" : "mst-subpane"}>
-        <PaymentsPane data={data} navigate={(_rail, next) => next && setSub(next)} openPicker={openPicker} notice={notice} />
+        <PaymentsPane
+          data={data}
+          navigate={(_rail, next) => {
+            if (!next) return;
+            setSub(next);
+            onSub?.(next);
+          }}
+          openPicker={openPicker}
+          notice={notice}
+        />
       </div>
+
+      {/* The provider at a glance (audit brief 10, SET-003) — the desk pane's card; nothing on Get paid. */}
+      <IntegrationSummaryCard sub={sub} data={data.integrations} />
 
       {/* ── Gmail ── */}
       <div className={sub === "gmail" ? "mst-subpane is-on" : "mst-subpane"}>
@@ -1407,8 +1425,6 @@ export function MobileSettings({
   initialPane?: RailKey;
 }) {
   const params = useSearchParams();
-  const tabParam = params.get("tab");
-  const subParam = params.get("sub");
   const notice: OAuthNotice = {
     gmail: params.get("gmail") ?? undefined,
     stripe: params.get("stripe") ?? undefined,
@@ -1417,12 +1433,9 @@ export function MobileSettings({
   };
 
   // A sub-tab (?sub=stripe|gmail|…) always means Integrations / Payments; ?tab=payments is its old name.
-  const [active, setActive] = useState<RailKey>(
-    subParam && SUB_KEYS.has(subParam) ? "integrations" : (railKeyFor(tabParam) ?? initialPane ?? DEFAULT_RAIL),
-  );
-  const [sub, setSub] = useState<SubTabKey | undefined>(
-    subParam && SUB_KEYS.has(subParam) ? (subParam as SubTabKey) : undefined,
-  );
+  // …and the open section rides in the address, so Back from a page opened out of a section comes home to it, and a
+  // clean Settings visit still opens Account (audit brief 10, SET-005; settings-blueprint/settings-place).
+  const { active, sub, show } = useSettingsPlace(initialPane, SUB_KEYS);
   const [picker, setPicker] = useState<PickerSpec | null>(null);
 
   const [railOpen, setRailOpen] = useState(false);
@@ -1435,8 +1448,7 @@ export function MobileSettings({
   // whose inferred dependency (`setActive`) is absent from an empty dep list,
   // and a fresh identity per render costs nothing here.
   const navigate = (rail: RailKey, next?: SubTabKey) => {
-    setActive(rail);
-    if (next) setSub(next);
+    show(rail, next);
     // A jump made from inside a pane (Payments → "Manage" → Integrations) must
     // not leave the section dropdown standing open over the section it just
     // moved to. Closed here rather than in an effect on `active`: setState in
@@ -1599,7 +1611,7 @@ export function MobileSettings({
                   role="option"
                   aria-selected={item.key === active}
                   onClick={() => {
-                    setActive(item.key);
+                    show(item.key);
                     setRailOpen(false);
                     scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
                   }}
@@ -1623,7 +1635,7 @@ export function MobileSettings({
               <BillingPane data={data} shown={active === "billing"} />
             </div>
             <div className={active === "integrations" ? "mst-pane is-on" : "mst-pane"}>
-              <IntegrationsPane data={data} sub={sub} notice={notice} openPicker={openPicker} />
+              <IntegrationsPane data={data} sub={sub} onSub={(next) => show("integrations", next)} notice={notice} openPicker={openPicker} />
             </div>
             <div className={active === "notifications" ? "mst-pane is-on" : "mst-pane"}>
               <NotificationsPane data={data} />

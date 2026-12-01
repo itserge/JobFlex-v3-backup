@@ -16,8 +16,10 @@ export default async function BookingPage() {
     const ctx = await requireOrg();
     organizationId = ctx.organizationId;
     if (isLimitedRole(ctx.role)) redirect("/dashboard?error=forbidden");
-    // Early access (lib/earlyAccess): hidden from every other account for now.
-    if (!canSeeEarlyAccess(ctx.user.email)) redirect("/dashboard");
+    // Early access (lib/earlyAccess): hidden from every other account for now. They land on the Calendar, where a
+    // booked visit shows — not on Overview, which read as a broken link from a "new booking" notice (audit brief 10,
+    // SET-004). The hours themselves are set on the AI desk's Booking step, which SmartBook now links to directly.
+    if (!canSeeEarlyAccess(ctx.user.email)) redirect("/dashboard/calendar");
   } catch (err) {
     if (err instanceof UnauthorizedError) redirect("/auth/login?next=%2Fdashboard%2Fbooking");
     if (err instanceof NoOrgError) redirect("/dashboard?error=forbidden");

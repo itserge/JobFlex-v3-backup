@@ -19,12 +19,13 @@ import { ensureMetaAutoImport, metaConsentSummary } from "@/lib/meta/autoImport"
 import { parseMetaSettings } from "@/lib/settings";
 import { decideRequest, offerTimesByHand, pauseSmartBook, readSmartBookSettings, restartSmartBook, saveSmartBookSettings, smartBookPreview, startSmartBookTest, smartBookCallOnPlan, SMARTBOOK_CALL_PLAN_WORDS, type Decision, type SmartBookPreview } from "@/lib/smartbook/engine";
 import { leadSmartBook, smartBookRequests, type LeadSmartBook, type RequestCard } from "@/lib/smartbook/office";
-import { FIRST_MESSAGE_MAX, type SmartBookSettings } from "@/lib/smartbook/settings";
+import { FIRST_MESSAGE_MAX, smartBookHoursPlace, type SmartBookSettings } from "@/lib/smartbook/settings";
 import { isTestLead, testLeadId } from "@/lib/smartbook/store";
 import { leadCallHoursFor, leadCallReadiness } from "@/lib/aiDesk/leadCalls";
 import { DEFAULT_LEAD_CALL_HOURS, leadCallHoursWords } from "@/lib/aiDesk/answerHours";
 import { deskBalanceFor } from "@/lib/aiDesk/minutes";
-import { pageLockedResult } from "@/lib/customPageAccess";
+import { isPageLocked, pageLockedResult } from "@/lib/customPageAccess";
+import { canSeeEarlyAccess } from "@/lib/earlyAccess";
 
 const DENIED = "You don't have access to SmartBook here.";
 
@@ -77,6 +78,9 @@ export interface SmartBookSettingsView {
   /** The one AI call: why it can't go yet (null: it can), the desk minutes left this month, and the hours the desk's
    *  automatic calls keep to — "9 AM–7 PM, Monday to Saturday" until the company changes them (AI desk → Call new leads). */
   call: { blocked: string | null; minutesLeft: number | null; hours: string };
+  /** Where this person sets the hours SmartBook offers (audit brief 10, SET-004): Online booking for the accounts that
+   *  have it, the AI desk's Booking step for the rest; `href: null` + `why` when neither page opens for them. */
+  hours: { href: string | null; label: string; why: string | null };
 }
 
 export async function loadSmartBookSettings(): Promise<{ ok: true; view: SmartBookSettingsView } | { ok: false; error: string }> {
@@ -99,6 +103,8 @@ export async function loadSmartBookSettings(): Promise<{ ok: true; view: SmartBo
     leadCallHoursFor(ctx.organizationId).catch(() => DEFAULT_LEAD_CALL_HOURS),
   ]);
   if (!preview) return { ok: false, error: DENIED };
+  // Online booking is early access (lib/earlyAccess); the AI desk page can be off the plan (customPageGate "phone").
+  const deskOpen = !(await isPageLocked(ctx.organizationId, "phone").catch(() => false));
   const callWords = leadCallHoursWords(callHours);
   return {
     ok: true,
@@ -109,6 +115,7 @@ export async function loadSmartBookSettings(): Promise<{ ok: true; view: SmartBo
       facebook: { connected: !!meta, auto: parseMetaSettings(org?.metaSettingsJson).autoCreate === true, forms: consent?.forms ?? null, withTexts: consent?.withTexts ?? null, withCalls: consent?.withCalls ?? null },
       me: { phone: me?.smsPhone && me.smsVerifiedAt ? prettyPhone(me.smsPhone) : null, email: me?.email ?? null },
       call: { blocked, minutesLeft: balance ? Math.floor(balance.remainingSeconds / 60) : null, hours: `${callWords.hours}, ${callWords.days}` },
+      hours: smartBookHoursPlace({ onlineBooking: canSeeEarlyAccess(ctx.user.email), deskOpen }),
     },
   };
 }
