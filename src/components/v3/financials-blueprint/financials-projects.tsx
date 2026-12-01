@@ -32,6 +32,12 @@ export function FinancialsProjects({ projects }: { projects: FinancialsProject[]
   );
   const sold = projects.filter((p) => p.marginState === "sold" || p.marginState === "projected");
   const margin = sold.reduce((n, p) => n + (p.margin ?? 0), 0);
+  // WHAT THE TOTAL INCLUDES (audit brief 08, FIN-002, 2026-11-30): it summed the priced rows only — one of them all
+  // open proposals — while a project whose budget the proposals do not cover stood outside it unsaid. The total now
+  // says how much of it rests on open proposals selling, and the uncovered budget stands beside it.
+  const ifSold = projects.filter((p) => p.marginState === "projected").reduce((n, p) => n + (p.margin ?? 0), 0);
+  const short = projects.filter((p) => p.marginState === "short");
+  const uncovered = short.reduce((n, p) => n + (p.uncovered ?? 0), 0);
   return (
     <div className={s.w}>
       <section className={s.card} aria-label="Projects" data-fin-projects>
@@ -48,8 +54,14 @@ export function FinancialsProjects({ projects }: { projects: FinancialsProject[]
               Spent <b>{whole(tot.spent)}</b>
             </span>
             {sold.length ? (
-              <span>
-                Projected margin <b className={margin < 0 ? s.bad : s.good}>{whole(margin)}</b>
+              <span data-fin-margin-total>
+                Projected margin, priced projects <b className={margin < 0 ? s.bad : s.good}>{whole(margin)}</b>
+                {ifSold ? <> · {whole(ifSold)} of it if the open proposals sell</> : null}
+              </span>
+            ) : null}
+            {short.length ? (
+              <span data-fin-to-price>
+                Still to price <b className={s.warn}>{whole(uncovered)}</b> · {short.length} project{short.length === 1 ? "" : "s"}
               </span>
             ) : null}
             <span>

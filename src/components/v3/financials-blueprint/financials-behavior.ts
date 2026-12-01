@@ -483,10 +483,15 @@ export function initFinancialsContent(
   // ================= MARGIN GAUGE =================
   function renderGauge() {
     const pct = rollup.marginPct;
-    const tone = pct >= 35 ? "ok" : pct >= 15 ? "warn" : "bad";
+    // NO REVENUE, NO MARGIN (audit brief 08, MONEY-001, 2026-11-30): with $0 in and $0 out the gauge read 0.0% and
+    // "Losing money". With no revenue in the 30 days the margin cannot be worked out: it says so — and a dollar loss,
+    // when costs were booked, still shows as one. With revenue the thresholds are as they were.
+    const noRevenue = !(rollup.revenue30d > 0);
+    const spentOnly = noRevenue && rollup.expenses30d > 0;
+    const tone = noRevenue ? (spentOnly ? "bad" : "none") : pct >= 35 ? "ok" : pct >= 15 ? "warn" : "bad";
     const color =
-      tone === "ok" ? "var(--success)" : tone === "warn" ? "var(--warning)" : "var(--danger)";
-    const label = tone === "ok" ? "Healthy" : tone === "warn" ? "Tight" : "Losing money";
+      tone === "ok" ? "var(--success)" : tone === "warn" ? "var(--warning)" : tone === "none" ? "var(--muted)" : "var(--danger)";
+    const label = noRevenue ? (spentOnly ? "Costs, no revenue yet" : "No revenue in 30 days") : tone === "ok" ? "Healthy" : tone === "warn" ? "Tight" : "Losing money";
     const TARGET = 35;
 
     // semicircular scale: cx/cy — arc centre, r — mid-line radius
@@ -567,8 +572,8 @@ export function initFinancialsContent(
         '" style="fill:' +
         color +
         '">' +
-        pct.toFixed(1) +
-        "%</text>" +
+        (noRevenue ? "—" : pct.toFixed(1) + "%") +
+        "</text>" +
         '<text class="g-cap" x="' +
         cx +
         '" y="' +
@@ -623,7 +628,8 @@ export function initFinancialsContent(
         l: "Profit · 30d",
         v: money(rollup.profit30d),
         h: "Revenue − expenses",
-        d: { txt: rollup.marginPct.toFixed(1) + "%", up: rollup.marginPct >= 0 },
+        // No revenue: no margin to show beside the dollars (MONEY-001).
+        ...(rollup.revenue30d > 0 ? { d: { txt: rollup.marginPct.toFixed(1) + "%", up: rollup.marginPct >= 0 } } : {}),
       },
       { k: "pipeline", l: "Pipeline value", v: money(rollup.pipelineValue), h: "Open proposals" },
       // The whole point of the Overhead tab, restated where the money is read:
@@ -703,8 +709,8 @@ export function initFinancialsContent(
     const delta = root.querySelector<HTMLElement>('[data-stat="profit"] .stat-delta');
     if (delta) {
       const up = rollup.marginPct >= 0;
-      delta.className = "stat-delta " + (up ? "tone-ok" : "tone-bad");
-      delta.textContent = (up ? "▲" : "▼") + " " + rollup.marginPct.toFixed(1) + "%";
+      delta.className = "stat-delta " + (rollup.revenue30d > 0 ? (up ? "tone-ok" : "tone-bad") : "tone-none");
+      delta.textContent = rollup.revenue30d > 0 ? (up ? "▲" : "▼") + " " + rollup.marginPct.toFixed(1) + "%" : "";
     }
   }
 

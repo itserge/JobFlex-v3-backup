@@ -28,6 +28,7 @@ import {
   setPaymentDue,
 } from "@/actions/paymentsPanel";
 import type { PanelStage, PaymentsPanel } from "@/lib/paymentsPanel/server";
+import { billedShare } from "@/lib/paymentSchedule";
 import "./payments-sheet.css";
 
 export type PaymentsOpenDetail = { proposalId?: string; jobId?: string };
@@ -169,13 +170,17 @@ export function PaymentsSheet() {
     }
     const open = s.status === "UNPAID" || s.status === "PENDING";
     const stageId = s.synthetic ? null : s.id;
+    // The share an open stage is billed at (audit brief 08, FIN-EST-001): a last stage capped at what is left of the
+    // contract reads "40%", with "capped from 70%" in its facts — not the 70% it was set to.
+    const share = open && s.pct && p ? billedShare(s.pct, s.amount, p.contract) : null;
+    if (share?.capped) facts.push(`${share.words.replace(/^[\d.,]+% of contract · /, "")} — what is left of the contract`);
     return (
       <li key={s.id} className={`pps-st pps-st--${state}`} data-pay-stage={s.id} data-state={state}>
         <div className="pps-st-top">
           <span className="pps-st-mark" aria-hidden="true" />
           <span className="pps-st-name">
             {s.label}
-            {s.pct ? <em>{s.pct}%</em> : null}
+            {s.pct ? <em data-pay-share={share?.capped ? "capped" : undefined}>{share?.capped ? `${share.pct.toLocaleString("en-US", { maximumFractionDigits: 1 })}% of contract` : `${s.pct}%`}</em> : null}
             {s.changeOrder ? <i className="pps-tag">change order</i> : null}
           </span>
           <span className="pps-st-amt">{money(s.paid?.amount ?? s.amount)}</span>

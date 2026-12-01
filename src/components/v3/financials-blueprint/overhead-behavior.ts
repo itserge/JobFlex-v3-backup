@@ -261,13 +261,16 @@ export function initOverheadPanel(root: HTMLElement, opts: OverheadOptions): () 
 
     const figs = $("#ohFigs");
     if (figs) {
+      // An empty sheet is not zero overhead (audit brief 08, FIN-003, 2026-11-30): "True profit" equalled Net from
+      // jobs beside "Overhead $0" with nothing entered. Empty, the overhead cell says "Not entered" and the result is
+      // named for what it is — before overhead.
       const cells: Array<[string, string, string]> = [
         ["Net from jobs", money(t.net), ""],
-        ["Overhead", money(t.total), ""],
+        ["Overhead", t.empty ? "Not entered" : money(t.total), ""],
         // No tone on an empty sheet: a green $0 "true profit" is the same lie
         // as a green bar.
         [
-          t.left >= 0 ? "True profit" : "Shortfall",
+          t.empty ? (t.left >= 0 ? "Before overhead" : "Short, before overhead") : t.left >= 0 ? "True profit" : "Shortfall",
           money(Math.abs(t.left)),
           t.empty ? "" : t.left >= 0 ? "ok" : "bad",
         ],

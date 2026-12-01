@@ -137,12 +137,29 @@ export function ProjectMoneyCard({ projectId, money, canManage }: { projectId: s
                 <span className={s.factLbl}>{money.contract != null ? "Contract" : "Implied price"}</span>
                 <span className={s.factVal}>{money.contract != null ? dollars(money.contract) : money.impliedPrice != null ? dollars(money.impliedPrice) : "—"}</span>
               </div>
-              <div className={s.fact}>
-                <span className={s.factLbl}>Margin at this pace</span>
-                <span className={`${s.factVal} ${money.margin && money.margin.amount < 0 ? s.tagLate : ""}`} data-money-margin>
-                  {money.margin ? `${dollars(money.margin.amount)} · ${money.margin.pct}%` : "—"}
-                </span>
-              </div>
+              {/* WHAT THE MARGIN STANDS ON (audit brief 08, FIN-001, 2026-11-30): with nothing spent or committed it read
+                  "100%" — the contract against $0 of costs. Before the first cost the margin is read off the budget when
+                  there is one (a shortfall shows before spending starts), else it is not known yet. */}
+              {(() => {
+                const price = money.contract ?? money.impliedPrice ?? null;
+                const noCosts = t.spent + t.committed <= 0;
+                const onBudget = noCosts && t.budget > 0 && price != null && price > 0;
+                const amount = onBudget ? price! - t.budget : money.margin?.amount ?? 0;
+                return (
+                  <div className={s.fact}>
+                    <span className={s.factLbl}>{onBudget ? "Margin on the budget" : "Margin at this pace"}</span>
+                    <span className={`${s.factVal} ${(onBudget || money.margin) && amount < 0 ? s.tagLate : ""}`} data-money-margin data-money-basis={onBudget ? "budget" : noCosts ? "none" : "booked"}>
+                      {onBudget
+                        ? `${dollars(amount)} · ${Math.round((amount / price!) * 100)}% · no costs booked yet`
+                        : noCosts
+                          ? "Not known yet — no costs booked"
+                          : money.margin
+                            ? `${dollars(money.margin.amount)} · ${money.margin.pct}%`
+                            : "—"}
+                    </span>
+                  </div>
+                );
+              })()}
             </>
           ) : (
             <>
@@ -152,8 +169,9 @@ export function ProjectMoneyCard({ projectId, money, canManage }: { projectId: s
               </div>
               <div className={s.fact}>
                 <span className={s.factLbl}>Profit at this pace</span>
-                <span className={s.factVal} data-money-margin>
-                  {money.profit ? `${dollars(money.profit.amount)} · ${money.profit.pct}%` : "—"}
+                {/* As the client's margin above (FIN-001): no costs booked, no profit to read yet. */}
+                <span className={s.factVal} data-money-margin data-money-basis={t.spent + t.committed <= 0 ? "none" : "booked"}>
+                  {t.spent + t.committed <= 0 && money.profit ? "Not known yet — no costs booked" : money.profit ? `${dollars(money.profit.amount)} · ${money.profit.pct}%` : "—"}
                 </span>
               </div>
             </>

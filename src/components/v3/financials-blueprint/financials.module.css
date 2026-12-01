@@ -1381,6 +1381,9 @@
 .bp :global(.content .mt--ok) { border-color: var(--success); color: var(--success-dark); background: var(--success-soft); }
 .bp :global(.content .mt--warn) { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
 .bp :global(.content .mt--bad) { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+/* No revenue in the 30 days and nothing spent (audit brief 08, MONEY-001): no margin to read, said in plain ink. */
+.bp :global(.content .mt--none) { border-color: var(--hair); color: var(--muted); background: transparent; }
+.bp :global(.content .tone-none) { color: var(--muted); }
 
 /* stat cards */
 .bp :global(.content .stat-grid) { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 18px; }
