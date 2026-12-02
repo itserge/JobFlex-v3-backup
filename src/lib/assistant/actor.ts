@@ -73,6 +73,12 @@ export const PAGE_OF: Partial<Record<Capability, "calendar" | "workers">> = {
 
 /** Who has the Assistant yet (lib/assistant/open), asked once per actor. */
 const openFor = new WeakMap<AssistantActor, Promise<boolean>>();
+/** Whether the plan closes the Operator, or a page a tool rides on, to this person — asked once per actor too
+ *  (2026-12-02: every tool call in a turn asked the plan again, two queries each time, before it could start). An
+ *  actor is resolved per request and again when an approved change runs, so a plan that changed is seen by the next
+ *  request, exactly as the role is. */
+const closedFor = new WeakMap<AssistantActor, Promise<string | null>>();
+const pageLockedFor = new WeakMap<AssistantActor, Map<string, Promise<boolean>>>();
 
 /** THE AI OPERATOR IS A PAID FEATURE (owner, 2026-11-09; lib/customPlan PAID_FEATURES): every live plan and a
  *  trial open it, the Free plan pauses it. Asked as the actor's own user, so a platform admin's linked phone is
@@ -112,11 +118,26 @@ export async function refusal(actor: AssistantActor, need: Capability, writes: b
       ? "The AI Operator is for the office. Your jobs and schedule are in your crew app."
       : "Your role in JobFlex doesn't allow that. Ask your owner or a manager.";
   }
-  const closed = await operatorClosed(actor);
+  let closedNow = closedFor.get(actor);
+  if (!closedNow) {
+    closedNow = operatorClosed(actor);
+    closedFor.set(actor, closedNow);
+  }
+  const closed = await closedNow;
   if (closed) return closed;
   const page = PAGE_OF[need];
-  if (page && (await isPageLocked(actor.organizationId, page, { as: actor.userId }))) {
-    return `Your plan doesn't include the ${page === "calendar" ? "Calendar" : "Workers"} page.`;
+  if (page) {
+    let pages = pageLockedFor.get(actor);
+    if (!pages) {
+      pages = new Map();
+      pageLockedFor.set(actor, pages);
+    }
+    let locked = pages.get(page);
+    if (!locked) {
+      locked = isPageLocked(actor.organizationId, page, { as: actor.userId });
+      pages.set(page, locked);
+    }
+    if (await locked) return `Your plan doesn't include the ${page === "calendar" ? "Calendar" : "Workers"} page.`;
   }
   if (writes && (await isTrialWriteLocked(actor.organizationId))) {
     return "Your trial has ended, so JobFlex is read-only until a card is added (Settings → Billing).";

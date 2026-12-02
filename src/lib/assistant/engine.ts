@@ -31,6 +31,8 @@ import { checkPin } from "@/lib/assistant/pin";
 import { readPrefs } from "@/lib/assistant/prefs";
 import { reportProgress } from "@/lib/assistant/progress";
 import { newAssembler, type StepKind, type StreamChunk, type TurnEvent } from "@/lib/assistant/stream";
+import { currentTraceId, span, startSpan, traceFacts, traceMark, traceTool, withTrace } from "@/lib/assistant/trace";
+import type { TraceKind } from "@/lib/assistant/traceShape";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
 import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt } from "@/lib/assistant/shared";
@@ -221,22 +223,40 @@ export async function readTasks(actor: AssistantActor, now = new Date()): Promis
   return rows.map(feedAction);
 }
 
+/** When this very request last tidied the person's read-backs (openAwaiting), and what the plan's meter said when the
+ *  turn asked it — so the conversation read that follows a turn in the same request does neither again. Keyed by the
+ *  actor object, which lives exactly as long as the request that resolved it. */
+const tidiedAt = new WeakMap<AssistantActor, number>();
+const usageOf = new WeakMap<AssistantActor, { used: number; limit: number | null }>();
+const TIDY_AGAIN_MS = 15_000;
+
 /** The read-back this person is being asked about, if one is still open. Older
  *  ones are marked EXPIRED on the way. */
 async function openAwaiting(actor: AssistantActor, now: Date) {
-  await db.assistantAction.updateMany({
-    where: { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING", createdAt: { lt: new Date(now.getTime() - APPROVAL_TTL_MS) } },
-    data: { status: "EXPIRED" },
-  });
-  // Lost mid-run (a request that died): failed, never retried — a send must not go out twice.
-  await db.assistantAction.updateMany({
-    where: { organizationId: actor.organizationId, userId: actor.userId, status: "RUNNING", updatedAt: { lt: new Date(now.getTime() - RUNNING_STALE_MS) } },
-    data: { status: "FAILED", error: "It stopped part-way. Check whether it went through before trying again." },
-  });
-  const a = await db.assistantAction.findFirst({
-    where: { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" },
-    orderBy: { createdAt: "desc" },
-  });
+  // Asked together (2026-12-02): the two tidy-ups and the read touch different rows, and the newest read-back is
+  // checked for its age below either way — one round trip to the database where there were three in a row. And not
+  // twice in one request: the conversation read after a turn finds them tidied a moment ago.
+  const tidy = now.getTime() - (tidiedAt.get(actor) ?? 0) > TIDY_AGAIN_MS;
+  if (tidy) tidiedAt.set(actor, now.getTime());
+  const [a] = await Promise.all([
+    db.assistantAction.findFirst({
+      where: { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" },
+      orderBy: { createdAt: "desc" },
+    }),
+    tidy
+      ? db.assistantAction.updateMany({
+          where: { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING", createdAt: { lt: new Date(now.getTime() - APPROVAL_TTL_MS) } },
+          data: { status: "EXPIRED" },
+        })
+      : null,
+    // Lost mid-run (a request that died): failed, never retried — a send must not go out twice.
+    tidy
+      ? db.assistantAction.updateMany({
+          where: { organizationId: actor.organizationId, userId: actor.userId, status: "RUNNING", updatedAt: { lt: new Date(now.getTime() - RUNNING_STALE_MS) } },
+          data: { status: "FAILED", error: "It stopped part-way. Check whether it went through before trying again." },
+        })
+      : null,
+  ]);
   return a && stillAwaiting(a, now.getTime()) ? a : null;
 }
 
@@ -398,8 +418,15 @@ async function planPick(actor: AssistantActor, pick: BriefPick, now: Date): Prom
 const HELP =
   'Ask me about your day, your schedule, money owed or your proposals — or tell me to build an estimate ("build a 12 by 12 deck with a roof for Sarah"), send a proposal, schedule a job, book a visit, add a client or a lead, text the crew, invoice a client, or remind you ("remind me at 3 to call the inspector"). I read every change back before I do it.';
 
-export async function handleTurn(input: TurnInput): Promise<TurnResult> {
+/** One turn, timed stage by stage under one Trace ID (2026-12-02, lib/assistant/trace): in a trace of its own, or
+ *  in the one the route that tells it as it happens opened before the sign-in was read. */
+export function handleTurn(input: TurnInput): Promise<TurnResult> {
+  return withTrace(input.actor.channel === "app" ? "action" : input.actor.channel, () => turn(input));
+}
+
+async function turn(input: TurnInput): Promise<TurnResult> {
   const { actor } = input;
+  traceFacts({ organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, spoken: input.spoken === true });
   const now = new Date();
   const text = input.text.trim().slice(0, 1200);
   const heard = input.heard?.replace(/\s+/g, " ").trim().slice(0, 600) || null;
@@ -426,6 +453,8 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   // The turn told as it happens. A page that went away never stops the turn.
   const emit = input.onEvent
     ? (ev: TurnEvent) => {
+        // The first thing the page is told: how long it stared at nothing.
+        traceMark("first");
         try {
           input.onEvent?.(ev);
         } catch {
@@ -451,21 +480,32 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
   /** The engine this turn runs on and the model that answered (the new engine is platform admins' while it is tested). */
   let engine: OperatorEngine = "classic";
   let answeredBy: string | null = null;
+  /** How this turn was answered when the model was not asked (the trace's `kind`), and how many tools it was shown. */
+  let kind: TraceKind = "quick";
+  let failed = false;
+  let toolsShown = 0;
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
+    const kept = startSpan("keep");
     await marked;
     await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId });
+    kept();
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
-    if (rounds) console.info(`[assistant] turn ${turnMs} ms · model ${modelMs} ms in ${rounds} round${rounds === 1 ? "" : "s"}${answeredBy ? ` · ${answeredBy}` : ""}${cachedPct === null ? "" : ` · cache ${cachedPct}% of ${promptTokens}`}${input.spoken ? " · spoken" : ""}`);
-    return { reply, proposed, speed: { turnMs, modelMs, rounds, model: answeredBy, engine, cachedPct, firstMs } };
+    const trace = currentTraceId();
+    traceFacts({ kind: failed ? "error" : rounds ? "model" : kind, ok: !failed, engine, model: answeredBy, rounds, toolsShown, promptTokens, cachedTokens, modelFirstMs: firstMs });
+    if (rounds) console.info(`[assistant] turn ${turnMs} ms · model ${modelMs} ms in ${rounds} round${rounds === 1 ? "" : "s"}${answeredBy ? ` · ${answeredBy}` : ""}${cachedPct === null ? "" : ` · cache ${cachedPct}% of ${promptTokens}`}${input.spoken ? " · spoken" : ""}${trace ? ` · ${trace}` : ""}`);
+    return { reply, proposed, speed: { turnMs, modelMs, rounds, model: answeredBy, engine, cachedPct, firstMs, trace } };
   };
 
   let quick = quickReply(text);
   // Read together, not one after another (2026-11-07: every one was a round trip to the database before the model).
-  const [inbound, closed, awaiting, engineNow] = await Promise.all([keep(actor, "IN", text, { externalId: input.externalId ?? null }), refusal(actor, "today", false), openAwaiting(actor, now), operatorEngine(actor.organizationId, actor.userId)]);
+  const [inbound, closed, awaiting, engineNow] = await span("start", Promise.all([keep(actor, "IN", text, { externalId: input.externalId ?? null }), refusal(actor, "today", false), openAwaiting(actor, now), operatorEngine(actor.organizationId, actor.userId)]));
   // Known from the start, so a turn answered without the model (a yes, a no, an undo) is timed for the readout too.
   engine = engineNow;
-  if (closed) return say(closed);
+  if (closed) {
+    kind = "closed";
+    return say(closed);
+  }
 
   // Four digits alone are a PIN only when a read-back waits for one; otherwise they answer the model ("2200 sq ft").
   if (quick?.kind === "yes" && quick.bare && !(awaiting && needsPin(awaiting.tool))) quick = null;
@@ -496,7 +536,8 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
       const pick = picks.find((p) => p.n === n);
       if (!pick) return say(`That list goes to ${picks.length}. Reply ${numbersWords(picks.length)}, or say what you need.`);
       if (pick.tool) {
-        const r = await planPick(actor, pick, now);
+        kind = "pick";
+        const r = await span("tool:pick", planPick(actor, pick, now));
         if ("say" in r) return say(r.say);
         await clearChain(actor);
         return say(`${r.action.readback} ${confirmPrompt(actor.channel, needsPin(r.action.tool))}`, r.action);
@@ -510,7 +551,7 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
 
   // ── the model's turn ──
   // The limit, and everything the model is given, read together.
-  const [limit, history, built, workset, live, resolved, prefs] = await Promise.all([
+  const [limit, history, built, workset, live, resolved, prefs] = await span("context", Promise.all([
     checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }),
     db.assistantMessage.findMany({
       where: { organizationId: actor.organizationId, userId: actor.userId, id: { not: inbound.id } },
@@ -528,14 +569,20 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
     // The model speaks now: a digit after this may answer its own "1 or 2?", so the kept numbers go — before any tool
     // runs, so a list a tool keeps this turn (project_overview, projects_overview) is the one that stays.
     forgetPicks(actor.organizationId, actor.userId).catch(() => undefined),
-  ]);
+  ]));
+  toolsShown = live.length;
   if (!limit.allowed) {
+    kind = "limit";
     return say(`You've used this month's ${limit.limit ?? ""} AI Operator requests. A bigger plan raises the number (Settings → Billing).`.replace("  ", " "));
   }
   if (!isOpenAIEnabled()) return say("The AI Operator isn't switched on here yet (no AI key on this server).");
   // A digit answering the model's "1 or 2?" is part of the last request, not a new one.
   // A briefing's numbered question is a request of its own.
-  marked = Promise.all([db.assistantMessage.update({ where: { id: inbound.id }, data: { countsAsCommand: quick?.kind !== "digit" || picked } }), noteRequestOrg(actor.organizationId).catch(() => undefined)]);
+  const counted = quick?.kind !== "digit" || picked;
+  marked = Promise.all([db.assistantMessage.update({ where: { id: inbound.id }, data: { countsAsCommand: counted } }), noteRequestOrg(actor.organizationId).catch(() => undefined)]);
+  // The meter as it stands with this request on it: the conversation read after the turn shows it without asking the
+  // plan again (four more queries for a number already in hand). An unlimited plan is not counted at all.
+  usageOf.set(actor, { used: isUnlimited(limit.limit) ? limit.used : limit.used + (counted ? 1 : 0), limit: isUnlimited(limit.limit) ? null : limit.limit });
   const records = worksetPrompt(workset);
   const fast = engine === "new";
   const messages: ChatCompletionMessageParam[] = [
@@ -589,6 +636,7 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
 
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let message: NonNullable<Round["message"]> | null;
+    const asked = startSpan("model");
     try {
       const m0 = Date.now();
       const tools = openAiToolsFor(live);
@@ -665,7 +713,10 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
       if (got.firstMs !== null) firstMs = (firstMs ?? 0) + got.firstMs;
       answeredBy = model;
       message = got.message;
+      asked();
     } catch (err) {
+      asked();
+      failed = true;
       console.warn(`[assistant] model call failed: ${err instanceof Error ? err.message : String(err)}`);
       return say("I couldn't reach the AI just now. Try again in a minute.");
     }
@@ -689,7 +740,8 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
         return { data: { planned: true, already: true, note: "That exact change is already read back and waiting for the person's yes. Do not plan it again — answer with a short sentence." } };
       }
       step(round, idOf(i), call.function.name);
-      const result = await callTool(tool, call.function.arguments, ctx);
+      traceTool(call.function.name);
+      const result = await span(`tool:${call.function.name}`, callTool(tool, call.function.arguments, ctx));
       if (key && result.proposed) plannedAlready.add(key);
       emit?.({ t: "stepDone", id: stepId(round, idOf(i)) });
       return result;
@@ -703,7 +755,7 @@ export async function handleTurn(input: TurnInput): Promise<TurnResult> {
         // build runs after the reply, in the panel's own call with room for it (/api/assistant/run).
         // "On it…" carries the build's own card (2026-11-05): the sheet shows what was understood and the trace while it runs.
         if (result.queued.mode === "background" || actor.channel === "app") return { ...(await say(result.queued.readback, null, result.queued.id)), running: result.queued.id };
-        const ran = await runAction(result.queued.id, now, { early: true });
+        const ran = await span("tool:run", runAction(result.queued.id, now, { early: true }));
         if (!ran) return say("It's already being done.");
         return say(ran.say, ran.proposed, result.queued.id);
       }
@@ -746,7 +798,10 @@ export async function warmTurn(actor: AssistantActor): Promise<{ primed: boolean
     const tools = openAiToolsFor(live);
     if (engine !== "new" || !resolved || Date.now() < newBrainOffUntil || Date.now() - primedAt < PRIME_EVERY_MS) return { primed: false };
     const wanted = process.env.ASSISTANT_MODEL?.trim() || NEW_BRAIN_MODEL;
-    const model = wanted !== resolved && (await ensureModel(wanted)) ? wanted : null;
+    // The new brain may be the very model every feature runs on (2026-12-02: once the platform's own model is the
+    // new one — the move off the models retired in January — this used to read as "no new brain" and the getting
+    // ready stopped, so the first request of a visit was the slow one again).
+    const model = wanted === resolved ? resolved : (await ensureModel(wanted)) ? wanted : null;
     if (!model) return { primed: false };
     primedAt = Date.now();
     const t0 = Date.now();
@@ -822,6 +877,7 @@ async function callTool(
 export async function readFeed(actor: AssistantActor, now = new Date()): Promise<AssistantFeed> {
   // Read together, not one after another (2026-11-13): the conversation comes back with every answer, and each of
   // these was a round trip to the database before the reply could be shown or said.
+  const metered = usageOf.get(actor) ?? null;
   const [awaiting, rows, status, prefs, engine] = await Promise.all([
     openAwaiting(actor, now),
     db.assistantMessage.findMany({
@@ -830,7 +886,7 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
       take: 40,
       select: { id: true, direction: true, body: true, createdAt: true, actionId: true },
     }),
-    checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }).catch(() => null),
+    metered ? null : checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }).catch(() => null),
     readPrefs(actor.organizationId, actor.userId).catch(() => null),
     operatorEngine(actor.organizationId, actor.userId),
   ]);
@@ -840,7 +896,7 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
   return {
     messages: rows.reverse().map((r) => ({ id: r.id, direction: r.direction === "IN" ? "IN" : "OUT", body: r.body, createdAt: r.createdAt.toISOString(), action: r.actionId ? byId.get(r.actionId) ?? null : null })),
     awaiting: awaiting ? feedAction(awaiting) : null,
-    usage: { used: status?.used ?? 0, limit: status && !isUnlimited(status.limit) ? status.limit : null },
+    usage: metered ?? { used: status?.used ?? 0, limit: status && !isUnlimited(status.limit) ? status.limit : null },
     lang: prefs?.lang ?? DEFAULT_SPEECH_LANG,
     fast: engine === "new",
     liveVoice: liveVoiceFor(engine, prefs?.voice),

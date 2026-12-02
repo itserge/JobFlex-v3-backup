@@ -10,6 +10,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { runAction } from "@/lib/assistant/engine";
 import { recordReadiness } from "@/lib/assistant/health";
+import { pruneTraces } from "@/lib/assistant/trace";
 import { sendAssistantText } from "@/lib/assistant/sms";
 import { runBriefings } from "@/lib/assistant/briefing";
 import { APPROVAL_TTL_MS, RUNNING_STALE_MS } from "@/lib/assistant/shared";
@@ -66,6 +67,8 @@ export async function runAssistantMinute(now = new Date()): Promise<{ ran: numbe
   // it leans on — for the admin console's "last check", with every warning in the error log (lib/assistant/health).
   let readiness = 0;
   if (now.getUTCMinutes() === 7) {
+    // The same hourly slot: requests timed more than thirty days ago go (lib/assistant/trace). Never throws.
+    await pruneTraces(now);
     readiness = await recordReadiness(now).then((r) => r.warnings).catch((err) => {
       console.warn(`[assistant-readiness] ${err instanceof Error ? err.message : String(err)}`);
       return 0;
