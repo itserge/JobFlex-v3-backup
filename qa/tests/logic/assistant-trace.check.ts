@@ -7,7 +7,7 @@
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/assistant-trace.check.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { STAGES, TARGETS, TRACE_ID_RE, cleanClientTimes, msWords, otherMs, parseClientTimes, pcts, percentile, stageOf, stageTimes, summarize, toolsOf, type TraceRow } from "../../../src/lib/assistant/traceShape";
+import { STAGES, TARGETS, TRACE_ID_RE, byWay, cleanClientTimes, msWords, otherMs, parseClientTimes, pcts, percentile, stageOf, stageTimes, summarize, toolsOf, type TraceRow } from "../../../src/lib/assistant/traceShape";
 import { speedLine } from "../../../src/lib/assistant/words";
 
 let bad = 0;
@@ -95,6 +95,14 @@ const row = (over: Partial<TraceRow>): TraceRow => ({
   check("the tools called are counted, most often first", m.tools[0]?.tool === "schedule" && m.tools[0]?.n === 3 && toolsOf(row({ tools: "find,send_proposal" })).length === 2 && toolsOf(row({ tools: "" })).length === 0, m.tools);
   const none = summarize([]);
   check("a period with nothing in it is all dashes, not zeros", none.n === 0 && none.reply.p50 === null && none.targets.every((t) => t.met === null) && msWords(none.reply.p50) === "—");
+}
+
+// ── by the way a request took (lib/assistant/route) ──
+{
+  const ways = byWay([row({ engine: "new", replyMs: 3400 }), row({ engine: "new", replyMs: 3600 }), row({ engine: "short+ahead", rounds: 1, replyMs: 1500 }), row({ engine: "short", replyMs: 3300 }), row({ engine: "short+ahead", kind: "quick", rounds: 0, replyMs: 20 }), row({ engine: null, replyMs: 2200 })]);
+  check("the model's requests are split by the way they took, the long way first", ways.map((w) => w.way).join(",") === "classic,new,short,short+ahead", ways.map((w) => w.way));
+  check("…each with its own count and times — a yes or a no is in none of them", ways.find((w) => w.way === "new")?.n === 2 && ways.find((w) => w.way === "short+ahead")?.n === 1 && ways.find((w) => w.way === "short+ahead")?.reply.p50 === 1500 && ways.find((w) => w.way === "short+ahead")?.rounds === 1, ways);
+  check("…in plain words", ways.find((w) => w.way === "short+ahead")?.words === "Short way: looked up ahead" && ways.find((w) => w.way === "new")?.words === "The long way");
 }
 
 // ── the targets ──

@@ -89,9 +89,9 @@ export function AssistantSettings({ mobile = false }: { mobile?: boolean }) {
 
   const savePrefs = (next: AssistantPrefs) => run(async () => setView(await setAssistantPrefs(next)));
   /** The speed test: the engine picked, with the words as they stand in the box. */
-  const saveSpeed = (engine: "new" | "classic", voice?: "live" | "classic") =>
+  const saveSpeed = (engine: "new" | "classic", voice?: "live" | "classic", route?: "short" | "all") =>
     run(async () => {
-      const next = await setAssistantSpeed({ engine, words: wordsDraft ?? view?.speed?.words.join("\n") ?? "", ...(voice ? { voice } : {}) });
+      const next = await setAssistantSpeed({ engine, words: wordsDraft ?? view?.speed?.words.join("\n") ?? "", ...(voice ? { voice } : {}), ...(route ? { route } : {}) });
       setView(next);
       setWordsDraft(null);
     });
@@ -183,6 +183,20 @@ export function AssistantSettings({ mobile = false }: { mobile?: boolean }) {
                     Live voice on
                   </button>
                   <button type="button" className={!view.speed.liveVoice ? s.primary : s.secondary} aria-pressed={!view.speed.liveVoice} disabled={busy} data-operator-voice="classic" onClick={() => saveSpeed("new", "classic")}>
+                    Off
+                  </button>
+                </div>
+                <p className={s.rowMain}>Short way</p>
+                <p className={s.rowSub}>
+                  {view.speed.shortWay
+                    ? "On: a plainly simple question (what needs my attention today, what's on tomorrow, how much did we make last month) is looked up at once and the AI is asked one time instead of two. Anything else goes the long way, as before."
+                    : "Off: every request goes the long way — the AI picks what to look up, then words the answer."}
+                </p>
+                <div className={s.actions} role="group" aria-label="Operator short way">
+                  <button type="button" className={view.speed.shortWay ? s.primary : s.secondary} aria-pressed={view.speed.shortWay} disabled={busy} data-operator-route="short" onClick={() => saveSpeed("new", undefined, "short")}>
+                    Short way on
+                  </button>
+                  <button type="button" className={!view.speed.shortWay ? s.primary : s.secondary} aria-pressed={!view.speed.shortWay} disabled={busy} data-operator-route="all" onClick={() => saveSpeed("new", undefined, "all")}>
                     Off
                   </button>
                 </div>

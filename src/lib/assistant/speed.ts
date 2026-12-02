@@ -7,10 +7,11 @@ import "server-only";
 import { db } from "@/lib/db";
 import { readPrefs } from "@/lib/assistant/prefs";
 import { engineFor, keywordsFrom, liveVoiceFor, type OperatorEngine, type WordSources } from "@/lib/assistant/words";
+import { routeFor, type OperatorRoute } from "@/lib/assistant/route";
 
 const MINE_MS = 5_000;
 const RECORDS_MS = 5 * 60_000;
-type Mine = { at: number; engine: OperatorEngine; words: string[]; live: boolean };
+type Mine = { at: number; engine: OperatorEngine; words: string[]; live: boolean; route: OperatorRoute };
 type Records = { at: number; src: Omit<WordSources, "mine"> };
 const mine = new Map<string, Mine>();
 const records = new Map<string, Records>();
@@ -24,7 +25,7 @@ async function readMine(organizationId: string, userId: string): Promise<Mine> {
   if (hit && Date.now() - hit.at < MINE_MS) return hit;
   const [user, prefs] = await Promise.all([db.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } }), readPrefs(organizationId, userId)]);
   const engine = engineFor(Boolean(user?.isPlatformAdmin), prefs.engine);
-  const fresh: Mine = { at: Date.now(), engine, words: prefs.words, live: liveVoiceFor(engine, prefs.voice) };
+  const fresh: Mine = { at: Date.now(), engine, words: prefs.words, live: liveVoiceFor(engine, prefs.voice), route: routeFor(engine, prefs.route) };
   mine.set(key, fresh);
   trim(mine);
   return fresh;
@@ -36,6 +37,17 @@ export async function operatorEngine(organizationId: string, userId: string): Pr
     return (await readMine(organizationId, userId)).engine;
   } catch {
     return "classic";
+  }
+}
+
+/** The engine this person talks to and the way their requests take (lib/assistant/route), read together. Never
+ *  throws: anything unreadable is the engine before, the long way. */
+export async function operatorWay(organizationId: string, userId: string): Promise<{ engine: OperatorEngine; route: OperatorRoute }> {
+  try {
+    const m = await readMine(organizationId, userId);
+    return { engine: m.engine, route: m.route };
+  } catch {
+    return { engine: "classic", route: "all" };
   }
 }
 
