@@ -76,7 +76,9 @@ const FAILED = "That didn't go through. Check your connection and try again.";
 const TURN_URL = "/api/assistant/turn";
 const WARM_EVERY_MS = 3 * 60_000;
 const LIVE_EVENTS = new Set(["step", "stepDone", "stepGone", "words", "clear", "card"]);
-type Told = { ok: true; reply: string; feed: AssistantFeed; running: string | null; speed: TurnSpeed | null; repliedAt: number } | { ok: false; error: string };
+type Told = { ok: true; reply: string; feed: AssistantFeed; running: string | null; speed: TurnSpeed | null; repliedAt: number; trace?: string | null } | { ok: false; error: string };
+/** How long a request's own times wait for its voice to start before they are told without it (typed, muted). */
+const TIMES_WAIT_MS = 8000;
 /** `gone`: the route is not there (the way back is safe: nothing began). `unsure`: it may have begun. */
 type ToldOrNot = Told | "gone" | "unsure";
 const MUTED_KEY = "jf-operator-muted";
@@ -202,6 +204,18 @@ export function useAssistant(): AssistantState {
   const noteHandOn = useCallback((t: HandOn) => {
     handOn.current = { ...t, at: Date.now() };
   }, []);
+  /** THE PAGE'S OWN TIMES FOR THE LAST REQUEST (2026-12-02, lib/assistant/trace): what only the page can know — how
+   *  long it waited after their last word, how long the writing down took, how long the answer took to arrive and
+   *  its voice to start. Told to the server once, under the request's Trace ID, when the voice starts or after a few
+   *  seconds without one. Numbers only; never in the way of the conversation. */
+  const timesOut = useRef<{ id: string; times: { sentMs: number | null; heardMs: number | null; answeredMs: number; voiceMs: number | null }; timer: ReturnType<typeof setTimeout> | null } | null>(null);
+  const tellTimes = useCallback(() => {
+    const p = timesOut.current;
+    if (!p) return;
+    timesOut.current = null;
+    if (p.timer) clearTimeout(p.timer);
+    void fetch(TURN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trace: p.id, client: p.times }), keepalive: true }).catch(() => undefined);
+  }, []);
   const noteVoiceStart = useCallback(() => {
     if (!answeredAt.current) return;
     const voiceMs = Date.now() - answeredAt.current;
@@ -209,7 +223,11 @@ export function useAssistant(): AssistantState {
     // The voice may start before the turn's own readout exists (the reply is said while the conversation is read).
     voiceEarly.current = voiceMs;
     setSpeed((s) => (s && s.voiceMs === null ? { ...s, voiceMs } : s));
-  }, []);
+    if (timesOut.current) {
+      timesOut.current.times.voiceMs = voiceMs;
+      tellTimes();
+    }
+  }, [tellTimes]);
   const loading = useRef(false);
   /** The conversation as last read (what `ask` compares against when a line dropped mid-answer). */
   const feedNow = useRef<AssistantFeed | null>(null);
@@ -283,7 +301,8 @@ export function useAssistant(): AssistantState {
         setTurn((cur) => (cur && !cur.cards.length ? { ...cur, words: reply } : cur));
         opts.onReply?.(reply);
       } else if (ev.t === "done") {
-        done = ev.ok === true && typeof ev.reply === "string" && ev.feed ? { ok: true, reply: ev.reply, feed: ev.feed as AssistantFeed, running: typeof ev.running === "string" ? ev.running : null, speed: (ev.speed as TurnSpeed | null) ?? null, repliedAt: repliedAt || Date.now() } : { ok: false, error: typeof ev.error === "string" ? ev.error : FAILED };
+        const trace = typeof (ev as { trace?: unknown }).trace === "string" ? ((ev as { trace?: unknown }).trace as string) : null;
+        done = ev.ok === true && typeof ev.reply === "string" && ev.feed ? { ok: true, reply: ev.reply, feed: ev.feed as AssistantFeed, running: typeof ev.running === "string" ? ev.running : null, speed: (ev.speed as TurnSpeed | null) ?? null, repliedAt: repliedAt || Date.now(), trace } : { ok: false, error: typeof ev.error === "string" ? ev.error : FAILED };
       } else if (typeof ev.t === "string" && LIVE_EVENTS.has(ev.t)) {
         setTurn((cur) => takeEvent(cur ?? EMPTY_TURN, ev as TurnEvent));
         opts.onEvent?.(ev as TurnEvent);
@@ -347,6 +366,8 @@ export function useAssistant(): AssistantState {
         const ears = opts?.spoken && handOn.current && asked - handOn.current.at < 4000 ? handOn.current : null;
         handOn.current = null;
         voiceEarly.current = null;
+        // The request before never heard its voice start: its times go now, as they are.
+        tellTimes();
         const newestOf = (f: AssistantFeed | null) => f?.messages[f.messages.length - 1]?.id ?? null;
         const before = newestOf(feedNow.current);
         let told = await askTold(t, {
@@ -383,7 +404,16 @@ export function useAssistant(): AssistantState {
           return null;
         }
         takeFeed(told.feed);
-        if (!told.speed) answeredAt.current = 0;
+        if (told.trace) {
+          // A timed-pieces turn has no last word to count from (the ears say so): its wait is not told.
+          const times = { sentMs: ears && ears.ears !== "timed" ? ears.sinceVoiceMs : null, heardMs: ears?.heardMs ?? null, answeredMs: told.repliedAt - asked, voiceMs: voiceEarly.current };
+          timesOut.current = { id: told.trace, times, timer: null };
+          // Its voice already started (the reply is said while the conversation is read): told at once.
+          if (times.voiceMs !== null) tellTimes();
+          else timesOut.current.timer = setTimeout(tellTimes, TIMES_WAIT_MS);
+        }
+        // Nobody times the voice of a request that is neither read out for the readout nor traced.
+        if (!told.speed && !told.trace) answeredAt.current = 0;
         setSpeed(told.speed ? { sentMs: ears?.sinceVoiceMs ?? null, heardMs: ears?.heardMs ?? null, answeredMs: told.repliedAt - asked, voiceMs: voiceEarly.current, ears: ears?.ears, rest: ears?.rest, server: told.speed } : null);
         if (told.running) void runBuild(told.running, told.feed);
         return told.reply;
@@ -397,7 +427,7 @@ export function useAssistant(): AssistantState {
         setBusy(false);
       }
     },
-    [askTold, runBuild, takeFeed],
+    [askTold, runBuild, takeFeed, tellTimes],
   );
 
   const answer = useCallback(

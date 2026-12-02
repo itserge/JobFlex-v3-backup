@@ -123,6 +123,8 @@ export interface TurnSpeed {
   cachedPct?: number | null;
   /** streamed rounds: of the model's time, how long it was waited for before its first piece (all rounds); null: not streamed */
   firstMs?: number | null;
+  /** the request's Trace ID (lib/assistant/trace): the same one the admin page's speed table and the server log carry */
+  trace?: string | null;
 }
 
 /** Seconds to one decimal, as the readout prints them: 1840 → "1.8 s". */
@@ -154,7 +156,8 @@ export function speedLine(r: SpeedReadout): string {
   const first = r.server && typeof r.server.firstMs === "number" ? `, ${secs(r.server.firstMs)} of it before its first word` : "";
   const brain = r.server && r.server.rounds ? ` (model ${secs(r.server.modelMs)}${first}, ${r.server.rounds} round${r.server.rounds === 1 ? "" : "s"}${r.server.model ? `, ${r.server.model}` : ""}${cache})` : "";
   const answered = `answered in ${secs(r.answeredMs)}${brain}`;
-  const voice = r.voiceMs !== null ? ` · voice after ${secs(r.voiceMs)}` : "";
+  // The request's Trace ID closes the line: the admin page's speed table has the same request, stage by stage.
+  const voice = `${r.voiceMs !== null ? ` · voice after ${secs(r.voiceMs)}` : ""}${r.server?.trace ? ` · ${r.server.trace}` : ""}`;
   const wrote = r.heardMs !== null ? `written down in ${secs(r.heardMs)}` : "";
   // No level could be read from the microphone: there is no last word to count from, and the line says so.
   if (r.ears === "timed") return `Speed test · the microphone's level could not be read, heard in timed pieces${wrote ? ` (${wrote})` : ""} · ${answered}${voice}`;

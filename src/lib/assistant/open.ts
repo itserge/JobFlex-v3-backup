@@ -23,7 +23,7 @@ export async function setAssistantOpenToAll(on: boolean): Promise<void> {
 
 /** May this person use the Assistant now: everyone once it's open, platform admins before. */
 export async function assistantOpenFor(userId: string): Promise<boolean> {
-  if (await assistantOpenToAll()) return true;
-  const u = await db.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } }).catch(() => null);
-  return Boolean(u?.isPlatformAdmin);
+  // Asked together (2026-12-02): one round trip to the database instead of two in a row on every request.
+  const [all, u] = await Promise.all([assistantOpenToAll(), db.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } }).catch(() => null)]);
+  return all || Boolean(u?.isPlatformAdmin);
 }

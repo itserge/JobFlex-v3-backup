@@ -16,6 +16,8 @@ import type { Route } from "next";
 import { toast } from "@/components/ui/Toast";
 import { runAssistantReadiness, setAssistantToolDisabled } from "@/actions/adminAssistant";
 import type { OperatorReadiness, ToolHealth } from "@/lib/assistant/health";
+import type { OperatorSpeed } from "@/lib/assistant/speedReport";
+import { SpeedCard } from "./speed-card";
 import { Ic, shortDay } from "@/components/v3/admin-overview/admin-ui";
 import { useAdminMotion } from "@/components/v3/admin-overview/admin-motion";
 import s from "@/components/v3/admin-overview/admin-shared.module.css";
@@ -57,7 +59,7 @@ function StateChip({ t }: { t: ToolHealth }) {
   }
 }
 
-export function AdminAssistantContent({ data, last }: { data: OperatorReadiness; last: Last }) {
+export function AdminAssistantContent({ data, last, speed }: { data: OperatorReadiness; last: Last; speed: OperatorSpeed }) {
   useAdminMotion();
   const [tools, setTools] = useState(data.tools);
   const [pending, startTransition] = useTransition();
@@ -143,6 +145,8 @@ export function AdminAssistantContent({ data, last }: { data: OperatorReadiness;
           Every row is a tool&apos;s own card (lib/assistant/tools): the registry, the prompt and the phone&apos;s labels are read from it, so a feature that ships is in use the moment it deploys. The build fails when a card is missing or its arguments can&apos;t be given to the model (qa/tests/logic/assistant-registry.check.ts).
         </p>
       </div>
+
+      <SpeedCard speed={speed} />
 
       {data.warnings.length ? (
         <div className="card">

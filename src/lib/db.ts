@@ -54,6 +54,21 @@ function withReconnectRetry(client: PrismaClient): PrismaClient {
   }) as unknown as PrismaClient;
 }
 
+/* A REQUEST THAT IS BEING TIMED (2026-12-02, lib/assistant/trace): an AI Operator request counts and times every
+   query made on its behalf, whoever made it — the engine, a tool, the dashboard's own code a tool calls. The trace
+   leaves one function on globalThis; it answers with the open trace's note-taker, or nothing. No import here (the
+   trace imports this client), and for every other request the cost is one property read per query. */
+type QueryTimer = (model: string | undefined, operation: string, ms: number) => void;
+function queryTimer(): QueryTimer | undefined {
+  const current = (globalThis as unknown as { __jobflexQueryTimer?: () => QueryTimer | undefined }).__jobflexQueryTimer;
+  if (!current) return undefined;
+  try {
+    return current();
+  } catch {
+    return undefined;
+  }
+}
+
 /* THE CARD-LESS TRIAL'S WRITE LOCK (2026-10-01). Past a card-less trial
    with no card, a server action may read but not write (lib/trialLock): the
    check is here, on the one client every action shares, so no action has to
@@ -64,7 +79,14 @@ function withTrialWriteLock(client: PrismaClient): PrismaClient {
       $allModels: {
         async $allOperations({ model, operation, args, query }) {
           await assertWriteAllowed(model, operation);
-          return query(args);
+          const timed = queryTimer();
+          if (!timed) return query(args);
+          const t0 = performance.now();
+          try {
+            return await query(args);
+          } finally {
+            timed(model, operation, performance.now() - t0);
+          }
         },
       },
     },
