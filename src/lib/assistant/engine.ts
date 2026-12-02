@@ -16,7 +16,8 @@ import { zodFunction } from "openai/helpers/zod";
 import type { z } from "zod";
 import { db } from "@/lib/db";
 import { ensureModel, getOpenAI, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
-import { operatorEngine } from "@/lib/assistant/speed";
+import { operatorEngine, operatorWay } from "@/lib/assistant/speed";
+import { AHEAD_TOOLS, lookAhead, type OperatorRoute } from "@/lib/assistant/route";
 import { NEW_BRAIN_MODEL, brainOptions, liveVoiceFor, type OperatorEngine, type TurnSpeed } from "@/lib/assistant/words";
 import { isGpt6 } from "@/lib/sdk/openaiModels";
 import { noteRequestOrg } from "@/lib/trialMeter";
@@ -73,7 +74,7 @@ export interface TurnResult {
 // ── the system prompt ───────────────────────────────────────────────────────
 
 /** The prompt for a turn: the rules, then what the tools shown this turn can do (lib/assistant/registry), then the moment. */
-export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[] } | null = null): string {
+export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[]; short?: boolean } | null = null): string {
   const short = actor.channel === "sms" ? "one or two text messages, under 300 characters" : "a few short lines";
   // THE NEW ENGINE (2026-11-13) puts what never changes first — the rules and what the tools do — and the moment
   // (who, when, what waits) last: OpenAI keeps a prompt's unchanged opening ready (prompt caching), and the clock on
@@ -86,6 +87,8 @@ export function systemPrompt(actor: AssistantActor, now: Date, waiting: string |
     "RULES",
     "- Names, ids, dates, counts and money come only from tool results. Never guess a number, a price, a date or an id.",
     "- Look things up with the tools before you answer.",
+    // The short way (lib/assistant/route): said among the rules that never change, so the prompt's opening stays the same from turn to turn.
+    fast?.short ? "- A look-up may already have been made for this request before you were asked: its result then follows the request, as a tool result. If it answers what was asked, answer from it at once. If it does not, ignore it and make the look-ups you need." : "",
     "- To change anything (send a proposal, schedule a job, text the crew, remind a client to pay) call that change tool. It does NOT act: the person confirms first. Never say a change is done.",
     "- Before a change that names a person, a client, a proposal or a job, find its id with find or crew. If several match, list them numbered (1, 2, 3) with one short detail each and ask which one. Don't call the change tool until it is clear.",
     "- Work out dates from today on the company's clock: 'tomorrow', 'Thursday' (the next one), 'next week'. Dates are YYYY-MM-DD, times HH:MM (24 h).",
@@ -118,7 +121,7 @@ const instantTools = () => TOOLS.filter((t) => t.kind === "write" && t.instant).
 
 const toolDefs = new Map<string, ChatCompletionTool[]>();
 /** The function definitions for a set of tools (the live ones this turn), rendered once per set. */
-function openAiToolsFor(tools: readonly AnyTool[]): ChatCompletionTool[] {
+export function openAiToolsFor(tools: readonly AnyTool[]): ChatCompletionTool[] {
   const key = tools.map((t) => t.name).join(",");
   const hit = toolDefs.get(key);
   if (hit) return hit;
@@ -135,6 +138,9 @@ let newBrainOffUntil = 0;
 // Streaming the rounds (a turn told as it happens): left alone for ten minutes after the API refused a streamed
 // request it then answered whole.
 let streamOffUntil = 0;
+/** The short way (lib/assistant/route): left alone for ten minutes after the API refused a request that carried a
+ *  look-up made ahead and then answered the same request without it. */
+let aheadOffUntil = 0;
 /** When this server last asked OpenAI to keep the prompt's unchanged opening ready (warmTurn). */
 let primedAt = 0;
 const PRIME_EVERY_MS = 4 * 60_000;
@@ -484,6 +490,10 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   let kind: TraceKind = "quick";
   let failed = false;
   let toolsShown = 0;
+  /** The way this turn takes (lib/assistant/route), and where in what the model is given a look-up made ahead sits
+   *  (-1: none was made, or the API would not take it). */
+  let route: OperatorRoute = "all";
+  let aheadAt = -1;
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
     const kept = startSpan("keep");
     await marked;
@@ -492,16 +502,18 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
     const trace = currentTraceId();
-    traceFacts({ kind: failed ? "error" : rounds ? "model" : kind, ok: !failed, engine, model: answeredBy, rounds, toolsShown, promptTokens, cachedTokens, modelFirstMs: firstMs });
+    // The trace's `engine` says the way too: "short" when the short way was on, "short+ahead" when it made the look-up.
+    traceFacts({ kind: failed ? "error" : rounds ? "model" : kind, ok: !failed, engine: route === "short" ? (aheadAt >= 0 ? "short+ahead" : "short") : engine, model: answeredBy, rounds, toolsShown, promptTokens, cachedTokens, modelFirstMs: firstMs });
     if (rounds) console.info(`[assistant] turn ${turnMs} ms · model ${modelMs} ms in ${rounds} round${rounds === 1 ? "" : "s"}${answeredBy ? ` · ${answeredBy}` : ""}${cachedPct === null ? "" : ` · cache ${cachedPct}% of ${promptTokens}`}${input.spoken ? " · spoken" : ""}${trace ? ` · ${trace}` : ""}`);
     return { reply, proposed, speed: { turnMs, modelMs, rounds, model: answeredBy, engine, cachedPct, firstMs, trace } };
   };
 
   let quick = quickReply(text);
   // Read together, not one after another (2026-11-07: every one was a round trip to the database before the model).
-  const [inbound, closed, awaiting, engineNow] = await span("start", Promise.all([keep(actor, "IN", text, { externalId: input.externalId ?? null }), refusal(actor, "today", false), openAwaiting(actor, now), operatorEngine(actor.organizationId, actor.userId)]));
+  const [inbound, closed, awaiting, way] = await span("start", Promise.all([keep(actor, "IN", text, { externalId: input.externalId ?? null }), refusal(actor, "today", false), openAwaiting(actor, now), operatorWay(actor.organizationId, actor.userId)]));
   // Known from the start, so a turn answered without the model (a yes, a no, an undo) is timed for the readout too.
-  engine = engineNow;
+  engine = way.engine;
+  route = way.route;
   if (closed) {
     kind = "closed";
     return say(closed);
@@ -586,7 +598,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   const records = worksetPrompt(workset);
   const fast = engine === "new";
   const messages: ChatCompletionMessageParam[] = [
-    { role: "system", content: systemPrompt(actor, now, awaiting?.readback ?? null, built, live, records, input.spoken === true, fast ? { words: prefs?.words ?? [] } : null) },
+    { role: "system", content: systemPrompt(actor, now, awaiting?.readback ?? null, built, live, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short" } : null) },
     ...history.reverse().map((m): ChatCompletionMessageParam => (m.direction === "IN" ? { role: "user", content: m.body } : { role: "assistant", content: m.body })),
     { role: "user", content: ask },
     ...(heard ? [{ role: "system" as const, content: `NOTE-TAKER — this request came by voice, worded by a voice model from what it heard. A second listener wrote the same words down as: "${heard}". The two mishear numbers and names differently: where they differ on a number, an address or a name, do not pick one silently — use the one the records support, or ask which it is.` }] : []),
@@ -600,6 +612,30 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     return say("The AI Operator couldn't start just now. Try again in a minute.");
   }
   if (!resolved) return say("The AI Operator couldn't start just now. Try again in a minute.");
+
+  // THE SHORT WAY (2026-12-02, lib/assistant/route): a request that is plainly one everyday look-up has it made now,
+  // by code — through the tool's own gate, like any call — and the model is asked once, with the result in front of
+  // it exactly as if it had asked for it. Only after every check above: a closed account or a spent plan runs
+  // nothing. What the voice line worded and what the note-taker wrote are both tried.
+  const today = dayOf(now, actor.timezone);
+  const ahead = route === "short" && !picked && Date.now() > aheadOffUntil ? (lookAhead(ask, today) ?? (heard ? lookAhead(heard, today) : null)) : null;
+  const aheadTool = ahead && AHEAD_TOOLS.includes(ahead.tool) ? live.find((t) => t.name === ahead.tool && t.kind === "read") ?? null : null;
+  if (ahead && aheadTool) {
+    const id = stepId(-1, 0);
+    step(-1, 0, aheadTool.name);
+    const args = JSON.stringify(ahead.args);
+    const result = await span(`tool:${aheadTool.name}`, callTool(aheadTool, args, ctx));
+    const data = result.data as Record<string, unknown> | null;
+    // Refused by the tool's gate, or its arguments or its read failed: nothing is kept — the model asks its own way.
+    if (data && typeof data === "object" && !("error" in data) && !("notAllowed" in data)) {
+      traceTool(aheadTool.name);
+      emit?.({ t: "stepDone", id });
+      void noteWorkset(actor, workItemsFrom(result.data, now.toISOString()));
+      aheadAt = messages.length;
+      messages.push({ role: "assistant", content: null, tool_calls: [{ id: "ahead_0", type: "function", function: { name: aheadTool.name, arguments: args } }] });
+      messages.push({ role: "tool", tool_call_id: "ahead_0", content: JSON.stringify(result.data).slice(0, 12000) });
+    } else if (shown.delete(id)) emit?.({ t: "stepGone", id });
+  }
   // A model that thinks before it answers (gpt-5, the o-series) thinks briefly here: a person is waiting, often out loud.
   const effort = isReasoningModelName(resolved) ? { reasoning_effort: "low" as const } : {};
   // THE NEW ENGINE'S BRAIN (2026-11-13): OpenAI's current fast model, its thinking off (a tool call over Chat
@@ -686,26 +722,46 @@ async function turn(input: TurnInput): Promise<TurnResult> {
           return plain;
         }
       };
-      let got: Round;
-      if (model === resolved) got = await askModel(resolved, false);
-      else {
+      // Several look-ups in one round: the new engine's, also when its brain is the platform's own model (2026-12-02:
+      // once that model is the new one — the move off the models retired in January — this used to read as "the
+      // model before" and the several-at-once stopped).
+      const newBrain = model !== resolved;
+      const several = fast && (newBrain || isGpt6(resolved)) ? newBrainParallel : false;
+      const ladder = async (): Promise<Round> => {
+        if (!newBrain && !several) return askModel(resolved, false);
         try {
-          got = await askModel(model, newBrainParallel);
+          return await askModel(model, several);
         } catch (err) {
           if (!apiRefused(err)) throw err;
           // Refused as asked: once more without the several-at-once, then the model before.
           console.warn(`[assistant] ${model} refused the request (${(err as { status?: unknown })?.status}): ${err instanceof Error ? err.message.slice(0, 200) : ""}`);
-          const plain = newBrainParallel ? await askModel(model, false).catch((again) => (apiRefused(again) ? null : Promise.reject(again))) : null;
+          const plain = several ? await askModel(model, false).catch((again) => (apiRefused(again) ? null : Promise.reject(again))) : null;
           if (plain) {
             newBrainParallel = false;
-            got = plain;
-          } else {
-            newBrainOffUntil = Date.now() + NEW_BRAIN_REST_MS;
-            model = resolved;
-            got = await askModel(resolved, false);
+            return plain;
           }
+          // Nothing stands below the platform's own model.
+          if (!newBrain) throw err;
+          newBrainOffUntil = Date.now() + NEW_BRAIN_REST_MS;
+          model = resolved;
+          return askModel(resolved, false);
+        }
+      };
+      let got: Round | null = null;
+      if (aheadAt >= 0 && round === 0) {
+        // A request that carries a look-up made ahead: refused, it is asked again without it before anything is
+        // held against the model — and the short way rests ten minutes.
+        try {
+          got = await askModel(model, several);
+        } catch (err) {
+          if (!apiRefused(err)) throw err;
+          console.warn(`[assistant] ${model} refused a request with a look-up made ahead (${(err as { status?: unknown })?.status}): ${err instanceof Error ? err.message.slice(0, 200) : ""}`);
+          messages.splice(aheadAt, 2);
+          aheadAt = -1;
+          aheadOffUntil = Date.now() + NEW_BRAIN_REST_MS;
         }
       }
+      got ??= await ladder();
       modelMs += Date.now() - m0;
       rounds++;
       promptTokens += got.promptTokens;
@@ -789,14 +845,14 @@ async function turn(input: TurnInput): Promise<TurnResult> {
  */
 export async function warmTurn(actor: AssistantActor): Promise<{ primed: boolean }> {
   try {
-    const [engine, live, resolved, prefs] = await Promise.all([
-      operatorEngine(actor.organizationId, actor.userId),
+    const [way, live, resolved, prefs] = await Promise.all([
+      operatorWay(actor.organizationId, actor.userId),
       modelTools(),
       isOpenAIEnabled() ? resolveOpenAIModel().catch(() => null) : Promise.resolve(null),
       readPrefs(actor.organizationId, actor.userId).catch(() => null),
     ]);
     const tools = openAiToolsFor(live);
-    if (engine !== "new" || !resolved || Date.now() < newBrainOffUntil || Date.now() - primedAt < PRIME_EVERY_MS) return { primed: false };
+    if (way.engine !== "new" || !resolved || Date.now() < newBrainOffUntil || Date.now() - primedAt < PRIME_EVERY_MS) return { primed: false };
     const wanted = process.env.ASSISTANT_MODEL?.trim() || NEW_BRAIN_MODEL;
     // The new brain may be the very model every feature runs on (2026-12-02: once the platform's own model is the
     // new one — the move off the models retired in January — this used to read as "no new brain" and the getting
@@ -809,7 +865,7 @@ export async function warmTurn(actor: AssistantActor): Promise<{ primed: boolean
       model,
       ...brainOptions(model),
       messages: [
-        { role: "system", content: systemPrompt(actor, new Date(), null, [], live, "", true, { words: prefs?.words ?? [] }) },
+        { role: "system", content: systemPrompt(actor, new Date(), null, [], live, "", true, { words: prefs?.words ?? [], short: way.route === "short" }) },
         { role: "user", content: "Hello." },
       ],
       tools,
@@ -827,7 +883,7 @@ export async function warmTurn(actor: AssistantActor): Promise<{ primed: boolean
   }
 }
 
-async function callTool(
+export async function callTool(
   tool: AnyTool | null,
   rawArgs: string,
   ctx: ToolContext,

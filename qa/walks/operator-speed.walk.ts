@@ -102,6 +102,9 @@ async function main() {
   // The conversation these checks are about is the one before the live voice line (operator-live-call.walk has that one).
   await page.locator(`${CARD} [data-operator-voice='classic']`).click();
   await page.locator(`${CARD} [data-operator-voice='classic'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
+  // These checks are about the long way — the model picks the look-up, then words the answer (operator-fast.walk has the short one).
+  await page.locator(`${CARD} [data-operator-route='all']`).click();
+  await page.locator(`${CARD} [data-operator-route='all'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
   check("settings: the new engine is the one pressed", (await card.locator("[data-operator-engine='new']").getAttribute("aria-pressed")) === "true" && (await card.locator("[data-operator-engine='classic']").getAttribute("aria-pressed")) === "false");
   check("settings: it says what the new engine does", /new engine/i.test(await card.innerText()) && /knows your company's names and streets/.test(await card.innerText()));
   const words = card.locator("#operator-my-words");
@@ -187,6 +190,9 @@ async function main() {
   // The conversation these checks are about is the one before the live voice line (operator-live-call.walk has that one).
   await page.locator(`${CARD} [data-operator-voice='classic']`).click();
   await page.locator(`${CARD} [data-operator-voice='classic'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
+  // These checks are about the long way — the model picks the look-up, then words the answer (operator-fast.walk has the short one).
+  await page.locator(`${CARD} [data-operator-route='all']`).click();
+  await page.locator(`${CARD} [data-operator-route='all'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
   await page.waitForTimeout(6000);
   {
     const pctx = await browser.newContext({ storageState: authFile("owner"), viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });

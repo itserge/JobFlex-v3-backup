@@ -4,7 +4,7 @@ import "server-only";
 // requests listed by their Trace ID. Nothing is synthesised: every number is a request that really ran. A database
 // without the table yet (before its SQL is applied) reads as "not ready", never as an error on the page.
 import { readTraces } from "@/lib/assistant/trace";
-import { summarize, type TraceRow, type TraceSummary } from "@/lib/assistant/traceShape";
+import { byWay, summarize, type TraceRow, type TraceSummary, type WayRow } from "@/lib/assistant/traceShape";
 
 const DAY_MS = 86_400_000;
 /** The newest this many traces of the month are read; a busier month is summarised from them and the page says so. */
@@ -14,6 +14,8 @@ export interface SpeedPeriod {
   id: "24h" | "7d" | "30d";
   words: string;
   summary: TraceSummary;
+  /** the same requests by the way they took (lib/assistant/route) */
+  ways: WayRow[];
 }
 
 export interface OperatorSpeed {
@@ -36,9 +38,9 @@ export function speedFrom(rows: readonly TraceRow[], now: Date, capped = false):
     generatedAt: now.toISOString(),
     capped,
     periods: [
-      { id: "24h", words: "Last 24 hours", summary: summarize(since(1)) },
-      { id: "7d", words: "Last 7 days", summary: summarize(week) },
-      { id: "30d", words: "Last 30 days", summary: summarize(since(30)) },
+      { id: "24h", words: "Last 24 hours", summary: summarize(since(1)), ways: byWay(since(1)) },
+      { id: "7d", words: "Last 7 days", summary: summarize(week), ways: byWay(week) },
+      { id: "30d", words: "Last 30 days", summary: summarize(since(30)), ways: byWay(since(30)) },
     ],
     latest: [...rows].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, 10),
     slowest: [...week].sort((a, b) => (b.replyMs ?? b.totalMs) - (a.replyMs ?? a.totalMs)).slice(0, 10),

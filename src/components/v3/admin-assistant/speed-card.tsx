@@ -183,6 +183,33 @@ export function SpeedCard({ speed }: { speed: OperatorSpeed }) {
             </tbody>
           </table>
 
+          {cur.ways.length > 1 ? (
+            <table className={`${s.tbl} ${s.tblBleed} ${a.tbl} ${a.tblNext}`} data-speed-ways>
+              <thead>
+                <tr>
+                  <th>By the way a request took</th>
+                  <th className={a.cTime}>Typical · p50</th>
+                  <th className={a.cTime}>Slow · p95</th>
+                  <th className={a.cTime}>Worst · p99</th>
+                  <th className={a.cShare}>Requests · rounds of the model</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cur.ways.map((w) => (
+                  <tr key={w.way} data-speed-way={w.way}>
+                    <td className={a.cell}>{w.words}</td>
+                    <td className={`${a.cTime} ${s.mono}`}>{msWords(w.reply.p50)}</td>
+                    <td className={`${a.cTime} ${s.mono}`}>{msWords(w.reply.p95)}</td>
+                    <td className={`${a.cTime} ${s.mono}`}>{msWords(w.reply.p99)}</td>
+                    <td className={`${a.cShare} ${s.mono}`}>
+                      {w.n} · {w.rounds ?? "—"} round{w.rounds === 1 ? "" : "s"} typical
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+
           <table className={`${s.tbl} ${s.tblBleed} ${a.tbl} ${a.tblNext}`} data-speed-details>
             <thead>
               <tr>

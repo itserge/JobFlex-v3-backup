@@ -271,6 +271,37 @@ export function summarize(rows: readonly TraceRow[]): TraceSummary {
   };
 }
 
+/** The way a request took, as its trace says (the engine's `engine` fact): the engine before, the new one's long way,
+ *  the short way switched on but not a plain look-up, and the short way with the look-up made ahead. */
+export const WAY_WORDS: Record<string, string> = {
+  classic: "The engine before",
+  new: "The long way",
+  short: "Short way on, not a plain look-up",
+  "short+ahead": "Short way: looked up ahead",
+};
+
+export interface WayRow {
+  way: string;
+  words: string;
+  n: number;
+  reply: Pcts;
+  rounds: number | null;
+}
+
+/** A period's model-answered requests by the way they took — the long way against the short one, from real use. */
+export function byWay(rows: readonly TraceRow[]): WayRow[] {
+  const groups = new Map<string, TraceRow[]>();
+  for (const r of rows) {
+    if (r.kind !== "model") continue;
+    const way = r.engine ?? "classic";
+    groups.set(way, [...(groups.get(way) ?? []), r]);
+  }
+  const order = Object.keys(WAY_WORDS);
+  return [...groups.entries()]
+    .map(([way, rs]) => ({ way, words: WAY_WORDS[way] ?? way, n: rs.length, reply: pcts(rs.map((r) => r.replyMs ?? r.totalMs)), rounds: percentile(rs.map((r) => r.rounds), 50) }))
+    .sort((a, b) => (order.indexOf(a.way) + 99) % 99 - ((order.indexOf(b.way) + 99) % 99));
+}
+
 /** Milliseconds as the page prints them: 84 → "84 ms", 1840 → "1.84 s", nothing measured → "—". */
 export function msWords(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
