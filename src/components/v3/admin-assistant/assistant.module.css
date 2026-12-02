@@ -174,7 +174,7 @@
 }
 /* The speed test's columns hold a time and a line under it ("1 round · looked up ahead"): wider than a bare time. */
 :global(.jf-blueprint .content) .cWay {
-  width: 176px;
+  width: 200px;
   text-align: right;
   white-space: nowrap;
 }

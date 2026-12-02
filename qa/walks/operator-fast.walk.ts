@@ -36,7 +36,7 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
 };
 
-type Chat = { model: string; stream: boolean; maxTokens: number | null; ahead: boolean };
+type Chat = { model: string; stream: boolean; maxTokens: number | null; ahead: boolean; tools: number };
 const fake = async (set?: Record<string, unknown>): Promise<{ chats: Chat[] }> => {
   const res = await fetch(`${FAKE}/__fake/ears`, set ? { method: "POST", body: JSON.stringify(set) } : undefined);
   return (await res.json()) as { chats: Chat[] };
@@ -177,20 +177,28 @@ async function main() {
   await test.locator("[data-speed-test-run]").click();
   await page.locator("[data-speed-test='running']").waitFor({ timeout: 30_000 });
   const during = (await test.locator("[data-speed-test-run]").innerText()).trim();
-  check("speed test: the button says it is asking, and how far it is", /Asking… \d+ of 16/i.test(during), during);
+  check("speed test: the button says it is asking, and how far it is", /Asking… \d+ of 24/i.test(during), during);
   await page.locator("[data-speed-test='done']").waitFor({ timeout: 240_000 });
   const rowsEl = test.locator("[data-speed-test-rows] tbody tr");
-  check("speed test: eight questions, each with both ways", (await rowsEl.count()) === 8);
-  check("…six of them looked up ahead on the short way", (await test.locator("[data-speed-test-row='ahead']").count()) === 6, await test.locator("[data-speed-test-row='ahead']").count());
+  check("speed test: eight questions, each asked three ways", (await rowsEl.count()) === 8 && (await rowsEl.first().locator("td").count()) === 5);
+  check("…seven of them looked up ahead on the short way, one left for the model to read", (await test.locator("[data-speed-test-row='ahead']").count()) === 7 && (await test.locator("[data-speed-test-row='plain']").count()) === 1, await test.locator("[data-speed-test-row='ahead']").count());
   const first = ((await rowsEl.first().textContent()) ?? "").replace(/\s+/g, " ");
-  check("…a plain look-up: two rounds the long way, one the short way", /2 rounds/.test(first) && /1 round · looked up ahead/.test(first), first);
-  check("…with what was saved, and what it looked up", /less \(\d+%\)|the same/.test(first) && /today/.test(first), first);
+  check("…a plain look-up: two rounds the long way, one the short way with the look-up made ahead", /2 rounds/.test(first) && /1 round · ahead/.test(first), first);
+  check("…with what was saved, and what it looked up", /\d+% less|the same|\d+% more/.test(first) && /today/.test(first), first);
   const long = (await test.locator("[data-speed-test-long]").innerText()).trim();
   const short = (await test.locator("[data-speed-test-short]").innerText()).trim();
   check("…typical times for both ways are shown, measured", /\d/.test(long) && /\d/.test(short), { long, short });
   const testChats = await rounds();
   // (a look-up in hand that did not settle the question is followed by the model's own: its next round carries it too)
-  check("…asked with the model for real: both ways, the short one with look-ups in hand", testChats.length >= 20 && testChats.filter((c) => c.ahead).length >= 6, { n: testChats.length, ahead: testChats.filter((c) => c.ahead).length });
+  check("…asked with the model for real: every way, the short one with look-ups in hand", testChats.length >= 30 && testChats.filter((c) => c.ahead).length >= 7, { n: testChats.length, ahead: testChats.filter((c) => c.ahead).length });
+  // The third way: the long way with only the look-up tools shown — measured by the test, never taken by a request.
+  const fewTools = testChats.filter((c) => c.tools <= 20);
+  const allTools = testChats.filter((c) => c.tools >= 90);
+  check("…and the long way asked again with only the look-up tools shown", fewTools.length >= 8 && allTools.length >= 15 && fewTools.every((c) => !c.ahead), { few: fewTools.length, all: allTools.length });
+  const roundAll = (await test.locator("[data-speed-test-round-all]").innerText()).trim();
+  const roundFew = (await test.locator("[data-speed-test-round-few]").innerText()).trim();
+  check("…one round with all the tools against one with the look-up tools, both measured", /\d/.test(roundAll) && /\d/.test(roundFew) && /less|more|the same/i.test((await test.locator("[data-speed-test-few-less]").innerText()).trim()), { roundAll, roundFew });
+  check("…and what the AI read per round is told for both", /tokens with all its tools/.test((await test.locator("[data-speed-test-reads]").innerText()).replace(/\s+/g, " ")));
   check("…the last run is said under the title", /Last run: .* on gpt-/.test((await test.innerText()).replace(/\s+/g, " ")));
   await shot(page, "3-speed-test");
   await page.reload(NAV);

@@ -33,17 +33,17 @@ export function weekdayOf(day: string): number {
 }
 
 /** What they said as the patterns read it: lower case, plain apostrophes, no punctuation, and without the words
- *  people put in front of a question ("hey", "can you tell me", "please"). */
-export function plainAsk(text: string): string {
-  let t = text
-    .toLowerCase()
+ *  people put in front of a question ("hey", "can you tell me", "please"). `keepCase`: the same with its capitals
+ *  kept — a name said in it ("a client named Lee") is handed on as it was written. */
+export function plainAsk(text: string, keepCase = false): string {
+  let t = (keepCase ? text : text.toLowerCase())
     .replace(/[’‘`]/g, "'")
     .replace(/[?.!,;:]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const LEAD = /^(?:hey|hi|hello|ok|okay|so|and|please|jobflex|operator|can you|could you|would you|will you|tell me|show me|give me|let me know|i want to know|i need to know|i'd like to know|quickly|real quick)\b ?/;
+  const LEAD = /^(?:hey|hi|hello|ok|okay|so|and|please|jobflex|operator|can you|could you|would you|will you|tell me|show me|give me|let me know|i want to know|i need to know|i'd like to know|quickly|real quick)\b ?/i;
   for (let i = 0; i < 6 && LEAD.test(t); i++) t = t.replace(LEAD, "").trim();
-  return t.replace(/ (?:please|thanks|thank you)$/, "").trim();
+  return t.replace(/ (?:please|thanks|thank you)$/i, "").trim();
 }
 
 /** The day or days a schedule question names, on the company's calendar — or null when the words leave a choice
@@ -124,15 +124,70 @@ export function lookAhead(text: string, today: string): Ahead | null {
   if (m) return { tool: "projects_overview", args: { ask: m[1] === "behind" ? "behind" : m[1] === "over budget" ? "over_budget" : "at_risk" } };
   if (/^how are my projects(?: doing)?$/.test(t)) return { tool: "projects_overview", args: { ask: "all" } };
 
+  if (/^what do i need to do this week$/.test(t)) return { tool: "projects_overview", args: { ask: "week" } };
+
   // ── who is out there ──
   if (/^who(?:'s| is) (?:working|on site)(?: today| right now| now)?$/.test(t)) return { tool: "who_is_on_site", args: { projectId: null, jobId: null } };
   if (/^who(?:'s| is) on (?:the|my|our) crew$/.test(t)) return { tool: "crew", args: {} };
+
+  // ── more plain questions (2026-12-02, after the first speed test with the real model: the questions the short
+  //    way knew took 1.65 s where the long way took 3.0 s — these are the tools' own example sentences) ──
+  // how the company is doing
+  if (/^how was last week$/.test(t)) return { tool: "company_pulse", args: { period: "last-week" } };
+  if (/^how(?:'s| is) this week(?: going| so far)?$/.test(t)) return { tool: "company_pulse", args: { period: "week" } };
+  if (/^how fast do we answer (?:new )?leads$/.test(t)) return { tool: "company_pulse", args: { period: "30d" } };
+  // what was spent
+  m = /^what did we spend (?:on ([a-z][a-z ]{1,38}) )?(this month|last month)$/.exec(t);
+  if (m) return { tool: "spending", args: { period: m[2] === "this month" ? "this_month" : "last_month", category: m[1] ?? null } };
+  if (/^what are we spending on$/.test(t)) return { tool: "spending", args: { period: "last_30_days", category: null } };
+  // where the leads came from
+  if (/^how did (?:the |our )?(?:[a-z]+ )?leads do (?:this month|in the last 30 days)$/.test(t)) return { tool: "lead_sources", args: { days: 30 } };
+  // the deals
+  if (/^who do i (?:need|have) to call(?: today| first)?$/.test(t)) return { tool: "pipeline", args: { which: "today", stage: null } };
+  if (/^which deals are at risk$/.test(t)) return { tool: "pipeline", args: { which: "risk", stage: null } };
+  // clients waiting on us
+  if (/^who(?:'s| is) waiting for an answer$/.test(t)) return { tool: "inbox", args: { which: "waiting", name: null } };
+  if (/^what follow-?ups are waiting(?: for my ok)?$/.test(t)) return { tool: "follow_ups", args: { name: null } };
+  if (/^what promises are due(?: today)?$/.test(t)) return { tool: "promises", args: { which: "due", name: null } };
+  if (/^who should i bring back$/.test(t)) return { tool: "client_list", args: { words: null, ready: null } };
+  // subs, the site, the sales reps
+  if (/^which sub invoices are unpaid$/.test(t)) return { tool: "sub_invoices", args: { projectId: null, which: "unpaid" } };
+  if (/^(?:are there )?any problems on site$/.test(t)) return { tool: "site_problems", args: { projectId: null } };
+  if (/^what do i owe the sales reps$/.test(t)) return { tool: "sales_commission", args: { who: null } };
+  // a record by its name — the name as it was written, capitals and all
+  const kept = plainAsk(text, true);
+  m = /^do we have a (client|customer|lead) (?:named|called) (.{2,60})$/i.exec(kept);
+  if (m) return { tool: "find", args: { query: m[2].trim(), kind: m[1].toLowerCase() === "lead" ? "lead" : "client" } };
+  m = /^find (?:me )?the (.{2,60}) proposal$/i.exec(kept);
+  if (m) return { tool: "find", args: { query: m[1].trim(), kind: "proposal" } };
 
   return null;
 }
 
 /** The tools a look-up may be made ahead with: reads only, each named here on purpose (lookAhead returns no other). */
-export const AHEAD_TOOLS: readonly string[] = ["today", "schedule", "money", "open_proposals", "reminders", "jobs_money", "projects_overview", "who_is_on_site", "crew"];
+export const AHEAD_TOOLS: readonly string[] = [
+  "today",
+  "schedule",
+  "money",
+  "open_proposals",
+  "reminders",
+  "jobs_money",
+  "projects_overview",
+  "who_is_on_site",
+  "crew",
+  "company_pulse",
+  "spending",
+  "lead_sources",
+  "pipeline",
+  "inbox",
+  "follow_ups",
+  "promises",
+  "client_list",
+  "sub_invoices",
+  "site_problems",
+  "sales_commission",
+  "find",
+];
 
 /** How a request's tools are chosen: `all` — as before, every round of the model; `short` — a plain look-up is made
  *  ahead and the model is asked once. */
@@ -146,22 +201,32 @@ export function routeFor(engine: "new" | "classic", pick: OperatorRoute | null |
 // ── the speed test ────────────────────────────────────────────────────────────
 
 /** The requests the speed test asks, the same every run: everyday look-ups any company can be asked, none of which
- *  changes anything. `short`: the short way is expected to recognise it. */
+ *  changes anything, each answerable with the look-up tools alone. `short`: the short way is expected to recognise
+ *  it; the last one is not, on purpose — a question the model has to read. */
 export const SPEED_TEST_ASKS: ReadonlyArray<{ say: string; short: boolean }> = [
   { say: "What needs my attention today?", short: true },
   { say: "What's on tomorrow?", short: true },
   { say: "How much did we make last month?", short: true },
   { say: "Which proposals aren't signed yet?", short: true },
-  { say: "Who owes us money?", short: true },
   { say: "Which jobs are losing money?", short: true },
-  { say: "How was last week?", short: false },
-  { say: "Do we have a client named Smith?", short: false },
+  { say: "How was last week?", short: true },
+  { say: "Do we have a client named Smith?", short: true },
+  { say: "Is the crew busy on Friday afternoon?", short: false },
 ];
+
+/** A third way, asked only by the speed test (2026-12-02): the long way with nothing but the look-up tools shown —
+ *  to MEASURE whether a smaller tool list shortens a round before anything is built on that idea. */
+export type SpeedTestWay = OperatorRoute | "few";
+export const SPEED_TEST_WAYS: readonly SpeedTestWay[] = ["all", "short", "few"];
+/** The groups the `few` way shows: the look-ups and the person's own reminders. */
+export const FEW_GROUPS: readonly string[] = ["lookups", "reminders"];
 
 export interface SpeedTestRow {
   say: string;
   /** the way it was asked */
-  way: OperatorRoute;
+  way: SpeedTestWay;
+  /** how many tools the model was shown */
+  shown?: number;
   ok: boolean;
   /** the whole request: the look-ups and the model's rounds */
   ms: number;
@@ -184,6 +249,10 @@ export interface SpeedTestSummary {
   slowMs: number | null;
   firstWordMs: number | null;
   rounds: number | null;
+  /** one round of the model, typical — the model's time shared over its rounds */
+  roundMs: number | null;
+  /** what the model read per round, typical (tokens) */
+  roundTokens: number | null;
 }
 
 const median = (xs: number[]): number | null => {
@@ -197,7 +266,7 @@ export function aheadAsks(rows: readonly SpeedTestRow[]): Set<string> {
 }
 
 /** One way's rows summed up; `only` narrows it to some questions (the plain look-ups, say). */
-export function summarizeSpeedTest(rows: readonly SpeedTestRow[], way: OperatorRoute, only?: ReadonlySet<string>): SpeedTestSummary {
+export function summarizeSpeedTest(rows: readonly SpeedTestRow[], way: SpeedTestWay, only?: ReadonlySet<string>): SpeedTestSummary {
   const mine = rows.filter((r) => r.way === way && r.ok && (!only || only.has(r.say)));
   const ms = mine.map((r) => r.ms).sort((a, b) => a - b);
   return {
@@ -206,6 +275,8 @@ export function summarizeSpeedTest(rows: readonly SpeedTestRow[], way: OperatorR
     slowMs: ms.length ? ms[Math.max(0, Math.ceil(ms.length * 0.95) - 1)] : null,
     firstWordMs: median(mine.map((r) => r.firstWordMs).filter((x): x is number => x !== null)),
     rounds: median(mine.map((r) => r.rounds)),
+    roundMs: median(mine.filter((r) => r.rounds > 0).map((r) => Math.round(r.modelMs / r.rounds))),
+    roundTokens: median(mine.filter((r) => r.rounds > 0 && r.promptTokens > 0).map((r) => Math.round(r.promptTokens / r.rounds))),
   };
 }
 
