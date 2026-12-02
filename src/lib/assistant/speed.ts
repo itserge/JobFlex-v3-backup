@@ -7,11 +7,11 @@ import "server-only";
 import { db } from "@/lib/db";
 import { readPrefs } from "@/lib/assistant/prefs";
 import { engineFor, keywordsFrom, liveVoiceFor, type OperatorEngine, type WordSources } from "@/lib/assistant/words";
-import { routeFor, type OperatorRoute } from "@/lib/assistant/route";
+import { routeFor, toolsFor, type OperatorRoute, type OperatorTools } from "@/lib/assistant/route";
 
 const MINE_MS = 5_000;
 const RECORDS_MS = 5 * 60_000;
-type Mine = { at: number; engine: OperatorEngine; words: string[]; live: boolean; route: OperatorRoute };
+type Mine = { at: number; engine: OperatorEngine; words: string[]; live: boolean; route: OperatorRoute; tools: OperatorTools };
 type Records = { at: number; src: Omit<WordSources, "mine"> };
 const mine = new Map<string, Mine>();
 const records = new Map<string, Records>();
@@ -25,7 +25,7 @@ async function readMine(organizationId: string, userId: string): Promise<Mine> {
   if (hit && Date.now() - hit.at < MINE_MS) return hit;
   const [user, prefs] = await Promise.all([db.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } }), readPrefs(organizationId, userId)]);
   const engine = engineFor(Boolean(user?.isPlatformAdmin), prefs.engine);
-  const fresh: Mine = { at: Date.now(), engine, words: prefs.words, live: liveVoiceFor(engine, prefs.voice), route: routeFor(engine, prefs.route) };
+  const fresh: Mine = { at: Date.now(), engine, words: prefs.words, live: liveVoiceFor(engine, prefs.voice), route: routeFor(engine, prefs.route), tools: toolsFor(engine, prefs.tools) };
   mine.set(key, fresh);
   trim(mine);
   return fresh;
@@ -40,14 +40,14 @@ export async function operatorEngine(organizationId: string, userId: string): Pr
   }
 }
 
-/** The engine this person talks to and the way their requests take (lib/assistant/route), read together. Never
- *  throws: anything unreadable is the engine before, the long way. */
-export async function operatorWay(organizationId: string, userId: string): Promise<{ engine: OperatorEngine; route: OperatorRoute }> {
+/** The engine this person talks to, the way their requests take and how their tool list is chosen
+ *  (lib/assistant/route), read together. Never throws: anything unreadable is the engine before, the long way, every tool. */
+export async function operatorWay(organizationId: string, userId: string): Promise<{ engine: OperatorEngine; route: OperatorRoute; tools: OperatorTools }> {
   try {
     const m = await readMine(organizationId, userId);
-    return { engine: m.engine, route: m.route };
+    return { engine: m.engine, route: m.route, tools: m.tools };
   } catch {
-    return { engine: "classic", route: "all" };
+    return { engine: "classic", route: "all", tools: "all" };
   }
 }
 

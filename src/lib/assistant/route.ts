@@ -198,6 +198,122 @@ export function routeFor(engine: "new" | "classic", pick: OperatorRoute | null |
   return engine === "new" && pick !== "all" ? "short" : "all";
 }
 
+// ── only the tools a request needs ────────────────────────────────────────────
+// Measured on production (the speed test, 2026-12-02): one round of the model takes 1.41 s when it is shown all 102
+// tools (about 24,000 tokens to read) and 0.67 s when it is shown 14 (about 3,000) — every round, every request. Three
+// groups are most of the weight: the projects' tools, the estimators', and the clients'. So the model is shown the
+// small groups always, a heavy group when the request or the conversation points at it, and ONE more tool —
+// more_tools — that brings in any group it turns out to need. A miss costs one short round; nothing is ever out of
+// reach. After a look-up made ahead the model has its answer in front of it, so only the look-ups are shown.
+
+/** How a request's tool list is chosen: `all` — every live tool, as before; `fit` — the groups it needs. */
+export type OperatorTools = "all" | "fit";
+
+/** The fitted list is for whoever is on the new engine AND switched it on (Settings → AI Operator): unlike the
+ *  short way it changes what the model can pick from, so it stays off until its tool test has been looked at. */
+export function toolsFor(engine: "new" | "classic", pick: OperatorTools | null | undefined): OperatorTools {
+  return engine === "new" && pick === "fit" ? "fit" : "all";
+}
+
+/** The tools' groups, as lib/assistant/tools names them (kept here as plain words: this file imports no server code). */
+export const GROUPS = ["lookups", "people", "visits", "schedule", "crew", "proposals", "money", "reminders", "estimates", "projects"] as const;
+export type Group = (typeof GROUPS)[number];
+
+/** Always shown: the look-ups and the small groups — 33 tools, about a quarter of what the whole list weighs. */
+export const CORE_GROUPS: readonly Group[] = ["lookups", "reminders", "proposals", "crew", "visits", "schedule", "money"];
+/** Shown after a look-up made ahead: the answer is already there, so only more look-ups can be wanted. */
+export const AHEAD_GROUPS: readonly Group[] = ["lookups", "reminders"];
+/** Shown when the request or the conversation points at them: the three that weigh the most. */
+export const HEAVY_GROUPS = ["people", "estimates", "projects"] as const satisfies readonly Group[];
+
+/** The words that point at a heavy group. Loose on purpose: a group shown without need costs a fraction of a second,
+ *  a group missing costs a round. */
+const HINTS: Record<(typeof HEAVY_GROUPS)[number], RegExp> = {
+  people: /\b(?:clients?|customers?|leads?|inbox|repl(?:y|ies|ied)|wrote|write|writes|e-?mail|message|follow[- ]?ups?|promis\w*|campaigns?|merge|duplicates?|page|link|heard from|bring back|phone|address|was built|built in|house facts|waiting for an answer|unanswered|haven't answered)\b/,
+  estimates: /\b(?:estimates?|price|pricing|quote|build|deck|pergola|gazebo|roof\w*|shingles?|metal|fence|fencing|gate|hvac|furnace|heat pump|air condition\w*|lawn|yard|mow\w*|fertiliz\w*|paint\w*|floor\w*|square f(?:ee|oo)t|sq\.? ?ft|\d+ ?(?:by|x) ?\d+|make it|change it|cheaper|wider|taller|longer|composite|cedar|the best one)\b|\b\d{2,6} [a-z0-9 ]{2,30} (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way)\b/,
+  projects: /\b(?:projects?|stages?|tasks?|subs?|subcontractors?|contractors?|framers?|framing|plumb\w*|electric\w*|quotes?|award|draws?|lender|bank|funded|inspections?|rough-?in|punch|selections?|allowance|picked|chose|permit|materials?|order\w*|bought|buy|railing|site|gate|budget|kitchen|bath\w*|remodel\w*|addition|new build|house|footings?|install|slipped|push|sign(?:ed)? off|finish\w*|update|problems?|files?|plans?|need to do this week|on my plate)\b/,
+};
+
+export interface FitContext {
+  /** a look-up was made ahead (the short way): the answer is in hand */
+  ahead?: boolean;
+  /** the tool of a read-back still waiting for its yes */
+  awaitingGroup?: Group | null;
+  /** the kinds of record the conversation touched in the last minutes (freshKinds) */
+  kinds?: readonly string[];
+  /** an estimate was built and its proposal touched in the last minutes: "make it wider", "send it" mean that one */
+  builtLately?: boolean;
+}
+
+/** How long a record the conversation touched keeps its group shown: "call him", "make it wider" and "send it"
+ *  come within minutes. Later than that the words have to point at the group again — or the model asks for it. */
+export const FRESH_MS = 15 * 60_000;
+
+/** The kinds of record touched in the last fifteen minutes (the conversation's records carry when — shared WorkItem). */
+export function freshKinds(items: ReadonlyArray<{ kind: string; at: string }>, nowMs: number): string[] {
+  return [...new Set(items.filter((it) => nowMs - Date.parse(it.at) < FRESH_MS).map((it) => it.kind))];
+}
+
+/** The groups a request is shown. Pure: the words, and what the conversation already holds. */
+export function fitGroups(text: string, ctx: FitContext = {}): Group[] {
+  if (ctx.ahead) return [...AHEAD_GROUPS];
+  const t = text.toLowerCase().replace(/[’‘`]/g, "'");
+  const want = new Set<Group>(CORE_GROUPS);
+  for (const g of HEAVY_GROUPS) if (HINTS[g].test(t)) want.add(g);
+  if (ctx.awaitingGroup) want.add(ctx.awaitingGroup);
+  const kinds = new Set(ctx.kinds ?? []);
+  if (kinds.has("project")) want.add("projects");
+  if (kinds.has("client") || kinds.has("lead")) want.add("people");
+  if (ctx.builtLately) want.add("estimates");
+  return GROUPS.filter((g) => want.has(g));
+}
+
+/** What each group is for, in a line — the directory the model reads to know what more_tools can bring in. */
+export const GROUP_ABOUT: Record<Group, string> = {
+  lookups: "today's list, the schedule, find any record, money for a month, jobs' profit, spending, the crew, a client's story, lead sources, the company's pulse, my reminders",
+  people: "add or update a client or a lead, merge duplicates, the inbox and replying to a client, follow-ups, promises made to clients, campaigns, a client's page, a house's facts",
+  visits: "book, move or cancel a visit with a client or a lead",
+  schedule: "put a job on the calendar with its crew, open times, book a repair",
+  crew: "text the crew, who is on site, come-backs",
+  proposals: "send a proposal, the pipeline of deals, move a deal",
+  money: "send an invoice, payment reminders, a financing link, commissions, pay a sub's invoice",
+  reminders: "remind me at a time, cancel a reminder",
+  estimates: "build or change an estimate — a deck, a roof, a fence, HVAC, a lawn or yard, or any other job",
+  projects: "remodel and new-construction projects — status, stages, tasks, selections, inspections, punch list, draws and the lender, materials, subs with their quotes and invoices, site problems, client updates, files",
+};
+
+export const MORE_TOOLS = "more_tools";
+
+/** The prompt's lines about the groups not shown: what each is for, and that one call brings it in. Empty when
+ *  nothing is hidden. */
+export function moreToolsPrompt(shown: readonly Group[]): string {
+  const hidden = GROUPS.filter((g) => !shown.includes(g));
+  if (!hidden.length) return "";
+  return [
+    `MORE TOOLS (not shown yet — one call brings them in). You are shown the tools this request seemed to need. When what they ask needs something below, call ${MORE_TOOLS} with its group first, then use the tool it brings. Never say you can't do something a group below covers, and never use a tool that only half fits when a group below has the right one.`,
+    ...hidden.map((g) => `- ${g}: ${GROUP_ABOUT[g]}`),
+  ].join("\n");
+}
+
+/**
+ * What is shown after a more_tools call: what was shown plus the groups it asked for. A call that adds nothing new
+ * (it asked for a group it already had), or a second call in the same request, shows EVERYTHING — the model has
+ * said twice that it cannot find its tool, and with nothing hidden more_tools is no longer offered: it can never
+ * go round in circles asking.
+ */
+export function widen(shown: readonly Group[], asked: readonly Group[], again: boolean): Group[] {
+  const adds = asked.some((g) => !shown.includes(g));
+  if (again || !adds) return [...GROUPS];
+  return GROUPS.filter((g) => shown.includes(g) || asked.includes(g));
+}
+
+/** The groups a more_tools call asked for, as far as they are groups (anything else asked for means: all of them). */
+export function groupsAsked(raw: unknown): Group[] {
+  const list = raw && typeof raw === "object" && Array.isArray((raw as { groups?: unknown }).groups) ? ((raw as { groups: unknown[] }).groups as unknown[]) : [];
+  const known = list.filter((g): g is Group => typeof g === "string" && (GROUPS as readonly string[]).includes(g));
+  return known.length && known.length === list.length ? known : [...GROUPS];
+}
+
 // ── the speed test ────────────────────────────────────────────────────────────
 
 /** The requests the speed test asks, the same every run: everyday look-ups any company can be asked, none of which
@@ -214,12 +330,11 @@ export const SPEED_TEST_ASKS: ReadonlyArray<{ say: string; short: boolean }> = [
   { say: "Is the crew busy on Friday afternoon?", short: false },
 ];
 
-/** A third way, asked only by the speed test (2026-12-02): the long way with nothing but the look-up tools shown —
- *  to MEASURE whether a smaller tool list shortens a round before anything is built on that idea. */
-export type SpeedTestWay = OperatorRoute | "few";
-export const SPEED_TEST_WAYS: readonly SpeedTestWay[] = ["all", "short", "few"];
-/** The groups the `few` way shows: the look-ups and the person's own reminders. */
-export const FEW_GROUPS: readonly string[] = ["lookups", "reminders"];
+/** The speed test's third way: the short way AND only the tools the request needs (fitGroups) — a request as it
+ *  runs with both switched on. (Its first version, `few`, showed the look-up tools alone to measure the idea: a
+ *  round took 0.67 s against 1.41 s with every tool, which is why the fitted list was built.) */
+export type SpeedTestWay = OperatorRoute | "fit";
+export const SPEED_TEST_WAYS: readonly SpeedTestWay[] = ["all", "short", "fit"];
 
 export interface SpeedTestRow {
   say: string;
@@ -285,4 +400,68 @@ export function sameLookups(a: SpeedTestRow | undefined, b: SpeedTestRow | undef
   if (!a || !b || !a.ok || !b.ok) return null;
   const key = (r: SpeedTestRow) => [...new Set(r.tools)].sort().join(",");
   return key(a) === key(b);
+}
+
+// ── the tool test ─────────────────────────────────────────────────────────────
+// Speed is not the only thing a shorter tool list could change: the model has to pick the RIGHT tool from it. Every
+// tool's card carries the sentences a person says to get it (lib/assistant/tools `samples`). The tool test asks the
+// model each of them once with every tool shown and once with the fitted list — its first step only, so nothing is
+// looked up and nothing changed — and counts how often it picked the card's tool each way.
+
+export interface ToolTestRow {
+  say: string;
+  /** the tool whose card the sentence is from */
+  expect: string;
+  way: OperatorTools;
+  /** the tools the model called on its first step (after more_tools, when it asked for more: the step after) */
+  got: string[];
+  /** the model asked for more tools first */
+  more: boolean;
+  /** how many tools it was shown to begin with */
+  shown: number;
+  right: boolean;
+  /** the request failed (the row counts as not right) */
+  note: string | null;
+}
+
+export interface ToolTestSummary {
+  n: number;
+  right: number;
+  /** how often it asked for more tools first */
+  more: number;
+  /** the tools it was shown at the start, typical */
+  shown: number | null;
+}
+
+export function summarizeToolTest(rows: readonly ToolTestRow[], way: OperatorTools): ToolTestSummary {
+  const mine = rows.filter((r) => r.way === way);
+  return { n: mine.length, right: mine.filter((r) => r.right).length, more: mine.filter((r) => r.more).length, shown: median(mine.map((r) => r.shown)) };
+}
+
+export interface ToolTestDiff {
+  say: string;
+  expect: string;
+  all: string[];
+  fit: string[];
+  /** fit asked for more tools first */
+  more: boolean;
+  /** which way got it right: the list of these is what the fitted list changed */
+  rightWith: "all" | "fit" | "neither";
+}
+
+/** The sentences on which the two ways did not both pick the card's tool — first the ones only every-tool got right
+ *  (what the fitted list would cost), then the ones only the fitted list got right, then the ones neither did. */
+export function toolTestDiffs(rows: readonly ToolTestRow[]): ToolTestDiff[] {
+  const by = new Map<string, { all?: ToolTestRow; fit?: ToolTestRow }>();
+  for (const r of rows) {
+    const key = `${r.expect}\n${r.say}`;
+    by.set(key, { ...(by.get(key) ?? {}), [r.way]: r });
+  }
+  const out: ToolTestDiff[] = [];
+  for (const { all, fit } of by.values()) {
+    if (!all || !fit || (all.right && fit.right)) continue;
+    out.push({ say: all.say, expect: all.expect, all: all.got, fit: fit.got, more: fit.more, rightWith: all.right ? "all" : fit.right ? "fit" : "neither" });
+  }
+  const order = { all: 0, fit: 1, neither: 2 } as const;
+  return out.sort((a, b) => order[a.rightWith] - order[b.rightWith] || (a.expect < b.expect ? -1 : a.expect > b.expect ? 1 : 0));
 }

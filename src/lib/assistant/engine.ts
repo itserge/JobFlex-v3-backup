@@ -13,11 +13,11 @@ import "server-only";
 // a minute's AI estimate — and offers sending what it made as a read-back.
 import type { ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
 import { zodFunction } from "openai/helpers/zod";
-import type { z } from "zod";
+import { z } from "zod";
 import { db } from "@/lib/db";
 import { ensureModel, getOpenAI, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { operatorEngine, operatorWay } from "@/lib/assistant/speed";
-import { AHEAD_TOOLS, lookAhead, type OperatorRoute } from "@/lib/assistant/route";
+import { AHEAD_TOOLS, GROUPS, MORE_TOOLS, fitGroups, freshKinds, groupsAsked, lookAhead, moreToolsPrompt, widen, type Group, type OperatorRoute } from "@/lib/assistant/route";
 import { NEW_BRAIN_MODEL, brainOptions, liveVoiceFor, type OperatorEngine, type TurnSpeed } from "@/lib/assistant/words";
 import { isGpt6 } from "@/lib/sdk/openaiModels";
 import { noteRequestOrg } from "@/lib/trialMeter";
@@ -74,7 +74,7 @@ export interface TurnResult {
 // ── the system prompt ───────────────────────────────────────────────────────
 
 /** The prompt for a turn: the rules, then what the tools shown this turn can do (lib/assistant/registry), then the moment. */
-export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[]; short?: boolean } | null = null): string {
+export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[]; short?: boolean; more?: string } | null = null): string {
   const short = actor.channel === "sms" ? "one or two text messages, under 300 characters" : "a few short lines";
   // THE NEW ENGINE (2026-11-13) puts what never changes first — the rules and what the tools do — and the moment
   // (who, when, what waits) last: OpenAI keeps a prompt's unchanged opening ready (prompt caching), and the clock on
@@ -99,7 +99,11 @@ export function systemPrompt(actor: AssistantActor, now: Date, waiting: string |
     "- ADDRESSES (the owner, 2026-11-07: 'teach it what an address means and how they're written'). A US street address is a house number, sometimes a direction, the street's name (often a numbered street: 202nd, 85th), its type (St, Ave, Rd, Dr, Ln, Ct, Pl, Blvd, Way), sometimes a direction after it (NE, SE, NW, SW), then the city, the state and the ZIP: '12103 202nd St SE, Snohomish, WA 98296'. Pass addresses to tools written that way. Said words become that form: 'two hundred second street southeast' → '202nd St SE', 'Washington 98296' → 'WA 98296'. Speech-to-text gets addresses wrong — repair what it plainly meant: '200 seconds. Creed' or '200 and second' is '202nd St'; a house number run into the street ('12103202nd St') is '12103 202nd St'; a number split in two is one number. A house to measure (roof, HVAC, lawn, fence) needs the house number, the street, and the city and state or the ZIP — ask only for the part that's missing ('Which city is 12103 202nd St SE in?'), never guess a city or a ZIP. When you repaired a part you weren't sure of, say the address back in its written form as you start, so they can correct it.",
     "- A build that failed on its address (refused, not found, not measured): when they give a fuller or corrected address, build again with it — don't go back to asking for the house's square feet.",
     capabilityPrompt(tools),
-    "- If they ask for something none of your tools does, say plainly that you can't do that yet, and what you can do. Never answer a different question instead.",
+    // Only the tools this request seemed to need are shown (lib/assistant/route): what else there is, a call away.
+    fast?.more ? fast.more : "",
+    fast?.more
+      ? `- If they ask for something none of the tools shown does: call ${MORE_TOOLS} for the group that covers it (MORE TOOLS above). Only when no group covers it either, say plainly that you can't do that yet, and what you can do. Never answer a different question instead.`
+      : "- If they ask for something none of your tools does, say plainly that you can't do that yet, and what you can do. Never answer a different question instead.",
     spoken
       ? "- SPOKEN: this is a live conversation and your reply is read aloud. Answer in the person's language, in one short sentence — two at most, under 30 words. Lead with the answer or the read-back. No greeting, no list of what you can do, never 'let me know'. If you did not understand, or something essential is missing, ask one short question instead.\n- SPOKEN, LET THEM FINISH (the owner, 2026-11-07): if what they said stops mid-sentence (it ends in '…' or on a word like 'to', 'from', 'for', 'the'), reply only 'Go on.' — never guess the rest or ask about it. When a message continues one they cut off just before ('Create me a proposal from…' then 'Smart Proposal, epoxy garage floor, 400 square feet'), read the two as ONE request. Do what they asked as soon as you have what the tool needs (an estimate needs the job and its size; the client is optional) — ask about anything optional after it's done, not before."
       : `- Answer in the person's language. Be brief: ${short}. Plain sentences, a short list at most, no headings, no tables.`,
@@ -128,6 +132,28 @@ export function openAiToolsFor(tools: readonly AnyTool[]): ChatCompletionTool[] 
   const defs = tools.map((t) => zodFunction({ name: t.name, description: t.description, parameters: t.params as unknown as z.ZodObject<z.ZodRawShape> }) as unknown as ChatCompletionTool);
   toolDefs.set(key, defs);
   return defs;
+}
+
+const moreDefs = new Map<string, ChatCompletionTool>();
+/** The one tool a fitted list adds (lib/assistant/route): it changes nothing in JobFlex — it brings in the groups
+ *  the model asks for, from the ones not shown. */
+function moreToolsDef(hidden: readonly Group[]): ChatCompletionTool {
+  const key = hidden.join(",");
+  const hit = moreDefs.get(key);
+  if (hit) return hit;
+  const def = zodFunction({
+    name: MORE_TOOLS,
+    description: "Bring in more tools when none of the tools you are shown does what the person asked. Pass the group or groups that cover it (MORE TOOLS in your instructions says what each holds). Nothing in JobFlex is changed by this call; the tools are there on your next step.",
+    parameters: z.object({ groups: z.array(z.enum(hidden as [Group, ...Group[]])) }),
+  }) as unknown as ChatCompletionTool;
+  moreDefs.set(key, def);
+  return def;
+}
+
+/** What the model is handed for a fitted list: the shown tools' definitions, and more_tools while anything is hidden. */
+export function fittedDefs(shown: readonly AnyTool[], groups: readonly Group[]): ChatCompletionTool[] {
+  const hidden = GROUPS.filter((g) => !groups.includes(g));
+  return hidden.length ? [...openAiToolsFor(shown), moreToolsDef(hidden)] : openAiToolsFor(shown);
 }
 
 // The new engine's brain, across turns: whether it takes several tool calls at once, and until when it is left alone
@@ -468,14 +494,14 @@ async function turn(input: TurnInput): Promise<TurnResult> {
         }
       }
     : null;
-  const shown = new Set<string>();
+  const stepsShown = new Set<string>();
   const stepId = (round: number, i: number) => `${round}:${i}`;
   /** A look-up, a change or a build is starting: said once, in the tool's own short name. */
   const step = (round: number, i: number, name: string) => {
-    if (!emit || shown.has(stepId(round, i))) return;
+    if (!emit || stepsShown.has(stepId(round, i))) return;
     const tool = toolNamed(name);
     if (!tool) return;
-    shown.add(stepId(round, i));
+    stepsShown.add(stepId(round, i));
     const kind: StepKind = tool.kind === "read" ? "read" : tool.instant ? "build" : "write";
     emit({ t: "step", id: stepId(round, i), tool: tool.name, label: TOOL_LABEL[tool.name] ?? tool.name, kind });
   };
@@ -494,6 +520,11 @@ async function turn(input: TurnInput): Promise<TurnResult> {
    *  (-1: none was made, or the API would not take it). */
   let route: OperatorRoute = "all";
   let aheadAt = -1;
+  /** Only the tools this request needs (lib/assistant/route): on for this person, and the groups shown right now
+   *  (null: every tool, as before). `widened`: the model asked for more — one more round is its due. */
+  let fit = false;
+  let shownGroups: Group[] | null = null;
+  let widened = false;
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
     const kept = startSpan("keep");
     await marked;
@@ -503,7 +534,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
     const trace = currentTraceId();
     // The trace's `engine` says the way too: "short" when the short way was on, "short+ahead" when it made the look-up.
-    traceFacts({ kind: failed ? "error" : rounds ? "model" : kind, ok: !failed, engine: route === "short" ? (aheadAt >= 0 ? "short+ahead" : "short") : engine, model: answeredBy, rounds, toolsShown, promptTokens, cachedTokens, modelFirstMs: firstMs });
+    traceFacts({ kind: failed ? "error" : rounds ? "model" : kind, ok: !failed, engine: `${route === "short" ? (aheadAt >= 0 ? "short+ahead" : "short") : engine}${fit ? "+fit" : ""}`, model: answeredBy, rounds, toolsShown, promptTokens, cachedTokens, modelFirstMs: firstMs });
     if (rounds) console.info(`[assistant] turn ${turnMs} ms · model ${modelMs} ms in ${rounds} round${rounds === 1 ? "" : "s"}${answeredBy ? ` · ${answeredBy}` : ""}${cachedPct === null ? "" : ` · cache ${cachedPct}% of ${promptTokens}`}${input.spoken ? " · spoken" : ""}${trace ? ` · ${trace}` : ""}`);
     return { reply, proposed, speed: { turnMs, modelMs, rounds, model: answeredBy, engine, cachedPct, firstMs, trace } };
   };
@@ -514,6 +545,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   // Known from the start, so a turn answered without the model (a yes, a no, an undo) is timed for the readout too.
   engine = way.engine;
   route = way.route;
+  fit = way.tools === "fit";
   if (closed) {
     kind = "closed";
     return say(closed);
@@ -597,8 +629,17 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   usageOf.set(actor, { used: isUnlimited(limit.limit) ? limit.used : limit.used + (counted ? 1 : 0), limit: isUnlimited(limit.limit) ? null : limit.limit });
   const records = worksetPrompt(workset);
   const fast = engine === "new";
+  /** The tools the model is shown: every live one — or, fitted, the groups in `shownGroups` (and a look-up made
+   *  ahead's own tool, whatever its group: its call is in the conversation). */
+  let shown: readonly AnyTool[] = live;
+  let aheadKept: AnyTool | null = null;
+  const sys = () => systemPrompt(actor, now, awaiting?.readback ?? null, built, shown, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short", more: shownGroups ? moreToolsPrompt(shownGroups) : "" } : null);
+  const show = (groups: Group[]) => {
+    shownGroups = groups;
+    shown = live.filter((t) => groups.includes(t.card.group as Group) || t === aheadKept);
+  };
   const messages: ChatCompletionMessageParam[] = [
-    { role: "system", content: systemPrompt(actor, now, awaiting?.readback ?? null, built, live, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short" } : null) },
+    { role: "system", content: sys() },
     ...history.reverse().map((m): ChatCompletionMessageParam => (m.direction === "IN" ? { role: "user", content: m.body } : { role: "assistant", content: m.body })),
     { role: "user", content: ask },
     ...(heard ? [{ role: "system" as const, content: `NOTE-TAKER — this request came by voice, worded by a voice model from what it heard. A second listener wrote the same words down as: "${heard}". The two mishear numbers and names differently: where they differ on a number, an address or a name, do not pick one silently — use the one the records support, or ask which it is.` }] : []),
@@ -632,9 +673,23 @@ async function turn(input: TurnInput): Promise<TurnResult> {
       emit?.({ t: "stepDone", id });
       void noteWorkset(actor, workItemsFrom(result.data, now.toISOString()));
       aheadAt = messages.length;
+      aheadKept = aheadTool;
       messages.push({ role: "assistant", content: null, tool_calls: [{ id: "ahead_0", type: "function", function: { name: aheadTool.name, arguments: args } }] });
       messages.push({ role: "tool", tool_call_id: "ahead_0", content: JSON.stringify(result.data).slice(0, 12000) });
-    } else if (shown.delete(id)) emit?.({ t: "stepGone", id });
+    } else if (stepsShown.delete(id)) emit?.({ t: "stepGone", id });
+  }
+
+  // ONLY THE TOOLS THIS REQUEST NEEDS (2026-12-02, lib/assistant/route — measured: a round takes 1.41 s with all the
+  // tools shown and 0.67 s with the look-ups alone). The small groups always; a heavy one when the words, an open
+  // read-back or the conversation's records point at it; after a look-up made ahead, only the look-ups. more_tools
+  // brings in the rest, so nothing is out of reach — a miss costs one short round.
+  if (fit && fast) {
+    const awaitingGroup = awaiting ? ((toolNamed(awaiting.tool)?.card.group as Group | undefined) ?? null) : null;
+    // (only what the conversation touched in the last minutes: a client looked up this morning points at nothing now)
+    const fresh = freshKinds(workset, now.getTime());
+    show(fitGroups(`${ask} ${heard ?? ""}`, { ahead: aheadAt >= 0, awaitingGroup, kinds: fresh, builtLately: built.length > 0 && fresh.includes("proposal") }));
+    messages[0] = { role: "system", content: sys() };
+    toolsShown = shown.length;
   }
   // A model that thinks before it answers (gpt-5, the o-series) thinks briefly here: a person is waiting, often out loud.
   const effort = isReasoningModelName(resolved) ? { reasoning_effort: "low" as const } : {};
@@ -670,12 +725,13 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   type Round = { message: { content: string | null; tool_calls: StreamedCallLike[]; indexes: number[] } | null; promptTokens: number; cachedTokens: number; firstMs: number | null };
   type StreamedCallLike = { id: string; type: "function"; function: { name: string; arguments: string } };
 
-  for (let round = 0; round < MAX_ROUNDS; round++) {
+  // (a round spent asking for more tools is given back: the request still has its four)
+  for (let round = 0; round < MAX_ROUNDS + (widened ? 1 : 0); round++) {
     let message: NonNullable<Round["message"]> | null;
     const asked = startSpan("model");
     try {
       const m0 = Date.now();
-      const tools = openAiToolsFor(live);
+      const tools = shownGroups ? fittedDefs(shown, shownGroups) : openAiToolsFor(live);
       const request = (m: string, parallel: boolean) => ({ model: m, ...(fast ? brainOptions(m) : classicOptions), messages, tools, tool_choice: "auto" as const, parallel_tool_calls: parallel });
       const whole = async (m: string, parallel: boolean): Promise<Round> => {
         const completion = await client.chat.completions.create(request(m, parallel));
@@ -787,12 +843,29 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     const idOf = (i: number) => message.indexes[i] ?? i;
     const runCall = async (i: number): Promise<Awaited<ReturnType<typeof callTool>>> => {
       const call = calls[i];
+      if (shownGroups && call.function.name === MORE_TOOLS) {
+        // The model asked for more: the groups it named are shown from its next step on (anything unreadable: all).
+        let asked: Group[];
+        try {
+          asked = groupsAsked(JSON.parse(call.function.arguments || "{}"));
+        } catch {
+          asked = [...GROUPS];
+        }
+        // (asked a second time, or for what it already had: everything is shown, and it cannot ask again — route widen)
+        const before = shownGroups;
+        show(widen(before, asked, widened));
+        messages[0] = { role: "system", content: sys() };
+        widened = true;
+        traceTool(MORE_TOOLS);
+        const added = shown.filter((t) => !before.includes(t.card.group as Group)).map((t) => t.name);
+        return { data: { shown: added, note: added.length ? "These tools are shown now. Call the one that does what was asked." : "Every tool you have is in your list now. If none of them does what was asked, say plainly that you can't do that yet." } };
+      }
       const tool = toolNamed(call.function.name);
       // The very same change asked for again in one turn (a model that repeats itself — the stand's own did, and
       // read one proposal back as "3 things to do"): once it is read back it is never planned a second time.
       const key = tool?.kind === "write" && !tool.instant ? `${tool.name}:${sameArgs(call.function.arguments)}` : null;
       if (key && plannedAlready.has(key)) {
-        if (shown.delete(stepId(round, idOf(i)))) emit?.({ t: "stepGone", id: stepId(round, idOf(i)) });
+        if (stepsShown.delete(stepId(round, idOf(i)))) emit?.({ t: "stepGone", id: stepId(round, idOf(i)) });
         return { data: { planned: true, already: true, note: "That exact change is already read back and waiting for the person's yes. Do not plan it again — answer with a short sentence." } };
       }
       step(round, idOf(i), call.function.name);
@@ -851,7 +924,10 @@ export async function warmTurn(actor: AssistantActor): Promise<{ primed: boolean
       isOpenAIEnabled() ? resolveOpenAIModel().catch(() => null) : Promise.resolve(null),
       readPrefs(actor.organizationId, actor.userId).catch(() => null),
     ]);
-    const tools = openAiToolsFor(live);
+    // A fitted request opens with the small groups (lib/assistant/route): that opening is the one kept ready.
+    const groups = way.tools === "fit" && way.engine === "new" ? fitGroups("") : null;
+    const shown = groups ? live.filter((t) => groups.includes(t.card.group as Group)) : live;
+    const tools = groups ? fittedDefs(shown, groups) : openAiToolsFor(live);
     if (way.engine !== "new" || !resolved || Date.now() < newBrainOffUntil || Date.now() - primedAt < PRIME_EVERY_MS) return { primed: false };
     const wanted = process.env.ASSISTANT_MODEL?.trim() || NEW_BRAIN_MODEL;
     // The new brain may be the very model every feature runs on (2026-12-02: once the platform's own model is the
@@ -865,7 +941,7 @@ export async function warmTurn(actor: AssistantActor): Promise<{ primed: boolean
       model,
       ...brainOptions(model),
       messages: [
-        { role: "system", content: systemPrompt(actor, new Date(), null, [], live, "", true, { words: prefs?.words ?? [], short: way.route === "short" }) },
+        { role: "system", content: systemPrompt(actor, new Date(), null, [], shown, "", true, { words: prefs?.words ?? [], short: way.route === "short", more: groups ? moreToolsPrompt(groups) : "" }) },
         { role: "user", content: "Hello." },
       ],
       tools,
