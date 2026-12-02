@@ -3,7 +3,7 @@
 // (Resend/SMTP) under the company's name, with the contractor set as reply-to.
 // Centralizes the decision so follow-ups (and future senders) share one code path.
 import { db } from "@/lib/db";
-import { sendEmail, withoutBlocked } from "@/lib/sdk/resend";
+import { sendEmail, withoutBlocked, withoutBounced } from "@/lib/sdk/resend";
 import { companyFrom } from "@/lib/email/senders";
 import { parseGmailSettings } from "@/lib/settings";
 import { gmailErrorText, isGmailGrantDead, isGmailOAuthConfigured, openGmailTokens, sendViaGmail } from "@/lib/sdk/gmail";
@@ -100,12 +100,14 @@ export async function sendOrgEmail(
 ): Promise<OrgEmailResult> {
   const settings = parseGmailSettings(org.gmailSettingsJson);
   // THE DO-NOT-EMAIL LIST (lib/mailBlock, 2026-11-11), asked before either transport — the company's own Gmail too.
+  // THE UNDELIVERABLE LIST (lib/mailBounce, 2026-12-02) first: a client's address that does not exist gets nothing.
   const all = Array.isArray(opts.to) ? opts.to : [opts.to];
-  const kept = await withoutBlocked(all, opts.mailClass);
+  const deliverable = await withoutBounced(all, opts.kind);
+  const kept = await withoutBlocked(deliverable, opts.mailClass);
   if (!kept.length) {
     try {
       const { recordEmail } = await import("@/lib/emailLog");
-      await recordEmail({ to: all, subject: opts.subject, kind: opts.kind, transport: "skipped", status: "skipped", providerId: "mail-block:skipped", durationMs: 0, organizationId: org.id ?? opts.organizationId ?? null });
+      await recordEmail({ to: all, subject: opts.subject, kind: opts.kind, transport: "skipped", status: "skipped", providerId: deliverable.length ? "mail-block:skipped" : "mail-bounce:skipped", durationMs: 0, organizationId: org.id ?? opts.organizationId ?? null });
     } catch {
       /* the log never stops anything */
     }

@@ -19,7 +19,8 @@ import { senderOnTicket } from "@/lib/supportThread";
 import { isOurAddress } from "@/lib/email/senders";
 import { acknowledgeNoReply, isTeamAddress, openTicketFromLetter, ticketOfLetter } from "@/lib/support/emailTicket";
 import { acceptSupportMessage } from "@/lib/support/acceptMessage";
-import { readMailBlock, writeMailBlock } from "@/lib/mailBlock";
+import { writeMailBlock } from "@/lib/mailBlock";
+import { countBounceReport, readMailBounce, writeMailBounce } from "@/lib/mailBounce";
 import { writeOptOut } from "@/lib/adminMail/optout";
 
 export const SUPPORT_MAIL_STATUS_KEY = "supportMail:status";
@@ -37,7 +38,7 @@ export interface SupportMailStatus {
   lastError: string | null;
   lastErrorAt: string | null;
   /** The last run's counts. */
-  last?: { checked: number; added: number; dropped: number; unmatched: number; unsubscribed?: number; opened?: number; bounces?: number };
+  last?: { checked: number; added: number; dropped: number; unmatched: number; unsubscribed?: number; opened?: number; bounces?: number; undeliverable?: number; temporary?: number };
 }
 
 export async function readSupportMailStatus(): Promise<SupportMailStatus | null> {
@@ -145,12 +146,19 @@ function depsFor(mailbox: string, secret: string, since: Date): InboxDeps {
     openTicket: openTicketFromLetter,
     acknowledge: acknowledgeNoReply,
     async bounced({ email, status, why }) {
-      // Only an address a letter of ours went to: a made-up report lists nobody.
+      // Only an address a letter of ours went to: a made-up report lists nobody. THE UNDELIVERABLE LIST (lib/mailBounce,
+      // 2026-12-02), not the do-not-email one: nothing but a code or a password reset goes to it from now on.
       const sent = await db.emailLog.findFirst({ where: { to: { contains: email }, createdAt: { gte: new Date(Date.now() - 30 * 86_400_000) } }, select: { id: true } });
-      if (!sent || isOurAddress(email) || (await readMailBlock(email))) return false;
-      const listed = await writeMailBlock(email, { source: "bounce", reason: `Our letter came back: ${status}${why ? ` — ${why}` : ""}` });
-      if (listed) console.info(`[support-mail] a letter came back for good: …@${email.split("@")[1]} (${status}) is on the do-not-email list`);
-      return listed;
+      if (!sent || isOurAddress(email)) return false;
+      const known = await readMailBounce(email);
+      const listed = await writeMailBounce(email, { code: status, why });
+      if (listed && !known) console.info(`[support-mail] the address does not exist: …@${email.split("@")[1]} (${status}) — on the undeliverable list`);
+      return listed && !known;
+    },
+    async bounceSeen(r) {
+      await countBounceReport(r.status, r.cls);
+      // Our own box over its sending limit: nobody's address is wrong, our letters are not leaving.
+      if (r.cls === "quota") console.error(`[support-mail] OUR SENDING LIMIT: a report says ${r.status} — ${r.why.slice(0, 160)}`);
     },
     async unsubscribe(address) {
       // The do-not-email list (lib/mailBlock), and JobFlex's own letters to every account this address owns.
@@ -186,7 +194,7 @@ export async function runSupportMail(): Promise<SupportMailRun> {
     const { letters, ...counts } = report;
     await writeStatus({ checkedAt: new Date().toISOString(), last: counts });
     if (counts.added || counts.unmatched || counts.dropped || counts.unsubscribed || counts.opened || counts.bounces) {
-      console.info(`[support-mail] ${counts.checked} unread · ${counts.added} added · ${counts.dropped} dropped · ${counts.unmatched} unmatched · ${counts.unsubscribed} unsubscribed · ${counts.opened} new tickets · ${counts.bounces} bounced`);
+      console.info(`[support-mail] ${counts.checked} unread · ${counts.added} added · ${counts.dropped} dropped · ${counts.unmatched} unmatched · ${counts.unsubscribed} unsubscribed · ${counts.opened} new tickets · ${counts.bounces} bounced (${counts.undeliverable} undeliverable, ${counts.temporary} temporary)`);
     }
     return { ok: true, report: counts, letters };
   } catch (err) {

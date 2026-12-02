@@ -81,6 +81,8 @@ import { phoneSetupView, type PhoneSetupView } from "@/lib/phoneSetup";
 import { PhoneSetupSheet } from "@/components/company-setup/phone-setup-sheet";
 import { compWelcomeSeen } from "@/lib/compPlan/welcome";
 import { CompWelcome } from "@/components/v3/comp-welcome/comp-welcome";
+import { emailFixView, type EmailFixView } from "@/lib/emailFix";
+import { EmailRibbon } from "@/components/v3/email-ribbon/email-ribbon";
 
 /** Membership.role is a raw enum-ish string ("OWNER", "INSTALLER"). The
  *  sidebar shows it to a human, so title-case it. */
@@ -168,6 +170,9 @@ export default async function DashboardBlueprintLayout({
   // The Complimentary plan's welcome film (components/v3/comp-welcome): mounted for a company on the plan (the top bars'
   // "What's included in my plan" opens it); `auto` = it opens by itself — never yet for this person (lib/compPlan/welcome).
   let compWelcome: { auto: boolean } | null = null;
+  // "We can't deliver email to your address" (lib/emailFix, 2026-12-02): the person's address came back as not existing,
+  // or was never confirmed. A failed read costs the ribbon, never the page.
+  let emailFix: EmailFixView | null = null;
   try {
     const ctx = await requireOrg();
     role = ctx.role;
@@ -190,6 +195,7 @@ export default async function DashboardBlueprintLayout({
       phoneSetup = await phoneSetupView(ctx.organizationId, ctx.user.id);
     }
     user = { name, role: humanRole(ctx.role) };
+    emailFix = await emailFixView(ctx.user.id, { setupOwed: Boolean(phoneSetup) }).catch(() => null);
     // SEPARATE awaits, each with its own failure story. Bundled in one
     // Promise.all, a transient badge-count failure (SQLite "database is
     // locked" under the dashboard's burst of parallel reads) rejected the
@@ -355,10 +361,14 @@ export default async function DashboardBlueprintLayout({
         limits={navLimits}
         limitsExempt={navLimitsExempt}
         handheldBanner={
-          trial && !onTrialPage ? (
+          emailFix?.state === "bounced" ? (
+            <EmailRibbon view={emailFix} only="dock" />
+          ) : trial && !onTrialPage ? (
             trialDismissed ? null : <TrialRibbon view={trial} isOwner={role === "OWNER"} orgId={organizationId ?? ""} only="dock" />
           ) : paymentFailed ? (
             <PaymentRibbon isOwner={role === "OWNER"} only="dock" />
+          ) : emailFix ? (
+            <EmailRibbon view={emailFix} only="dock" />
           ) : null
         }
         overviewNotice={
@@ -374,6 +384,7 @@ export default async function DashboardBlueprintLayout({
         {organizationId && <TrialWatchMount />}
         {trial && !onTrialPage && !trialDismissed && <TrialRibbon view={trial} isOwner={role === "OWNER"} orgId={organizationId ?? ""} />}
         {paymentFailed && !trial && <PaymentRibbon isOwner={role === "OWNER"} />}
+        {emailFix ? <EmailRibbon view={emailFix} /> : null}
         {autoWelcome && <AutoPlanWelcome view={autoWelcome} />}
         {announcements.length > 0 && <DashboardAnnouncementDismiss announcements={announcements} />}
         {customGate ?? children}

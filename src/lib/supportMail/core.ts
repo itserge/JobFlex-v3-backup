@@ -44,15 +44,19 @@
 // no-reply) opens nothing and is answered by nobody: at no-reply@ it is filed read under JobFlex/Auto, at support@ it is
 // left for a person. A LETTER THAT FAILED Google's own check of its sender (dmarc=fail) is parked, never believed.
 //
-// A BOUNCE (lib/supportMail/bounce) is never a ticket: the address that failed for good goes on the do-not-email list
-// (deps.bounced) and the report is filed read under JobFlex/Bounced.
+// A BOUNCE (lib/supportMail/bounce) — any letter from mailer-daemon / postmaster — is never a ticket, never a reply on
+// one and never read for a "stop": it is read before anything else. Since 2026-12-02 every recipient it names is
+// classed by its code: an address that does not exist (5.1.x, 5.2.1) goes on the undeliverable list (deps.bounced →
+// lib/mailBounce: nothing but a code or a password reset goes to it after that), every one is counted by code
+// (deps.bounceSeen — a 4.x.x is only counted), and the report is filed read under JobFlex/Bounced. One that cannot be
+// read as a report is left for a person, unread.
 
 import PostalMime from "postal-mime";
 import { REPLY_LIMITS, checkReply } from "@/lib/supportReply";
 import { emailAddressOf, htmlToText, isAutoReply, isPlusTicketAddress, refFromSubject, ticketFromPlusAddress, trimQuoted } from "@/lib/supportInbound";
 import { isStopReply } from "@/lib/mailBlockShared";
 import { doorOf, isOurAddress, isTeamDomain } from "@/lib/email/senders";
-import { isBounceSender, readBounce } from "./bounce";
+import { isBounceSender, readBounce, type BounceRecipient } from "./bounce";
 
 /** What the box says about a letter before its body is read. */
 export interface InboxLetter {
@@ -118,8 +122,11 @@ export interface InboxDeps {
   openTicket?(input: { door: Door; address: string; name: string | null; subject: string; body: string; messageId: string | null }): Promise<{ ticketId: string }>;
   /** "We've passed your message to JobFlex support" — once a day to one address. */
   acknowledge?(input: { address: string; ticketId: string; subject: string; messageId: string | null }): Promise<boolean>;
-  /** The address failed for good: on the do-not-email list when a letter of ours really went to it. */
+  /** The address does not exist (lib/supportMail/bounce "dead"): on the undeliverable list (lib/mailBounce) when a
+   *  letter of ours really went to it. */
   bounced?(input: { email: string; status: string; why: string }): Promise<boolean>;
+  /** Every recipient a report names, whatever its class — counted by code (a 4.x.x is only counted). */
+  bounceSeen?(input: BounceRecipient): Promise<void>;
 }
 
 export type LetterOutcome =
@@ -128,7 +135,7 @@ export type LetterOutcome =
   | { uid: number; outcome: "unmatched"; why: "bad-token" | "no-ticket" | "stranger" | "empty" | "ticket-gone" | "forged" }
   | { uid: number; outcome: "unsubscribed"; address: string }
   | { uid: number; outcome: "opened"; ticketId: string; door: Door; told: boolean }
-  | { uid: number; outcome: "bounce"; listed: number }
+  | { uid: number; outcome: "bounce"; listed: number; classes?: BounceRecipient["cls"][] }
   | { uid: number; outcome: "machine" }
   | { uid: number; outcome: "not-ours" };
 
@@ -143,6 +150,10 @@ export interface InboxReport {
   opened: number;
   /** Delivery reports filed. */
   bounces: number;
+  /** Addresses put on the undeliverable list (they do not exist). */
+  undeliverable: number;
+  /** Recipients of delay / 4.x.x reports: only counted. */
+  temporary: number;
   letters: LetterOutcome[];
 }
 
@@ -211,7 +222,7 @@ export function nameIn(from: string | null): string | null {
 }
 
 /** A delivery report: what it says, and the report filed. False when it is not one that can be read. */
-async function bounceLetter(port: InboxPort, deps: InboxDeps, letter: InboxLetter): Promise<{ listed: number } | null> {
+async function bounceLetter(port: InboxPort, deps: InboxDeps, letter: InboxLetter): Promise<{ listed: number; classes: BounceRecipient["cls"][] } | null> {
   const raw = await port.source(letter.uid);
   const parsed = await PostalMime.parse(raw);
   const part = (parsed.attachments ?? []).find((a) => /message\/delivery-status/i.test(a.mimeType));
@@ -225,9 +236,10 @@ async function bounceLetter(port: InboxPort, deps: InboxDeps, letter: InboxLette
   const report = readBounce({ status: status || null, text: parsed.text ?? "", failedHeader: letter.headers["x-failed-recipients"] });
   if (!report.isReport) return null;
   let listed = 0;
+  for (const r of report.all) await deps.bounceSeen?.(r)?.catch(() => undefined);
   for (const d of report.dead) if (deps.bounced && (await deps.bounced(d))) listed += 1;
   await port.bounced(letter.uid);
-  return { listed };
+  return { listed, classes: report.all.map((r) => r.cls) };
 }
 
 /** A letter that is nobody's ticket: does it ask to stop? Acted on when it does (true); remembered as looked at when
@@ -251,7 +263,7 @@ async function stopLetter(port: InboxPort, deps: InboxDeps, letter: InboxLetter,
 export async function processInbox(port: InboxPort, deps: InboxDeps, opts: { limit?: number; log?: (line: string) => void } = {}): Promise<InboxReport> {
   const log = opts.log ?? (() => {});
   const letters = await port.unseen(opts.limit ?? 25);
-  const report: InboxReport = { checked: letters.length, added: 0, dropped: 0, unmatched: 0, unsubscribed: 0, opened: 0, bounces: 0, letters: [] };
+  const report: InboxReport = { checked: letters.length, added: 0, dropped: 0, unmatched: 0, unsubscribed: 0, opened: 0, bounces: 0, undeliverable: 0, temporary: 0, letters: [] };
   const record = (o: LetterOutcome) => {
     report.letters.push(o);
     if (o.outcome === "added") report.added += 1;
@@ -259,7 +271,11 @@ export async function processInbox(port: InboxPort, deps: InboxDeps, opts: { lim
     else if (o.outcome === "unmatched") report.unmatched += 1;
     else if (o.outcome === "unsubscribed") report.unsubscribed += 1;
     else if (o.outcome === "opened") report.opened += 1;
-    else if (o.outcome === "bounce") report.bounces += 1;
+    else if (o.outcome === "bounce") {
+      report.bounces += 1;
+      report.undeliverable += o.listed;
+      report.temporary += (o.classes ?? []).filter((c) => c === "temporary").length;
+    }
   };
   const park = async (uid: number, why: Extract<LetterOutcome, { outcome: "unmatched" }>["why"]) => {
     await port.unmatched(uid);
@@ -318,7 +334,7 @@ export async function processInbox(port: InboxPort, deps: InboxDeps, opts: { lim
       // A delivery report, before anything else: it answers our letters and carries their refs.
       if (!fromUs && isBounceSender(sender)) {
         const b = await bounceLetter(port, deps, letter);
-        record(b ? { uid: letter.uid, outcome: "bounce", listed: b.listed } : { uid: letter.uid, outcome: "not-ours" });
+        record(b ? { uid: letter.uid, outcome: "bounce", listed: b.listed, classes: b.classes } : { uid: letter.uid, outcome: "not-ours" });
         continue;
       }
       const t = await ticketOf(letter, deps);
