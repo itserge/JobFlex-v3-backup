@@ -9,7 +9,7 @@ import {
 import { isOutsidePage } from "@/lib/outsidePages";
 import { TRAFFIC_EVENTS } from "@/lib/traffic-contract";
 import { trackTraffic } from "@/lib/traffic-client";
-import { bannerOff, bottomFloor, coversKept, noteConsentMoment, onceInApp, SEEN_KEY } from "./cookie-banner-place";
+import { bannerOff, bottomFloor, coversKept, mainButtonsUnder, noteConsentMoment, onceInApp, overlaps, SEEN_KEY } from "./cookie-banner-place";
 
 /* THE COOKIE STRIP (2026-09-09; by country 2026-09-30; for everyone — owner, 2026-11-30). Essential cookies are always
    on; Analytics (PostHog) and Marketing (the Meta Pixel) are the two choices. It opens by itself for every visitor,
@@ -21,9 +21,11 @@ import { bannerOff, bottomFloor, coversKept, noteConsentMoment, onceInApp, SEEN_
 
    IT NEVER STANDS IN THE WAY (most visitors come by phone from Facebook's and Instagram's own browsers): a strip, not
    a dialog — no film over the page, no scroll lock, the page under it stays live. It sits at the bottom, ABOVE
-   whatever already holds the bottom edge (a sticky bar, the sign-up sheet, the tab bar, a floating button), and goes
-   to the top of the screen where the bottom would cover the page's main button or there is no room above a sheet
-   (cookie-banner-place.ts). It steps aside while a phone's keyboard is up. It is `position: fixed`, so opening it
+   whatever already holds the bottom edge (a sticky bar, the sign-up sheet, the tab bar, a floating button). Where the
+   bottom would cover the page's main button (a landing's trial button at the foot of the first screen) it stands
+   right ABOVE that button, and keeps above it while the button is in its way; it goes to the top of the screen only
+   where neither is possible — a form's fields, no room above a sheet (cookie-banner-place.ts). It is never hidden for
+   want of a place (owner, 2026-12-01); it steps aside only while a phone's keyboard is up. It is `position: fixed`, so opening it
    moves nothing (no layout shift). Never shown to a robot, to an automated browser (the demo films' recorder), inside
    a frame, or on paper. Signed-in pages show it once (onceInApp).
    On a page for a contractor's client, a homeowner, a crew member or a partner (lib/outsidePages) there is no
@@ -38,6 +40,8 @@ const WIDE = 640;
 const EDGE = 8;
 /** The corner card's width, px (27rem): narrow enough to stand beside a centred trial button on a laptop. */
 const CARD = 432;
+/** Between the strip and the main button it stands above, px. */
+const GAP = 8;
 
 export function CookieBanner() {
   const pathname = usePathname();
@@ -52,6 +56,8 @@ export function CookieBanner() {
   const [placed, setPlaced] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const country = useRef("");
+  /** The main buttons the strip stood above at the last settle: it keeps above them while they are in its way. */
+  const above = useRef<Element[]>([]);
 
   useEffect(() => {
     // After paint, not during the effect: the cookies are a client-only fact and the server rendered it closed.
@@ -115,17 +121,47 @@ export function CookieBanner() {
       const floor = bottomFloor(el, l, r, vh);
       return { align, lift: Math.max(0, Math.round(vh - floor)), room: floor - h - 2 * EDGE >= EDGE, clear: !coversKept(el, l, r, floor - EDGE - h, floor - EDGE, outside) };
     };
+    /* Right above the page's main button(s): where the resting place would lie over a trial button, the lift that
+       stands the strip GAP px over it — null when that spot would cover anything else kept or leave the screen. */
+    const overMain = (align: "left" | "right") => {
+      const [l, r] = span(align);
+      let bottom = bottomFloor(el, l, r, vh) - EDGE;
+      const found: Element[] = [];
+      for (let i = 0; i < 3; i++) {
+        const hit = mainButtonsUnder(el, l, r, bottom - h, bottom);
+        if (!hit.length) break;
+        found.push(...hit);
+        bottom = Math.min(...hit.map((b) => b.getBoundingClientRect().top)) - GAP;
+      }
+      if (!found.length || bottom - h < EDGE || coversKept(el, l, r, bottom - h, bottom)) return null;
+      return { align, lift: Math.round(vh - EDGE - bottom), found };
+    };
     setDock((d) => {
       let next: Dock;
       if (settle) {
         const tries = (wide ? (["right", "left"] as const) : (["left"] as const)).map(at);
         const best = tries.find((t) => t.room && t.clear && t.lift === 0) ?? tries.find((t) => t.room && t.clear);
-        // No clear bottom corner: the top — on a wide screen the corner that covers no button (the logo's, as a rule).
+        // No clear bottom corner: right above the main button (not on a client's page — its own rule below) …
+        const rise = best || outside ? null : (tries.map((t) => (t.room ? overMain(t.align) : null)).find((x) => x) ?? null);
+        above.current = rise ? rise.found : [];
+        // … else the top — on a wide screen the corner that covers no button (the logo's, as a rule).
         const topClear = (align: "left" | "right") => { const [l, r] = span(align); return !coversKept(el, l, r, EDGE, EDGE + h, outside); };
-        next = best ? { side: "bottom", lift: best.lift, wide, align: best.align } : { side: "top", lift: 0, wide, align: !wide || topClear("left") || !topClear("right") ? "left" : "right" };
+        next = best
+          ? { side: "bottom", lift: best.lift, wide, align: best.align }
+          : rise
+            ? { side: "bottom", lift: rise.lift, wide, align: rise.align }
+            : { side: "top", lift: 0, wide, align: !wide || topClear("left") || !topClear("right") ? "left" : "right" };
       } else {
         const t = at(d.align);
-        next = { side: t.room ? d.side : "top", lift: t.lift, wide, align: d.align };
+        let lift = t.lift;
+        // Above the main button it settled over, while that button is still in its way (the first screen's scroll).
+        if (d.side === "bottom" && above.current.length) {
+          const [l, r] = span(d.align);
+          let bottom = vh - EDGE - t.lift;
+          for (const b of above.current) if (overlaps(b, l, r, bottom - h, bottom)) bottom = Math.min(bottom, b.getBoundingClientRect().top - GAP);
+          if (bottom - h >= EDGE) lift = Math.max(t.lift, Math.round(vh - EDGE - bottom));
+        }
+        next = { side: t.room ? d.side : "top", lift, wide, align: d.align };
         // A client's page: a button scrolled under the strip (Accept, Sign, Pay, the signature box) sends it to the
         // other edge if that one is clear — it changes sides only then, so it does not wander — and where both edges
         // hold a button it steps aside until the button has passed.

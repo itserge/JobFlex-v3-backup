@@ -1441,9 +1441,13 @@ corner. It is a strip, never a dialog: no scrim, no scroll lock, no close
 cross, and the page under it stays live. It is `position: fixed` and fades
 in, so it moves nothing. It stands at the bottom above whatever already
 holds that edge (a sticky bar, the sign-up sheet, the tab bar, a floating
-button) and goes to the top of the screen where the bottom would cover the
-page's main button or a form's fields, or a sheet leaves no room above it;
-it steps aside while a phone's keyboard is up. It finds its place by
+button); where the bottom would cover the page's main button (a landing's
+trial button at the foot of the first screen) it stands 8px above that
+button and keeps above it while the button is in its way, so the header and
+the promo line stay clear (owner, 2026-12-01). It goes to the top of the
+screen only where neither is possible — a form's fields, or a sheet that
+leaves no room above it. It is never hidden for want of a place; it steps
+aside only while a phone's keyboard is up. It finds its place by
 reading the page ([cookie-banner-place.ts](src/components/consent/cookie-banner-place.ts)),
 so no page positions it; a page may mark a block `data-cookie-keep` to be
 left uncovered. Its user-agent test is only "never show a robot the
