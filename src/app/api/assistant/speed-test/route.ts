@@ -3,11 +3,15 @@
 // admin's own company's records; each row comes back as it finishes (JSON lines), so the page fills while it runs —
 // a run takes about a minute. Nothing is changed, nothing is kept in a conversation, nothing counts toward a plan.
 // It carries its own auth — the middleware does not match /api — and refuses a request another site started.
+//
+// {test: "tools"} runs THE TOOL TEST instead (2026-12-02): every tool's example sentences asked with every tool
+// shown and with the fitted list — the model's first step only, nothing looked up, nothing changed — to count how
+// often it picks the right tool each way. About a minute, around ten cents of AI use.
 import { after, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { actorFor, actorForSession, type AssistantActor } from "@/lib/assistant/actor";
-import { runSpeedTest, type SpeedTestEvent } from "@/lib/assistant/bench";
+import { runSpeedTest, runToolTest, type SpeedTestEvent, type ToolTestEvent } from "@/lib/assistant/bench";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -43,7 +47,9 @@ export async function POST(req: Request) {
     actor = seat ? await actorFor(seat.organizationId, admin.id, "app") : null;
   }
   if (!actor) return NextResponse.json({ error: "Your admin account has no company of its own to ask about. Sign in to JobFlex as a company first." }, { status: 400 });
-  if (running) return NextResponse.json({ error: "A speed test is already running. Give it a minute." }, { status: 409 });
+  if (running) return NextResponse.json({ error: "A test is already running. Give it a minute." }, { status: 409 });
+  const asked = (await req.json().catch(() => null)) as { test?: unknown } | null;
+  const tools = asked?.test === "tools";
   running = true;
   const who = actor;
 
@@ -57,7 +63,7 @@ export async function POST(req: Request) {
       out.to = null;
     },
   });
-  const send = (ev: SpeedTestEvent) => {
+  const send = (ev: SpeedTestEvent | ToolTestEvent) => {
     if (!out.to) return;
     try {
       out.to.enqueue(encoder.encode(`${JSON.stringify(ev)}\n`));
@@ -67,11 +73,17 @@ export async function POST(req: Request) {
   };
   const work = (async () => {
     try {
-      const run = await runSpeedTest(who, send);
-      console.info(`[assistant] speed test by ${admin.id}: ${run.rows.length} rows on ${run.model}`);
-      send({ t: "done", run });
+      if (tools) {
+        const run = await runToolTest(who, send);
+        console.info(`[assistant] tool test by ${admin.id}: ${run.rows.length} rows on ${run.model}`);
+        send({ t: "done", run });
+      } else {
+        const run = await runSpeedTest(who, send);
+        console.info(`[assistant] speed test by ${admin.id}: ${run.rows.length} rows on ${run.model}`);
+        send({ t: "done", run });
+      }
     } catch (err) {
-      console.error(`[assistant] speed test failed: ${err instanceof Error ? err.message.slice(0, 300) : String(err)}`);
+      console.error(`[assistant] ${tools ? "tool" : "speed"} test failed: ${err instanceof Error ? err.message.slice(0, 300) : String(err)}`);
       send({ t: "error", error: err instanceof Error ? err.message.slice(0, 200) : "The test didn't run." });
     } finally {
       running = false;

@@ -19,7 +19,8 @@ import type { OperatorReadiness, ToolHealth } from "@/lib/assistant/health";
 import type { OperatorSpeed } from "@/lib/assistant/speedReport";
 import { SpeedCard } from "./speed-card";
 import { SpeedTestCard } from "./speed-test";
-import type { SpeedTestRun } from "@/lib/assistant/bench";
+import { ToolTestCard } from "./tool-test";
+import type { SpeedTestRun, ToolTestRun } from "@/lib/assistant/bench";
 import { Ic, shortDay } from "@/components/v3/admin-overview/admin-ui";
 import { useAdminMotion } from "@/components/v3/admin-overview/admin-motion";
 import s from "@/components/v3/admin-overview/admin-shared.module.css";
@@ -61,7 +62,7 @@ function StateChip({ t }: { t: ToolHealth }) {
   }
 }
 
-export function AdminAssistantContent({ data, last, speed, speedTest }: { data: OperatorReadiness; last: Last; speed: OperatorSpeed; speedTest: SpeedTestRun | null }) {
+export function AdminAssistantContent({ data, last, speed, speedTest, toolTest }: { data: OperatorReadiness; last: Last; speed: OperatorSpeed; speedTest: SpeedTestRun | null; toolTest: ToolTestRun | null }) {
   useAdminMotion();
   const [tools, setTools] = useState(data.tools);
   const [pending, startTransition] = useTransition();
@@ -151,6 +152,8 @@ export function AdminAssistantContent({ data, last, speed, speedTest }: { data: 
       <SpeedCard speed={speed} />
 
       <SpeedTestCard last={speedTest} />
+
+      <ToolTestCard last={toolTest} />
 
       {data.warnings.length ? (
         <div className="card">

@@ -178,6 +178,10 @@
   text-align: right;
   white-space: nowrap;
 }
+/* …and that line may fold under its time ("1 round · ahead · 14 tools · 62% less"). */
+:global(.jf-blueprint .content) .cWay .toolId {
+  white-space: normal;
+}
 :global(.jf-blueprint .content) .cLooked {
   width: 22%;
   font-size: 11px;

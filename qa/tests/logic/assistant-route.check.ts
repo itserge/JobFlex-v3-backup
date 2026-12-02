@@ -9,8 +9,8 @@
 import "../_lib/_server-only";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AHEAD_TOOLS, FEW_GROUPS, SPEED_TEST_ASKS, SPEED_TEST_WAYS, addDays, aheadAsks, lookAhead, plainAsk, routeFor, sameLookups, summarizeSpeedTest, weekdayOf, type SpeedTestRow } from "../../../src/lib/assistant/route";
-import { TOOLS } from "../../../src/lib/assistant/tools";
+import { AHEAD_GROUPS, AHEAD_TOOLS, CORE_GROUPS, FRESH_MS, GROUPS, GROUP_ABOUT, HEAVY_GROUPS, MORE_TOOLS, freshKinds, SPEED_TEST_ASKS, SPEED_TEST_WAYS, addDays, aheadAsks, fitGroups, groupsAsked, lookAhead, moreToolsPrompt, plainAsk, routeFor, sameLookups, summarizeSpeedTest, summarizeToolTest, toolTestDiffs, toolsFor, weekdayOf, widen, type Group, type SpeedTestRow, type ToolTestRow } from "../../../src/lib/assistant/route";
+import { TOOLS, TOOL_GROUPS } from "../../../src/lib/assistant/tools";
 import { parsePrefs } from "../../../src/lib/assistant/prefs";
 
 let bad = 0;
@@ -124,12 +124,8 @@ const WED = "2026-12-02";
   check("both ways looked up the same thing, whatever the order or the repeats", sameLookups(row({ tools: ["find", "today"] }), row({ way: "short", tools: ["today", "find", "today"] })) === true && sameLookups(row({ tools: ["today"] }), row({ way: "short", tools: ["company_pulse"] })) === false && sameLookups(row({}), undefined) === null && sameLookups(row({ ok: false }), row({ way: "short" })) === null);
   check("the test's questions: eight, each a look-up, and those marked short are ones the short way recognises", SPEED_TEST_ASKS.length === 8 && SPEED_TEST_ASKS.every((a) => (lookAhead(a.say, WED) !== null) === a.short), SPEED_TEST_ASKS.filter((a) => (lookAhead(a.say, WED) !== null) !== a.short));
   check("…one of them is left for the model to read, on purpose", SPEED_TEST_ASKS.filter((a) => !a.short).length === 1);
-  // The third way: the long way with only the look-up tools shown — a measurement, never a way a real request takes.
-  const fewTools = TOOLS.filter((t) => FEW_GROUPS.includes(t.card.group));
-  check("the test's three ways, and the few-tools way shows the look-ups and the reminders only", SPEED_TEST_WAYS.join(",") === "all,short,few" && fewTools.length >= 10 && fewTools.length <= 20 && fewTools.every((t) => t.card.group === "lookups" || t.card.group === "reminders"), fewTools.length);
-  const need = SPEED_TEST_ASKS.map((a) => lookAhead(a.say, WED)?.tool).filter((x): x is string => Boolean(x));
-  check("…and every question the test asks can be answered with them", need.every((n) => fewTools.some((t) => t.name === n)) && fewTools.some((t) => t.name === "schedule"), need.filter((n) => !fewTools.some((t) => t.name === n)));
-  check("one round of the model and what it read are told per way", summarizeSpeedTest(rows, "all").roundMs === 1450 && summarizeSpeedTest(rows, "short").roundMs === 2900 && summarizeSpeedTest(rows, "all").roundTokens === 35000 && summarizeSpeedTest([row({ way: "few", modelMs: 1200, rounds: 2, promptTokens: 9000 })], "few").roundMs === 600, { all: summarizeSpeedTest(rows, "all"), short: summarizeSpeedTest(rows, "short") });
+  check("the test's three ways: the long one, the short one, and the short one with a fitted tool list", SPEED_TEST_WAYS.join(",") === "all,short,fit");
+  check("one round of the model and what it read are told per way", summarizeSpeedTest(rows, "all").roundMs === 1450 && summarizeSpeedTest(rows, "short").roundMs === 2900 && summarizeSpeedTest(rows, "all").roundTokens === 35000 && summarizeSpeedTest([row({ way: "fit", modelMs: 1200, rounds: 2, promptTokens: 9000 })], "fit").roundMs === 600, { all: summarizeSpeedTest(rows, "all"), short: summarizeSpeedTest(rows, "short") });
 }
 
 // ── the glue, read from the source ──
@@ -145,17 +141,101 @@ const WED = "2026-12-02";
   check("a numbered reply to the briefing is never guessed at", /route === "short" && !picked && Date\.now\(\) > aheadOffUntil/.test(engine));
   check("refused by the API with a look-up made ahead: asked again without it, and the short way rests — nothing is held against the model", /messages\.splice\(aheadAt, 2\);\s+aheadAt = -1;\s+aheadOffUntil = Date\.now\(\) \+ NEW_BRAIN_REST_MS;/.test(engine) && /got \?\?= await ladder\(\);/.test(engine));
   check("the model is told a look-up may already be there, among the rules that never change", engine.indexOf("A look-up may already have been made for this request") > 0 && engine.indexOf("A look-up may already have been made for this request") < engine.indexOf("capabilityPrompt(tools),"));
-  check("the getting-ready call opens with the same words as the turn", /systemPrompt\(actor, new Date\(\), null, \[\], live, "", true, \{ words: prefs\?\.words \?\? \[\], short: way\.route === "short" \}\)/.test(engine));
-  check("the trace says which way a request took", /engine: route === "short" \? \(aheadAt >= 0 \? "short\+ahead" : "short"\) : engine/.test(engine));
+  check("the getting-ready call opens with the same words as the turn", /systemPrompt\(actor, new Date\(\), null, \[\], shown, "", true, \{ words: prefs\?\.words \?\? \[\], short: way\.route === "short", more: groups \? moreToolsPrompt\(groups\) : "" \}\)/.test(engine));
+  check("the trace says which way a request took", /engine: `\$\{route === "short" \? \(aheadAt >= 0 \? "short\+ahead" : "short"\) : engine\}\$\{fit \? "\+fit" : ""\}`/.test(engine));
   check("several look-ups at once stay on when the new brain is the platform's own model", /const several = fast && \(newBrain \|\| isGpt6\(resolved\)\) \? newBrainParallel : false;/.test(engine) && /if \(!newBrain\) throw err;/.test(engine));
   check("the other settings form keeps the pick", /voice: before\.voice,\s+route: before\.route,/.test(actions));
   // The speed test changes nothing.
-  check("the few-tools way is the test's alone: a real request never takes it", !/FEW_GROUPS|"few"/.test(engine) && /return way === "few" \? all\.filter\(\(t\) => FEW_GROUPS\.includes\(t\.card\.group\)\) : all;/.test(bench));
-  check("a test keeps nothing in a conversation and plans no change", !/assistantMessage|assistantAction|handleTurn|checkPlanLimit/.test(bench) && /const change = msg\.tool_calls\.find\(\(c\) => toolNamed\(c\.function\.name\)\?\.kind !== "read"\);\s+if \(change\) \{/.test(bench));
-  check("…it asks through the turn's own pieces: the same prompt, definitions and gate", /import \{ callTool, openAiToolsFor, systemPrompt \} from "@\/lib\/assistant\/engine";/.test(bench));
+  check("the test's fitted way asks as the engine does: the same groups, the same more_tools, the same prompt", /show\(fitGroups\(say, \{ ahead: row\.ahead \}\)\);/.test(bench) && /const tools = groups \? fittedDefs\(shown, groups\) : openAiToolsFor\(all\);/.test(bench) && /more: groups \? moreToolsPrompt\(groups\) : ""/.test(bench));
+  check("a test keeps nothing in a conversation and plans no change", !/assistantMessage|assistantAction|handleTurn|checkPlanLimit/.test(bench) && /const change = msg\.tool_calls\.find\(\(c\) => c\.function\.name !== MORE_TOOLS && toolNamed\(c\.function\.name\)\?\.kind !== "read"\);\s+if \(change\) \{/.test(bench));
+  check("…it asks through the turn's own pieces: the same prompt, definitions and gate", /import \{ callTool, fittedDefs, openAiToolsFor, systemPrompt \} from "@\/lib\/assistant\/engine";/.test(bench));
   check("…only the numbers of the last run are kept, in one row", /SPEED_TEST_KEY = "assistant:speedtest:last"/.test(bench) && !/content: msg\.content[^,]*\}\s*;?\s*\n\s*run/.test(bench));
   check("the test is a platform admin's, from this site, one at a time", /requirePlatformAdmin\(\)/.test(route) && /if \(!sameSite\(req\)\)/.test(route) && /if \(running\) return NextResponse\.json\(/.test(route));
   check("…and reads only the admin's own company", /if \(actor && actor\.userId !== admin\.id\) actor = null;/.test(route) && /where: \{ userId: admin\.id, organization: \{ deletedAt: null \} \}/.test(route));
+}
+
+// ── only the tools a request needs (2026-12-02: a round takes 1.41 s with every tool shown, 0.67 s with 14) ──
+{
+  check("the groups are the tools' own, in their order", GROUPS.join(",") === TOOL_GROUPS.join(","));
+  check("every group is either always shown or one of the three heavy ones", [...CORE_GROUPS, ...HEAVY_GROUPS].sort().join(",") === [...GROUPS].sort().join(",") && CORE_GROUPS.every((g) => !(HEAVY_GROUPS as readonly string[]).includes(g)) && HEAVY_GROUPS.join(",") === "people,estimates,projects");
+  check("after a look-up made ahead only the look-ups are shown", AHEAD_GROUPS.join(",") === "lookups,reminders" && fitGroups("which projects are behind", { ahead: true }).join(",") === "lookups,reminders");
+  const heavy = (say: string, ctx = {}) => fitGroups(say, ctx).filter((g) => (HEAVY_GROUPS as readonly string[]).includes(g)).join(",");
+  check("a request that points at nothing heavy is shown the small groups — every one of them", heavy("what's on tomorrow") === "" && heavy("tell everybody we start at 7") === "" && CORE_GROUPS.every((g) => fitGroups("hello").includes(g)));
+  check("the words point at the heavy groups", heavy("build a 12 by 16 deck with a roof") === "estimates" && heavy("add a client John Lee, phone 206-555-0101") === "people" && heavy("the footings on the Smith deck are done") === "estimates,projects" && heavy("price a new furnace at 14 Oak St, Tacoma WA") === "estimates" && heavy("here's the address: 14 Oak St, Tacoma WA") === "people,estimates");
+  check("…so does a read-back still open, the conversation's records, and estimates built lately", heavy("yes go ahead", { awaitingGroup: "projects" }) === "projects" && heavy("call him", { kinds: ["client"] }) === "people" && heavy("mark it done", { kinds: ["project"] }) === "projects" && heavy("make it 14 wide", { builtLately: true }) === "estimates" && heavy("send it", { builtLately: true }) === "estimates");
+  const at = (minsAgo: number) => new Date(Date.parse("2026-12-02T20:00:00Z") - minsAgo * 60_000).toISOString();
+  check("the conversation's records count for fifteen minutes: a client looked up this morning points at nothing now", FRESH_MS === 15 * 60_000 && freshKinds([{ kind: "client", at: at(3) }, { kind: "project", at: at(40) }, { kind: "client", at: at(1) }], Date.parse("2026-12-02T20:00:00Z")).join(",") === "client" && freshKinds([{ kind: "project", at: at(16) }], Date.parse("2026-12-02T20:00:00Z")).length === 0);
+  // Every tool's own example sentences: its group is shown without the extra step.
+  const byName = new Map(TOOLS.map((t) => [t.name, t]));
+  const missed: string[] = [];
+  let shownSum = 0;
+  let n = 0;
+  for (const t of TOOLS) {
+    for (const smp of t.card.samples) {
+      n++;
+      const g = fitGroups(smp.say);
+      shownSum += TOOLS.filter((x) => g.includes(x.card.group as Group)).length;
+      if (!g.includes(t.card.group as Group)) missed.push(`${t.name}: ${smp.say}`);
+    }
+  }
+  check("every tool's own example sentence has its group shown — none needs the extra step", missed.length === 0 && n > 100, missed);
+  check("…and the list is shorter all the same: on average well under two thirds of the tools", shownSum / n < TOOLS.length * 0.66, Math.round(shownSum / n));
+  const core = TOOLS.filter((t) => CORE_GROUPS.includes(t.card.group as Group)).length;
+  check("the small groups together are about a third of the tools", core >= 25 && core <= 40, core);
+  check("a look-up made ahead's own tool is every one a known read tool (it stays shown whatever its group)", AHEAD_TOOLS.every((name) => byName.get(name)?.kind === "read"));
+
+  const more = moreToolsPrompt(["lookups", "reminders"]);
+  check("the prompt lists every group not shown, with what it is for, and the tool that brings it in", GROUPS.filter((g) => g !== "lookups" && g !== "reminders").every((g) => more.includes(`- ${g}: ${GROUP_ABOUT[g]}`)) && !more.includes("- lookups:") && more.includes(MORE_TOOLS) && /Never say you can't do something a group below covers/.test(more));
+  check("nothing hidden: nothing said", moreToolsPrompt([...GROUPS]) === "");
+  check("every group says what it holds", GROUPS.every((g) => GROUP_ABOUT[g].length > 15));
+  check("what the model asks for: the groups it named; anything else means all of them", groupsAsked({ groups: ["projects", "people"] }).join(",") === "projects,people" && groupsAsked({ groups: ["projects", "billing"] }).length === GROUPS.length && groupsAsked({}).length === GROUPS.length && groupsAsked(null).length === GROUPS.length && groupsAsked({ groups: [] }).length === GROUPS.length);
+
+  check("asked for a group not shown: it is added to what was shown, nothing else", widen(["lookups", "reminders"], ["projects"], false).join(",") === "lookups,reminders,projects");
+  check("asked for what it already had, or asked a second time: everything is shown — it can never go round in circles", widen([...CORE_GROUPS], ["crew"], false).length === GROUPS.length && widen(["lookups", "reminders"], ["projects"], true).length === GROUPS.length && moreToolsPrompt(widen([...CORE_GROUPS], ["crew"], false)) === "");
+  check("the fitted list is OFF until switched on, and only ever the new engine's", toolsFor("new", null) === "all" && toolsFor("new", "fit") === "fit" && toolsFor("new", "all") === "all" && toolsFor("classic", "fit") === "all");
+  check("the pick is kept with the person's other switches", parsePrefs('{"tools":"fit"}').tools === "fit" && parsePrefs('{"tools":"few"}').tools === null && parsePrefs("{}").tools === null);
+}
+
+// ── the tool test's arithmetic ──
+{
+  const t = (over: Partial<ToolTestRow>): ToolTestRow => ({ say: "s", expect: "find", way: "all", got: ["find"], more: false, shown: 102, right: true, note: null, ...over });
+  const rows = [
+    t({}),
+    t({ way: "fit", shown: 33 }),
+    t({ say: "a", expect: "set_stage", got: ["set_stage"] }),
+    t({ say: "a", expect: "set_stage", way: "fit", got: ["find"], right: false, shown: 43 }),
+    t({ say: "b", expect: "inbox", got: [], right: false }),
+    t({ say: "b", expect: "inbox", way: "fit", got: ["inbox"], more: true, shown: 33 }),
+    t({ say: "c", expect: "change_deck", got: [], right: false }),
+    t({ say: "c", expect: "change_deck", way: "fit", got: [], right: false, shown: 33 }),
+  ];
+  const all = summarizeToolTest(rows, "all");
+  const fit = summarizeToolTest(rows, "fit");
+  check("each way is counted on its own: how often right, how often it asked for more, how many tools it was shown", all.n === 4 && all.right === 2 && fit.n === 4 && fit.right === 2 && fit.more === 1 && all.shown === 102 && fit.shown === 33, { all, fit });
+  const diffs = toolTestDiffs(rows);
+  check("the differences: first what only every-tool got right, then what only fewer got right, then what neither did", diffs.map((d) => `${d.say}:${d.rightWith}`).join(",") === "a:all,b:fit,c:neither", diffs.map((d) => `${d.say}:${d.rightWith}`));
+  check("…a sentence both got right is not a difference, and what each picked is told", diffs.every((d) => d.say !== "s") && diffs[0].all.join() === "set_stage" && diffs[0].fit.join() === "find" && diffs[1].more === true);
+}
+
+// ── the fitted list's glue, read from the source ──
+{
+  const engine = src("src/lib/assistant/engine.ts");
+  const bench = src("src/lib/assistant/bench.ts");
+  const route = src("src/app/api/assistant/speed-test/route.ts");
+  check("the list is fitted only for the new engine with the switch on, after every gate and after a look-up made ahead", /if \(fit && fast\) \{/.test(engine) && engine.indexOf("if (fit && fast) {") > engine.indexOf("const ahead = route === \"short\"") && /fit = way\.tools === "fit";/.test(engine));
+  check("…from the words, an open read-back, the conversation's records and estimates built lately", /const fresh = freshKinds\(workset, now\.getTime\(\)\);\s+show\(fitGroups\(`\$\{ask\} \$\{heard \?\? ""\}`, \{ ahead: aheadAt >= 0, awaitingGroup, kinds: fresh, builtLately: built\.length > 0 && fresh\.includes\("proposal"\) \}\)\);/.test(engine));
+  check("a look-up made ahead's own tool stays shown, whatever its group", /shown = live\.filter\(\(t\) => groups\.includes\(t\.card\.group as Group\) \|\| t === aheadKept\);/.test(engine) && /aheadKept = aheadTool;/.test(engine));
+  check("more_tools is answered by the engine itself — before any step is shown, and it changes nothing in JobFlex", engine.indexOf("if (shownGroups && call.function.name === MORE_TOOLS) {") > 0 && engine.indexOf("if (shownGroups && call.function.name === MORE_TOOLS) {") < engine.indexOf("step(round, idOf(i), call.function.name);") && !/name: MORE_TOOLS[\s\S]{0,400}db\./.test(engine));
+  check("…the groups it named are added to what is shown, the prompt is told again, and the round is given back", /show\(widen\(before, asked, widened\)\);\s+messages\[0\] = \{ role: "system", content: sys\(\) \};\s+widened = true;/.test(engine) && /round < MAX_ROUNDS \+ \(widened \? 1 : 0\)/.test(engine));
+  check("the model is offered more_tools only while something is hidden", /return hidden\.length \? \[\.\.\.openAiToolsFor\(shown\), moreToolsDef\(hidden\)\] : openAiToolsFor\(shown\);/.test(engine));
+  check("the prompt's rule changes with it: ask for the group before saying it can't be done", /call \$\{MORE_TOOLS\} for the group that covers it/.test(engine) && /fast\?\.more \? fast\.more : ""/.test(engine));
+  check("the trace says a request's tool list was fitted", /\$\{fit \? "\+fit" : ""\}/.test(engine));
+  check("the getting-ready call opens as a fitted request does", /const groups = way\.tools === "fit" && way\.engine === "new" \? fitGroups\(""\) : null;/.test(engine));
+  // The tool test runs nothing.
+  const pick = /async function pickOnce[\s\S]*?\n}\n/.exec(bench)?.[0] ?? "";
+  check("the tool test is the model's first step only: it runs no tool — not a look-up, not a change", pick.length > 400 && !/callTool|\.run\(|\.plan\(|\.execute\(/.test(pick) && /for \(let step = 0; step < 2; step\+\+\)/.test(pick));
+  check("…a few sentences at a time, every live tool's own examples, both ways", /TOOL_TEST_AT_ONCE = 6/.test(bench) && /live\.flatMap\(\(t\) => t\.card\.samples\.map\(\(smp\) => \(\{ say: smp\.say, expect: t\.name \}\)\)\)/.test(bench));
+  check("the same route runs either test, behind the same gate and the same one-at-a-time lock", /const tools = asked\?\.test === "tools";/.test(route) && /if \(tools\) \{\s+const run = await runToolTest\(who, send\);/.test(route) && route.indexOf("requirePlatformAdmin()") < route.indexOf("runToolTest(who, send)"));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

@@ -89,9 +89,9 @@ export function AssistantSettings({ mobile = false }: { mobile?: boolean }) {
 
   const savePrefs = (next: AssistantPrefs) => run(async () => setView(await setAssistantPrefs(next)));
   /** The speed test: the engine picked, with the words as they stand in the box. */
-  const saveSpeed = (engine: "new" | "classic", voice?: "live" | "classic", route?: "short" | "all") =>
+  const saveSpeed = (engine: "new" | "classic", voice?: "live" | "classic", route?: "short" | "all", tools?: "fit" | "all") =>
     run(async () => {
-      const next = await setAssistantSpeed({ engine, words: wordsDraft ?? view?.speed?.words.join("\n") ?? "", ...(voice ? { voice } : {}), ...(route ? { route } : {}) });
+      const next = await setAssistantSpeed({ engine, words: wordsDraft ?? view?.speed?.words.join("\n") ?? "", ...(voice ? { voice } : {}), ...(route ? { route } : {}), ...(tools ? { tools } : {}) });
       setView(next);
       setWordsDraft(null);
     });
@@ -197,6 +197,20 @@ export function AssistantSettings({ mobile = false }: { mobile?: boolean }) {
                     Short way on
                   </button>
                   <button type="button" className={!view.speed.shortWay ? s.primary : s.secondary} aria-pressed={!view.speed.shortWay} disabled={busy} data-operator-route="all" onClick={() => saveSpeed("new", undefined, "all")}>
+                    Off
+                  </button>
+                </div>
+                <p className={s.rowMain}>Fewer tools</p>
+                <p className={s.rowSub}>
+                  {view.speed.fewTools
+                    ? "On: the AI is shown only the tools a request seems to need, and asks for more when none fits. Each step of its thinking is shorter. If it ever says it can't do something it used to do, switch this off and tell us."
+                    : "Off: the AI is shown every tool on every request, as before. Slower, and the safe choice until the tool test in Admin → AI Operator has been looked at."}
+                </p>
+                <div className={s.actions} role="group" aria-label="Operator fewer tools">
+                  <button type="button" className={view.speed.fewTools ? s.primary : s.secondary} aria-pressed={view.speed.fewTools} disabled={busy} data-operator-tools="fit" onClick={() => saveSpeed("new", undefined, undefined, "fit")}>
+                    Fewer tools on
+                  </button>
+                  <button type="button" className={!view.speed.fewTools ? s.primary : s.secondary} aria-pressed={!view.speed.fewTools} disabled={busy} data-operator-tools="all" onClick={() => saveSpeed("new", undefined, undefined, "all")}>
                     Off
                   </button>
                 </div>
