@@ -55,7 +55,8 @@
 //   refuseChat:[models], refuseParallel:bool} makes a model answer 404 (or 400 for the keywords / the several-at-once),
 //   and GET /__fake/ears reads it all back — so a check can see the ladder fall a step at a time.
 //   {refuseAhead:true} (2026-12-02, the short way) answers 400 to a request that carries a look-up the engine made
-//   ahead (tool_call_id "ahead_0"); every kept chat says whether it carried one (`ahead`).
+//   ahead (tool_call_id "ahead_0"); every kept chat says whether it carried one (`ahead`) and how many tools it
+//   was shown (`tools` — the speed test's few-tools way shows only the look-ups).
 //   {queue:[…]} gives the takes their words one by one and silence ("") after the last — a quiet room on timed
 //   takes; {delayMs} is how long a take is being written down.
 //   A turn told as it happens (2026-11-22, lib/assistant/stream): a chat completion asked with stream:true is the
@@ -76,7 +77,7 @@ import { readBudgetText } from "../../src/lib/projectBudgetImport";
 
 const PORT = Number(process.env.FAKE_OPENAI_PORT || 4601);
 /** The Operator's new engine on the stand: what the ears "hear", which models refuse, and what was asked of them. */
-const ears: { text: string; queue: string[] | null; delayMs: number; refuse: string[]; refuseKeywords: boolean; refuseChat: string[]; refuseParallel: boolean; refuseStream: boolean; refuseAhead: boolean; pieceMs: number; heard: Array<{ model: string; languages: string[]; language: string | null; keywords: string[]; prompt: boolean }>; chats: Array<{ model: string; effort: string | null; parallel: boolean | null; temperature: number | null; systemStart: string; stream: boolean; maxTokens: number | null; ahead: boolean }> } = {
+const ears: { text: string; queue: string[] | null; delayMs: number; refuse: string[]; refuseKeywords: boolean; refuseChat: string[]; refuseParallel: boolean; refuseStream: boolean; refuseAhead: boolean; pieceMs: number; heard: Array<{ model: string; languages: string[]; language: string | null; keywords: string[]; prompt: boolean }>; chats: Array<{ model: string; effort: string | null; parallel: boolean | null; temperature: number | null; systemStart: string; stream: boolean; maxTokens: number | null; ahead: boolean; tools: number }> } = {
   text: "How many proposals are waiting?",
   queue: null,
   delayMs: 0,
@@ -1471,7 +1472,7 @@ http
             const system = (body.messages ?? []).find((m) => m.role === "system");
             // The short way (2026-12-02, lib/assistant/route): a request that carries a look-up made ahead by the engine.
             const ahead = (body.messages ?? []).some((m) => (m as { tool_call_id?: unknown }).tool_call_id === "ahead_0");
-            ears.chats.push({ model: body.model ?? "", effort: body.reasoning_effort ?? null, parallel: body.parallel_tool_calls ?? null, temperature: body.temperature ?? null, systemStart: typeof system?.content === "string" ? system.content.slice(0, 60) : "", stream: body.stream === true, maxTokens: body.max_completion_tokens ?? null, ahead });
+            ears.chats.push({ model: body.model ?? "", effort: body.reasoning_effort ?? null, parallel: body.parallel_tool_calls ?? null, temperature: body.temperature ?? null, systemStart: typeof system?.content === "string" ? system.content.slice(0, 60) : "", stream: body.stream === true, maxTokens: body.max_completion_tokens ?? null, ahead, tools: body.tools.length });
             if (ears.chats.length > 200) ears.chats.shift();
             if (ears.refuseChat.includes(body.model ?? "")) {
               res.statusCode = 404;

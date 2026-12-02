@@ -2,9 +2,10 @@ import "server-only";
 // THE SPEED TEST (2026-12-02, part 2 of the owner's speed brief: "for every optimized operation show the real speed
 // before and after … do not claim a speed-up without measurements").
 //
-// Eight everyday questions (lib/assistant/route SPEED_TEST_ASKS), each asked twice with the real AI model and the
-// company's real records: the long way — the model picks the look-up, then words the answer — and the short way,
-// where a plainly simple look-up is made ahead and the model is asked once. Both ways use the turn's own pieces: the
+// Eight everyday questions (lib/assistant/route SPEED_TEST_ASKS), each asked three ways with the real AI model and
+// the company's real records: the long way — the model picks the look-up, then words the answer; the short way,
+// where a plainly simple look-up is made ahead and the model is asked once; and the long way again with only the
+// look-up tools shown (`few`) — asked by the test alone, to measure what a smaller tool list would save. Both ways use the turn's own pieces: the
 // same prompt, the same tool definitions, the same gate before every look-up (engine systemPrompt, openAiToolsFor,
 // callTool). What comes back is times and names: how long, how many rounds, which look-ups, how many tokens.
 //
@@ -21,7 +22,7 @@ import { toolNamed, type AnyTool, type ToolContext } from "@/lib/assistant/tools
 import { NEW_BRAIN_MODEL, brainOptions } from "@/lib/assistant/words";
 import { newAssembler, type StreamChunk } from "@/lib/assistant/stream";
 import { dayOf } from "@/lib/assistant/shared";
-import { AHEAD_TOOLS, SPEED_TEST_ASKS, lookAhead, type OperatorRoute, type SpeedTestRow } from "@/lib/assistant/route";
+import { AHEAD_TOOLS, FEW_GROUPS, SPEED_TEST_ASKS, SPEED_TEST_WAYS, lookAhead, type SpeedTestRow, type SpeedTestWay } from "@/lib/assistant/route";
 
 export const SPEED_TEST_KEY = "assistant:speedtest:last";
 const MAX_ROUNDS = 3;
@@ -39,11 +40,17 @@ const refused = (err: unknown): boolean => {
   return status === 400 || status === 403 || status === 404;
 };
 
+/** The tools a way shows the model: every live one — or, the `few` way, only the look-ups (route FEW_GROUPS). */
+function toolsFor(way: SpeedTestWay, all: readonly AnyTool[]): readonly AnyTool[] {
+  return way === "few" ? all.filter((t) => FEW_GROUPS.includes(t.card.group)) : all;
+}
+
 /** One question, one way. Never throws: a failure is the row's own note. */
-async function askOnce(actor: AssistantActor, say: string, way: OperatorRoute, model: string, live: readonly AnyTool[]): Promise<SpeedTestRow> {
+async function askOnce(actor: AssistantActor, say: string, way: SpeedTestWay, model: string, all: readonly AnyTool[]): Promise<SpeedTestRow> {
   const now = new Date();
   const ctx: ToolContext = { actor, now };
-  const row: SpeedTestRow = { say, way, ok: true, ms: 0, firstWordMs: null, modelMs: 0, rounds: 0, tools: [], promptTokens: 0, cachedTokens: 0, ahead: false, note: null };
+  const live = toolsFor(way, all);
+  const row: SpeedTestRow = { say, way, shown: live.length, ok: true, ms: 0, firstWordMs: null, modelMs: 0, rounds: 0, tools: [], promptTokens: 0, cachedTokens: 0, ahead: false, note: null };
   const t0 = performance.now();
   let modelMs = 0;
   try {
@@ -131,23 +138,28 @@ async function testModel(): Promise<string> {
 export async function runSpeedTest(actor: AssistantActor, tell: (ev: SpeedTestEvent) => void): Promise<SpeedTestRun> {
   if (!isOpenAIEnabled()) throw new Error("There is no AI key on this server.");
   const [model, live] = await Promise.all([testModel(), modelTools()]);
-  tell({ t: "start", model, asks: SPEED_TEST_ASKS.length * 2 });
-  await getOpenAI()
-    .chat.completions.create({
-      model,
-      ...brainOptions(model),
-      messages: [
-        { role: "system", content: systemPrompt(actor, new Date(), null, [], live, "", false, { words: [], short: false }) },
-        { role: "user", content: "Hello." },
-      ],
-      tools: openAiToolsFor(live),
-      tool_choice: "auto",
-      max_completion_tokens: 16,
-    })
-    .catch(() => null);
+  tell({ t: "start", model, asks: SPEED_TEST_ASKS.length * SPEED_TEST_WAYS.length });
+  // (the short way's opening differs from the long way's by one rule, and the few-tools way by its tools: each is
+  // readied, so no way's first question pays for being first)
+  for (const way of SPEED_TEST_WAYS) {
+    const shown = toolsFor(way, live);
+    await getOpenAI()
+      .chat.completions.create({
+        model,
+        ...brainOptions(model),
+        messages: [
+          { role: "system", content: systemPrompt(actor, new Date(), null, [], shown, "", false, { words: [], short: way === "short" }) },
+          { role: "user", content: "Hello." },
+        ],
+        tools: openAiToolsFor(shown),
+        tool_choice: "auto",
+        max_completion_tokens: 16,
+      })
+      .catch(() => null);
+  }
   const rows: SpeedTestRow[] = [];
   for (const a of SPEED_TEST_ASKS) {
-    for (const way of ["all", "short"] as const) {
+    for (const way of SPEED_TEST_WAYS) {
       const row = await askOnce(actor, a.say, way, model, live);
       rows.push(row);
       tell({ t: "row", row });
