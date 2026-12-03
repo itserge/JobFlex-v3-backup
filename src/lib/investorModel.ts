@@ -1082,6 +1082,65 @@ export function afterPayingFact(f: InvestorFigures): { value: string; note: stri
   return { value: dollars(now.netCents), note: `per customer, after what they have paid · ${win}, less ${dollars(whole(now.grossCents) - whole(now.netCents))} paid back each${notRead}` };
 }
 
+/** BREAK-EVEN ON A CUSTOMER (owner, 2026-12-03: "add the average paying customer number and make a green highlighted
+ *  banner: how many days, or 2 months, or a month and a half, to break even with the customer — he covers our cost
+ *  for this customer in a certain period of time"). What the ads' customers pay a month on average, and how long one
+ *  that keeps paying takes to cover what is left of their cost (the counted cost less what they have paid) — and the
+ *  whole cost, from the first payment. A month is 30 days, as everywhere here. Churn is not in it: it is the time
+ *  for a customer who keeps paying, and the words say so. */
+export interface SubscriptionAverage {
+  /** What one of the ads' customers paying today pays a month, on average, and how many it is the average of. */
+  avgMonthlyCents: number;
+  customers: number;
+  /** "stripe" = what Stripe bills each of them a month today; "plan" = their plan prices, Stripe not read. */
+  basis: "stripe" | "plan";
+  /** Of them, the ones on the plans new sign-ups get today (Base + Tools): what THEY pay a month on average — what a
+   *  customer won now pays, where the average over everyone still carries the earlier, cheaper plans (owner,
+   *  2026-12-03: "should be over $100"). Absent or 0 customers = none yet. */
+  newPlans?: { avgMonthlyCents: number; customers: number } | null;
+}
+export interface CustomerBreakEven extends SubscriptionAverage {
+  /** What a customer cost to win (counted, on the trials that are over), and what is left of it after what they paid. */
+  winCents: number;
+  leftCents: number;
+  /** Days for one that keeps paying to cover what is left (0 = covered already), and the whole cost from the first payment. */
+  toGoDays: number;
+  fromWonDays: number;
+  /** The whole cost at what the new plans' customers pay; null = nobody on them, or everybody is. */
+  newPlansFromWonDays: number | null;
+}
+/** null = no customer counted yet, or nobody of the ads' pays (no average to divide by). */
+export function customerBreakEven(f: InvestorFigures, sub: SubscriptionAverage | null | undefined): CustomerBreakEven | null {
+  const now = f.cost.points.find((p) => p.date === f.today);
+  if (!sub || !(sub.avgMonthlyCents > 0) || !(sub.customers > 0) || !now || now.grossCents === null || now.netCents === null) return null;
+  const left = Math.max(0, now.netCents);
+  const days = (cents: number) => Math.round((cents / sub.avgMonthlyCents) * 30);
+  // The new plans apart only while they are some of the customers, not all: all of them is the average itself.
+  const fresh = sub.newPlans && sub.newPlans.customers > 0 && sub.newPlans.customers < sub.customers && sub.newPlans.avgMonthlyCents > 0 ? sub.newPlans : null;
+  return { avgMonthlyCents: sub.avgMonthlyCents, customers: sub.customers, basis: sub.basis, newPlans: fresh, winCents: now.grossCents, leftCents: left, toGoDays: days(left), fromWonDays: days(now.grossCents), newPlansFromWonDays: fresh ? Math.round((now.grossCents / fresh.avgMonthlyCents) * 30) : null };
+}
+/** A span of days the way one says it: "12 days", "a month", "a month and a half", "2 months", "2½ months". */
+export function spanWords(days: number): string {
+  if (days < 30) return `${days} ${days === 1 ? "day" : "days"}`;
+  const halves = Math.round(days / 15);
+  const whole = Math.floor(halves / 2);
+  const half = halves % 2 === 1;
+  if (whole === 1) return half ? "a month and a half" : "a month";
+  return half ? `${whole}½ months` : `${whole} months`;
+}
+/** The banner's three lines: the time, what it divides, and the sentence that spells it out. */
+export function breakEvenWords(b: CustomerBreakEven): { value: string; label: string; note: string } {
+  const fresh = b.newPlans && b.newPlansFromWonDays !== null ? b.newPlans : null;
+  const pays = `The ads' customers pay ${dollars(b.avgMonthlyCents)} a month on average (${b.customers} ${b.customers === 1 ? "subscription" : "subscriptions"}, ${b.basis === "stripe" ? "what Stripe bills them today" : "at their plan prices — Stripe not read"})${fresh ? `; the ${fresh.customers} on the new plans ${fresh.customers === 1 ? "pays" : "pay"} ${dollars(fresh.avgMonthlyCents)}` : ""}.`;
+  const whole = `the whole ${dollars(b.winCents)} it took to win them in about ${spanWords(b.fromWonDays)} from the first payment${fresh ? ` — about ${spanWords(b.newPlansFromWonDays!)} at the new plans' ${dollars(fresh.avgMonthlyCents)}` : ""}`;
+  if (b.toGoDays <= 0) return { value: "Paid back", label: "the customers counted have covered what they cost", note: `${pays} One that keeps paying covers ${whole}.` };
+  return {
+    value: `about ${spanWords(b.toGoDays)}`,
+    label: `to break even on a customer · ${dollars(b.leftCents)} left ÷ ${dollars(b.avgMonthlyCents)} a month`,
+    note: `${pays} One that keeps paying covers the ${dollars(b.leftCents)} still left of their cost in about ${b.toGoDays} ${b.toGoDays === 1 ? "day" : "days"}, and ${whole}.`,
+  };
+}
+
 /** The cost of a customer in plain words (2026-11-02): today, week by week, at today's pace, at the end of the view,
  *  and the day the ads' own customers have paid them back. Each line says what it counts; a rise reads as a rise. */
 export function customerCostStory(f: InvestorFigures): { now: string; weeks: string | null; pace: string | null; ahead: string | null; paidBack: string | null } {
