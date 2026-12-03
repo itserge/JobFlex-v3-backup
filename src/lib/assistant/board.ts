@@ -1,0 +1,476 @@
+// THE OPERATOR'S BOARD (2026-12-03) — the conversation read as tasks. The owner, with two demos of the screen he wants
+// in the App Store: "this is the interface … when the results coming back it should show as well, and offer to open
+// it, actual proposal or deck or anything. So make it super smart."
+//
+// The Operator keeps one conversation per person (AssistantMessage) and its changes as actions (AssistantAction).
+// The new screen (components/v3/operator-app) shows the same thing as a board: every request a card — working, next
+// in line, waiting for a yes, done, didn't go — with what it is about one tap away. Nothing new is stored for that:
+// a card is the person's words, the replies that followed, the change that reply carried, and the records the reply
+// was kept with (shared MessageMeta). This file is that reading, and it is PURE — no database, no browser: the same
+// function draws the screen and is checked in qa/tests/logic/assistant-board.check.ts.
+//
+// What a card may offer:
+//  · OPEN — the real page of each record the answer named (a proposal, a client, a lead, a job, a project, a crew
+//    member), the ones the answer's own words mention first; and the page a plain look-up is about (the calendar for
+//    a schedule, the proposals list, the financials).
+//  · NEXT STEP — one or two requests that usually follow, typed for them when tapped ("Send it", "Remind them").
+//    They are requests like any other: a change is still read back and waits for a yes.
+
+import { CATALOG } from "@/lib/assistant/catalog.generated";
+import { BUILD_STEPS, SCHEDULED_TOOLS, TOOL_LABEL, isBuild, quickReply, stepIndex, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem, type WorkKind } from "@/lib/assistant/shared";
+import type { LiveTurn } from "@/lib/assistant/stream";
+
+export type BoardState = "next" | "working" | "needs" | "done" | "failed" | "off";
+export type BoardKind = "proposal" | "schedule" | "money" | "people" | "project" | "crew" | "build" | "reminder" | "answer";
+
+export interface BoardOpen {
+  /** "Open proposal", "View schedule". */
+  label: string;
+  href: string;
+  /** The record's own name, when it has one ("Smith — 12 × 12 deck"). */
+  name: string;
+  kind: WorkKind | "page";
+  /** The one record the answer is about (it names it, or it is the only one of the card's kind) — what a next step
+   *  may act on. A list of ten proposals is about none of them. */
+  about?: boolean;
+}
+
+export interface BoardNext {
+  label: string;
+  /** The request sent when it is tapped. */
+  say: string;
+}
+
+export interface BoardTask {
+  id: string;
+  /** Their own words; null for what the Operator said on its own (the morning summary, an alert). */
+  asked: string | null;
+  title: string;
+  state: BoardState;
+  kind: BoardKind;
+  /** The small label on the card: "Working", "Needs you", "Proposal found". */
+  chip: string;
+  /** The answer, without the link and the tap prompt (the card has its own buttons). */
+  text: string | null;
+  /** The answer's first sentence, for the card's face. */
+  line: string | null;
+  action: FeedAction | null;
+  /** This card's change is the one read-back that takes Do it / Cancel now. */
+  waiting: boolean;
+  /** A build under way: its step, and how far along (`at` of `of`). */
+  progress: { label: string; at: number; of: number } | null;
+  /** What it looked up or did, in the tools' own short names. */
+  steps: { label: string; done: boolean }[];
+  opens: BoardOpen[];
+  next: BoardNext[];
+  at: string;
+  /** How long the answer took, when it was timed. */
+  ms: number | null;
+}
+
+export interface Board {
+  /** Newest first. */
+  tasks: BoardTask[];
+  counts: { working: number; needs: number; done: number; failed: number };
+}
+
+// ── where a record opens ─────────────────────────────────────────────────────
+
+const HREF: Record<WorkKind, (id: string) => string> = {
+  client: (id) => `/dashboard/clients/${id}`,
+  lead: (id) => `/dashboard/leads/${id}`,
+  proposal: (id) => `/dashboard/proposals/${id}`,
+  job: (id) => `/dashboard/jobs/${id}`,
+  project: (id) => `/dashboard/projects/${id}`,
+  worker: (id) => `/dashboard/workers/${id}`,
+  // A visit has no page of its own: the calendar it is on.
+  visit: () => "/dashboard/calendar",
+};
+const OPEN_WORD: Record<WorkKind, string> = { client: "Open client", lead: "Open lead", proposal: "Open proposal", job: "Open job", project: "Open project", worker: "Open crew member", visit: "Open calendar" };
+
+/** The page a plain look-up is about, when its answer names no single record. */
+const TOOL_PAGE: Record<string, { label: string; href: string }> = {
+  today: { label: "View schedule", href: "/dashboard/calendar" },
+  schedule: { label: "View schedule", href: "/dashboard/calendar" },
+  open_times: { label: "View schedule", href: "/dashboard/calendar" },
+  open_proposals: { label: "All proposals", href: "/dashboard/proposals" },
+  pipeline: { label: "All proposals", href: "/dashboard/proposals" },
+  money: { label: "Open financials", href: "/dashboard/financials" },
+  jobs_money: { label: "Open financials", href: "/dashboard/financials" },
+  spending: { label: "Open financials", href: "/dashboard/financials" },
+  sales_commission: { label: "Open financials", href: "/dashboard/financials" },
+  inbox: { label: "Open messages", href: "/dashboard/messages" },
+  crew: { label: "Open crew", href: "/dashboard/workers" },
+  who_is_on_site: { label: "Open crew", href: "/dashboard/workers" },
+  client_list: { label: "All clients", href: "/dashboard/clients" },
+  lead_sources: { label: "All leads", href: "/dashboard/leads" },
+  projects_overview: { label: "All projects", href: "/dashboard/projects" },
+};
+
+/** What a card of each kind is about first: a sent proposal's card opens the proposal before the client it went to. */
+const KIND_RECORDS: Record<BoardKind, readonly WorkKind[]> = { proposal: ["proposal"], build: ["proposal"], schedule: ["job", "visit"], people: ["client", "lead"], project: ["project"], crew: ["worker"], money: [], reminder: [], answer: [] };
+
+/** What a card offers to open, each once, a few at most. First what a change made (its own link); then the one
+ *  record the answer is about — the one its words name, or the only one of the card's kind; for a list that is
+ *  about none of them, the page the look-up is about (the proposals list before the first proposal on it); then
+ *  the other records, the card's own kind first. */
+export function opensFor(records: readonly WorkItem[], text: string | null, tools: readonly string[], link: string | null = null, kind: BoardKind = "answer"): BoardOpen[] {
+  const out: BoardOpen[] = [];
+  const seen = new Set<string>();
+  const push = (o: BoardOpen) => {
+    if (seen.has(o.href)) return;
+    seen.add(o.href);
+    out.push(o);
+  };
+  const said = (text ?? "").toLowerCase();
+  const named = (r: WorkItem) => r.label.length >= 3 && said.includes(r.label.toLowerCase());
+  const own = (r: WorkItem) => KIND_RECORDS[kind].includes(r.kind);
+  const rank = (r: WorkItem) => (own(r) ? 0 : 2) + (named(r) ? 0 : 1);
+  // (a stable sort: among equals, the order they were named in)
+  const ranked = [...records].sort((a, b) => rank(a) - rank(b));
+  const owns = records.filter(own);
+  // The card's own kind before a name that is merely mentioned ("Sent … to Dana Smith" is about the proposal).
+  const subject = ranked.find((r) => own(r) && named(r)) ?? (owns.length === 1 ? owns[0] : null) ?? ranked.find(named) ?? (records.length === 1 ? records[0] : null);
+  const open = (r: WorkItem, about: boolean): BoardOpen => ({ label: OPEN_WORD[r.kind], href: HREF[r.kind](r.id), name: r.label, kind: r.kind, ...(about ? { about: true } : {}) });
+  if (link) {
+    const made = records.find((r) => r.kind === "proposal" && link.endsWith(`/${r.id}`));
+    push({ label: "Open proposal", href: link, name: made?.label ?? "", kind: "proposal", about: true });
+  }
+  if (subject) push(open(subject, !link));
+  const pages = () => {
+    for (const t of tools) {
+      const page = TOOL_PAGE[t];
+      if (page) push({ ...page, name: "", kind: "page" });
+    }
+  };
+  if (!subject && !link) pages();
+  for (const r of ranked) push(open(r, false));
+  pages();
+  return out.slice(0, 6);
+}
+
+// ── words ────────────────────────────────────────────────────────────────────
+
+const PROMPT = /\s*(Tap Do it to go ahead, or Cancel\.|Enter your PIN and tap Do it, or Cancel\.|Reply YES to do it, or NO\.|Reply YES and your PIN \(like YES 1234\), or NO\.)\s*$/;
+
+/** A reply as a card shows it: the link is a button there, and the tap prompt is its own buttons. */
+export function cardText(body: string): string {
+  return body
+    .replace(PROMPT, "")
+    .replace(/\s*Open it:\s*https?:\/\/\S+/g, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+}
+
+/** The first sentence, short enough for a card's face. */
+export function firstLine(text: string, max = 150): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return "";
+  // A sentence ends at . ! ? followed by a space and a capital or a digit — never inside "$1,200.50" or "9:30 a.m. site".
+  const m = /^(.{12,}?[.!?])(?=\s+[A-Z0-9"“(]|$)/.exec(flat);
+  const first = m ? m[1] : flat;
+  if (first.length <= max) return first;
+  const cut = first.slice(0, max);
+  const at = cut.lastIndexOf(" ");
+  return `${(at > max * 0.6 ? cut.slice(0, at) : cut).replace(/[,;:–—-]+$/, "")}…`;
+}
+
+/** Their words as a card's title: one line, a capital first, no full stop. */
+export function titleOf(asked: string, max = 64): string {
+  const flat = asked.replace(/\s+/g, " ").trim().replace(/[.!\s]+$/, "");
+  if (!flat) return "Request";
+  const cap = flat.charAt(0).toUpperCase() + flat.slice(1);
+  if (cap.length <= max) return cap;
+  const cut = cap.slice(0, max);
+  const at = cut.lastIndexOf(" ");
+  return `${at > max * 0.6 ? cut.slice(0, at) : cut}…`;
+}
+
+// ── what kind of thing a card is ─────────────────────────────────────────────
+
+const GROUP_KIND: Record<string, BoardKind> = { proposals: "proposal", estimates: "build", schedule: "schedule", visits: "schedule", money: "money", people: "people", projects: "project", crew: "crew", reminders: "reminder" };
+const TOOL_KIND: Record<string, BoardKind> = {
+  today: "schedule",
+  schedule: "schedule",
+  open_proposals: "proposal",
+  money: "money",
+  jobs_money: "money",
+  spending: "money",
+  crew: "crew",
+  client_story: "people",
+  lead_sources: "people",
+  company_pulse: "money",
+  reminders: "reminder",
+};
+const RECORD_KIND: Record<WorkKind, BoardKind> = { proposal: "proposal", client: "people", lead: "people", job: "schedule", visit: "schedule", worker: "crew", project: "project" };
+
+function kindOfTool(tool: string): BoardKind | null {
+  if (TOOL_KIND[tool]) return TOOL_KIND[tool];
+  if (isBuild(tool)) return "build";
+  const group = (CATALOG as Record<string, { group?: string } | undefined>)[tool]?.group;
+  return group ? (GROUP_KIND[group] ?? null) : null;
+}
+
+/** A card's kind: its change's, else what its look-ups were about, else what its records are. `find` says nothing
+ *  by itself — what it found does. */
+export function kindOf(action: FeedAction | null, tools: readonly string[], records: readonly WorkItem[]): BoardKind {
+  if (action) return kindOfTool(action.tool) ?? "answer";
+  for (const t of tools) {
+    const k = kindOfTool(t);
+    if (k) return k;
+  }
+  return records.length ? RECORD_KIND[records[0].kind] : "answer";
+}
+
+const DONE_CHIP: Record<BoardKind, string> = { proposal: "Proposals", schedule: "Schedule ready", money: "Numbers ready", people: "People", project: "Project update", crew: "Crew", build: "Ready", reminder: "Reminders", answer: "Answered" };
+/** …and when the answer is about one of them. */
+const FOUND_CHIP: Partial<Record<BoardKind, string>> = { proposal: "Proposal found", people: "Found" };
+
+// ── the next step ────────────────────────────────────────────────────────────
+
+/** One or two requests that usually follow this answer. Requests like any other: a change still waits for a yes. */
+export function nextFor(t: { state: BoardState; kind: BoardKind; asked: string | null; action: FeedAction | null; opens: readonly BoardOpen[] }): BoardNext[] {
+  if (t.state === "failed" && t.asked) return [{ label: "Try again", say: t.asked }];
+  if (t.state !== "done") return [];
+  const asked = (t.asked ?? "").toLowerCase();
+  const out: BoardNext[] = [];
+  // Only the record the answer is about: "Send it" under a list of ten proposals would be a guess.
+  const first = t.opens.find((o) => o.about && o.name);
+  if (t.action) {
+    // A change that is done: what follows a sent proposal is whether it was opened.
+    if (t.action.tool === "send_proposal" && first) out.push({ label: "Did they open it?", say: `Has the proposal "${first.name}" been opened?` });
+    return out;
+  }
+  if (first?.kind === "proposal") {
+    out.push({ label: "Send it", say: `Send the proposal "${first.name}"` });
+    out.push({ label: "Did they open it?", say: `Has the proposal "${first.name}" been opened?` });
+  } else if (first?.kind === "client") {
+    out.push({ label: "Their story", say: `Tell me about ${first.name}` });
+    out.push({ label: "Book a visit", say: `Book a visit with ${first.name}` });
+  } else if (first?.kind === "lead") {
+    out.push({ label: "Follow up", say: `Send a follow-up to ${first.name}` });
+  } else if (t.kind === "money") {
+    if (/\b(owe|owes|owed|overdue|unpaid|late)\b/.test(asked)) out.push({ label: "Remind them", say: "Send a payment reminder for every overdue invoice" });
+    else out.push({ label: "Who owes us?", say: "Who owes us money?" });
+  } else if (t.kind === "schedule") {
+    if (!asked.includes("tomorrow")) out.push({ label: "And tomorrow?", say: "What's on tomorrow?" });
+    out.push({ label: "Who's on site?", say: "Who is on site right now?" });
+  }
+  return out.slice(0, 2);
+}
+
+/** What to try when nothing is on the board yet. */
+export const TRY_SAYING: readonly string[] = ["What needs my attention today?", "What's on tomorrow?", "Who owes us money?", "Show my open proposals"];
+
+// ── the conversation as tasks ────────────────────────────────────────────────
+
+/** A tap on a read-back's own button, as the conversation keeps it. Always an answer, never a request. */
+export function isTapLine(body: string): boolean {
+  return /^(do it(\s*\(with pin\))?|cancel)$/i.test(body.trim());
+}
+
+/** A line that answers the read-back or the Operator's own question (a yes, a no, "the first one") rather than asks
+ *  for something. `afterChange`: the card just before it carries a change — only then is a bare "yes" or "send it"
+ *  an answer; with nothing to answer, the same words are a request and the engine treats them as one. */
+export function isAnswerLine(body: string, afterChange = true): boolean {
+  return isTapLine(body) || (afterChange && quickReply(body) !== null);
+}
+
+interface Draft {
+  id: string;
+  asked: string | null;
+  at: string;
+  outs: FeedMessage[];
+  action: FeedAction | null;
+}
+
+function stateOf(d: Draft, waitingId: string | null, stale: boolean): BoardState {
+  const a = d.action;
+  if (a) {
+    if (a.status === "AWAITING") return a.id === waitingId ? "needs" : "off";
+    if (a.status === "QUEUED") return SCHEDULED_TOOLS.includes(a.tool) ? "done" : "working";
+    if (a.status === "RUNNING") return "working";
+    if (a.status === "DONE") return "done";
+    if (a.status === "FAILED") return "failed";
+    return "off";
+  }
+  if (d.outs.length) return "done";
+  // Their words with no answer after them: the request died on the way (a dropped line), unless it is still out.
+  return stale ? "failed" : "working";
+}
+
+function chipOf(state: BoardState, kind: BoardKind, a: FeedAction | null, one = false): string {
+  if (state === "next") return "Next";
+  if (state === "needs") return "Needs you";
+  if (state === "failed") return "Didn't go";
+  if (state === "off") return a?.status === "CANCELED" ? "Cancelled" : "Expired";
+  if (state === "working") return a && !isBuild(a.tool) && a.status === "QUEUED" ? "Going out soon" : "Working";
+  if (a) return isBuild(a.tool) ? "Ready" : SCHEDULED_TOOLS.includes(a.tool) ? "Set" : "Done";
+  return (one ? FOUND_CHIP[kind] : undefined) ?? DONE_CHIP[kind];
+}
+
+function progressOf(a: FeedAction | null): BoardTask["progress"] {
+  if (!a || !isBuild(a.tool) || (a.status !== "RUNNING" && a.status !== "QUEUED")) return null;
+  const steps = BUILD_STEPS[a.tool] ?? [];
+  const i = stepIndex(a.tool, a.progress);
+  // One part for "started", one for each step it names: a build that has only begun is not at nought.
+  return { label: i >= 0 ? steps[i] : a.status === "QUEUED" ? "Starting" : (a.progress ?? "Working"), at: i + 1, of: steps.length + 1 };
+}
+
+function finish(d: Draft, waitingId: string | null, stale: boolean): BoardTask {
+  const a = d.action;
+  const tools = [...new Set(d.outs.flatMap((m) => m.tools ?? []))];
+  // Each record once — and by its name wherever one of them knows it (a change is given an id; the look-up before
+  // it read the name).
+  const records: WorkItem[] = [];
+  const seen = new Map<string, number>();
+  for (const r of [...(a?.records ?? []), ...d.outs.flatMap((m) => m.records ?? [])]) {
+    const key = `${r.kind}:${r.id}`;
+    const had = seen.get(key);
+    if (had === undefined) {
+      seen.set(key, records.length);
+      records.push(r);
+    } else if (!records[had].label && r.label) records[had] = { ...records[had], label: r.label };
+  }
+  // The newest reply is the card's answer (a build says "On it…" first and its result later); a change's own words
+  // when it has run.
+  const last = d.outs[d.outs.length - 1] ?? null;
+  const state = stateOf(d, waitingId, stale);
+  const said = state === "needs" ? (a?.readback ?? last?.body ?? null) : a && (a.status === "DONE" || a.status === "FAILED") && a.result ? a.result : (last?.body ?? a?.readback ?? null);
+  const text = state === "failed" && !said ? "No answer came back. Ask again." : said ? cardText(said) : null;
+  const kind = kindOf(a, tools, records);
+  const opens = state === "working" || state === "off" ? [] : opensFor(records, text, a ? [] : tools, a?.link ?? null, kind);
+  const ms = d.outs.reduce<number | null>((sum, m) => (typeof m.ms === "number" ? (sum ?? 0) + m.ms : sum), null);
+  const base = { state, kind, asked: d.asked, action: a, opens };
+  return {
+    id: d.id,
+    asked: d.asked,
+    title: d.asked ? titleOf(d.asked) : a ? (TOOL_LABEL[a.tool] ?? "Change") : "From your operator",
+    state,
+    kind,
+    chip: chipOf(state, kind, a, opens.some((o) => o.about)),
+    text,
+    line: text ? firstLine(text) : null,
+    action: a,
+    waiting: state === "needs",
+    progress: progressOf(a),
+    steps: (a && !tools.length ? [a.tool] : tools).map((t) => ({ label: TOOL_LABEL[t] ?? t, done: true })),
+    opens,
+    next: nextFor(base),
+    at: last?.createdAt ?? d.at,
+    ms,
+  };
+}
+
+export interface BoardInput {
+  feed: AssistantFeed | null;
+  /** The request that is out right now (shown before the server has it), and how it is going. */
+  pending?: string | null;
+  turn?: LiveTurn | null;
+  /** Requests waiting their turn, oldest first. */
+  queue?: readonly { id: string; text: string }[];
+  /** A Do it / Cancel is on its way for this change. */
+  answering?: string | null;
+  /** The newest request in the conversation is still being answered elsewhere (a build's "On it…" is in already). */
+  busy?: boolean;
+  now?: Date;
+}
+
+/** The conversation, the request that is out and the ones in line — as the board's cards, newest first. */
+export function boardFrom(input: BoardInput): Board {
+  const { feed, pending = null, turn = null, queue = [], answering = null, busy = false } = input;
+  const now = input.now ?? new Date();
+  const waitingId = feed?.awaiting?.id ?? null;
+  const drafts: Draft[] = [];
+  const byAction = new Map<string, Draft>();
+  let current: Draft | null = null;
+  for (const m of feed?.messages ?? []) {
+    if (m.direction === "IN") {
+      if (isAnswerLine(m.body, Boolean(drafts[drafts.length - 1]?.action))) {
+        // What follows answers the last card that carries a change (its Done, its "OK — I won't do it").
+        current = [...drafts].reverse().find((d) => d.action) ?? current;
+        continue;
+      }
+      current = { id: m.id, asked: m.body, at: m.createdAt, outs: [], action: null };
+      drafts.push(current);
+      continue;
+    }
+    // A reply about a change belongs to the card that change is on, wherever it lands (a build reports minutes later).
+    let target: Draft | null = (m.action ? byAction.get(m.action.id) : null) ?? current;
+    if (!target) {
+      // Said by the Operator on its own: the morning summary, an alert, a reminder that came due.
+      target = { id: m.id, asked: null, at: m.createdAt, outs: [], action: null };
+      drafts.push(target);
+    }
+    target.outs.push(m);
+    if (m.action) {
+      target.action = m.action;
+      byAction.set(m.action.id, target);
+    }
+    // What the Operator said on its own stands alone: the next line it says unasked is another card.
+    if (target.asked === null && !m.action) current = null;
+  }
+
+  const lastId = drafts[drafts.length - 1]?.id ?? null;
+  const tasks: BoardTask[] = drafts.map((d) => {
+    const t = finish(d, waitingId, !(busy && d.id === lastId));
+    // A yes or a no on its way: the card stays where it is, its buttons at rest, until the answer is back.
+    if (answering && d.action?.id === answering) return { ...t, chip: "On it", waiting: false, next: [] };
+    return t;
+  });
+
+  // The request that is out now — unless it is a yes or a no (that one shows on its own card, above).
+  if (pending && !answering && !isAnswerLine(pending, waitingId !== null)) {
+    const card = turn?.cards[turn.cards.length - 1] ?? null;
+    tasks.push({
+      id: "live",
+      asked: pending,
+      title: titleOf(pending),
+      state: "working",
+      kind: card ? kindOf(card, [], []) : kindOf(null, (turn?.steps ?? []).flatMap((s) => (s.tool ? [s.tool] : [])), []),
+      chip: "Working",
+      text: turn?.words ? cardText(turn.words) : null,
+      line: turn?.words ? firstLine(cardText(turn.words)) : null,
+      action: card,
+      waiting: false,
+      progress: null,
+      steps: (turn?.steps ?? []).map((s) => ({ label: s.label, done: s.done })),
+      opens: [],
+      next: [],
+      at: now.toISOString(),
+      ms: null,
+    });
+  }
+  for (const q of queue) {
+    tasks.push({ id: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], at: now.toISOString(), ms: null });
+  }
+
+  tasks.reverse();
+  const today = now.toDateString();
+  const counts = { working: 0, needs: 0, done: 0, failed: 0 };
+  for (const t of tasks) {
+    if (t.state === "working" || t.state === "next") counts.working += 1;
+    else if (t.state === "needs") counts.needs += 1;
+    else if (t.state === "failed") counts.failed += 1;
+    else if (t.state === "done" && new Date(t.at).toDateString() === today) counts.done += 1;
+  }
+  return { tasks, counts };
+}
+
+/** The count line under the title: only what there is ("2 working · 1 needs you"), or that all is quiet. */
+export function countLine(c: Board["counts"]): string {
+  const parts: string[] = [];
+  if (c.working) parts.push(`${c.working} working`);
+  if (c.done) parts.push(`${c.done} done today`);
+  if (c.needs) parts.push(`${c.needs} ${c.needs === 1 ? "needs" : "need"} you`);
+  if (c.failed) parts.push(`${c.failed} didn't go`);
+  return parts.length ? parts.join(" · ") : "All quiet. Ask for anything.";
+}
+
+/** How long an answer took, in words ("1.2 s", "2 min"). */
+export function tookWords(ms: number | null): string {
+  if (ms === null) return "";
+  if (ms < 950) return `${Math.max(0.1, Math.round(ms / 100) / 10)} s`;
+  if (ms < 60_000) return `${Math.round(ms / 100) / 10} s`;
+  return `${Math.round(ms / 60_000)} min`;
+}

@@ -106,6 +106,10 @@ export function AdminAssistantContent({ data, last, speed, speedTest, toolTest }
           <h1 className="page-title">AI Operator</h1>
         </div>
         <div className="page-actions">
+          {/* The Operator's own screen (2026-12-03): the one that is to be the App Store app, a platform admin's while it is tested. */}
+          <a className="btn btn-ghost" href="/operator" target="_blank" rel="noopener noreferrer" data-operator-app-link>
+            Open the new Operator screen
+          </a>
           <button type="button" className="btn btn-ghost" onClick={runCheck} disabled={pending}>
             <Ic id="i-check" />
             Run the check
