@@ -88,15 +88,23 @@ export interface AssistantPhoneView {
 
 /** Should this person see the Assistant's rows: it is open to them, and their role has it. Never throws. */
 export async function assistantVisible(): Promise<boolean> {
+  return (await assistantDoor()).visible;
+}
+
+/** The rows' and the dial button's one question per page load: do they have the Operator (`visible`), and is
+ *  theirs the new screen (`app` — /operator, lib/assistant/open operatorAppFor: platform admins until the owner
+ *  opens it)? A phone's row and dial go to whichever is theirs (owner, 2026-12-03). Never throws. */
+export async function assistantDoor(): Promise<{ visible: boolean; app: boolean }> {
   try {
     const actor = await actorForSession();
-    const { OPERATOR_PAUSED, refusal } = await import("@/lib/assistant/actor");
+    const [{ OPERATOR_PAUSED, refusal }, { operatorAppFor }] = await Promise.all([import("@/lib/assistant/actor"), import("@/lib/assistant/open")]);
     // On the Free plan the row stays (owner, 2026-11-09): the panel opens and says the Operator is paused. On the
     // new plans without the Operator tool it is gone (OPERATOR_NOT_ON_PLAN — no locks, owner 2026-11-10).
-    const why = await refusal(actor, "today", false);
-    return why === null || why === OPERATOR_PAUSED;
+    const [why, app] = await Promise.all([refusal(actor, "today", false), operatorAppFor(actor.userId)]);
+    const visible = why === null || why === OPERATOR_PAUSED;
+    return { visible, app: visible && app };
   } catch {
-    return false;
+    return { visible: false, app: false };
   }
 }
 

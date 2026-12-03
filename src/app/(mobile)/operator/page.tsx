@@ -6,6 +6,9 @@
 //
 // WHO: platform admins only, "for admin for now, for tests" (lib/assistant/open operatorAppFor) — one rule, and
 // only the owner opens it. Anyone else who has the Operator lands on the Operator they have.
+// On a phone it IS their Operator (owner, 2026-12-03: "mobile still same interface on ai operator"): the AI Operator
+// row and the dial button come here for them (components/v3/assistant/events operatorHref), and so does the
+// handheld page itself. `?talk=1` — the dial button on another page, tapped — opens it listening.
 //
 // Gates: the (mobile) group layout maps this URL to /dashboard/proposals (the page every office and pipeline role
 // holds and the field crew does not) and applies the dashboard's role gate. Middleware only matches /dashboard and
@@ -35,7 +38,8 @@ export const viewport: Viewport = {
   interactiveWidget: "resizes-content",
 };
 
-export default async function OperatorAppPage() {
+export default async function OperatorAppPage({ searchParams }: { searchParams: Promise<{ talk?: string | string[] }> }) {
+  const sp = await searchParams;
   let userId: string;
   try {
     userId = (await requireOrg()).user.id;
@@ -45,5 +49,5 @@ export default async function OperatorAppPage() {
     throw err;
   }
   if (!(await operatorAppFor(userId))) redirect("/mobile-assistant-v1");
-  return <OperatorApp />;
+  return <OperatorApp talk={sp.talk === "1"} />;
 }

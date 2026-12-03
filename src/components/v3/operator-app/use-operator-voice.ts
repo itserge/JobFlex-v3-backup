@@ -36,6 +36,8 @@ export interface OperatorVoice {
   clearError: () => void;
   /** The orb or the dock's microphone, tapped: a conversation on, or off. */
   toggle: () => void;
+  /** A conversation on, if none is: the screen opened by the dial button of another page comes up listening. */
+  open: () => void;
   end: () => void;
   /** A reply to say after a typed request or a tap, when a conversation is on. */
   sayReply: (reply: string | null, tapped?: "Do it" | "Cancel") => void;
@@ -143,7 +145,8 @@ export function useOperatorVoice({
   const listening = speech.mic === "listening" || speech.mic === "recording";
   const writing = speech.mic === "sending" || speech.writing;
 
-  const call = useOperatorCall({ ask: request, isBusy, onError: setError, onHandOn: noteHandOn, onVoiceStart: noteVoiceStart });
+  // (The line's own messages name the sheet's dial; this screen has a microphone — first real try, 2026-12-03.)
+  const call = useOperatorCall({ ask: request, isBusy, onError: (m) => setError(m.replace(/\bthe dial\b/g, "the microphone")), onHandOn: noteHandOn, onVoiceStart: noteVoiceStart });
   const onLine = call.phase !== "off";
   const canTalk = speech.mode !== "none" || (liveVoice && call.supported);
   const live = speech.hearing === "live" || onLine;
@@ -186,6 +189,9 @@ export function useOperatorVoice({
     }
     if (live || listening) end();
     else start();
+  };
+  const open = () => {
+    if (canTalk && !live && !listening) start();
   };
   const sayReply = (reply: string | null, tapped?: "Do it" | "Cancel") => {
     if (!reply) return;
@@ -248,5 +254,5 @@ export function useOperatorVoice({
                 : "off";
   const words = onLine ? (call.userSpeaking || (call.heard && !call.speaking) ? call.heard : call.speaking ? call.said : "") : heard;
 
-  return { canTalk, live, phase, words, onLine, seconds: call.seconds, error, clearError: () => setError(null), toggle, end, sayReply };
+  return { canTalk, live, phase, words, onLine, seconds: call.seconds, error, clearError: () => setError(null), toggle, open, end, sayReply };
 }

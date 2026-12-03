@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlarmClock,
   ArrowUpRight,
+  AudioLines,
   Bell,
   CalendarDays,
   Check,
@@ -42,6 +43,7 @@ import {
   X,
 } from "lucide-react";
 import { useAssistant } from "@/components/v3/assistant/use-assistant";
+import { APP_HREF, CLASSIC_HREF } from "@/components/v3/assistant/events";
 import { PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL } from "@/lib/assistant/shared";
 import { TRY_SAYING, countLine, tookWords, type BoardKind, type BoardState, type BoardTask } from "@/lib/assistant/board";
 import { useOperatorBoard } from "./use-operator-board";
@@ -81,7 +83,7 @@ function workingLine(t: BoardTask): string {
   return t.line ?? (t.state === "next" ? "Goes as soon as the one before is answered." : "Starting…");
 }
 
-export function OperatorApp() {
+export function OperatorApp({ talk = false }: { talk?: boolean }) {
   const state = useAssistant();
   const { board, request, drop, inLine, answer, answering } = useOperatorBoard(state);
   const { feed, error, muted, setMuted, lang, load, warm } = state;
@@ -110,6 +112,24 @@ export function OperatorApp() {
     load();
     warm();
   }, [load, warm]);
+
+  // The dial button on another page, tapped (`?talk=1`): the screen comes up listening, once — as the Operator
+  // before it did. It waits for the ears to be known, and the address is the screen's own again afterwards, so a
+  // refresh never starts the microphone a second time.
+  const wantTalk = useRef(talk);
+  const openVoice = useRef(voice.open);
+  useEffect(() => {
+    openVoice.current = voice.open;
+  });
+  useEffect(() => {
+    if (!wantTalk.current || !voice.canTalk) return;
+    const t = setTimeout(() => {
+      wantTalk.current = false;
+      openVoice.current();
+      window.history.replaceState(null, "", APP_HREF);
+    }, 150);
+    return () => clearTimeout(t);
+  }, [voice.canTalk]);
 
   const working = useMemo(() => board.tasks.filter((t) => t.state === "working" || t.state === "next"), [board]);
   const needs = useMemo(() => board.tasks.filter((t) => t.state === "needs"), [board]);
@@ -170,8 +190,9 @@ export function OperatorApp() {
   const talking = voice.phase !== "off";
   const pill = talking ? PHASE_WORD[voice.phase] : board.counts.working ? "Working" : board.counts.needs ? "Needs you" : "Ready";
   const pillTone = talking ? "live" : board.counts.working ? "work" : board.counts.needs ? "need" : "ok";
-  const dockTitle = board.counts.working ? `${board.counts.working} ${board.counts.working === 1 ? "request" : "requests"} in progress` : board.counts.needs ? "Needs your OK" : "Operator ready";
-  const dockSub = board.counts.working ? "Ask for another" : board.counts.needs ? "Review it, then say yes" : voice.canTalk ? "Tap the mic, or type" : "Type what you need";
+  // (While a conversation is on, the dock says so: "ready, tap the mic" beside a microphone that is open read as two answers.)
+  const dockTitle = board.counts.working ? `${board.counts.working} ${board.counts.working === 1 ? "request" : "requests"} in progress` : board.counts.needs ? "Needs your OK" : voice.live ? "Conversation on" : "Operator ready";
+  const dockSub = board.counts.working ? "Ask for another" : board.counts.needs ? "Review it, then say yes" : voice.live ? "Talk, or tap to end" : voice.canTalk ? "Tap the mic, or type" : "Type what you need";
   const caption =
     voice.phase === "off"
       ? "Just say the word."
@@ -753,6 +774,15 @@ function MenuSheet({ muted, setMuted, lang, usage, onClose }: { muted: boolean; 
               <small>Language, voice, PIN and alerts: Settings → AI Operator</small>
             </span>
             <ArrowUpRight aria-hidden />
+          </a>
+        </li>
+        <li>
+          <a href={CLASSIC_HREF} data-opx-classic>
+            <AudioLines aria-hidden />
+            <span>
+              <b>The Operator before</b>
+              <small>The screen everyone else still has, while this one is tested</small>
+            </span>
           </a>
         </li>
         <li>
