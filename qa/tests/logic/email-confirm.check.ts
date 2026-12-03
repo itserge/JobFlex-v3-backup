@@ -21,13 +21,17 @@ import { saveDraft, newDraftToken, type OtpDraft } from "../../../src/lib/signup
 import { hashToken } from "../../../src/lib/tokens";
 import { heldAmong } from "../../../src/lib/sdk/resend";
 import { emailFixView } from "../../../src/lib/emailFix";
+import { EMAIL_CONFIRM_SINCE } from "../../../src/lib/emailConfirm";
 
 const ROOT = path.resolve(__dirname, "../../..");
 const rid = () => randomBytes(5).toString("hex");
 const made: string[] = [];
 
-async function user(email: string, verified = false) {
-  const u = await db.user.create({ data: { email, name: "QA Confirm", ...(verified ? { emailVerified: new Date() } : {}) }, select: { id: true } });
+/** A throwaway account; `createdAt` before or after the boundary (lib/emailConfirm EMAIL_CONFIRM_SINCE). */
+const AFTER = new Date(EMAIL_CONFIRM_SINCE.getTime() + 3_600_000);
+const BEFORE = new Date(EMAIL_CONFIRM_SINCE.getTime() - 86_400_000);
+async function user(email: string, verified = false, createdAt = AFTER) {
+  const u = await db.user.create({ data: { email, name: "QA Confirm", createdAt, ...(verified ? { emailVerified: new Date() } : {}) }, select: { id: true } });
   made.push(u.id);
   return u.id;
 }
@@ -52,12 +56,21 @@ const verified = async (id: string) => Boolean((await db.user.findUnique({ where
   const other = await user(`email-confirm-${tag}-other@qa.jobflex.test`, true);
   const right = "482913";
 
-  // ── Before: held and asked ─────────────────────────────────────────────
+  // ── The boundary (owner, 2026-12-02): made before it = confirmed; after it = the mandatory window ─────────
+  const view = await emailFixView(me, { owner: false });
+  check("made after the boundary, unconfirmed: the window is the mandatory one", view?.mandatory === true && view.state === "unconfirmed");
+  const oldOne = await user(`email-confirm-${tag}-old@qa.jobflex.test`, false, BEFORE);
+  check("made before the boundary, unconfirmed: no window at all", (await emailFixView(oldOne, { owner: true })) === null);
+  const oldBounced = await user(`email-confirm-${tag}-oldb@qa.jobflex.test`, false, BEFORE);
+  await db.syncState.create({ data: { key: `mailBounce:email-confirm-${tag}-oldb@qa.jobflex.test`, cursor: JSON.stringify({ code: "5.1.1", why: "does not exist", at: new Date().toISOString(), first: new Date().toISOString(), count: 1 }) } });
+  const vb = await emailFixView(oldBounced, { owner: true });
+  check("made before the boundary, bounced: the window opens by itself and can be closed", vb?.state === "bounced" && vb.mandatory === false && vb.autoOpen === true);
+  check("the boundary is the same instant on both sides of it", (await emailFixView((await user(`email-confirm-${tag}-edge@qa.jobflex.test`, false, EMAIL_CONFIRM_SINCE)), { owner: false }))?.mandatory === true);
+
+  // ── Letters: held only after a bounce ─────────────────────────────────
   check("unconfirmed but never bounced: trial, payment, receipt and welcome letters still go", (await Promise.all((["dunning", "invoice", "receipt", "welcome", "other"] as const).map((k) => heldAmong([oldEmail], k)))).every((h) => h.size === 0));
   await db.syncState.create({ data: { key: `mailBounce:${oldEmail}`, cursor: JSON.stringify({ code: "5.1.1", why: "does not exist", at: new Date().toISOString(), first: new Date().toISOString(), count: 1 }) } });
   check("…once it bounced: they are held; a code, a password reset and an invite still go", (await heldAmong([oldEmail], "dunning")).get(oldEmail) === "bounce" && (await heldAmong([oldEmail], "receipt")).size === 1 && (await heldAmong([oldEmail], "otp")).size === 0 && (await heldAmong([oldEmail], "password-reset")).size === 0 && (await heldAmong([oldEmail], "invite")).size === 0);
-  const view = await emailFixView(me, { owner: false });
-  check("the dashboard's window is the mandatory one", view?.mandatory === true && view.state === "unconfirmed");
 
   // ── Every way round the code ───────────────────────────────────────────
   const t1 = await draft(me, newEmail, right);
@@ -102,7 +115,7 @@ const verified = async (id: string) => Boolean((await db.user.findUnique({ where
   check("confirmEmailFix checks the code on the server before it proves anything", fn.indexOf("checkConfirmCode(") > 0 && fn.indexOf("checkConfirmCode(") < fn.indexOf("proveEmail("));
 
   await db.syncState.deleteMany({ where: { key: { startsWith: "otp:" }, cursor: { contains: `email-confirm-${tag}` } } }).catch(() => undefined);
-  await db.syncState.deleteMany({ where: { key: `mailBounce:${oldEmail}` } }).catch(() => undefined);
+  await db.syncState.deleteMany({ where: { key: { in: [`mailBounce:${oldEmail}`, `mailBounce:email-confirm-${tag}-oldb@qa.jobflex.test`] } } }).catch(() => undefined);
   await db.user.deleteMany({ where: { id: { in: made } } });
   process.exit(summary() ? 1 : 0);
 })().catch(async (err) => {

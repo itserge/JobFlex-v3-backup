@@ -21,6 +21,13 @@ async function database() {
 
 const NOT_ASKED = /@(platform\.jobflex\.local|unproven\.jobflex\.invalid)$/i;
 
+/** THE BOUNDARY (owner, 2026-12-02): every account created before this moment — the roll-out of the code window — counts
+ *  as confirmed, paying, trialing, past due or not; the mandatory window is only for sign-ups after it. Prod data is not
+ *  changed: the rule is this date. Kept in CLAUDE.md beside the rule; move it to the real deploy time if it differs. */
+export const EMAIL_CONFIRM_SINCE = new Date("2026-12-03T01:00:00Z");
+/** Made after the boundary: the window applies to this account. */
+export const confirmAsked = (createdAt: Date | string | null | undefined): boolean => !!createdAt && new Date(createdAt).getTime() >= EMAIL_CONFIRM_SINCE.getTime();
+
 /** Of these addresses (lower case), the ones that are an account's address not yet confirmed. */
 export async function unconfirmedAmong(addresses: readonly string[]): Promise<Set<string>> {
   const emails = [...new Set(addresses.map((a) => a.trim().toLowerCase()).filter((a) => a.includes("@") && !NOT_ASKED.test(a)))];
@@ -43,10 +50,10 @@ export async function unconfirmedAmong(addresses: readonly string[]): Promise<Se
   return out;
 }
 
-/** This person's address still needs its code. */
+/** This person's address still needs its code: an account made after EMAIL_CONFIRM_SINCE, not confirmed. */
 export async function emailUnconfirmed(userId: string): Promise<{ email: string } | null> {
   const db = await database();
-  const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true } });
-  if (!u?.email || u.emailVerified || NOT_ASKED.test(u.email)) return null;
+  const u = await db.user.findUnique({ where: { id: userId }, select: { email: true, emailVerified: true, createdAt: true } });
+  if (!u?.email || u.emailVerified || NOT_ASKED.test(u.email) || !confirmAsked(u.createdAt)) return null;
   return (await unconfirmedAmong([u.email])).size ? { email: u.email } : null;
 }

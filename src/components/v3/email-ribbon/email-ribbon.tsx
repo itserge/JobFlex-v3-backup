@@ -53,8 +53,15 @@ function failReason(err: string): string {
   return "other";
 }
 
+/** The bounced address's window opens by itself once per page load — whichever ribbon (desk or dock) mounts first. */
+let autoOpened = false;
+
 export function EmailRibbon({ view, only }: { view: EmailFixView; only?: "dock" }) {
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(() => {
+    if (!view.autoOpen || autoOpened || typeof window === "undefined") return false;
+    autoOpened = true;
+    return true;
+  });
   const button = (
     <button type="button" className={t.button} onClick={() => setOpen(true)} data-email-ribbon-fix>
       Fix email
