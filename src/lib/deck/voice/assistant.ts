@@ -185,7 +185,9 @@ function joistAnswer(about: string, d: DeckDesign, env: RunEnv): string | null {
   if (!m || !fr) return null;
   const size = m[1] as "2x6" | "2x8" | "2x10" | "2x12";
   const beamOut = (f: NonNullable<typeof fr>) => (f.beams.length ? Math.round(Math.max(...f.beams.map((b) => b.y)) / 12) : null);
-  if (size === fr.joistSize) return `Yes — ${size} at ${fr.spacingIn} in. on center is what the code tables use here${beamOut(fr) ? `, with the beam about ${beamOut(fr)} ft out` : ""}.`;
+  // (A beam's place is along the joists: out from the house, or — the joists along the house, lib/deck/frame turned — from the deck's left end.)
+  const out = (f: NonNullable<typeof fr>) => (f.turned ? "ft from the deck's left end" : "ft out");
+  if (size === fr.joistSize) return `Yes — ${size} at ${fr.spacingIn} in. on center is what the code tables use here${beamOut(fr) ? `, with the beam about ${beamOut(fr)} ${out(fr)}` : ""}.`;
   const alt = applyDeckPatch(d, { framing: { joist: size } });
   const s = buildStructure(alt, { rates: env.rates, market: env.market });
   const fails = deckChecks(s).filter((c) => c.level === "fail" && /^joist/.test(c.id));
@@ -194,7 +196,7 @@ function joistAnswer(about: string, d: DeckDesign, env: RunEnv): string | null {
   const lines = (f: NonNullable<typeof fr>) => [...new Set(f.beams.map((b) => Math.round(b.y / 12)))].sort((a, b) => a - b);
   const was = lines(fr);
   const will = lines(s.frame);
-  const beams = will.join(",") === was.join(",") ? "" : will.length > was.length ? ` with ${will.length} beams (${will.join(" and ")} ft out) where ${fr.joistSize} needs ${was.length}` : ` with the beam at about ${will[will.length - 1]} ft out`;
+  const beams = will.join(",") === was.join(",") ? "" : will.length > was.length ? ` with ${will.length} beams (${will.join(" and ")} ${out(s.frame)}) where ${fr.joistSize} needs ${was.length}` : ` with the beam at about ${will[will.length - 1]} ${out(s.frame)}`;
   return `Yes — ${size} works${beams}, ${delta === 0 ? "for the same price" : `${dollars(Math.abs(delta))} ${delta > 0 ? "more" : "less"}`}. Say "${size} joists" to use it.`;
 }
 

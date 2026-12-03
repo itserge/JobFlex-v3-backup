@@ -47,6 +47,8 @@ import {
   LOWER_LIMITS,
   NOTCH_CORNERS,
   PATTERN_LABEL,
+  JOISTS_RUN_LABEL,
+  joistTurn,
   PERGOLA_STYLE_LABEL,
   PLACEMENT_LABEL,
   RAIL_BALUSTER_LABEL,
@@ -109,6 +111,7 @@ import {
  FRONT_LIMITS, frontParts, shapeWithFront,
 } from "@/lib/deck/design";
 import { priceDeck, deckNotes, deckScope } from "@/lib/deck/pricing";
+import { compareJoistsRun, joistsRunWords } from "@/lib/deck/joistsRun";
 import { railWords } from "@/lib/deck/rails";
 import { electricalWords } from "@/lib/deck/electrical";
 import { siteFromAddress, SLOPE_LIMITS, TERMITE_LABEL } from "@/lib/deck/site";
@@ -1771,6 +1774,9 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
       return { subtotal: p.subtotal, perSqFt: p.pricePerSqFt };
     });
   }, [tierDesign, book, market, homeState, railsRequired]);
+  // WHICH WAY THE JOISTS RUN (2026-12-03; lib/deck/joistsRun): the same deck with its joists the other way, built and
+  // priced, for the line under the choice — only while the frame's settings are on screen.
+  const joistsRunSay = React.useMemo(() => (onMaterials ? compareJoistsRun(design, pkg, { rates: book, market }) : null), [onMaterials, design, pkg, book, market]);
   const tiers =
     onMaterials && tierPrices
       ? TIERS.map((t, i) => {
@@ -2676,6 +2682,40 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
         </Scope>
         <Scope step="Frame">
         <More title={ocFrame ? "The frame — Owens Corning's tables pick it" : "The frame — the code tables pick it"} now={`${frame.joistSize} @ ${frame.spacingIn}" · ${[...new Set(frame.beams.map((b) => b.spec.size))].join(", ")} ${frame.beamStyle === "flush" ? "flush beam" : "beam"} · ${ocFrame ? "3-ply 2x6 OC" : design.framing.post} posts`} id="frame-more">
+          {/* WHICH WAY THE JOISTS RUN (2026-12-03 — the owner: "add an option to change the joists' direction if the user
+              needs it — make it smart"; design joistTurn, lib/deck/frame turned). Two large answers, each saying what
+              it does to the boards; under them, the OTHER way on this very deck — its joists, beams, posts and price
+              (lib/deck/joistsRun). Where the deck cannot be turned, the second answer is off and the line says why. */}
+          {(() => {
+            const turn = joistTurn(design);
+            return (
+              <div className="v1-joists-run" data-deck-joists-run={frame.turned ? "along" : "out"}>
+                {/* (Not a <label>: a click on the name would press the first answer.) */}
+                <div className="v1-field v1-field-wide">
+                  <span className="v1-lbl">
+                    <span>Joists run</span>
+                    <span className="v1-lbl-aside">{frame.turned ? "the boards run out from the house" : "the boards run along the house"}</span>
+                  </span>
+                  <Answers
+                    label="Joists run"
+                    cols={2}
+                    value={frame.turned ? "along" : "out"}
+                    onChange={(v) => patch({ framing: { joistsRun: v } })}
+                    options={[
+                      { value: "out" as const, label: JOISTS_RUN_LABEL.out, sub: "Boards along the house" },
+                      { value: "along" as const, label: JOISTS_RUN_LABEL.along, sub: turn.can ? "Boards out from the house" : "A plain rectangle on one level", disabled: !turn.can },
+                    ]}
+                  />
+                </div>
+                {frame.turned ? (
+                  <p className="v1-hint" data-deck-joists-run-now>
+                    Now: {joistsRunSay?.now ? joistsRunWords(joistsRunSay.now) : `${frame.joistSize} joists`}. The beams run out from the house on their own posts — nothing hangs on the house. The permit and build sheets are not drawn for joists along the house yet.
+                  </p>
+                ) : null}
+                {joistsRunSay?.hint ? <p className="v1-hint" data-deck-joists-run-hint>{joistsRunSay.hint}</p> : !turn.can && turn.why ? <p className="v1-hint" data-deck-joists-run-hint>{`Joists along the house are for a plain rectangular deck on one level. ${turn.why}`}</p> : null}
+              </div>
+            );
+          })()}
           <Field label="Joists" aside={design.framing.joist === "auto" ? `picked: ${frame.joistSize}` : undefined} wide>
             <Seg label="Joists" value={design.framing.joist} onChange={(v) => patch({ framing: { joist: v } })} options={[{ value: "auto", label: "Auto" }, ...(["2x6", "2x8", "2x10", "2x12"] as const).map((j) => ({ value: j, label: j }))]} />
           </Field>

@@ -14,7 +14,7 @@
 // edge tells the studio which edge, how far along, and which level.
 import * as React from "react";
 import type { DeckGrip } from "@/lib/deck/byHand";
-import type { DeckFrame } from "@/lib/deck/frame";
+import { beamOnPlan, type DeckFrame } from "@/lib/deck/frame";
 import type { DeckStructure } from "@/lib/deck/structure";
 import { structureLevels } from "@/lib/deck/structure";
 import type { DeckSurface } from "@/lib/deck/surface";
@@ -121,7 +121,8 @@ export function DeckPlan({
   const lw = Math.max(0.8, size / 260);
   const dimY = maxY + font * 2.6;
   const dimX = maxX + font * 2.6;
-  const joistNote = frame ? `${frame.joistSize} joists @ ${frame.spacingIn}" o.c.` : "";
+  // (Which way they run is said where it is not the usual: the joists along the house — lib/deck/frame turned.)
+  const joistNote = frame ? `${frame.joistSize} joists @ ${frame.spacingIn}" o.c.${frame.turned ? " · along the house" : ""}` : "";
   const roofNote = roof ? (roof.trusses ? `trusses @ ${roof.trusses.spacingIn}" o.c. · ${ftIn(roof.trusses.spanIn)} span` : `${roof.rafters.size} rafters @ ${roof.rafters.spacingIn}" o.c.`) : "";
   const vb = `${minX - pad} ${minY - pad - (onHouse ? houseBand : 0)} ${maxX - minX + pad * 2} ${maxY - minY + pad * 2 + (onHouse ? houseBand : 0)}`;
   const roofMembers = (roles: string[]) => (roof ? roof.members.filter((m) => roles.includes(m.role)) : []);
@@ -204,6 +205,8 @@ export function DeckPlan({
     const W = Math.max(...zones.map((z) => z.x1));
     const D = Math.max(...zones.map((z) => z.y1));
     const outline = shapeOutline(f.design.shape).map((p) => `${p.x + ox},${p.y + oy}`).join(" ");
+    // The joists' note: between the house line and the first beam — or, where the beams run out from the house, mid-deck.
+    const noteY = f.turned ? (f.zones[0].zone.y0 + D) / 2 : (f.zones[0].zone.y0 + (f.beams[0]?.y ?? D)) / 2;
     const sticks = (role: string) => f.sticks.filter((st) => st.role === role);
     const rect = (st: (typeof f.sticks)[number], key: string, fill: string, stroke?: string, sw = lw * 0.6) =>
       st.yaw ? (
@@ -216,9 +219,16 @@ export function DeckPlan({
         {f.posts.map((p) => (
           <circle key={`f${p.id}`} cx={p.x + ox} cy={p.y + oy} r={p.footing.padIn / 2} fill="none" stroke="var(--muted)" strokeWidth={lw} strokeDasharray={`${lw * 3} ${lw * 2}`} />
         ))}
-        {f.beams.map((b) => (
-          <rect key={b.id} x={b.x0 + ox} y={b.y + oy - b.spec.thickIn / 2} width={b.x1 - b.x0} height={b.spec.thickIn} fill={b.style === "flush" ? "var(--paper-deep)" : "none"} stroke="var(--blueprint)" strokeWidth={lw * 1.6} strokeDasharray={b.style === "dropped" ? `${lw * 6} ${lw * 3}` : undefined} />
-        ))}
+        {/* Each beam where it stands: along the house — or out from it, where the joists run along the house
+            (2026-12-03; lib/deck/frame turned, beamOnPlan). */}
+        {f.beams.map((b) => {
+          const q = beamOnPlan(f, b);
+          const t = b.spec.thickIn;
+          const len = b.x1 - b.x0;
+          return (
+            <rect key={b.id} x={q.x0 + ox - (f.turned ? t / 2 : 0)} y={q.y0 + oy - (f.turned ? 0 : t / 2)} width={f.turned ? t : len} height={f.turned ? len : t} fill={b.style === "flush" ? "var(--paper-deep)" : "none"} stroke="var(--blueprint)" strokeWidth={lw * 1.6} strokeDasharray={b.style === "dropped" ? `${lw * 6} ${lw * 3}` : undefined} data-deck-plan-beam={f.turned ? "out" : "along"} />
+          );
+        })}
         {/* The angled beams under corners cut at 45° (2026-11-14): the same line as the beams they meet — dashed under
             the joists, solid and filled where the deck is too low for that and the beam is flush with them (2026-11-21). */}
         {f.cornerBeams.map((c) => {
@@ -275,18 +285,31 @@ export function DeckPlan({
           </g>
         ) : null}
         <polygon points={outline} fill="none" stroke="var(--ink)" strokeWidth={lw * 2.2} />
-        {f.beams.map((b) => (
-          <text key={`bt${b.id}`} x={b.x0 + ox + font * 0.6} y={b.y + oy - b.spec.thickIn / 2 - font * 0.45} fontSize={font * 0.9} className={s.planNote}>
-            {`${b.spec.size} ${b.style === "flush" ? "flush " : ""}beam · posts ${ftIn(b.spanIn)} o.c.`}
-          </text>
-        ))}
+        {f.beams.map((b) => {
+          const q = beamOnPlan(f, b);
+          // (Beside a beam that runs out from the house the note runs with it, read from the house outward — on the
+          // beam's outer side by the deck's left end, so it keeps clear of the joists' note in the middle.)
+          const tx = f.turned ? (b.role === "back" ? q.x0 + ox - b.spec.thickIn / 2 - font * 1.15 : q.x0 + ox + b.spec.thickIn / 2 + font * 0.45) : q.x0 + ox + font * 0.6;
+          const ty = f.turned ? q.y0 + oy + font * 0.6 : q.y0 + oy - b.spec.thickIn / 2 - font * 0.45;
+          return (
+            <text key={`bt${b.id}`} x={tx} y={ty} fontSize={font * 0.9} className={s.planNote} transform={f.turned ? `rotate(90 ${tx} ${ty})` : undefined}>
+              {`${b.spec.size} ${b.style === "flush" ? "flush " : ""}beam · posts ${ftIn(b.spanIn)} o.c.`}
+            </text>
+          );
+        })}
         {!roof || lower ? (
-          <text x={W / 2 + ox} y={(f.zones[0].zone.y0 + (f.beams[0]?.y ?? D)) / 2 + oy} fontSize={font * 0.95} textAnchor="middle" className={s.planNote}>
-            {lower ? `lower level · ${f.joistSize} @ ${f.spacingIn}" · ${ftIn(f.surfaceIn)} high` : joistNote}
+          <text x={W / 2 + ox} y={noteY + oy} fontSize={font * 0.95} textAnchor="middle" className={s.planNote}>
+            {lower ? `lower level · ${f.joistSize} @ ${f.spacingIn}" · ${ftIn(f.surfaceIn)} high` : f.turned ? joistNote.replace(" · along the house", "") : joistNote}
+          </text>
+        ) : null}
+        {/* (Which way they run, on a line of its own: one line would run over the beams' notes at either end.) */}
+        {f.turned && !lower && !roof ? (
+          <text x={W / 2 + ox} y={noteY + oy + font * 1.25} fontSize={font * 0.95} textAnchor="middle" className={s.planNote} data-deck-plan-joists="along">
+            along the house
           </text>
         ) : null}
         {!lower && underNote && show !== "roof" ? (
-          <text x={W / 2 + ox} y={(f.zones[0].zone.y0 + (f.beams[0]?.y ?? D)) / 2 + oy + font * 1.25} fontSize={font * 0.7} textAnchor="middle" className={s.planNote} data-deck-plan-double>
+          <text x={W / 2 + ox} y={noteY + oy + font * 1.25} fontSize={font * 0.7} textAnchor="middle" className={s.planNote} data-deck-plan-double>
             {underNote}
           </text>
         ) : null}

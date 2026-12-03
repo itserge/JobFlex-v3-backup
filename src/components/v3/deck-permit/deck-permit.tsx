@@ -60,6 +60,20 @@ export function DeckPermitSheet({ design, address, title, shop, initialPlan = nu
       </div>
     );
   }
+  // JOISTS ALONG THE HOUSE (2026-12-03; lib/deck/frame turned): every sheet here — the framing and foundation plans, the
+  // sections, the ledger's details — is drawn for joists that run out from the house. A turned frame is not drawn on
+  // them yet, and a sheet that shows another frame than the one priced is worse than none: the page says so.
+  if (built.structure.frame?.turned) {
+    return (
+      <div className={s.sheet}>
+        <div className={s.empty} data-permit-turned>
+          <div className={s.title}>Permit set</div>
+          <p>This deck&apos;s joists run along the house. The permit and build sheets are not drawn for that framing yet. The 3D, the material list, the checks and the price are.</p>
+          <p>To print the sheets now, open the deck in the Deck Studio, go to Materials → The frame, and set &ldquo;Joists run&rdquo; to &ldquo;Out from the house&rdquo;.</p>
+        </div>
+      </div>
+    );
+  }
   return <PermitSet design={design} address={address} title={title} shop={shop} initialPlan={initialPlan} editable={editable} built={built} initialEdits={initialEdits} editsRef={editsRef ?? { address, draftId: null, proposalId: null }} initialTemplates={initialTemplates} />;
 }
 
