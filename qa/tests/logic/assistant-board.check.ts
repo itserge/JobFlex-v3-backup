@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { boardFrom, cardText, countLine, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
 import { EMPTY_TURN, takeEvent } from "../../../src/lib/assistant/stream";
+import { APP_HREF, CLASSIC_HREF, MOBILE_HREF, operatorHref } from "../../../src/components/v3/assistant/events";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -182,6 +183,31 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const afterTokens = css.slice(css.indexOf("position: fixed;"));
   check("the look is changed in one place: no colour is named outside the screen's own tokens", !/#[0-9a-fA-F]{3,8}\b/.test(afterTokens) && !/rgba?\(/.test(afterTokens), (afterTokens.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) ?? []).slice(0, 5));
   check("motion stops for whoever asks for less of it", /@media \(prefers-reduced-motion: reduce\)/.test(css));
+}
+
+// ── on a phone, the Operator is the one they have (owner, 2026-12-03: "mobile still same interface on ai operator") ──
+{
+  check("the row and the dial go to the new screen for those who have it, the handheld page for everyone else", operatorHref(true) === "/operator" && operatorHref(false) === "/mobile-assistant-v1" && APP_HREF === "/operator" && MOBILE_HREF === "/mobile-assistant-v1");
+  check("…listening when it was the dial, tapped", operatorHref(true, true) === "/operator?talk=1" && operatorHref(false, true) === "/mobile-assistant-v1?talk=1");
+  check("the handheld page stays reachable by name", CLASSIC_HREF === "/mobile-assistant-v1?classic=1");
+  const actions = src("src/actions/assistant.ts");
+  const row = src("src/components/v3/assistant/assistant-row.tsx");
+  const fab = src("src/components/v3/assistant/operator-fab.tsx");
+  const old = src("src/app/(mobile)/mobile-assistant-v1/page.tsx");
+  const page = src("src/app/(mobile)/operator/page.tsx");
+  const app = src("src/components/v3/operator-app/operator-app.tsx");
+  const door = actions.slice(actions.indexOf("export async function assistantDoor"), actions.indexOf("export async function setAssistantOpen"));
+  check("which one is theirs is the one rule's answer, asked with the row's own question — and never yes for someone without the Operator", /operatorAppFor\(actor\.userId\)/.test(door) && /return \{ visible, app: visible && app \};/.test(door) && /return \{ visible: false, app: false \};/.test(door), door.slice(0, 200));
+  check("…one question per page load for the rows and the dial together", (row.match(/assistantDoor\(\)/g) ?? []).length === 1 && /asked \?\?= assistantDoor\(\)\.catch\(\(\) => SHUT\)/.test(row) && /useAssistantDoor\(\)/.test(fab) && !/assistantDoor\(\)/.test(fab));
+  check("the row's link and the dial's tap ask the same helper", /href=\{operatorHref\(app\) as Route\}/.test(row) && /router\.push\(operatorHref\(app, true\) as Route\)/.test(fab));
+  check("the dial is not drawn on either Operator's own page", /pathname === MOBILE_HREF \|\| pathname === APP_HREF/.test(fab));
+  check("the new screen's people are not shown the sheet before it on a hold", /const timer = app\s+\? 0\s+: window\.setTimeout/.test(fab));
+  check("the handheld page sends them on, unless they asked for it by name — after its own gates", /if \(sp\.classic !== "1" && \(await operatorAppFor\(userId\)\)\) redirect\(sp\.talk === "1" \? "\/operator\?talk=1" : "\/operator"\);/.test(old) && old.indexOf("assistantOpenFor(userId)") < old.indexOf("operatorAppFor(userId)") && old.indexOf("operatorAppFor(userId)") < old.indexOf("customPageGate("));
+  check("the new screen comes up listening from the dial, once, and its address is its own again", /<OperatorApp talk=\{sp\.talk === "1"\} \/>/.test(page) && /if \(!wantTalk\.current \|\| !voice\.canTalk\) return;/.test(app) && /wantTalk\.current = false;\s+openVoice\.current\(\);\s+window\.history\.replaceState\(null, "", APP_HREF\);/.test(app));
+  check("…and its menu leads back to the Operator before", /href=\{CLASSIC_HREF\} data-opx-classic/.test(app));
+  const voice = src("src/components/v3/operator-app/use-operator-voice.ts");
+  check("the voice line's messages name this screen's microphone, never the sheet's dial", /onError: \(m\) => setError\(m\.replace\(\/\\bthe dial\\b\/g, "the microphone"\)\)/.test(voice) && "Allow it in the browser's settings, then tap the dial again.".replace(/\bthe dial\b/g, "the microphone") === "Allow it in the browser's settings, then tap the microphone again.");
+  check("while a conversation is on, the dock says so", /voice\.live \? "Conversation on" : "Operator ready"/.test(app) && /voice\.live \? "Talk, or tap to end"/.test(app));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

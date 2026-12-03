@@ -12,12 +12,18 @@
 // page every office and pipeline role holds and the field crew does not — and
 // applies the same role gate the dashboard layout does. Middleware only matches
 // /dashboard and /admin, so the redirect-to-login is this page's own.
+//
+// THE NEW SCREEN (owner, 2026-12-03: "mobile still same interface on ai operator"): whoever has the Operator's own
+// screen (/operator — lib/assistant/open operatorAppFor, platform admins while it is tested) is sent there from
+// here, so every way to this page — the rows, the dial button, a bookmark, the phone's home-screen icon — opens the
+// one they are testing. `?classic=1` (the new screen's menu, "The Operator before") keeps this page reachable for
+// them. Everyone else: this page, exactly as before.
 
 import { redirect } from "next/navigation";
 import type { Metadata, Viewport } from "next";
 import { NoOrgError, UnauthorizedError, requireOrg } from "@/lib/orgContext";
 import { MobileAssistant } from "@/components/v3/assistant/mobile-assistant";
-import { assistantOpenFor } from "@/lib/assistant/open";
+import { assistantOpenFor, operatorAppFor } from "@/lib/assistant/open";
 import { customPageGate } from "@/components/v3/upgrade-gate/custom-page-gate";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +43,8 @@ export const viewport: Viewport = {
   interactiveWidget: "resizes-content",
 };
 
-export default async function MobileAssistantV1Page() {
+export default async function MobileAssistantV1Page({ searchParams }: { searchParams: Promise<{ talk?: string | string[]; classic?: string | string[] }> }) {
+  const sp = await searchParams;
   let userId: string;
   try {
     userId = (await requireOrg()).user.id;
@@ -50,6 +57,8 @@ export default async function MobileAssistantV1Page() {
   }
   // Platform admins only until the owner opens it (lib/assistant/open).
   if (!(await assistantOpenFor(userId))) redirect("/mobile-v2");
+  // Theirs is the new screen, unless they asked for this one by name.
+  if (sp.classic !== "1" && (await operatorAppFor(userId))) redirect(sp.talk === "1" ? "/operator?talk=1" : "/operator");
   // On the Free plan the page is the plan's card (owner, 2026-11-09; lib/customPlan PAID_FEATURES "operator").
   const planGate = await customPageGate("operator", { handheld: true });
   if (planGate) return planGate;

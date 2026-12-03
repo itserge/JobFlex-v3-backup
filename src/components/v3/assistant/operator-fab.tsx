@@ -5,15 +5,19 @@
 // dial). Tap: the Operator's page, listening. Hold: the sheet opens over this
 // page listening while the finger stays down — let go to send, slide off to
 // cancel — and the page is still there under it when the sheet closes. Drawn
-// only for those who have the Operator (./assistant-row useAssistantVisible).
+// only for those who have the Operator (./assistant-row useAssistantDoor).
+// Those whose Operator is the new screen (/operator — platform admins while it is
+// tested; owner, 2026-12-03: "mobile still same interface on ai operator") go to
+// it, listening, on a tap and on a hold alike: the sheet over the page is the
+// Operator before it, and they are not shown two.
 
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { Route } from "next";
 import { Mic } from "lucide-react";
 import { useNavRole } from "@/components/v3/blueprint-shell/nav-role";
-import { useAssistantVisible } from "./assistant-row";
-import { MOBILE_HREF } from "./events";
+import { useAssistantDoor } from "./assistant-row";
+import { APP_HREF, MOBILE_HREF, operatorHref } from "./events";
 import { unlockVoice } from "@/components/v3/deck-voice/use-deck-speech";
 import { OperatorSheet, type OperatorHandle } from "./operator-sheet";
 import { useAssistant } from "./use-assistant";
@@ -22,7 +26,7 @@ import "./operator.css";
 const HOLD_MS = 300;
 
 export function OperatorFab() {
-  const visible = useAssistantVisible();
+  const { visible, app } = useAssistantDoor();
   const role = useNavRole();
   const pathname = usePathname();
   const router = useRouter();
@@ -33,7 +37,7 @@ export function OperatorFab() {
   const down = useRef<{ x: number; y: number; timer: number } | null>(null);
   const holding = useRef(false);
 
-  if (!visible || role === "INSTALLER" || pathname === MOBILE_HREF) return null;
+  if (!visible || role === "INSTALLER" || pathname === MOBILE_HREF || pathname === APP_HREF) return null;
 
   const onDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
@@ -44,11 +48,14 @@ export function OperatorFab() {
     } catch {
       /* fine */
     }
-    const timer = window.setTimeout(() => {
-      holding.current = true;
-      setHeld(true);
-      setOpen("hold");
-    }, HOLD_MS);
+    // The new screen has no sheet over the page: a hold is a tap there.
+    const timer = app
+      ? 0
+      : window.setTimeout(() => {
+          holding.current = true;
+          setHeld(true);
+          setOpen("hold");
+        }, HOLD_MS);
     down.current = { x: e.clientX, y: e.clientY, timer };
   };
   const onMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -70,7 +77,7 @@ export function OperatorFab() {
       sheet.current?.release();
       return;
     }
-    if (!open) router.push(`${MOBILE_HREF}?talk=1` as Route);
+    if (!open) router.push(operatorHref(app, true) as Route);
   };
 
   return (
@@ -79,7 +86,7 @@ export function OperatorFab() {
       <button
         type="button"
         className={`jf-opfab ${held ? "held" : ""}`}
-        aria-label="AI Operator — tap to talk, hold to talk here"
+        aria-label={app ? "AI Operator — tap to talk" : "AI Operator — tap to talk, hold to talk here"}
         title="AI Operator"
         onPointerDown={onDown}
         onPointerMove={onMove}
