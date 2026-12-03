@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { AHEAD_GROUPS, AHEAD_TOOLS, CORE_GROUPS, FRESH_MS, GROUPS, GROUP_ABOUT, HEAVY_GROUPS, MORE_TOOLS, freshKinds, SPEED_TEST_ASKS, SPEED_TEST_WAYS, addDays, aheadAsks, fitGroups, groupsAsked, lookAhead, moreToolsPrompt, plainAsk, routeFor, sameLookups, summarizeSpeedTest, summarizeToolTest, toolTestAgreement, toolTestDiffs, toolsFor, weekdayOf, widen, type Group, type SpeedTestRow, type ToolTestRow } from "../../../src/lib/assistant/route";
 import { TOOLS, TOOL_GROUPS } from "../../../src/lib/assistant/tools";
 import { parsePrefs } from "../../../src/lib/assistant/prefs";
+import { stageOf } from "../../../src/lib/assistant/traceShape";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -241,6 +242,22 @@ const WED = "2026-12-02";
   check("the tool test is the model's first step only: it runs no tool — not a look-up, not a change", pick.length > 400 && !/callTool|\.run\(|\.plan\(|\.execute\(/.test(pick) && /for \(let step = 0; step < 2; step\+\+\)/.test(pick));
   check("…a few sentences at a time, every live tool's own examples, both ways", /TOOL_TEST_AT_ONCE = 6/.test(bench) && /live\.flatMap\(\(t\) => t\.card\.samples\.map\(\(smp\) => \(\{ say: smp\.say, expect: t\.name \}\)\)\)/.test(bench));
   check("the same route runs either test, behind the same gate and the same one-at-a-time lock", /const tools = asked\?\.test === "tools";/.test(route) && /if \(tools\) \{\s+const run = await runToolTest\(who, send\);/.test(route) && route.indexOf("requirePlatformAdmin()") < route.indexOf("runToolTest(who, send)"));
+}
+
+// ── fewer wasted rounds (2026-12-03: four of the owner's spoken requests paid one or two extra rounds fetching tools —
+//    two of them for look-ups the shown tools already answered, one for a phone call no tool can place) ──
+{
+  const engine = src("src/lib/assistant/engine.ts");
+  const openCard = TOOLS.find((t) => t.name === "open_proposals")!.card;
+  for (const say of ["open estimates on fence", "check if any client accepted the roofing proposal"]) {
+    check(`"${say}": one of the unsigned-proposals look-up's own examples, in a group always shown`, openCard.samples.some((smp) => smp.say === say) && (CORE_GROUPS as readonly string[]).includes(openCard.group) && fitGroups(say).includes("lookups"));
+  }
+  check("…and its card says people call a proposal an estimate, and what 'accepted' means for this list", /also say estimates/.test(openCard.purpose) && /open estimates on fence/.test(openCard.when) && /not accepted yet/.test(openCard.when) && openCard.version >= 2);
+  check("the fitted prompt says: look at the tools shown before asking for more — never for a look-up they cover", /Look at the tools you are shown before asking for more\./.test(engine) && /never call \$\{MORE_TOOLS\} for those\./.test(engine));
+  check("…and only where there is something to ask for (the whole list has no more_tools)", engine.indexOf("Look at the tools you are shown before asking for more.") > engine.indexOf("fast?.more\n      ? `- If they ask for something none of the tools shown does") && engine.indexOf("Look at the tools you are shown before asking for more.") < engine.indexOf(': "- If they ask for something none of your tools does'));
+  check("no tool places a phone call, and the prompt says so at once — in every way of asking", !TOOLS.some((t) => /\b(phone )?call\b/i.test(t.name.replace(/_/g, " "))) && /You can't place a phone call for them: no tool does, in any group\./.test(engine) && /don't look for a way/.test(engine));
+  check("a fetch says which groups it went for and whether that brought anything — names of groups, never words", /startSpan\(`more:\$\{asked\.length === GROUPS\.length \? "all" : asked\.join\("\+"\)\}\$\{added\.length \? "" : ":nothing-new"\}`\)\(\);/.test(engine));
+  check("…a mark of its own, counted in no stage's time", stageOf("more:people+projects") === null && stageOf("more:all:nothing-new") === null && stageOf("tool:find") === "tool");
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

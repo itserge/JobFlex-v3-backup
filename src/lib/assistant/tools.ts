@@ -347,24 +347,32 @@ const openProposals: ReadTool<Record<string, never>> = {
   need: "proposals.read",
   card: {
     "label": "Unsigned proposals",
-    "purpose": "Proposals sent but not signed, with whether the client opened them.",
-    "when": "'Which proposals aren't signed', 'who should I follow up with', 'did Smith open it': open_proposals.",
+    "purpose": "Proposals (people also say estimates) sent but not signed or accepted yet, with whether the client opened them.",
+    "when": "'Which proposals aren't signed', 'open estimates', 'open estimates on fence', 'who should I follow up with', 'did Smith open it', 'did anyone accept the roofing proposal' (one still on this list is not accepted yet): open_proposals — then answer for the trade or the client they named.",
     "objects": [
       "proposal",
       "client"
     ],
     "effect": "read",
     "group": "lookups",
-    "version": 1,
+    "version": 2,
     "since": "2026-11-04",
     "samples": [
       {
         "say": "which proposals aren't signed yet?",
         "args": {}
+      },
+      {
+        "say": "open estimates on fence",
+        "args": {}
+      },
+      {
+        "say": "check if any client accepted the roofing proposal",
+        "args": {}
       }
     ]
   },
-  description: "Proposals sent but not signed yet, oldest first, with whether and when the client opened them. Use for: which proposals aren't signed, who should I follow up with, did Smith open it.",
+  description: "Proposals (people also say estimates) sent but not signed or accepted yet, oldest first, with whether and when the client opened them. Use for: which proposals aren't signed, open estimates (for a roof, a fence, any trade — pick those from the list), who should I follow up with, did Smith open it, did anyone accept the roofing proposal (one still listed here is not accepted yet).",
   params: z.object({}).strict() as unknown as z.ZodType<Record<string, never>>,
   async run({ actor }) {
     const tz = actor.timezone;

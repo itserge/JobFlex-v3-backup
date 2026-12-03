@@ -45,7 +45,7 @@ export const CATALOG: Catalog = {
     "steps": null,
     "pin": false,
     "scheduled": false,
-    "version": 1
+    "version": 2
   },
   "money": {
     "label": "Money",
