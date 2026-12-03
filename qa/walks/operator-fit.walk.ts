@@ -180,7 +180,9 @@ async function main() {
   const testChats = (await fake()).chats;
   check("…the model's first step only: asked whole, never as a turn told as it happens", testChats.length >= 200 && testChats.every((c) => !c.stream), { n: testChats.length });
   check("…once with every tool shown, once with a fitted list", testChats.filter((c) => c.tools >= everyTool - 1).length >= 100 && testChats.filter((c) => c.tools < everyTool * 0.75).length >= 60, { all: testChats.filter((c) => c.tools >= everyTool - 1).length, fitted: testChats.filter((c) => c.tools < everyTool * 0.75).length });
-  check("…how many it lost with fewer tools and how often it asked for more are told", /^\d+$/.test((await test.locator("[data-tool-test-lost]").innerText()).trim()) && /^\d+$/.test((await test.locator("[data-tool-test-more]").innerText()).trim()));
+  const sameStep = (await test.locator("[data-tool-test-same-count]").innerText()).trim();
+  check("…the headline is on how many sentences the first step was the same both ways", /^\d+ of \d+$/.test(sameStep) && of(sameStep) === of(allRight), sameStep);
+  check("…how many differ and how often it asked for more are told", /^\d+$/.test((await test.locator("[data-tool-test-lost]").innerText()).trim()) && /^\d+$/.test((await test.locator("[data-tool-test-more]").innerText()).trim()));
   check("…with every sentence where the two ways differ, or the note that they do not", (await test.locator("[data-tool-test-diffs] tbody tr").count()) > 0 || (await test.locator("[data-tool-test-same]").count()) === 1);
   await shot(page, "2-tool-test");
   await page.reload(NAV);
