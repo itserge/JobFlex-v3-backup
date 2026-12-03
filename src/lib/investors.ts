@@ -509,7 +509,11 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     // start day keeps its own: its first payment read here is a renewal.
     const ends = dayIn(r.trialEndsAt && r.trialEndsAt.getTime() < Date.now() ? r.trialEndsAt : r.subCreatedAt);
     const back = !preexisting && r.customer ? firstPaid.get(r.customer) : undefined;
-    return { startedAt: back && daysBetween(ends, back) >= 2 ? back : ends, monthlyCents: values.get(r.orgId)?.monthlyCents ?? 0, signedUpAt: dayIn(r.createdAt), cohort: cohortOf(r.orgId), preexisting };
+    // WHAT IT REALLY PAID (owner, 2026-12-03: "counting per amounts, money-wise, not a prefixed formula"): Stripe's
+    // payments from it, kept, by day — what "after paying" counts in the cost of a customer. Only where Stripe's
+    // payments were read; one paying from before the start day is not in that cost.
+    const really = paid.ok && !preexisting ? ((r.customer ? keptBy.get(r.customer) : undefined) ?? []) : undefined;
+    return { startedAt: back && daysBetween(ends, back) >= 2 ? back : ends, monthlyCents: values.get(r.orgId)?.monthlyCents ?? 0, signedUpAt: dayIn(r.createdAt), cohort: cohortOf(r.orgId), preexisting, ...(really ? { paid: really } : {}) };
   };
   // The accounts paying from before the start day (owner, 2026-10-13: "add them to With a card, paying"): they
   // took a card, so they sit in that cohort — paying, never signups of the period (lib/investorModel).

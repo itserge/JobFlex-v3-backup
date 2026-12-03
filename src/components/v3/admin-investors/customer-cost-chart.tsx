@@ -184,7 +184,7 @@ export function CustomerCostChart({ cost, story, today, ratePct, compact: slim =
           <span><i className={`${s.sw} ${s.lineSpend}`} />To win — the ads{oneTime ? " after one-time sales" : ""} ÷ the customers they brought, on the signups whose trial is over</span>
           <span><i className={`${s.sw} ${s.lineReal}`} />After paying — less what those customers have paid</span>
           {pace.costCents !== null && <span><i className={`${s.sw} ${s.paceSw}`} />A new customer at today&apos;s pace · {dollars(pace.costCents)}</span>}
-          <span className={s.legendNote}>Dashed and shaded: ahead, at today&apos;s pace{ratePct !== null ? ` and ${ratePct}% converting` : ""}. List prices; no churn modelled.</span>
+          <span className={s.legendNote} data-cost-basis={cost.paidIs}>{cost.paidIs === "collected" ? "To today: the money Stripe collected from them, refunds out. " : ""}Dashed and shaded: ahead, at today&apos;s pace{ratePct !== null ? ` and ${ratePct}% converting` : ""}{cost.paidIs === "collected" ? ", at plan prices" : ". List prices"}; no churn modelled.</span>
         </figcaption>
       </figure>
 
