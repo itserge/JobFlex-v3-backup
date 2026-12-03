@@ -36,7 +36,7 @@ import { currentTraceId, span, startSpan, traceFacts, traceMark, traceTool, with
 import type { TraceKind } from "@/lib/assistant/traceShape";
 import { forgetPicks, readPicks } from "@/lib/assistant/projectsBrief";
 import { askText, numbersWords, type BriefPick } from "@/lib/projectOverview/brief";
-import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt } from "@/lib/assistant/shared";
+import { APPROVAL_TTL_MS, type ActionStatus, type AssistantFeed, BUILD_STEPS, DEFAULT_SPEECH_LANG, type Fact, type FeedAction, RUNNING_STALE_MS, TOOL_LABEL, confirmPrompt, dayOf, factsOf, needsPin, nowWords, quickReply, stillAwaiting, undoWindowMs, workItemsFrom, worksetPrompt, mergeWorkItems, metaOf, packMeta, type WorkItem } from "@/lib/assistant/shared";
 
 const MAX_ROUNDS = 4;
 const HISTORY = 12;
@@ -189,7 +189,7 @@ function sameArgs(raw: string): string {
 
 // ── keeping it ──────────────────────────────────────────────────────────────
 
-async function keep(actor: AssistantActor, direction: "IN" | "OUT", body: string, extra: { externalId?: string | null; countsAsCommand?: boolean; actionId?: string | null } = {}) {
+async function keep(actor: AssistantActor, direction: "IN" | "OUT", body: string, extra: { externalId?: string | null; countsAsCommand?: boolean; actionId?: string | null; meta?: string | null } = {}) {
   return db.assistantMessage.create({
     data: {
       organizationId: actor.organizationId,
@@ -200,6 +200,8 @@ async function keep(actor: AssistantActor, direction: "IN" | "OUT", body: string
       externalId: extra.externalId ?? null,
       countsAsCommand: extra.countsAsCommand ?? false,
       actionId: extra.actionId ?? null,
+      // A reply's own notes (shared MessageMeta): written only when there are any, so a row is as it always was.
+      ...(extra.meta ? { metaJson: extra.meta } : {}),
     },
     select: { id: true },
   });
@@ -226,8 +228,19 @@ function feedAction(a: { id: string; tool: string; status: string; readback: str
     if (m) link = `/dashboard/proposals/${m[1]}`;
   }
   let facts: Fact[] = [];
+  let records: WorkItem[] = [];
   try {
-    facts = factsOf(a.tool, JSON.parse(a.argsJson));
+    const args: unknown = JSON.parse(a.argsJson);
+    facts = factsOf(a.tool, args);
+    // What it is about, for the screen's "Open" (2026-12-03): what the change made or sent first, then what it was given.
+    let made: unknown = null;
+    try {
+      made = a.resultJson ? (JSON.parse(a.resultJson) as { result?: unknown }).result ?? null : null;
+    } catch {
+      made = null;
+    }
+    const at = a.createdAt.toISOString();
+    records = mergeWorkItems(workItemsFrom(args, at), workItemsFrom(made, at), 6);
   } catch {
     facts = [];
   }
@@ -241,6 +254,7 @@ function feedAction(a: { id: string; tool: string; status: string; readback: str
     facts,
     progress: a.status === "RUNNING" ? progress : null,
     link,
+    records,
   };
 }
 
@@ -525,10 +539,21 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   let fit = false;
   let shownGroups: Group[] | null = null;
   let widened = false;
+  /** What this turn's look-ups named and which tools ran (2026-12-03): kept with the reply, so the Operator's own
+   *  screen can show the answer as a card that opens what it is about. Names and ids the person was just shown. */
+  const touched: WorkItem[] = [];
+  const ran: string[] = [];
+  const noteResult = (name: string, data: unknown) => {
+    const items = workItemsFrom(data, now.toISOString());
+    ran.push(name);
+    touched.push(...items);
+    // …and for "him" and "it" next time (lib/assistant/workset), as before.
+    void noteWorkset(actor, items);
+  };
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
     const kept = startSpan("keep");
     await marked;
-    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId });
+    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId, meta: packMeta({ records: mergeWorkItems([], touched, 8), tools: ran, ms: Date.now() - t0 }) });
     kept();
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
@@ -671,7 +696,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     if (data && typeof data === "object" && !("error" in data) && !("notAllowed" in data)) {
       traceTool(aheadTool.name);
       emit?.({ t: "stepDone", id });
-      void noteWorkset(actor, workItemsFrom(result.data, now.toISOString()));
+      noteResult(aheadTool.name, result.data);
       aheadAt = messages.length;
       aheadKept = aheadTool;
       messages.push({ role: "assistant", content: null, tool_calls: [{ id: "ahead_0", type: "function", function: { name: aheadTool.name, arguments: args } }] });
@@ -899,8 +924,8 @@ async function turn(input: TurnInput): Promise<TurnResult> {
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ planned: true, step: chain.length, readback: result.proposed.readback, note: "Read back and waiting for the person's yes. If they asked for more, plan the next change now with its tool; if not, answer with a short sentence — the read-backs are shown to them." }) });
         continue;
       }
-      // What this turn touched, for "him" and "it" next time (lib/assistant/workset).
-      void noteWorkset(actor, workItemsFrom(result.data, now.toISOString()));
+      // What this turn touched: for "him" and "it" next time (lib/assistant/workset), and kept with the reply.
+      noteResult(call.function.name, result.data);
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result.data).slice(0, 12000) });
     }
   }
@@ -1016,7 +1041,7 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
       where: { organizationId: actor.organizationId, userId: actor.userId },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 40,
-      select: { id: true, direction: true, body: true, createdAt: true, actionId: true },
+      select: { id: true, direction: true, body: true, createdAt: true, actionId: true, metaJson: true },
     }),
     metered ? null : checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }).catch(() => null),
     readPrefs(actor.organizationId, actor.userId).catch(() => null),
@@ -1026,7 +1051,11 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
   const actions = ids.length ? await db.assistantAction.findMany({ where: { id: { in: ids }, organizationId: actor.organizationId } }) : [];
   const byId = new Map(actions.map((a) => [a.id, feedAction(a)]));
   return {
-    messages: rows.reverse().map((r) => ({ id: r.id, direction: r.direction === "IN" ? "IN" : "OUT", body: r.body, createdAt: r.createdAt.toISOString(), action: r.actionId ? byId.get(r.actionId) ?? null : null })),
+    messages: rows.reverse().map((r) => {
+      const at = r.createdAt.toISOString();
+      const meta = r.direction === "OUT" ? metaOf(r.metaJson, at) : null;
+      return { id: r.id, direction: r.direction === "IN" ? "IN" : "OUT", body: r.body, createdAt: at, action: r.actionId ? byId.get(r.actionId) ?? null : null, ...(meta ? { records: meta.records, tools: meta.tools, ms: meta.ms } : {}) };
+    }),
     awaiting: awaiting ? feedAction(awaiting) : null,
     usage: metered ?? { used: status?.used ?? 0, limit: status && !isUnlimited(status.limit) ? status.limit : null },
     lang: prefs?.lang ?? DEFAULT_SPEECH_LANG,
