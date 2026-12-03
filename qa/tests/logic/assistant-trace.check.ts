@@ -173,6 +173,14 @@ const row = (over: Partial<TraceRow>): TraceRow => ({
   check("the plan's answer for a person is read once per request, keyed by the actor resolved for it", /const closedFor = new WeakMap<AssistantActor, Promise<string \| null>>\(\);/.test(actor) && /const pageLockedFor = new WeakMap<AssistantActor, Map<string, Promise<boolean>>>\(\);/.test(actor));
   check("getting ready is not a request: it is answered before any trace is opened", route.indexOf("warm === true") > 0 && route.indexOf("warm === true") < route.indexOf('beginTrace("turn")'));
   check("getting ready still happens when the platform's own model is already the new brain", /const model = wanted === resolved \? resolved : \(await ensureModel\(wanted\)\) \? wanted : null;/.test(engine));
+  // The live voice line tells its own times too (2026-12-03): the hand-on before the request, the answer's first sound.
+  const line = src("src/components/v3/assistant/use-operator-call.ts");
+  const sheet = src("src/components/v3/assistant/operator-sheet.tsx");
+  const desk = src("src/components/v3/assistant/conversation.tsx");
+  check("the live line notes when it noticed the person had stopped, and when their words were written down", /if \(!ev\.on\) c\.stoppedAt = Date\.now\(\);/.test(line) && /if \(!ev\.final\) return;\s+c\.writtenAt = Date\.now\(\);/.test(line));
+  check("…hands that on right before the request goes to JobFlex", line.indexOf("optsRef.current.onHandOn?.({ sinceVoiceMs:") > 0 && line.indexOf("optsRef.current.onHandOn?.({ sinceVoiceMs:") < line.indexOf("reply = await optsRef.current.ask(text, { spoken: true, heard });"));
+  check("…and tells the answer's first sound once — never the voice's own 'one sec' before it", /c\.answerAt = Date\.now\(\);\s+respond\(c, liveSay\(output\), true\);/.test(line) && /if \(ev\.on && c\.answerAt\) \{\s+c\.answerAt = 0;\s+optsRef\.current\.onVoiceStart\?\.\(\);/.test(line));
+  check("both screens wire the line's clock to the request's trace", /useOperatorCall\(\{ ask, isBusy, onError: setVoiceError, onHandOn: noteHandOn, onVoiceStart: noteVoiceStart \}\)/.test(sheet) && /onHandOn: noteHandOn,\s+onVoiceStart: noteVoiceStart,/.test(desk));
   check("an approved change still resolves the person anew before it runs", /const actor = await actorFor\(a\.organizationId, a\.userId, a\.channel as AssistantActor\["channel"\]\);/.test(engine));
 }
 

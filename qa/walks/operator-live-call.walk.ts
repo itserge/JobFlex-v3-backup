@@ -98,7 +98,7 @@ const waitOutput = async (page: Page, callId: string) => {
   return null;
 };
 
-async function newPhone(ctx: BrowserContext, watchers: { live: Array<Record<string, unknown>>; turns: Array<Record<string, unknown>>; sdp: string[]; errors: string[] }) {
+async function newPhone(ctx: BrowserContext, watchers: { live: Array<Record<string, unknown>>; turns: Array<Record<string, unknown>>; times: Array<Record<string, unknown>>; sdp: string[]; errors: string[] }) {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => watchers.errors.push(e.message.slice(0, 160)));
   page.on("request", (r) => {
@@ -106,7 +106,12 @@ async function newPhone(ctx: BrowserContext, watchers: { live: Array<Record<stri
     if (r.method() !== "POST") return;
     try {
       if (url.endsWith("/api/assistant/live")) watchers.live.push(JSON.parse(r.postData() || "{}") as Record<string, unknown>);
-      if (url.endsWith("/api/assistant/turn")) watchers.turns.push(JSON.parse(r.postData() || "{}") as Record<string, unknown>);
+      if (url.endsWith("/api/assistant/turn")) {
+        // A request to the Operator — or the page telling its own times for one (lib/assistant/trace), kept apart.
+        const body = JSON.parse(r.postData() || "{}") as Record<string, unknown>;
+        if (body.client) watchers.times.push(body);
+        else watchers.turns.push(body);
+      }
     } catch {
       /* not JSON */
     }
@@ -153,7 +158,7 @@ async function main() {
   const mariaPhone = phone();
   const johnPhone = phone();
   const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"] });
-  const watchers = { live: [] as Array<Record<string, unknown>>, turns: [] as Array<Record<string, unknown>>, sdp: [] as string[], errors: [] as string[] };
+  const watchers = { live: [] as Array<Record<string, unknown>>, turns: [] as Array<Record<string, unknown>>, times: [] as Array<Record<string, unknown>>, sdp: [] as string[], errors: [] as string[] };
   try {
     const signed = await signInRole(browser, "owner");
     if (!signed.ok) {
@@ -240,6 +245,12 @@ async function main() {
     check("…it is asked for the moment that turn is over — told to say JobFlex's own words, all of them", /Say this to them now/.test(said1?.response?.instructions ?? "") && (said1?.response?.instructions ?? "").includes((out1?.say ?? "###").replace(/"/g, "'")) && /nothing left out and nothing added/.test(said1?.response?.instructions ?? ""), said1);
     await voiceTurn(out1?.say ?? "");
     await page.waitForFunction(() => document.querySelector(".op-main")?.getAttribute("aria-busy") === "false", undefined, { timeout: 60_000 });
+    // THE LINE'S OWN CLOCK (2026-12-03): the request's trace is told how long the person waited on the live line —
+    // from the line noticing they had stopped to the request going out, and from the answer to its first sound.
+    await page.waitForTimeout(600);
+    const told1 = watchers.times[watchers.times.length - 1] as { trace?: unknown; client?: { sentMs?: unknown; heardMs?: unknown; answeredMs?: unknown; voiceMs?: unknown } } | undefined;
+    check("the line's own times go with the request: the wait before it went out, and the answer's first sound", typeof told1?.trace === "string" && typeof told1.client?.sentMs === "number" && (told1.client.sentMs as number) >= 0 && typeof told1.client?.answeredMs === "number" && typeof told1.client?.voiceMs === "number" && (told1.client.voiceMs as number) >= 0, told1);
+    check("…and how long the written version took, when it landed before the request went out", typeof told1?.client?.heardMs === "number" && (told1.client.heardMs as number) <= (told1.client?.sentMs as number), told1?.client);
     check("the request and the answer are in the conversation on the screen, like any other", (await page.locator(".op-main").textContent())?.includes("How many proposals are waiting?") === true && (await page.locator(".op-main").textContent())?.includes((out1?.say ?? "###").slice(0, 12)) === true);
     await shot(page, "2-answered");
 
