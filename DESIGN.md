@@ -1457,9 +1457,12 @@ content-only public pages with no app state; anything with a signed-in
 shell keeps the switch. The same exception covers the homeowner portal `/home/*`
 (owner, 2026-10-31).
 
-The cookie strip (owner, 2026-11-30 —
-[cookie-banner.tsx](src/components/consent/cookie-banner.tsx)) is the one
-site-wide notice: a white card in a 1.5px ink frame, square corners, 13px
+The cookie strip (owner, 2026-11-30; EU / EEA / UK / Switzerland only
+since 2026-12-02 —
+[cookie-banner.tsx](src/components/consent/cookie-banner.tsx)) opens by
+itself only for a visitor in an opt-in country; everyone else sees it only
+from the footer's "Cookie settings" / "Do not sell or share". It is a white
+card in a 1.5px ink frame, square corners, 13px
 text in one or two lines on a phone and two equal 40px buttons in a row —
 "Accept all" ink-filled, "Essential only" outlined — about 96px tall at
 390px; on the desk the same card, at most 27rem wide, in a bottom
@@ -1468,11 +1471,10 @@ cross, and the page under it stays live. It is `position: fixed` and fades
 in, so it moves nothing. It stands at the bottom above whatever already
 holds that edge (a sticky bar, the sign-up sheet, the tab bar, a floating
 button); where the bottom would cover the page's main button (a landing's
-trial button at the foot of the first screen) it stands 8px above that
-button and keeps above it while the button is in its way, so the header and
-the promo line stay clear (owner, 2026-12-01). It goes to the top of the
-screen only where neither is possible — a form's fields, or a sheet that
-leaves no room above it. It is never hidden for want of a place; it steps
+trial button at the foot of the first screen), a form's fields, or a sheet
+leaves no room above it, it goes to the top of the screen — it never stands
+over or right above the trial button (owner, 2026-12-02). It is never
+hidden for want of a place; it steps
 aside only while a phone's keyboard is up. It finds its place by
 reading the page ([cookie-banner-place.ts](src/components/consent/cookie-banner-place.ts)),
 so no page positions it; a page may mark a block `data-cookie-keep` to be

@@ -117,8 +117,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Suspense fallback={null}>
           <PostHogCapture />
         </Suspense>
-        {/* Shown to every visitor until they choose (owner, 2026-11-30); the
-            footer's "Cookie settings" opens it again. */}
+        {/* Opens by itself only in the EU / EEA / UK / CH until a choice
+            (owner, 2026-12-02); the footer's "Cookie settings" opens it for anyone. */}
         <CookieBanner />
         {/* A client's, homeowner's or crew member's page never has the Pixel speaking (lib/outsidePages). Renders null. */}
         <PixelFence />

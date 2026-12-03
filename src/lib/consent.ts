@@ -5,8 +5,9 @@
                   Meta's server events (lib/ads/capi)
    Stored as a first-party cookie so the server can read it too.
 
-   THE BANNER IS SHOWN TO EVERYONE (owner, 2026-11-30), in every country,
-   until the visitor chooses; the choice lasts 180 days (jf_consent). TWO
+   THE BANNER OPENS BY ITSELF ONLY IN THE OPT-IN COUNTRIES (owner, 2026-12-02;
+   it was shown to everyone 30.11–02.12 and Deck sign-ups fell 3–5×), until
+   the visitor chooses; the choice lasts 180 days (jf_consent). TWO
    MODELS BY COUNTRY (owner, 2026-09-30) decide what runs BEFORE the choice.
    The middleware reads Vercel's x-vercel-ip-country and stores the model —
    never the country — in the jf_region cookie (a year, written once); the
@@ -14,8 +15,9 @@
    and no cookie count as the US.
      notice  — everywhere outside CONSENT_OPTIN_COUNTRIES: no jf_consent
                record means analytics and marketing are on, the Pixel and
-               PostHog run at once, and the banner says so. "Essential only"
-               and the footer's "Do not sell or share" turn them off.
+               PostHog run at once, and no banner opens. The footer's "Cookie
+               settings" ("Essential only") and "Do not sell or share" turn
+               them off.
                A browser that sends Global Privacy Control (GPC) has marketing
                off from the start — the same as "Do not sell or share".
      optin   — CONSENT_OPTIN_COUNTRIES: nothing optional loads or runs until

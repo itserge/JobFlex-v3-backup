@@ -1,7 +1,9 @@
-// THE COOKIE NOTICE ON A FIRST VISIT (owner, 2026-11-30 / 2026-12-01): a clean browser — no cookies, nothing pressed,
-// nothing scrolled — opens the home page and the deck landing on a laptop (1440×900) and a phone (390×844), and the
-// strip must be on screen within a second of the page's first content, over nothing the visitor came for (the trial
-// button), and gone for good once a choice is made (components/consent/cookie-banner.tsx).
+// THE COOKIE NOTICE ON A FIRST VISIT (owner, 2026-11-30 / 2026-12-01; EU / EEA / UK / CH only since 2026-12-02): a
+// clean browser — no cookies, nothing pressed, nothing scrolled — opens the home page and the deck landing on a laptop
+// (1440×900) and a phone (390×844). From an opt-in country (jf_region=optin, as the middleware writes it for Germany)
+// the strip must be on screen within a second of the page's first content, over nothing the visitor came for (the
+// trial button), and gone for good once a choice is made; from anywhere else (the US) it never opens
+// (components/consent/cookie-banner.tsx).
 //
 // Every other QA test answers the notice up front (lib/fixtures) so it never covers a control; this one opens its own
 // contexts without that answer. An automated browser never sees the strip (cookie-banner-place.ts bannerOff:
@@ -21,9 +23,12 @@ const PAGES = [["the home page", "/"], ["the deck landing", "/?industry=deck"]] 
 /** Ms from the first contentful paint to the strip on screen. A dev server hydrates far slower than a build. */
 const BUDGET = process.env.QA_SERVER_KIND === "dev" ? 4000 : 1000;
 
-async function cleanContext(browser: Browser, size: keyof typeof SIZES): Promise<BrowserContext> {
+async function cleanContext(browser: Browser, size: keyof typeof SIZES, region: "optin" | "notice"): Promise<BrowserContext> {
   const origin = new URL(baseUrl()).origin;
   const ctx = await browser.newContext({ ...SIZES[size], locale: "en-US", ignoreHTTPSErrors: true });
+  // The model the middleware stores from the visitor's country (lib/consent) — set up front, so the run does not
+  // depend on where the test machine is.
+  await ctx.addCookies([{ name: "jf_region", value: region, url: origin }]);
   const block = qaConfig().blockThirdParty.map((r) => new RegExp(r, "i"));
   await ctx.route("**/*", (route) => {
     const req = route.request();
@@ -82,11 +87,25 @@ function stripState(page: Page) {
 test.describe("cookie notice on a first visit", () => {
   for (const [label, path] of PAGES) {
     for (const size of Object.keys(SIZES) as (keyof typeof SIZES)[]) {
-      test(`${label} shows the cookie notice within a second, ${size} @smoke @webkit`, async ({ browser, request }) => {
+      test(`${label} shows no cookie notice outside the EU, ${size} @smoke @webkit`, async ({ browser, request }) => {
+        await request.get(baseUrl() + path, { headers: bypassHeaders() }).catch(() => {});
+        const ctx = await cleanContext(browser, size, "notice");
+        try {
+          const page = await ctx.newPage();
+          const resp = await page.goto(baseUrl() + path, { waitUntil: "load", timeout: 120_000 });
+          expect(resp?.status()).toBe(200);
+          await page.waitForTimeout(2500);
+          await expect(page.locator("[data-cookie-banner]"), "no strip for a visitor outside the EU / EEA / UK / CH").toHaveCount(0);
+        } finally {
+          await ctx.close();
+        }
+      });
+
+      test(`${label} shows the cookie notice within a second in the EU, ${size} @smoke @webkit`, async ({ browser, request }) => {
         // Warm the page first (a dev server compiles it on the first request); the measured visit is still the
         // browser's first — a fresh context with no cookies.
         await request.get(baseUrl() + path, { headers: bypassHeaders() }).catch(() => {});
-        const ctx = await cleanContext(browser, size);
+        const ctx = await cleanContext(browser, size, "optin");
         try {
           const page = await ctx.newPage();
           const resp = await page.goto(baseUrl() + path, { waitUntil: "load", timeout: 120_000 });
