@@ -8,8 +8,8 @@
 //   · no session, another person's session, a wrong code, an expired code, a used-up code → refused, still unconfirmed;
 //   · the right code from its own session → confirmed, and when the draft is for a corrected address, the account's
 //     address is that one: the old address no longer names any account (no sign-in by it), the new one does;
-//   · until then the senders hold every letter to it but a code, a reset or an invite (lib/sdk/resend heldAmong), and
-//     the dashboard's window is the mandatory one (lib/emailFix); after, neither.
+//   · until then letters still go to it (owner's correction: only a bounce holds them — lib/sdk/resend heldAmong), and
+//     the dashboard's window is the mandatory one (lib/emailFix); after, no window.
 // Plus the one rule in code: emailVerified is written only by the known proofs.
 import { actAs, check, outcome, summary } from "../_lib/_actionHarness";
 import { randomBytes } from "node:crypto";
@@ -53,9 +53,9 @@ const verified = async (id: string) => Boolean((await db.user.findUnique({ where
   const right = "482913";
 
   // ── Before: held and asked ─────────────────────────────────────────────
-  const held = await heldAmong([oldEmail], "invoice");
-  check("unconfirmed: an invoice, a receipt, a welcome are held", held.get(oldEmail) === "unconfirmed" && (await heldAmong([oldEmail], "receipt")).size === 1 && (await heldAmong([oldEmail], "welcome")).size === 1);
-  check("…a code, a password reset and an invite still go", (await heldAmong([oldEmail], "otp")).size === 0 && (await heldAmong([oldEmail], "password-reset")).size === 0 && (await heldAmong([oldEmail], "invite")).size === 0);
+  check("unconfirmed but never bounced: trial, payment, receipt and welcome letters still go", (await Promise.all((["dunning", "invoice", "receipt", "welcome", "other"] as const).map((k) => heldAmong([oldEmail], k)))).every((h) => h.size === 0));
+  await db.syncState.create({ data: { key: `mailBounce:${oldEmail}`, cursor: JSON.stringify({ code: "5.1.1", why: "does not exist", at: new Date().toISOString(), first: new Date().toISOString(), count: 1 }) } });
+  check("…once it bounced: they are held; a code, a password reset and an invite still go", (await heldAmong([oldEmail], "dunning")).get(oldEmail) === "bounce" && (await heldAmong([oldEmail], "receipt")).size === 1 && (await heldAmong([oldEmail], "otp")).size === 0 && (await heldAmong([oldEmail], "password-reset")).size === 0 && (await heldAmong([oldEmail], "invite")).size === 0);
   const view = await emailFixView(me, { owner: false });
   check("the dashboard's window is the mandatory one", view?.mandatory === true && view.state === "unconfirmed");
 
@@ -83,7 +83,7 @@ const verified = async (id: string) => Boolean((await db.user.findUnique({ where
   check("the right code from its own session: confirmed, the corrected address is the account's", !ok.refused && !!row?.emailVerified && row.email === newEmail && (ok.value as { changed?: boolean })?.changed === true, ok.text);
   check("the old address names no account any more (no sign-in by it); the new one does", !(await db.user.findUnique({ where: { email: oldEmail } })) && (await db.user.findUnique({ where: { email: newEmail }, select: { id: true } }))?.id === me);
   check("…and the code cannot be used twice", (await outcome(() => confirmEmailFix({ draft: t1, code: right }))).refused);
-  check("after: nothing held, no window", (await heldAmong([newEmail], "invoice")).size === 0 && (await emailFixView(me, { owner: false })) === null);
+  check("after: nothing held for the new address, no window", (await heldAmong([newEmail], "invoice")).size === 0 && (await emailFixView(me, { owner: false })) === null);
 
   // ── Who writes emailVerified ───────────────────────────────────────────
   const ALLOWED = new Set(["src/lib/emailProof.ts", "src/lib/accountClaim.ts", "src/lib/signupOtp.ts", "src/actions/signupCheckout.ts", "src/actions/team.ts", "src/actions/workers.ts"]);
@@ -102,6 +102,7 @@ const verified = async (id: string) => Boolean((await db.user.findUnique({ where
   check("confirmEmailFix checks the code on the server before it proves anything", fn.indexOf("checkConfirmCode(") > 0 && fn.indexOf("checkConfirmCode(") < fn.indexOf("proveEmail("));
 
   await db.syncState.deleteMany({ where: { key: { startsWith: "otp:" }, cursor: { contains: `email-confirm-${tag}` } } }).catch(() => undefined);
+  await db.syncState.deleteMany({ where: { key: `mailBounce:${oldEmail}` } }).catch(() => undefined);
   await db.user.deleteMany({ where: { id: { in: made } } });
   process.exit(summary() ? 1 : 0);
 })().catch(async (err) => {

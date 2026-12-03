@@ -4,15 +4,16 @@
 // address is confirmed AFTER, in the app: until a six-digit code sent to it is typed back ("Finish setting up your
 // company", components/v3/email-ribbon EmailConfirmSheet → actions/emailFix), the address is unconfirmed and
 //   · the window is shown on every dashboard page and cannot be closed (Sign out still works);
-//   · nothing of ours is sent to it but the code itself, a sign-in code or a password reset the person asked for
-//     (lib/sdk/resend withoutBounced — the same gate as an address that does not exist, lib/mailBounce).
+//   · letters go to it as to any other (owner's correction, 2026-12-02: trial, payment and receipt letters must reach
+//     people who have not opened the app since); only once a letter to it comes back (lib/mailBounce) does nothing but a
+//     code or a password reset go there.
 //
 // CONFIRMED = User.emailVerified is set — by a code (sign-up, sign-in, the window), Google, or an emailed link that was
 // opened: a team invite or a crew invite (actions/team acceptInvite, actions/workers acceptWorkerInvite set it since
 // 2026-12-02; for the ones accepted before, the accepted invite itself counts). The admin console's own login and a
 // released stand-in (…@unproven.jobflex.invalid — it gets nothing at all) are not asked.
 //
-// No "server-only" import: lib/sdk/resend loads this lazily and stays importable from scripts.
+// No "server-only" import: stays importable from scripts and checks.
 
 async function database() {
   return (await import("@/lib/db")).db;
