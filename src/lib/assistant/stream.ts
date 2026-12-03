@@ -36,6 +36,8 @@ export interface LiveStep {
   label: string;
   kind: StepKind;
   done: boolean;
+  /** The tool's own name (2026-12-03): the Operator's board tells what kind of thing a request is by it. */
+  tool?: string;
 }
 
 /** A turn in progress, as the page shows it under the person's own words. */
@@ -51,7 +53,7 @@ export const EMPTY_TURN: LiveTurn = { steps: [], words: "", cards: [] };
 export function takeEvent(turn: LiveTurn, ev: TurnEvent): LiveTurn {
   switch (ev.t) {
     case "step":
-      return turn.steps.some((s) => s.id === ev.id) ? turn : { ...turn, steps: [...turn.steps, { id: ev.id, label: ev.label, kind: ev.kind, done: false }] };
+      return turn.steps.some((s) => s.id === ev.id) ? turn : { ...turn, steps: [...turn.steps, { id: ev.id, label: ev.label, kind: ev.kind, done: false, tool: ev.tool }] };
     case "stepDone":
       return { ...turn, steps: turn.steps.map((s) => (s.id === ev.id ? { ...s, done: true } : s)) };
     case "stepGone":

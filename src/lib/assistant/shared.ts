@@ -232,6 +232,9 @@ export interface FeedAction {
   progress: string | null;
   /** The record it made or sent, when there is one: a proposal's page. */
   link: string | null;
+  /** The records its arguments and its result name (2026-12-03, the Operator's own screen: every card offers to open
+   *  what it is about) — read off the stored change, newest first. */
+  records?: WorkItem[];
 }
 
 // ── the sheet: what was understood, and how far a build is (2026-11-05, batch 4) ──
@@ -448,6 +451,56 @@ export interface FeedMessage {
   body: string;
   createdAt: string;
   action: FeedAction | null;
+  /** A reply's own notes (2026-12-03, kept with it — MessageMeta): the records its look-ups named, the tools that
+   *  ran for it and how long the turn took. Absent on what was kept before, and on the person's own words. */
+  records?: WorkItem[];
+  tools?: string[];
+  ms?: number | null;
+}
+
+// ── a reply's notes (2026-12-03) ─────────────────────────────────────────────
+// The Operator's own screen shows each answer as a card that offers to open what it is about. The engine already
+// reads the records a tool's result names (workItemsFrom) — for "him" and "it" next time — and until now kept them
+// only there. A reply is now kept with them, with the tools that ran and the turn's time: names and ids the person
+// was just shown, nothing else. Pure here: the packing and the reading.
+
+export interface MessageMeta {
+  records: WorkItem[];
+  tools: string[];
+  ms: number | null;
+}
+
+const WORK_KINDS: readonly WorkKind[] = ["client", "lead", "proposal", "job", "visit", "worker", "project"];
+
+/** A reply's notes as they are kept: null when there is nothing to keep. */
+export function packMeta(meta: { records?: readonly WorkItem[]; tools?: readonly string[]; ms?: number | null }): string | null {
+  const records = (meta.records ?? []).slice(0, 8).map((r) => ({ kind: r.kind, id: r.id, label: r.label.slice(0, 80) }));
+  const tools = [...new Set(meta.tools ?? [])].slice(0, 12);
+  const ms = typeof meta.ms === "number" && Number.isFinite(meta.ms) && meta.ms >= 0 ? Math.round(meta.ms) : null;
+  if (!records.length && !tools.length && ms === null) return null;
+  return JSON.stringify({ records, tools, ms });
+}
+
+/** The notes kept with a reply, read back; anything not of the shape is left out (never thrown on). */
+export function metaOf(raw: string | null | undefined, at: string): MessageMeta | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { records?: unknown; tools?: unknown; ms?: unknown };
+    const records: WorkItem[] = [];
+    if (Array.isArray(v.records)) {
+      for (const r of v.records.slice(0, 8)) {
+        const o = r as { kind?: unknown; id?: unknown; label?: unknown };
+        if (!o || typeof o !== "object" || typeof o.id !== "string" || !o.id || o.id.length > 64) continue;
+        if (typeof o.kind !== "string" || !WORK_KINDS.includes(o.kind as WorkKind)) continue;
+        records.push({ kind: o.kind as WorkKind, id: o.id, label: typeof o.label === "string" ? o.label.slice(0, 80) : "", at });
+      }
+    }
+    const tools = Array.isArray(v.tools) ? v.tools.filter((t): t is string => typeof t === "string" && t.length <= 40).slice(0, 12) : [];
+    const ms = typeof v.ms === "number" && Number.isFinite(v.ms) && v.ms >= 0 ? Math.round(v.ms) : null;
+    return { records, tools, ms };
+  } catch {
+    return null;
+  }
 }
 
 /** The languages the Operator can be spoken to in (2026-11-06). The browser's recogniser needs one named before it

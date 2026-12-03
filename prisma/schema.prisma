@@ -4902,6 +4902,10 @@ model AssistantMessage {
   externalId      String?  @unique
   countsAsCommand Boolean  @default(false)
   actionId        String?
+  // A reply's own notes (2026-12-03, lib/assistant/shared MessageMeta): the records its look-ups named, the tools
+  // that ran and the turn's time — what the Operator's own screen needs to offer "Open" on an answer. Null on
+  // everything kept before and on the person's own words.
+  metaJson        String?
   createdAt       DateTime @default(now())
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)

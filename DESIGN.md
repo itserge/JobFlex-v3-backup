@@ -528,6 +528,32 @@ monthly" is one 12px line (weight 600) under the price.
   rules list. The lead's Visits & calls card says the promise in the line where
   the desk's blocker stands — ink while it waits, amber when the desk could not
   place it — with "Don't call" as an underlined blue link.
+- The Operator's own screen, `/operator` (owner, 2026-12-03 — A SECOND WRITTEN
+  EXCEPTION to Blueprint, for the one screen that is to become the App Store app;
+  [operator-app.css](src/components/v3/operator-app/operator-app.css)). He brought
+  two demos — a neon task board (one flat picture with buttons over it) and a calm
+  glass voice screen — and asked for the best of both. From the glass one: the
+  structure (a voice-first home with the orb, three pages Voice · Results · Needs
+  you, the bell for the activity, a dock with the microphone and the keyboard,
+  result cards that offer the next step, a note when a result arrives). From the
+  board: every request as a card with its state in its own colour, a build's real
+  progress, and the count line under the title. The look: deep night glass
+  (#040d16 to #071a28, a #0b2a3c glow at the top), rounded — cards 22px, buttons
+  13px, pills, the sheet 28px — hairlines in a pale cyan at 24% and 42%, Inter as
+  everywhere (display 800 for the title and the caption under the orb), JetBrains
+  Mono only in the PIN box. The colours of a request, and nothing else is
+  coloured: working cyan #5fdcec (the bar runs cyan to violet #9a86ff), next in
+  line muted, needs you amber #ffc861, done green #62e3a4, didn't go coral
+  #ff8573. One filled button per card at most — "Do it" in cyan with night type;
+  everything else is glass. The orb: a 136px glass sphere with two slow rings
+  and two wave lines, a soft round halo behind it (a gradient, not a shadow); it
+  breathes while it listens, its rings quicken while it works. No pause button
+  anywhere: a request cannot be paused, so none pretends to — one still waiting
+  its turn has a cross that takes it out of the line. A phone-sized column at any
+  width: full-bleed on a phone, a 440px framed column (38px corners) on a desk.
+  EVERY colour, radius and shadow is a token of the stylesheet's first rule and no
+  rule after it names one (qa/tests/logic/assistant-board.check.ts holds that), so
+  the look changes in one place. A platform admin's while it is tested (CLAUDE.md).
 - The AI Operator on a phone, Rev 2 (owner, 2026-11-05 — THE ONE WRITTEN
   EXCEPTION to the handheld's light paper;
   [operator.css](src/components/v3/assistant/operator.css)). While the Operator
