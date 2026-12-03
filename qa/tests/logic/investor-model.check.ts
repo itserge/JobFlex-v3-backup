@@ -3,7 +3,7 @@
 // what it expects of the running trials, the payback curve and its break-even
 // — on fixtures with hand-checked answers.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/investor-model.check.ts
-import { addDays, apartDays, countedAds, lessOneTime, ONE_TIME_RULE, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput } from "../../../src/lib/investorModel";
+import { addDays, apartDays, countedAds, customersWords, lessOneTime, ONE_TIME_RULE, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput } from "../../../src/lib/investorModel";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -274,15 +274,15 @@ const ended: ModelInput = { ...base, outcomes: [
   { date: "2026-10-03", outcome: "retrying", payingNow: false },
 ] };
 const fe = investorFigures(ended);
-check("paid at the end + came back later + a card inside its two-week retry window = 3 converted; canceled = 1 not: 3 of 4 = 75%", fe.rate.paid === 3 && fe.rate.ended === 4 && fe.rate.pct === 75);
+check("paid at the end + came back later = 2 converted; canceled = 1 not, and a card still being retried has not paid (2026-12-03): 2 of 4 = 50%", fe.rate.paid === 2 && fe.rate.ended === 4 && fe.rate.pct === 50);
 check("the count of who came back later (1, after 5 days), and the rest kept for the QA", fe.outcomes?.cameBack === 1 && fe.outcomes?.cameBackDays === 5 && fe.outcomes?.paidAtEnd === 1 && fe.outcomes?.canceled === 1 && fe.outcomes?.retrying === 1 && fe.outcomes?.unpaid === 0);
 const left = investorFigures({ ...base, outcomes: [{ date: "2026-10-01", outcome: "paid", payingNow: false }, { date: "2026-10-02", outcome: "came-back", payingNow: false, afterDays: 9 }, { date: "2026-10-02", outcome: "unpaid", payingNow: false }] });
 check("a converted one that left since still converted (2 of 3); never paid counts against", left.rate.paid === 2 && left.rate.ended === 3 && left.outcomes?.leftAfterPaying === 2 && left.outcomes?.unpaid === 1);
-check("the lead says how many came back", /3 converted to a paid plan \(1 of them came back after the trial had ended\) — 75%/.test(standingSentence(fe)), standingSentence(fe));
+check("the lead says how many came back", /2 converted to a paid plan \(1 of them came back after the trial had ended\) — 50%/.test(standingSentence(fe)), standingSentence(fe));
 check("a card inside its retry window is not 'paid, then left' — it has not paid yet", fe.outcomes?.leftAfterPaying === 0);
 // PAID, THEN REFUNDED (owner, 2026-11-02): every payment back = not converted, and not "paid, then left".
 const back = investorFigures({ ...base, outcomes: [...ended.outcomes!, { date: "2026-10-03", outcome: "refunded", payingNow: false }] });
-check("a customer refunded in full counts against the rate: 3 of 5 = 60%", back.rate.paid === 3 && back.rate.ended === 5 && back.rate.pct === 60, `${back.rate.paid} of ${back.rate.ended}`);
+check("a customer refunded in full counts against the rate: 2 of 5 = 40%", back.rate.paid === 2 && back.rate.ended === 5 && back.rate.pct === 40, `${back.rate.paid} of ${back.rate.ended}`);
 check("…counted apart as refunded, not as 'paid, then left' nor 'canceled'", back.outcomes?.refunded === 1 && back.outcomes?.leftAfterPaying === 0 && back.outcomes?.canceled === 1 && fe.outcomes?.refunded === 0);
 check("no outcomes read: the rate falls back to paying ÷ paying + lapsed, and there is no count", f.outcomes === null && f.rate.paid === 2 && f.rate.ended === 3);
 const withOc: ModelInput = { ...base, outcomes: [{ date: "2026-10-05", cohort: "nocard", outcome: "paid", payingNow: true }, { date: "2026-10-02", cohort: "card", outcome: "came-back", payingNow: true, afterDays: 3 }, { date: "2026-10-02", cohort: "card", outcome: "canceled", payingNow: false }], cohorts: { lapsed: { card: 1, nocard: 0 }, signups: [{ date: "2026-10-02", cohort: "card" }, { date: "2026-10-05", cohort: "nocard" }], policy: [], current: "card" } };
@@ -408,6 +408,48 @@ check("the words a figure spells its division with", countedAds(120000, 0) === "
 check("the rule every reader is told: kept money, off the ad spend, in the cost of a customer only, nothing assumed ahead — and no amount", /instant roof reports/.test(ONE_TIME_RULE) && /comes off the ad spend before the cost of a customer is figured/.test(ONE_TIME_RULE) && /counted in no other figure/.test(ONE_TIME_RULE) && /no sale is assumed ahead/.test(ONE_TIME_RULE) && !/\$/.test(ONE_TIME_RULE));
 const cutSold = splitApart({ ...withCohorts, oneTime: [{ date: "2026-10-02", cents: 1000 }, { date: "2026-10-05", cents: 2000 }] });
 check("kept apart: a sale goes with its day — a card day's to the page, a no-card day's apart with that day's ads", cutSold.card.unit.offsetCents === 1000 && cutSold.apart.unit.offsetCents === 2000 && cutSold.card.spend.totalCents === cut.card.spend.totalCents && cutSold.apart.spend.totalCents === cut.apart.spend.totalCents);
+
+// ── THE CUSTOMERS THE ADS WON (owner, 2026-12-03: "check … if cost per customer is calculating right"). The cost of a
+// customer divided the ads by the customers PAYING TODAY alone: one that paid and left made the others look dearer,
+// and the figure no longer agreed with cost per lead ÷ the rate, which counted it. A customer is a signup whose
+// payment went through — paying today, or paid and left since; a card still being retried is not one yet.
+console.log("── the customers the ads won");
+// costIn again (today Nov 2, $100 a day since Oct 8, 4 paying, 4 trials) with how each ended trial ended: two paid a
+// month and left, two never paid, one has a card still being retried.
+const wonIn: ModelInput = {
+  ...costIn,
+  lapsed: 5,
+  lapsedSignups: [{ date: "2026-10-12" }, { date: "2026-10-18" }, { date: "2026-10-09" }, { date: "2026-10-11" }, { date: "2026-10-22" }],
+  outcomes: [
+    { date: "2026-10-10", outcome: "paid", payingNow: true }, { date: "2026-10-14", outcome: "paid", payingNow: true },
+    { date: "2026-10-20", outcome: "paid", payingNow: true }, { date: "2026-10-26", outcome: "paid", payingNow: true },
+    { date: "2026-10-09", outcome: "paid", payingNow: false, paid: [{ date: "2026-10-16", cents: 7900 }] },
+    { date: "2026-10-11", outcome: "came-back", payingNow: false, afterDays: 4, paid: [{ date: "2026-10-22", cents: 9900 }] },
+    { date: "2026-10-12", outcome: "canceled", payingNow: false }, { date: "2026-10-18", outcome: "unpaid", payingNow: false },
+    { date: "2026-10-22", outcome: "retrying", payingNow: false },
+  ],
+};
+const fw = investorFigures(wonIn);
+const wp = (d: string) => fw.cost.points.find((p) => p.date === d)!;
+check("6 customers won: 4 paying today and 2 that paid ($79 + $99) and have left since", fw.won.count === 6 && fw.won.paying === 4 && fw.won.left === 2 && fw.won.leftPaidCents === 17800 && fw.paying.won === 4, JSON.stringify(fw.won));
+check("the rate counts the same 6 of the 9 ended trials (67%); the card still being retried is told apart, not converted", fw.rate.paid === 6 && fw.rate.ended === 9 && fw.rate.pct === 67 && fw.outcomes?.retrying === 1 && fw.outcomes?.leftAfterPaying === 2);
+check("counted: the ads up to Oct 25 ($1,800) ÷ the 5 customers those signups became (3 paying + 2 left) = $360 — it read $600 on the 3 paying alone", fw.unit.matured.won === 3 && fw.unit.matured.left === 2 && fw.unit.costPerPayingCents === 36000 && fc.unit.costPerPayingCents === 60000, String(fw.unit.costPerPayingCents));
+check("expected: all the spend ($2,600) ÷ (6 won + 4 trials × 2/3) = $300 — it read $390 on the 4 paying", fw.unit.costPerCustomerExpectedCents === 30000 && fc.unit.costPerCustomerExpectedCents === 39000, String(fw.unit.costPerCustomerExpectedCents));
+check("…which is cost per lead ÷ the rate: $2,600 ÷ 13 signups = $200, ÷ 2/3 = $300 — the two figures agree again", fw.signups === 13 && fw.unit.costPerSignupCents === 20000 && Math.round(fw.unit.costPerSignupCents! / fw.rate.share!) === fw.unit.costPerCustomerExpectedCents);
+check("the payback stays on the ones paying today: $1,800 ÷ their $237 a month = 7.6 months", fw.unit.matured.wonMrrCents === 23700 && fw.unit.paybackMonths === 7.6 && fw.unit.paybackMonths === fc.unit.paybackMonths);
+check("what a customer costs: today's point is the counted figure — $360 to win, 5 customers", wp("2026-11-02").grossCents === fw.unit.costPerPayingCents && wp("2026-11-02").customers === 5);
+check("…after paying counts what the two that left really paid: ($1,800 − $97.43 − $79 − $99) ÷ 5 = $304.91", wp("2026-11-02").paidCents === 9743 + 7900 + 9900 && wp("2026-11-02").netCents === 30491, `${wp("2026-11-02").paidCents} / ${wp("2026-11-02").netCents}`);
+check("…a payment counts from the day it was made: Oct 20 sees the Oct 16 one, not yet the Oct 22 one — $500 ÷ 3", wp("2026-10-20").customers === 3 && wp("2026-10-20").grossCents === 16667 && wp("2026-10-20").paidCents === 1053 + 7900, `${wp("2026-10-20").customers} / ${wp("2026-10-20").paidCents}`);
+check("…and one that left stays a customer won on every day ahead, paying nothing more", wp("2026-11-10").customers === 8.7 && wp("2027-01-31").customers > fc.cost.points.at(-1)!.customers + 1.9);
+check("week by week: the first week's $700 ÷ (2 paying + 2 left) = $175 — it read $350", fw.cost.weeks[0].paying === 2 && fw.cost.weeks[0].left === 2 && fw.cost.weeks[0].costCents === 17500 && fc.cost.weeks[0].costCents === 35000 && fc.cost.weeks.every((w) => w.left === 0));
+check("the words say whom the cost divides by", customerCostStory(fw).now === "Today a customer has cost $360 to win ($1,800 of ads up to Oct 25 ÷ 5 customers: 3 paying today, 2 that paid and have stopped), and $305 after what those customers have paid since.", customerCostStory(fw).now);
+check("…and with nobody gone they are what they were", customersWords(3, 0) === "3 paying customers" && customersWords(1, 0) === "1 paying customer" && customersWords(1, 1) === "2 customers: 1 paying today, 1 that paid and has stopped" && /÷ 3 paying customers\)/.test(customerCostStory(fc).now));
+check("NOTHING ELSE MOVES: paying, MRR, the money earned at list price, the curve and the break-even count the ones paying today, as before", fw.paying.count === fc.paying.count && fw.paying.mrrCents === fc.paying.mrrCents && fw.paying.revenueToDateCents === fc.paying.revenueToDateCents && fw.breakEven.date === fc.breakEven.date && fw.curve.every((p, i) => p.revenueCents === fc.curve[i].revenueCents && p.mrrCents === fc.curve[i].mrrCents) && fw.cost.pace.costCents === fc.cost.pace.costCents);
+check("Stripe's payments not read (no outcomes, or none says who paid and left): nobody is counted as gone, every cost as it was", fc.won.count === 4 && fc.won.left === 0 && fc.unit.matured.left === 0 && investorFigures({ ...wonIn, outcomes: wonIn.outcomes!.map((o) => (o.payingNow ? o : { date: o.date, outcome: "unpaid" as const, payingNow: false })) }).unit.costPerPayingCents === fc.unit.costPerPayingCents);
+const backAll = investorFigures({ ...wonIn, lapsed: 6, lapsedSignups: [...wonIn.lapsedSignups!, { date: "2026-10-13" }], outcomes: [...wonIn.outcomes!, { date: "2026-10-13", outcome: "refunded", payingNow: false }] });
+check("one that paid and got it all back is not a customer: still 6 won, and it counts against the rate (6 of 10)", backAll.won.count === 6 && backAll.won.left === 2 && backAll.rate.paid === 6 && backAll.rate.ended === 10 && backAll.unit.costPerPayingCents === fw.unit.costPerPayingCents);
+const cutWon = splitApart({ ...withOc, outcomes: [...withOc.outcomes!, { date: "2026-10-02", cohort: "card", outcome: "paid", payingNow: false, paid: [{ date: "2026-10-09", cents: 7900 }] }, { date: "2026-10-05", cohort: "nocard", outcome: "paid", payingNow: false, paid: [{ date: "2026-10-12", cents: 7900 }] }] });
+check("kept apart: a customer that left goes with its own side — the card day's to the page, the no-card one's apart", cutWon.card.won.left === 1 && cutWon.apart.won.left === 1 && cutWon.card.won.leftPaidCents === 7900);
 
 console.log(bad === 0 ? "\nAll investor model checks passed." : `\n${bad} investor model check(s) FAILED.`);
 process.exit(bad === 0 ? 0 : 1);

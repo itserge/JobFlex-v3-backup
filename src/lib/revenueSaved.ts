@@ -3,6 +3,7 @@ import { after } from "next/server";
 import { db } from "@/lib/db";
 import { readRevenueReport } from "@/lib/revenue-server";
 import type { RevenueReport } from "@/lib/revenue-contract";
+import { PAYMENTS_BOOK_KEY, type BookRow, type PaymentsBook } from "@/lib/stripePaymentsBook";
 
 // THE REVENUE PAGE'S SAVED COPY (owner, 2026-11-04: "check why the revenue page in admin is loading forever"). The
 // read walks all of Stripe's history — every subscription, invoice, payment, charge, refund and dispute, then a
@@ -21,6 +22,10 @@ import type { RevenueReport } from "@/lib/revenue-contract";
 // since went quiet right after the bill previews (lib/revenue-server, lib/revenuePoints). Now a read saves its figures
 // BEFORE the previews (the forecast fills in when they are done), never waits more than a moment on its own marks,
 // says who began it, and the hourly timer notes each run (`revenueReport:timer`).
+//
+// 2026-12-03 (owner: "check the investors link … if cost per customer is calculating right"): each read also keeps its
+// paid plan bills, a row each (lib/stripePaymentsBook), right after Stripe's lists are in — the investors page reads
+// those rows instead of asking Stripe for the same list on every view, which had been timing out there for weeks.
 
 const SAVED = "revenueReport";
 const READING = "revenueReport:reading";
@@ -97,7 +102,8 @@ async function beginRead(by: ReadBy): Promise<{ read: Promise<RevenueReport> } |
     await writeJson(SAVED, report);
     mark.firstSavedAt = Date.now();
   };
-  const read = readRevenueReport({ progress, flush: marksLanded, onFirst }).then(
+  const onPayments = (rows: BookRow[], live: boolean) => writeJson(PAYMENTS_BOOK_KEY, { at: Date.now(), live, rows } satisfies PaymentsBook);
+  const read = readRevenueReport({ progress, flush: marksLanded, onFirst, onPayments }).then(
     async (report) => {
       await marksLanded();
       await writeJson(SAVED, report);

@@ -10,27 +10,32 @@ import "server-only";
 // way) and the chargebacks lost since the start day are read beside the invoices, matched on the payment they went
 // back on, and each invoice carries what of it went back. A lead or a minute pack refunded names no invoice and
 // is left out, as its charge is.
+//
+// READ FROM THE SAVED BILLS FIRST (owner, 2026-12-03: "check the investors link … if cost per customer is calculating
+// right"): the page gave Stripe eight seconds for this list, and by December the list took about twenty — every view
+// said "Stripe not read — Stripe took too long to answer", so who paid and left, who came back and what was refunded
+// were all unknown to it. Admin → Revenue reads the same bills every hour and now keeps them (lib/stripePaymentsBook,
+// lib/revenueSaved); while those rows are fresh this page reads them and asks Stripe nothing. Stripe itself is asked
+// only when no fresh rows are saved — and when that fails too, older rows are still better than none, and the page
+// says when they are from.
 import type Stripe from "stripe";
+import { db } from "@/lib/db";
 import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
-import { invoicePaymentKeys, invoiceSubscriptionId, refId } from "@/lib/stripeCompat";
+import { PAYMENTS_BOOK_KEY, parsePaymentsBook, paymentsBookRows, paymentsSince, readPaymentRows, type PaymentIn, type PaymentsBook } from "@/lib/stripePaymentsBook";
 
-/** One paid invoice: the day it was paid (the page's zone), what was taken, what of it went back since, and from
- *  whom (Stripe's customer id). */
-export interface PaymentIn {
-  date: string;
-  cents: number;
-  /** Refunded, or lost to a chargeback — at most `cents`. */
-  refundedCents: number;
-  customer: string;
-}
+export type { PaymentIn };
 
-export type PaymentRead = { ok: true; payments: PaymentIn[] } | { ok: false; error: string };
+/** `at`: when Stripe was read for these payments (ms). `saved`: read from the bills Admin → Revenue keeps, not from
+ *  Stripe just now. */
+export type PaymentRead = { ok: true; payments: PaymentIn[]; at?: number; saved?: boolean } | { ok: false; error: string };
 
 const FRESH_MS = 10 * 60_000;
 /** A failed read is retried after a minute, not on every page view. */
 const RETRY_MS = 60_000;
 const WAIT_MS = 8_000;
 const MAX_PAGES = 30;
+/** Saved bills younger than this are read as they are (the hourly timer keeps them under an hour old). */
+export const BOOK_FRESH_MS = 3 * 60 * 60_000;
 let kept: { key: string; at: number; value: PaymentRead } | null = null;
 
 /** Every page of one of Stripe's lists, up to MAX_PAGES. */
@@ -46,42 +51,42 @@ async function everyPage<T extends { id: string }>(page: (after: string | undefi
   return out;
 }
 
+/** The bills Admin → Revenue saved on its last read, for the Stripe account in use now; null = none (or not readable). */
+async function savedBook(live: boolean): Promise<PaymentsBook | null> {
+  try {
+    const row = await db.syncState.findUnique({ where: { key: PAYMENTS_BOOK_KEY }, select: { cursor: true } });
+    const book = parsePaymentsBook(row?.cursor);
+    return book && book.live === live ? book : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function readSubscriptionPayments(sinceMs: number, customers: ReadonlySet<string>, dayOf: (ms: number) => string): Promise<PaymentRead> {
   if (!isStripeEnabled()) return { ok: false, error: "Stripe is not connected on this deployment." };
   if (customers.size === 0) return { ok: true, payments: [] };
   const key = `${sinceMs}|${[...customers].sort().join(",")}`;
   if (kept && kept.key === key && Date.now() - kept.at < (kept.value.ok ? FRESH_MS : RETRY_MS)) return kept.value;
-  const read = async (): Promise<PaymentRead> => {
-    const { stripe } = await getStripeClient();
-    const created = { gte: Math.floor(sinceMs / 1000) };
-    const from = (after: string | undefined) => (after ? { starting_after: after } : {});
-    const [invoices, refunds, disputes] = await Promise.all([
-      everyPage((after) => stripe.invoices.list({ status: "paid", created, limit: 100, expand: ["data.payments"], ...from(after) })),
-      everyPage((after) => stripe.refunds.list({ created, limit: 100, ...from(after) })),
-      everyPage((after) => stripe.disputes.list({ created, limit: 100, ...from(after) })),
-    ]);
-    // What went back, under each payment it names (its charge, its PaymentIntent) — once per refund or dispute.
-    const back = new Map<string, Map<string, number>>();
-    const wentBack = (id: string, cents: number, ...on: unknown[]) => {
-      for (const k of on.map((v) => refId(v))) if (k) back.set(k, (back.get(k) ?? new Map()).set(id, cents));
-    };
-    for (const r of refunds) if (r.status === "succeeded" || r.status === "pending") wentBack(r.id, r.amount, r.charge, r.payment_intent);
-    for (const d of disputes) if (d.status === "lost") wentBack(d.id, d.amount, d.charge, d.payment_intent);
-    const out: PaymentIn[] = [];
-    for (const inv of invoices) {
-      const customer = typeof inv.customer === "string" ? inv.customer : inv.customer?.id;
-      if (!customer || !customers.has(customer) || !invoiceSubscriptionId(inv)) continue;
-      if ((inv.currency ?? "usd").toLowerCase() !== "usd" || !(inv.amount_paid > 0)) continue;
-      const mine = new Map<string, number>();
-      for (const k of invoicePaymentKeys(inv)) for (const [id, cents] of back.get(k) ?? []) mine.set(id, cents);
-      const refunded = Math.min(inv.amount_paid, [...mine.values()].reduce((a, c) => a + c, 0));
-      out.push({ date: dayOf((inv.status_transitions?.paid_at ?? inv.created) * 1000), cents: inv.amount_paid, refundedCents: refunded, customer });
-    }
-    return { ok: true, payments: out };
-  };
   let value: PaymentRead;
   try {
-    value = await Promise.race([read(), new Promise<PaymentRead>((resolve) => setTimeout(() => resolve({ ok: false, error: "Stripe took too long to answer." }), WAIT_MS))]);
+    const { stripe, mode } = await getStripeClient();
+    const rows = await readPaymentRows({
+      // The saved bills first: fresh ones answer at once, and Stripe is not asked.
+      book: () => savedBook(mode === "live"),
+      stripe: async () => {
+        const created = { gte: Math.floor(sinceMs / 1000) };
+        const from = (after: string | undefined) => (after ? { starting_after: after } : {});
+        const [invoices, refunds, disputes] = await Promise.all([
+          everyPage((after) => stripe.invoices.list({ status: "paid", created, limit: 100, expand: ["data.payments"], ...from(after) })),
+          everyPage((after) => stripe.refunds.list({ created, limit: 100, ...from(after) })),
+          everyPage((after) => stripe.disputes.list({ created, limit: 100, ...from(after) })),
+        ]);
+        return paymentsBookRows(invoices, refunds, disputes);
+      },
+      freshMs: BOOK_FRESH_MS,
+      waitMs: WAIT_MS,
+    });
+    value = rows.ok ? { ok: true, payments: paymentsSince(rows.rows, sinceMs, customers, dayOf), at: rows.at, saved: rows.saved } : rows;
   } catch (err) {
     value = { ok: false, error: err instanceof Error ? `Stripe: ${err.message.slice(0, 140)}` : "Stripe did not answer." };
   }
