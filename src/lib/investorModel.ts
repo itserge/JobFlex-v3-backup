@@ -1067,6 +1067,21 @@ export function outlookSentence(f: InvestorFigures): string {
   return `At today's pace the ads do not pay for themselves within ${f.curve.length - f.daysLive} days: ${dollars(f.spend.perDayProjectedCents)} a day goes out against ${run} a month coming in.${why}`;
 }
 
+/** AFTER WHAT THEY HAVE PAID, AT THE TOP (owner, 2026-12-03, after "after paying" went to real money: the big figure
+ *  at the top is the cost to WIN a customer, which does not fall as customers pay — the figure that does sat a scroll
+ *  below). Today's counted cost of a customer less what those customers have paid, with the two it is made of: what
+ *  one cost to win and what one has paid back on average — in whole dollars that add up. null = no customer counted
+ *  yet (no trial of the period is over, or none became a customer). */
+export function afterPayingFact(f: InvestorFigures): { value: string; note: string } | null {
+  const now = f.cost.points.find((p) => p.date === f.today);
+  if (!now || now.grossCents === null || now.netCents === null) return null;
+  const whole = (cents: number) => Math.round(cents / 100) * 100;
+  const win = `${dollars(now.grossCents)} to win on the trials that are over`;
+  const notRead = f.cost.paidIs === "price" ? " · at plan prices, Stripe's payments not read" : "";
+  if (now.netCents <= 0) return { value: "$0", note: `per customer, after what they have paid · the ${win} is paid back${notRead}` };
+  return { value: dollars(now.netCents), note: `per customer, after what they have paid · ${win}, less ${dollars(whole(now.grossCents) - whole(now.netCents))} paid back each${notRead}` };
+}
+
 /** The cost of a customer in plain words (2026-11-02): today, week by week, at today's pace, at the end of the view,
  *  and the day the ads' own customers have paid them back. Each line says what it counts; a rise reads as a rise. */
 export function customerCostStory(f: InvestorFigures): { now: string; weeks: string | null; pace: string | null; ahead: string | null; paidBack: string | null } {

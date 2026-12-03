@@ -3,7 +3,7 @@
 // what it expects of the running trials, the payback curve and its break-even
 // — on fixtures with hand-checked answers.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/investor-model.check.ts
-import { addDays, apartDays, countedAds, customerCostSeries, customersWords, lessOneTime, ONE_TIME_RULE, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput, type PayingAccount } from "../../../src/lib/investorModel";
+import { addDays, afterPayingFact, apartDays, countedAds, customerCostSeries, customersWords, lessOneTime, ONE_TIME_RULE, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput, type PayingAccount } from "../../../src/lib/investorModel";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -487,6 +487,20 @@ check("the page's figures carry it: today $600 to win and $109 after the $1,473 
 check("the words name the money", customerCostStory(fr).now === "Today a customer has cost $600 to win ($1,800 of ads up to Oct 25 ÷ 3 paying customers), and $109 after the $1,473 those customers have paid since (Stripe's payments, refunds taken out).", customerCostStory(fr).now);
 check("NOTHING ELSE MOVES: to win, the counted and expected cost, the payback, MRR, the money earned at list price, the curve and the weeks are what they are without the payments", fr.unit.costPerPayingCents === frNot.unit.costPerPayingCents && fr.unit.costPerCustomerExpectedCents === frNot.unit.costPerCustomerExpectedCents && fr.unit.paybackMonths === frNot.unit.paybackMonths && fr.paying.mrrCents === frNot.paying.mrrCents && fr.paying.revenueToDateCents === frNot.paying.revenueToDateCents && fr.breakEven.date === frNot.breakEven.date && fr.curve.every((p, i) => p.revenueCents === frNot.curve[i].revenueCents) && fr.cost.points.every((p, i) => p.grossCents === frNot.cost.points[i].grossCents && p.customers === frNot.cost.points[i].customers) && JSON.stringify(fr.cost.weeks) === JSON.stringify(frNot.cost.weeks) && JSON.stringify(fr.cost.pace) === JSON.stringify(frNot.cost.pace));
 check("kept apart: the card side keeps its customers' payments", splitApart(realIn).card.cost.paidIs === "collected" && splitApart(realIn).card.cost.points.find((p) => p.date === "2026-11-02")!.paidCents === 147300);
+
+// ── AFTER WHAT THEY HAVE PAID, AT THE TOP (owner, 2026-12-03, chose "show both at the top"): beside the cost to win,
+// today's counted cost of a customer less what those customers have paid — in whole dollars that add up.
+console.log("── after what they have paid, at the top");
+const topFact = afterPayingFact(fr);
+check("$109 a customer after what they have paid: $600 to win, less $491 paid back each", topFact?.value === "$109" && topFact.note === "per customer, after what they have paid · $600 to win on the trials that are over, less $491 paid back each", JSON.stringify(topFact));
+check("…it is the chart's own figure for today", topFact?.value === dollars(fr.cost.points.find((p) => p.date === fr.today)!.netCents!));
+const paidBackAll = afterPayingFact(investorFigures({ ...realIn, paying: [{ ...A, paid: [{ date: "2026-10-17", cents: 79000 }] }, B, C, D] }));
+check("paid back already: $0, and it says so — never a figure below zero", paidBackAll?.value === "$0" && paidBackAll.note === "per customer, after what they have paid · the $600 to win on the trials that are over is paid back", JSON.stringify(paidBackAll));
+check("Stripe's payments not read: the plan price by the day stands in, and the note says so", afterPayingFact(fc)?.value === "$568" && afterPayingFact(fc)?.note === "per customer, after what they have paid · $600 to win on the trials that are over, less $32 paid back each · at plan prices, Stripe's payments not read", JSON.stringify(afterPayingFact(fc)));
+check("no customer counted yet (no trial of the period is over): no figure at all", afterPayingFact(investorFigures(base)) === null, JSON.stringify(afterPayingFact(investorFigures(base))));
+const odd = investorFigures({ ...realIn, paying: [{ ...A, paid: [{ date: "2026-10-17", cents: 7949 }] }, B, C, D] });
+const oddNow = odd.cost.points.find((p) => p.date === odd.today)!;
+check("the three figures add up in whole dollars, whatever the cents", (() => { const t = afterPayingFact(odd)!; const m = t.note.match(/\$([\d,]+) to win .* less \$([\d,]+) paid back each/); return !!m && Number(m[1].replace(/,/g, "")) - Number(m[2].replace(/,/g, "")) === Number(t.value.replace(/[$,]/g, "")) && t.value === dollars(oddNow.netCents!); })(), JSON.stringify(afterPayingFact(odd)));
 
 console.log(bad === 0 ? "\nAll investor model checks passed." : `\n${bad} investor model check(s) FAILED.`);
 process.exit(bad === 0 ? 0 : 1);

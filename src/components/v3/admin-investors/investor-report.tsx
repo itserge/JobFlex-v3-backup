@@ -20,7 +20,7 @@
 // 30 days, three months and a year … positive, but don't show too much"; then "I need a chart"): people at work, a
 // bar for each hour, day, week or month, right under the headline numbers (usage-chart, lib/investorUsage).
 import type { ReactNode } from "react";
-import { countedAds, customerCostStory, customersWords, dollars, longDate, ONE_TIME_RULE, outlookSentence, standingSentence, type InvestorFigures } from "@/lib/investorModel";
+import { afterPayingFact, countedAds, customerCostStory, customersWords, dollars, longDate, ONE_TIME_RULE, outlookSentence, standingSentence, type InvestorFigures } from "@/lib/investorModel";
 import type { InvestorReport } from "@/lib/investors";
 import { CustomerCostChart } from "./customer-cost-chart";
 import { PaybackChart } from "./payback-chart";
@@ -55,6 +55,7 @@ export function InvestorReportView({ report, shared = false, between }: { report
   const budgetWords = a.dailyBudgetCents !== null && a.dailyBudgetCents !== undefined && a.budgetFrom ? `${dollars(a.dailyBudgetCents)}/day, all ads, since ${shortDate(a.budgetFrom)}${f.spend.bookedDays ? ` · ${f.spend.bookedDays} booked ${f.spend.bookedDays === 1 ? "day" : "days"}` : ""}` : `since ${shortDate(f.since)} · ${dollars(f.spend.perDayRecentCents)}/day lately`;
   const range = r.lowPct !== null && r.highPct !== null ? `likely ${r.lowPct}–${r.highPct}%` : null;
   const expectedRange = ex.payersLow !== null && ex.payersHigh !== null && ex.payersLow !== ex.payersHigh ? `likely ${ex.payersLow}–${ex.payersHigh}` : null;
+  const after = afterPayingFact(f);
   return (
     <div className={s.rep} data-investor-report>
       {/* The sentences first: what the ads bought, the measured rate, what it says of the trials running now. */}
@@ -70,9 +71,12 @@ export function InvestorReportView({ report, shared = false, between }: { report
         <p className={s.leadText} data-standing>{standingSentence(f)}</p>
         <p className={s.leadMore} data-outlook>{outlookSentence(f)}</p>
         <div className={s.leadFacts}>
-          {/* The three to read first (owner, 2026-10-25, chose: growth + cost per lead): each true as labelled. */}
+          {/* The ones to read first (owner, 2026-10-25, chose: growth + cost per lead): each true as labelled. Beside the
+              cost to win, what a customer still costs after what they have paid (owner, 2026-12-03, chose "show both
+              at the top") — the cost to win does not fall as customers pay; this one does. */}
           <div data-fact="cost-per-lead"><b>{money(f.unit.costPerSignupCents)}</b><span>{f.signups > 0 ? `per lead · ${dollars(f.spend.totalCents)} ÷ ${n(f.signups)} signups` : "per lead · no signup yet"}</span></div>
           <div data-fact="cost-per-customer-expected"><b>{f.unit.costPerCustomerExpectedCents !== null ? `≈ ${dollars(f.unit.costPerCustomerExpectedCents)}` : money(f.unit.costPerPayingCents)}</b><span>{f.unit.costPerCustomerExpectedCents !== null ? `per customer, expected · once the running trials convert at ${r.pct}%` : "per customer"}</span></div>
+          {after && <div data-fact="cost-after-paying"><b>{after.value}</b><span>{after.note}</span></div>}
           <div data-fact="growth"><b>{f.growth.multiple !== null ? `${f.growth.multiple}×` : dollars(f.growth.toCents)}</b><span>{f.growth.multiple !== null ? `revenue in ${f.growth.days} days · ${dollars(f.growth.toCents)} a month now` : `a month in, ${f.growth.days} days in`}</span></div>
         </div>
       </section>
