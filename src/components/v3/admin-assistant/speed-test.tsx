@@ -2,9 +2,9 @@
 
 // ADMIN · AI OPERATOR · THE SPEED TEST (2026-12-02, lib/assistant/bench) — a button that asks eight everyday
 // questions three ways with the real AI model: the long way (the model picks the look-up, then words the answer),
-// the short way (a plainly simple look-up is made ahead and the model is asked once), and the long way with only
-// the look-up tools shown — the test's own measurement of what a smaller tool list would save. Each row fills as it
-// finishes. Times and names only — the answers are not shown or kept. The last run stays on the page.
+// the short way (a plainly simple look-up is made ahead and the model is asked once), and the short way with only
+// the tools the request needs shown — a request as it runs with both switched on. Each row fills as it finishes.
+// Times and names only — the answers are not shown or kept. The last run stays on the page.
 
 import { useState } from "react";
 import { toast } from "@/components/ui/Toast";
@@ -65,7 +65,7 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
       if (done) {
         setRun(done);
         setRows(null);
-        toast.success("Speed test done", "The table shows the long way, the short way, and the long way with fewer tools.");
+        toast.success("Speed test done", "The table shows the long way, the short way, and the short way with fewer tools.");
       } else {
         toast.error("The speed test didn't finish", failed ?? "The line dropped. Run it again.");
         setRows(null);
@@ -83,11 +83,11 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
   const plain = aheadAsks(shown);
   const long = summarizeSpeedTest(shown, "all", plain);
   const short = summarizeSpeedTest(shown, "short", plain);
-  // The smaller tool list is measured on the long way alone: the same two rounds, fewer tools shown.
+  // The third way is the short way with only the tools a request needs shown: a round of it against a round with all.
   const allLong = summarizeSpeedTest(shown, "all");
-  const few = summarizeSpeedTest(shown, "few");
+  const fit = summarizeSpeedTest(shown, "fit", plain);
+  const fitAll = summarizeSpeedTest(shown, "fit");
   const of = (say: string, way: SpeedTestWay) => shown.find((r) => r.say === say && r.way === way);
-  const fewShown = shown.find((r) => r.way === "few" && typeof r.shown === "number")?.shown ?? null;
   const allShown = shown.find((r) => r.way === "all" && typeof r.shown === "number")?.shown ?? null;
 
   return (
@@ -104,9 +104,9 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
       </div>
       <hr className="card-rule" />
       <p className={a.note}>
-        Asks {SPEED_TEST_ASKS.length} everyday questions three ways with the real AI model and your own company&apos;s records: the long way (the AI picks what to look up, then words the answer), the short way (a plainly simple question is looked up at once and the AI is asked one time), and the long way
-        with only the look-up tools shown — a measurement of what a smaller tool list would save, not something that is switched on. Nothing is changed and nothing is put in your conversation. A run takes about two minutes and costs a few cents of AI use. The figures on top are typical times (half are faster);
-        &quot;plain look-ups&quot; are the questions the short way looked up ahead.
+        Asks {SPEED_TEST_ASKS.length} everyday questions three ways with the real AI model and your own company&apos;s records: the long way (the AI picks what to look up, then words the answer), the short way (a plainly simple question is looked up at once and the AI is asked one time), and the short
+        way with fewer tools (the AI is shown only the tools the request needs). Nothing is changed and nothing is put in your conversation. A run takes about two minutes and costs a few cents of AI use. The figures on top are typical times (half are faster); &quot;plain look-ups&quot; are the questions the
+        short way looked up ahead.
         {run && !busy ? ` Last run: ${when(run.at)} on ${run.model}.` : ""}
       </p>
 
@@ -126,9 +126,15 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
               </div>
             </div>
             <div className={s.mixCell}>
-              <div className={s.mixLbl}>Short way saves</div>
+              <div className={s.mixLbl}>Short + fewer tools</div>
+              <div className={s.mixVal} data-speed-test-fit>
+                {msWords(fit.typicalMs)}
+              </div>
+            </div>
+            <div className={s.mixCell}>
+              <div className={s.mixLbl}>Saved in all</div>
               <div className={s.mixVal} data-speed-test-less>
-                {lessPct(long.typicalMs, short.typicalMs)}
+                {lessPct(long.typicalMs, fit.typicalMs ?? short.typicalMs)}
               </div>
             </div>
             <div className={s.mixCell}>
@@ -138,21 +144,15 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
               </div>
             </div>
             <div className={s.mixCell}>
-              <div className={s.mixLbl}>A round, few tools</div>
-              <div className={s.mixVal} data-speed-test-round-few>
-                {msWords(few.roundMs)}
-              </div>
-            </div>
-            <div className={s.mixCell}>
-              <div className={s.mixLbl}>Few tools save</div>
-              <div className={s.mixVal} data-speed-test-few-less>
-                {lessPct(allLong.roundMs, few.roundMs)}
+              <div className={s.mixLbl}>A round, fewer tools</div>
+              <div className={s.mixVal} data-speed-test-round-fit>
+                {msWords(fitAll.roundMs)}
               </div>
             </div>
           </div>
           <p className={a.note} data-speed-test-reads>
-            Long way and Short way are the plain look-ups, whole. A round is one question to the AI, with all {allShown ?? ""} tools shown or only the {fewShown ?? ""} look-up tools. First word of the answer on plain look-ups: {msWords(long.firstWordMs)} the long way, {msWords(short.firstWordMs)} the short
-            way. What the AI reads per round: {allLong.roundTokens === null ? "—" : allLong.roundTokens.toLocaleString("en-US")} tokens with all its tools, {few.roundTokens === null ? "—" : few.roundTokens.toLocaleString("en-US")} with the look-up tools only.
+            The first three are the plain look-ups, whole. A round is one question to the AI: with all {allShown ?? ""} tools shown, or with only the tools the request needs. First word of the answer on plain look-ups: {msWords(long.firstWordMs)} the long way, {msWords(short.firstWordMs)} the short way,{" "}
+            {msWords(fit.firstWordMs)} with fewer tools as well. What the AI reads per round: {allLong.roundTokens === null ? "—" : allLong.roundTokens.toLocaleString("en-US")} tokens with all its tools, {fitAll.roundTokens === null ? "—" : fitAll.roundTokens.toLocaleString("en-US")} with fewer.
           </p>
           <table className={`${s.tbl} ${s.tblBleed} ${a.tbl} ${a.tblNext}`} data-speed-test-rows>
             <thead>
@@ -160,7 +160,7 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
                 <th>Question</th>
                 <th className={a.cWay}>The long way</th>
                 <th className={a.cWay}>The short way</th>
-                <th className={a.cWay}>Long way, few tools</th>
+                <th className={a.cWay}>Short way + fewer tools</th>
                 <th className={a.cLooked}>What it looked up</th>
               </tr>
             </thead>
@@ -168,7 +168,7 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
               {SPEED_TEST_ASKS.map((q) => {
                 const l = of(q.say, "all");
                 const sh = of(q.say, "short");
-                const f = of(q.say, "few");
+                const f = of(q.say, "fit");
                 const same = sameLookups(l, sh);
                 const note = l?.note ?? sh?.note ?? f?.note ?? null;
                 const cell = (r: SpeedTestRow | undefined, extra: string) => (
@@ -190,7 +190,7 @@ export function SpeedTestCard({ last }: { last: SpeedTestRun | null }) {
                     </td>
                     {cell(l, "")}
                     {cell(sh, [sh?.ahead ? "ahead" : "", against(l, sh)].filter(Boolean).join(" · "))}
-                    {cell(f, against(l, f))}
+                    {cell(f, [f?.ahead ? "ahead" : "", typeof f?.shown === "number" ? `${f.shown} tools` : "", f?.tools.includes("more_tools") ? "asked for more" : "", against(l, f)].filter(Boolean).join(" · "))}
                     <td className={`${a.cLooked} ${s.mono}`}>
                       {(sh ?? l)?.tools.length ? [...new Set((sh ?? l)!.tools)].join(", ") : sh || l ? "nothing" : ""}
                       {same === false ? <div className={a.lastError}>the long way looked up: {[...new Set(l!.tools)].join(", ") || "nothing"}</div> : null}

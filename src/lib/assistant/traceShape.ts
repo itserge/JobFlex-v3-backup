@@ -280,6 +280,13 @@ export const WAY_WORDS: Record<string, string> = {
   "short+ahead": "Short way: looked up ahead",
 };
 
+/** A way in plain words; "+fit" on the end is the fitted tool list (lib/assistant/route fitGroups). */
+export function wayWords(way: string): string {
+  const fit = way.endsWith("+fit");
+  const base = fit ? way.slice(0, -4) : way;
+  return `${WAY_WORDS[base] ?? base}${fit ? ", fewer tools" : ""}`;
+}
+
 export interface WayRow {
   way: string;
   words: string;
@@ -296,9 +303,9 @@ export function byWay(rows: readonly TraceRow[]): WayRow[] {
     const way = r.engine ?? "classic";
     groups.set(way, [...(groups.get(way) ?? []), r]);
   }
-  const order = Object.keys(WAY_WORDS);
+  const order = Object.keys(WAY_WORDS).flatMap((w) => [w, `${w}+fit`]);
   return [...groups.entries()]
-    .map(([way, rs]) => ({ way, words: WAY_WORDS[way] ?? way, n: rs.length, reply: pcts(rs.map((r) => r.replyMs ?? r.totalMs)), rounds: percentile(rs.map((r) => r.rounds), 50) }))
+    .map(([way, rs]) => ({ way, words: wayWords(way), n: rs.length, reply: pcts(rs.map((r) => r.replyMs ?? r.totalMs)), rounds: percentile(rs.map((r) => r.rounds), 50) }))
     .sort((a, b) => (order.indexOf(a.way) + 99) % 99 - ((order.indexOf(b.way) + 99) % 99));
 }
 

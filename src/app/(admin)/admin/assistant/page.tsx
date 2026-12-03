@@ -16,7 +16,7 @@ import type { Metadata } from "next";
 import { requirePlatformAdmin } from "@/lib/orgContext";
 import { lastReadiness, operatorReadiness } from "@/lib/assistant/health";
 import { operatorSpeed } from "@/lib/assistant/speedReport";
-import { lastSpeedTest } from "@/lib/assistant/bench";
+import { lastSpeedTest, lastToolTest } from "@/lib/assistant/bench";
 import { AdminAssistantContent } from "@/components/v3/admin-assistant/assistant-content";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +28,6 @@ export const metadata: Metadata = {
 
 export default async function AdminAssistantPage() {
   await requirePlatformAdmin();
-  const [readiness, last, speed, speedTest] = await Promise.all([operatorReadiness(), lastReadiness(), operatorSpeed(), lastSpeedTest()]);
-  return <AdminAssistantContent data={readiness} last={last} speed={speed} speedTest={speedTest} />;
+  const [readiness, last, speed, speedTest, toolTest] = await Promise.all([operatorReadiness(), lastReadiness(), operatorSpeed(), lastSpeedTest(), lastToolTest()]);
+  return <AdminAssistantContent data={readiness} last={last} speed={speed} speedTest={speedTest} toolTest={toolTest} />;
 }

@@ -36,7 +36,7 @@ const shot = async (page: Page, name: string) => {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: true });
 };
 
-type Chat = { model: string; stream: boolean; maxTokens: number | null; ahead: boolean; tools: number };
+type Chat = { model: string; stream: boolean; maxTokens: number | null; ahead: boolean; tools: number; more?: boolean };
 const fake = async (set?: Record<string, unknown>): Promise<{ chats: Chat[] }> => {
   const res = await fetch(`${FAKE}/__fake/ears`, set ? { method: "POST", body: JSON.stringify(set) } : undefined);
   return (await res.json()) as { chats: Chat[] };
@@ -98,7 +98,7 @@ async function ask(page: Page, text: string): Promise<{ steps: string[]; readout
 }
 
 const CARD = "[data-operator-speed-card]";
-async function setWay(page: Page, way: "short" | "all") {
+async function setWay(page: Page, way: "short" | "all", tools: "fit" | "all" = "all") {
   await goto(page, "/dashboard/settings?tab=assistant");
   await page.locator(CARD).waitFor({ timeout: 90_000 });
   await page.locator(`${CARD} [data-operator-engine='new']`).click();
@@ -107,6 +107,8 @@ async function setWay(page: Page, way: "short" | "all") {
   await page.locator(`${CARD} [data-operator-voice='classic'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
   await page.locator(`${CARD} [data-operator-route='${way}']`).click();
   await page.locator(`${CARD} [data-operator-route='${way}'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
+  await page.locator(`${CARD} [data-operator-tools='${tools}']`).click();
+  await page.locator(`${CARD} [data-operator-tools='${tools}'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
   // The person's own switches are read again every few seconds (lib/assistant/speed).
   await page.waitForTimeout(5500);
 }
@@ -191,13 +193,15 @@ async function main() {
   const testChats = await rounds();
   // (a look-up in hand that did not settle the question is followed by the model's own: its next round carries it too)
   check("…asked with the model for real: every way, the short one with look-ups in hand", testChats.length >= 30 && testChats.filter((c) => c.ahead).length >= 7, { n: testChats.length, ahead: testChats.filter((c) => c.ahead).length });
-  // The third way: the long way with only the look-up tools shown — measured by the test, never taken by a request.
-  const fewTools = testChats.filter((c) => c.tools <= 20);
+  // The third way: the short way with only the tools the request needs shown.
+  const fitted = testChats.filter((c) => c.tools <= 45);
   const allTools = testChats.filter((c) => c.tools >= 90);
-  check("…and the long way asked again with only the look-up tools shown", fewTools.length >= 8 && allTools.length >= 15 && fewTools.every((c) => !c.ahead), { few: fewTools.length, all: allTools.length });
+  check("…and the short way asked again with only the tools each request needs shown", fitted.length >= 8 && allTools.length >= 15 && fitted.filter((c) => c.ahead).length >= 7 && fitted.filter((c) => c.ahead).every((c) => c.tools <= 17), { fitted: fitted.length, all: allTools.length, sizes: [...new Set(fitted.map((c) => c.tools))] });
   const roundAll = (await test.locator("[data-speed-test-round-all]").innerText()).trim();
-  const roundFew = (await test.locator("[data-speed-test-round-few]").innerText()).trim();
-  check("…one round with all the tools against one with the look-up tools, both measured", /\d/.test(roundAll) && /\d/.test(roundFew) && /less|more|the same/i.test((await test.locator("[data-speed-test-few-less]").innerText()).trim()), { roundAll, roundFew });
+  const roundFit = (await test.locator("[data-speed-test-round-fit]").innerText()).trim();
+  check("…one round with all the tools against one with fewer, both measured, and the plain look-ups with both on", /\d/.test(roundAll) && /\d/.test(roundFit) && /\d/.test((await test.locator("[data-speed-test-fit]").innerText()).trim()), { roundAll, roundFit });
+  const third = ((await rowsEl.first().locator("td").nth(3).textContent()) ?? "").replace(/\s+/g, " ");
+  check("…the third column says how it was asked: one round, the look-up in hand, how many tools were shown", /1 round · ahead · \d+ tools/.test(third), third);
   check("…and what the AI read per round is told for both", /tokens with all its tools/.test((await test.locator("[data-speed-test-reads]").innerText()).replace(/\s+/g, " ")));
   check("…the last run is said under the title", /Last run: .* on gpt-/.test((await test.innerText()).replace(/\s+/g, " ")));
   await shot(page, "3-speed-test");
