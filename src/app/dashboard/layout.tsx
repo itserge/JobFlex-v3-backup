@@ -82,7 +82,7 @@ import { PhoneSetupSheet } from "@/components/company-setup/phone-setup-sheet";
 import { compWelcomeSeen } from "@/lib/compPlan/welcome";
 import { CompWelcome } from "@/components/v3/comp-welcome/comp-welcome";
 import { emailFixView, type EmailFixView } from "@/lib/emailFix";
-import { EmailRibbon } from "@/components/v3/email-ribbon/email-ribbon";
+import { EmailConfirmWindow, EmailRibbon } from "@/components/v3/email-ribbon/email-ribbon";
 
 /** Membership.role is a raw enum-ish string ("OWNER", "INSTALLER"). The
  *  sidebar shows it to a human, so title-case it. */
@@ -195,7 +195,10 @@ export default async function DashboardBlueprintLayout({
       phoneSetup = await phoneSetupView(ctx.organizationId, ctx.user.id);
     }
     user = { name, role: humanRole(ctx.role) };
-    emailFix = await emailFixView(ctx.user.id, { setupOwed: Boolean(phoneSetup) }).catch(() => null);
+    // CONFIRM YOUR EMAIL (owner, 2026-12-02): an unconfirmed address gets the window that cannot be closed — it asks the
+    // owner's name too, so it stands in for the short "Your name" form; a sign-up by text keeps its own screen.
+    emailFix = await emailFixView(ctx.user.id, { setupOwed: phoneSetup?.mode === "phone", owner: ctx.role === "OWNER", organizationId: ctx.organizationId }).catch(() => null);
+    if (emailFix?.mandatory) phoneSetup = null;
     // SEPARATE awaits, each with its own failure story. Bundled in one
     // Promise.all, a transient badge-count failure (SQLite "database is
     // locked" under the dashboard's burst of parallel reads) rejected the
@@ -230,7 +233,7 @@ export default async function DashboardBlueprintLayout({
     const onNewPlans = marks.includes(TOOLS_MARK);
     const classicLive = !onNewPlans && !marks.includes(PLAN_ENDED_MARK) && !marks.includes(COMP_MARK);
     // One thing at a time: the company screen first, then the film (the first-estimate tour waits for both, below).
-    if (marks.includes(COMP_MARK)) compWelcome = { auto: !phoneSetup && !(await compWelcomeSeen(ctx.organizationId, ctx.user.id)) };
+    if (marks.includes(COMP_MARK)) compWelcome = { auto: !phoneSetup && !emailFix?.mandatory && !(await compWelcomeSeen(ctx.organizationId, ctx.user.id)) };
     const lawnOpen = !isLimitedRole(ctx.role) && (designPreview || (onNewPlans ? !isCustomBlockedPath(lockedPages, LAWN_HREF) : classicLive));
     // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
     // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
@@ -285,7 +288,7 @@ export default async function DashboardBlueprintLayout({
       });
     }
     // The tour waits for the company screen and for the welcome film: one thing at a time.
-    tour = phoneSetup || compWelcome?.auto ? null : await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);
+    tour = phoneSetup || emailFix?.mandatory || compWelcome?.auto ? null : await tourView({ user: ctx.user, organizationId: ctx.organizationId, role: ctx.role }).catch(() => null);
   } catch {
     // Signed out, or no membership yet. The page decides what happens next.
   }
@@ -348,6 +351,7 @@ export default async function DashboardBlueprintLayout({
       {/* Outside the shell for the same reason: the desk and the handheld trees both carry the tour. */}
       {tour ? <OnboardingTour view={tour} /> : null}
       {phoneSetup ? <PhoneSetupSheet view={phoneSetup} /> : null}
+      {emailFix?.mandatory ? <EmailConfirmWindow view={emailFix} /> : null}
       {/* Outside the shell too: both trees' top bars open it. Keyed by company, so a switch starts it afresh. */}
       {compWelcome && organizationId ? <CompWelcome key={organizationId} auto={compWelcome.auto} /> : null}
       {/* Outside the shell too: the Advisor's button is on the handheld pages as well. Keyed by person and company, so a switch clears it. */}
@@ -361,14 +365,12 @@ export default async function DashboardBlueprintLayout({
         limits={navLimits}
         limitsExempt={navLimitsExempt}
         handheldBanner={
-          emailFix?.state === "bounced" ? (
+          emailFix && !emailFix.mandatory ? (
             <EmailRibbon view={emailFix} only="dock" />
           ) : trial && !onTrialPage ? (
             trialDismissed ? null : <TrialRibbon view={trial} isOwner={role === "OWNER"} orgId={organizationId ?? ""} only="dock" />
           ) : paymentFailed ? (
             <PaymentRibbon isOwner={role === "OWNER"} only="dock" />
-          ) : emailFix ? (
-            <EmailRibbon view={emailFix} only="dock" />
           ) : null
         }
         overviewNotice={
@@ -384,7 +386,7 @@ export default async function DashboardBlueprintLayout({
         {organizationId && <TrialWatchMount />}
         {trial && !onTrialPage && !trialDismissed && <TrialRibbon view={trial} isOwner={role === "OWNER"} orgId={organizationId ?? ""} />}
         {paymentFailed && !trial && <PaymentRibbon isOwner={role === "OWNER"} />}
-        {emailFix ? <EmailRibbon view={emailFix} /> : null}
+        {emailFix && !emailFix.mandatory ? <EmailRibbon view={emailFix} /> : null}
         {autoWelcome && <AutoPlanWelcome view={autoWelcome} />}
         {announcements.length > 0 && <DashboardAnnouncementDismiss announcements={announcements} />}
         {customGate ?? children}

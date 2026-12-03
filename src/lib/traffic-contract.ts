@@ -206,6 +206,14 @@ export const TRAFFIC_EVENTS = {
   // "error" with `reason` when it refuses. Fired by
   // auth-register-blueprint/register-content.tsx; the analyst alone reads it.
   signupStep1: "signup_step1",
+  // CONFIRMING THE ADDRESS AFTER THE MONEY (owner, 2026-12-02; components/v3/email-ribbon EmailConfirmSheet): the window
+  // shown, a code sent, the address confirmed, the address corrected in it, a code refused (`reason`). Never the
+  // address itself; `mandatory` (an unconfirmed address) or not (a bounced one, Settings), `state`.
+  emailConfirmShown: "email_confirm_shown",
+  emailConfirmCodeSent: "email_confirm_code_sent",
+  emailConfirmVerified: "email_confirm_verified",
+  emailConfirmChanged: "email_confirm_changed",
+  emailConfirmFailed: "email_confirm_failed",
   // WATCHING THE SIGN-UP FORM (owner, 2026-10-14: "we need to see in real
   // time what they're doing exactly, and at which point they leave — is it
   // our side?"). Fired by lib/signup-watch on /auth/register:

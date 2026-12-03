@@ -37,8 +37,9 @@ export interface MailBounce {
   from: "dsn" | "legacy";
 }
 
-/** The letters a person asked for themselves: these still go to an undeliverable address (owner, 2026-12-02). */
-export const REQUESTED_KINDS: readonly EmailKind[] = ["otp", "password-reset"];
+/** The letters that still go to an undeliverable or unconfirmed address (owner, 2026-12-02): the ones the person asked
+ *  for themselves — a code, a password reset — and an invite, whose link is itself the proof of the inbox. */
+export const REQUESTED_KINDS: readonly EmailKind[] = ["otp", "password-reset", "invite"];
 export const isRequestedKind = (kind: EmailKind | null | undefined): boolean => !!kind && REQUESTED_KINDS.includes(kind);
 
 const lower = (r: string): string => {

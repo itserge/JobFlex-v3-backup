@@ -1284,8 +1284,9 @@ async function createAccountFromPending(
       const endsAt = compEndsAt(new Date());
       after(() => sendCompWelcome({ to: welcome.to, name: welcome.name, nameIsCompany: welcome.nameIsCompany, endsAt }).catch((e) => console.warn("[signup] complimentary welcome failed:", e)));
     } else
-    // A sign-up by text: the welcome waits for the address to be proven (actions/phoneSetup sends it then).
-    if (phone) {
+    // A sign-up by text — and, since 2026-12-02, the short sign-up by email with no code — waits for the address to
+    // be proven (actions/phoneSetup, actions/emailFix send it then): nothing of ours goes to an unconfirmed address.
+    if (phone || !rec.emailVerifiedAt) {
       const { to: _to, firstChargeAt, ...rest } = welcome;
       void _to;
       await keepWelcomeLater(db, userId, { ...rest, tradeTypes: [...rest.tradeTypes], pages: rest.pages ? [...rest.pages] : null, firstChargeAt: firstChargeAt.toISOString() }).catch((e) => console.warn("[signup] welcome not kept:", e));

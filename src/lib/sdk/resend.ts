@@ -117,16 +117,35 @@ export async function withoutBlocked(recipients: readonly string[], mailClass?: 
  *  Transactional letters too: a bill to an address that does not exist only comes back. A list that cannot be read
  *  stops nothing (the letter goes as it would have). */
 export async function withoutBounced(recipients: readonly string[], kind?: EmailKind | null): Promise<string[]> {
+  const held = await heldAmong(recipients, kind);
+  return held.size ? recipients.filter((r) => !held.has(r)) : [...recipients];
+}
+
+/** The recipients (as given) this letter may not go to, and why: "bounce" — the address does not exist
+ *  (lib/mailBounce); "unconfirmed" — an account's address nobody has confirmed with a code yet (lib/emailConfirm,
+ *  owner 2026-12-02). A letter the person asked for (a code, a password reset) is held from neither. A list that cannot
+ *  be read holds nothing. */
+export async function heldAmong(recipients: readonly string[], kind?: EmailKind | null): Promise<Map<string, "bounce" | "unconfirmed">> {
+  const out = new Map<string, "bounce" | "unconfirmed">();
   const { deliverableAmong, isRequestedKind } = await import("@/lib/mailBounceShared");
-  if (!recipients.length || isRequestedKind(kind)) return [...recipients];
+  if (!recipients.length || isRequestedKind(kind)) return out;
+  const bare = (r: string) => (r.trim().match(/<([^>]+)>/)?.[1] ?? r).trim().toLowerCase();
   try {
     const { bouncedAmong } = await import("@/lib/mailBounce");
     const bounced = await bouncedAmong(recipients);
-    return deliverableAmong(recipients, new Set(bounced.keys()), kind);
+    const kept = new Set(deliverableAmong(recipients, new Set(bounced.keys()), kind));
+    for (const r of recipients) if (!kept.has(r)) out.set(r, "bounce");
   } catch (err) {
     console.warn("[email] the undeliverable list could not be read; sending as before:", err instanceof Error ? err.message : err);
-    return [...recipients];
   }
+  try {
+    const { unconfirmedAmong } = await import("@/lib/emailConfirm");
+    const unconfirmed = await unconfirmedAmong(recipients.map(bare));
+    for (const r of recipients) if (!out.has(r) && unconfirmed.has(bare(r))) out.set(r, "unconfirmed");
+  } catch (err) {
+    console.warn("[email] unconfirmed addresses could not be read; sending as before:", err instanceof Error ? err.message : err);
+  }
+  return out;
 }
 
 export async function sendEmail(opts: {
@@ -171,12 +190,17 @@ export async function sendEmail(opts: {
   }
 
   // THE UNDELIVERABLE LIST (lib/mailBounce, 2026-12-02): an address that does not exist gets nothing it did not ask for.
-  const deliverable = await withoutBounced(recipients, opts.kind);
-  if (deliverable.length < recipients.length) {
-    const gone = recipients.filter((r) => !deliverable.includes(r));
-    console.info(`[email] not sent to ${gone.length} undeliverable address(es): "${opts.subject}" (${opts.kind ?? "other"})`);
-    await log(gone, { transport: "skipped", status: "skipped", providerId: "mail-bounce:skipped" });
-    if (!deliverable.length) return { id: "mail-bounce:skipped", skipped: true as const };
+  // …and an account's address not confirmed yet (lib/emailConfirm, 2026-12-02): only its code goes there.
+  const held = await heldAmong(recipients, opts.kind);
+  const deliverable = recipients.filter((r) => !held.has(r));
+  if (held.size) {
+    for (const why of ["bounce", "unconfirmed"] as const) {
+      const gone = recipients.filter((r) => held.get(r) === why);
+      if (!gone.length) continue;
+      console.info(`[email] not sent to ${gone.length} ${why === "bounce" ? "undeliverable" : "unconfirmed"} address(es): "${opts.subject}" (${opts.kind ?? "other"})`);
+      await log(gone, { transport: "skipped", status: "skipped", providerId: `mail-${why}:skipped` });
+    }
+    if (!deliverable.length) return { id: `mail-${[...held.values()][0]}:skipped`, skipped: true as const };
     opts = { ...opts, to: deliverable };
   }
 

@@ -244,7 +244,7 @@ async function inviteWorker(raw: unknown) {
       }),
     );
     const { companySender } = await import("@/lib/email/orgSend");
-    const res = await sendEmail({ mailClass: "transactional", to: data.email, subject, html, ...(await companySender(organizationId)) });
+    const res = await sendEmail({ mailClass: "transactional", to: data.email, subject, html, kind: "invite", ...(await companySender(organizationId)) });
     if (res?.skipped) {
       // No transport at all — sendEmail logs and returns a stub. Name the exact
       // variables, because the person reading this message is the one who can
@@ -328,6 +328,8 @@ export async function acceptWorkerInvite(raw: unknown) {
         // New credential epoch: any token issued before this password existed
         // is invalidated (same rule as the password-reset flow).
         credentialVersion: { increment: 1 },
+        // The invite link came in a letter to this address: opening it proves the inbox (lib/emailConfirm).
+        emailVerified: new Date(),
       },
     });
   }

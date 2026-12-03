@@ -15,13 +15,19 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/orgContext";
 import { DISPOSABLE_EMAIL_MESSAGE, isDisposableEmail } from "@/lib/disposableEmail";
-import { addressHolder, isStandInEmail, proveEmail } from "@/lib/emailProof";
+import { addressHolder, isStandInEmail, proveEmail, takeWelcomeLater } from "@/lib/emailProof";
 import { quickUnclaimedKey } from "@/lib/accountClaim";
 import { checkConfirmCode, confirmDraftOf, GONE, sendCode, startEmailConfirm } from "@/lib/signupOtp";
 import { removeMailBounce } from "@/lib/mailBounce";
 import { getStripeClient, isStripeEnabled } from "@/lib/sdk/stripe";
+import { sendWelcomeFirstEstimate } from "@/lib/email/welcome";
+import { ownerNameDue } from "@/lib/ownerName";
+import { saveOwnerName } from "@/actions/phoneSetup";
 
-type Refused = { ok: false; error: string; field?: "email" | "code"; resendAt?: number; burned?: boolean };
+type Refused = { ok: false; error: string; field?: "email" | "code" | "personName" | "companyName"; resendAt?: number; burned?: boolean };
+const NAME_MISSING = "Enter your first and last name";
+/** The window's other boxes (lib/emailFix askName): the owner's own name while it is due, and the company name. */
+const namesSchema = z.object({ personName: z.string().trim().max(120).optional(), companyName: z.string().trim().max(120).optional() });
 
 const EMAIL_TAKEN = "That email already belongs to another JobFlex account. Use a different one.";
 const TROUBLE = "Couldn't send it. Try again in a minute.";
@@ -30,12 +36,14 @@ const emailSchema = z.string().trim().toLowerCase().min(1, "Enter your email.").
 /** Step one: a code to the address typed (the account's own, or the right one). */
 export async function sendEmailFixCode(raw: unknown): Promise<{ ok: true; draft: string; email: string; resendAt: number } | Refused> {
   try {
-    const parsed = z.object({ email: emailSchema }).safeParse(raw);
+    const parsed = z.object({ email: emailSchema }).merge(namesSchema).safeParse(raw);
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || "Enter a valid email address.", field: "email" };
     const email = parsed.data.email;
     if (isDisposableEmail(email)) return { ok: false, error: DISPOSABLE_EMAIL_MESSAGE, field: "email" };
     if (isStandInEmail(email) || /@platform\.jobflex\.local$/i.test(email)) return { ok: false, error: "Enter a valid email address.", field: "email" };
     const me = await requireUser();
+    if (parsed.data.personName !== undefined && (await ownerNameDue(me.id)) && parsed.data.personName.length < 2) return { ok: false, error: NAME_MISSING, field: "personName" };
+    if (parsed.data.companyName !== undefined && parsed.data.companyName.length < 2) return { ok: false, error: "Enter your company name", field: "companyName" };
     const holder = await addressHolder(email);
     if (holder && holder.userId !== me.id && holder.proven) return { ok: false, error: EMAIL_TAKEN, field: "email" };
     const row = await db.user.findUnique({ where: { id: me.id }, select: { name: true } });
@@ -63,9 +71,9 @@ export async function resendEmailFixCode(draft: string): Promise<{ ok: true; res
 }
 
 /** Step two: the six digits — the address is the account's, confirmed. */
-export async function confirmEmailFix(raw: unknown): Promise<{ ok: true; email: string } | Refused> {
+export async function confirmEmailFix(raw: unknown): Promise<{ ok: true; email: string; changed: boolean } | Refused> {
   try {
-    const parsed = z.object({ draft: z.string().min(10).max(80), code: z.string().max(12) }).safeParse(raw);
+    const parsed = z.object({ draft: z.string().min(10).max(80), code: z.string().max(12) }).merge(namesSchema).safeParse(raw);
     if (!parsed.success) return { ok: false, error: "Enter the 6-digit code from the email.", field: "code" };
     const me = await requireUser();
     const checked = await checkConfirmCode(parsed.data.draft, me.id, parsed.data.code);
@@ -74,7 +82,7 @@ export async function confirmEmailFix(raw: unknown): Promise<{ ok: true; email: 
     // Somebody may have proven it on another account since the code went out.
     const holder = await addressHolder(email);
     if (holder && holder.userId !== me.id && holder.proven) return { ok: false, error: EMAIL_TAKEN, field: "email" };
-    const before = await db.user.findUnique({ where: { id: me.id }, select: { email: true } });
+    const before = await db.user.findUnique({ where: { id: me.id }, select: { email: true, name: true } });
     const old = before?.email?.trim().toLowerCase() ?? "";
     let billed: string[] = [];
     try {
@@ -92,6 +100,18 @@ export async function confirmEmailFix(raw: unknown): Promise<{ ok: true; email: 
     }
     // A code from it came back: the address exists, whatever an old report said.
     await removeMailBounce(email).catch(() => false);
+    // The window's name boxes, saved the way the short form saves them (only while the name is due).
+    const personName = parsed.data.personName?.trim();
+    if (personName && personName.length >= 2 && (await ownerNameDue(me.id))) {
+      await saveOwnerName({ personName, companyName: parsed.data.companyName?.trim() || "" }).catch(() => undefined);
+    }
+    // The welcome kept since the account was made (nothing of ours went to an unconfirmed address): it goes now, once.
+    after(async () => {
+      const w = await takeWelcomeLater(me.id).catch(() => null);
+      if (!w) return;
+      const greet = personName ? { name: personName, nameIsCompany: false } : {};
+      await sendWelcomeFirstEstimate({ ...w, ...greet, to: email, firstChargeAt: new Date(w.firstChargeAt) }).catch((e) => console.warn("[emailFix] welcome email failed:", e));
+    });
     console.info(`[emailFix] ${old === email ? "address confirmed" : "address changed and confirmed"}: …@${email.split("@")[1]} (user ${me.id})`);
     if (billed.length && isStripeEnabled()) {
       after(async () => {
@@ -106,7 +126,7 @@ export async function confirmEmailFix(raw: unknown): Promise<{ ok: true; email: 
       });
     }
     revalidatePath("/dashboard", "layout");
-    return { ok: true, email };
+    return { ok: true, email, changed: !!old && old !== email };
   } catch (err) {
     console.error("[emailFix] confirm failed:", err);
     return { ok: false, error: "Couldn't save. Try again in a minute." };

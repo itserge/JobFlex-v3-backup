@@ -53,6 +53,7 @@ const KIND_LABEL: Record<EmailKind, string> = {
   inbox: "Inbox reply",
   "inbox-forward": "Inbox copy",
   campaign: "Campaign",
+  invite: "Invite",
   other: "Other",
 };
 const STATUS_LABEL: Record<EmailStatus, string> = { sent: "Sent", failed: "Failed", skipped: "Skipped" };

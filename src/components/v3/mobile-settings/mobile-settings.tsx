@@ -169,6 +169,7 @@ import { CompanyPricingForm } from "@/components/v3/company-pricing/company-pric
 import { WebEstimatorForm } from "@/components/v3/web-estimator/web-estimator-form";
 import { SmartBookSettingsForm } from "@/components/v3/smartbook/smartbook-settings";
 import { AssistantSettings } from "@/components/v3/assistant/assistant-settings";
+import { ChangeEmailButton } from "@/components/v3/email-ribbon/email-ribbon";
 
 /* ══════════════════════════ small shared bits ══════════════════════════ */
 
@@ -453,6 +454,8 @@ function AccountPane({ data }: { data: SettingsData }) {
         <div className="mst-cardB">
           <Field label={PROFILE_LABELS.name} value={name} onChange={setName} />
           <Field label={PROFILE_LABELS.email} value={a.email} disabled />
+          {/* The address changes only through a code to the new one (owner, 2026-12-02 — actions/emailFix). */}
+          <ChangeEmailButton email={a.email} className="mst-btn mst-btn--ghost mst-secAct" />
           <Field label={PROFILE_LABELS.phone} value={phone} onChange={setPhone} inputMode="tel" />
         </div>
         <SaveBar onSave={() => updateProfile({ name, phone })} />
