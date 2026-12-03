@@ -465,3 +465,39 @@ export function toolTestDiffs(rows: readonly ToolTestRow[]): ToolTestDiff[] {
   const order = { all: 0, fit: 1, neither: 2 } as const;
   return out.sort((a, b) => order[a.rightWith] - order[b.rightWith] || (a.expect < b.expect ? -1 : a.expect > b.expect ? 1 : 0));
 }
+
+/** A request's first step is the same both ways when the same tools were called (whatever their order). */
+const sameStep = (a: readonly string[], b: readonly string[]) => [...new Set(a)].sort().join(",") === [...new Set(b)].sort().join(",");
+
+export interface ToolTestAgreement {
+  /** the sentences asked both ways */
+  n: number;
+  /** …on which the model's first step was the same */
+  same: number;
+  /** …and the ones on which it was not, with what each way did */
+  differ: ToolTestDiff[];
+}
+
+/**
+ * What the tool test is for (2026-12-03, after its first run on production): does a shorter tool list change what
+ * the model does FIRST? "Picked the card's tool at once" undercounts both ways alike — for most requests that name
+ * a client or a project the right first step is to find that record — so the two ways are compared with each other.
+ */
+export function toolTestAgreement(rows: readonly ToolTestRow[]): ToolTestAgreement {
+  const by = new Map<string, { all?: ToolTestRow; fit?: ToolTestRow }>();
+  for (const r of rows) {
+    const key = `${r.expect}\n${r.say}`;
+    by.set(key, { ...(by.get(key) ?? {}), [r.way]: r });
+  }
+  let n = 0;
+  let same = 0;
+  const differ: ToolTestDiff[] = [];
+  for (const { all, fit } of by.values()) {
+    if (!all || !fit) continue;
+    n++;
+    if (sameStep(all.got, fit.got)) same++;
+    else differ.push({ say: all.say, expect: all.expect, all: all.got, fit: fit.got, more: fit.more, rightWith: all.right && !fit.right ? "all" : fit.right && !all.right ? "fit" : "neither" });
+  }
+  const order = { all: 0, neither: 1, fit: 2 } as const;
+  return { n, same, differ: differ.sort((a, b) => order[a.rightWith] - order[b.rightWith] || (a.expect < b.expect ? -1 : a.expect > b.expect ? 1 : 0)) };
+}

@@ -9,7 +9,7 @@
 import "../_lib/_server-only";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { AHEAD_GROUPS, AHEAD_TOOLS, CORE_GROUPS, FRESH_MS, GROUPS, GROUP_ABOUT, HEAVY_GROUPS, MORE_TOOLS, freshKinds, SPEED_TEST_ASKS, SPEED_TEST_WAYS, addDays, aheadAsks, fitGroups, groupsAsked, lookAhead, moreToolsPrompt, plainAsk, routeFor, sameLookups, summarizeSpeedTest, summarizeToolTest, toolTestDiffs, toolsFor, weekdayOf, widen, type Group, type SpeedTestRow, type ToolTestRow } from "../../../src/lib/assistant/route";
+import { AHEAD_GROUPS, AHEAD_TOOLS, CORE_GROUPS, FRESH_MS, GROUPS, GROUP_ABOUT, HEAVY_GROUPS, MORE_TOOLS, freshKinds, SPEED_TEST_ASKS, SPEED_TEST_WAYS, addDays, aheadAsks, fitGroups, groupsAsked, lookAhead, moreToolsPrompt, plainAsk, routeFor, sameLookups, summarizeSpeedTest, summarizeToolTest, toolTestAgreement, toolTestDiffs, toolsFor, weekdayOf, widen, type Group, type SpeedTestRow, type ToolTestRow } from "../../../src/lib/assistant/route";
 import { TOOLS, TOOL_GROUPS } from "../../../src/lib/assistant/tools";
 import { parsePrefs } from "../../../src/lib/assistant/prefs";
 
@@ -214,6 +214,11 @@ const WED = "2026-12-02";
   check("each way is counted on its own: how often right, how often it asked for more, how many tools it was shown", all.n === 4 && all.right === 2 && fit.n === 4 && fit.right === 2 && fit.more === 1 && all.shown === 102 && fit.shown === 33, { all, fit });
   const diffs = toolTestDiffs(rows);
   check("the differences: first what only every-tool got right, then what only fewer got right, then what neither did", diffs.map((d) => `${d.say}:${d.rightWith}`).join(",") === "a:all,b:fit,c:neither", diffs.map((d) => `${d.say}:${d.rightWith}`));
+  // What the test is for: did the first step change? (Its first run on production: "at once" read 49 of 131 both ways alike.)
+  const agree = toolTestAgreement([...rows, t({ say: "d", expect: "send_proposal", got: ["find"], right: false }), t({ say: "d", expect: "send_proposal", way: "fit", got: ["find"], right: false, shown: 33 })]);
+  check("the first step is compared between the two ways: a sentence where both looked the record up first agrees", agree.n === 5 && agree.same === 3 && agree.differ.length === 2, { n: agree.n, same: agree.same, differ: agree.differ.map((d) => d.say) });
+  check("…the ones that differ say what each way did and which went straight to the sentence's tool", agree.differ.map((d) => `${d.say}:${d.rightWith}`).join(",") === "a:all,b:fit" && agree.differ[0].fit.join() === "find" && agree.differ[1].more === true, agree.differ);
+  check("…and the order of the tools called does not make a difference", toolTestAgreement([t({ say: "e", got: ["find", "crew"] }), t({ say: "e", way: "fit", got: ["crew", "find"] })]).same === 1);
   check("…a sentence both got right is not a difference, and what each picked is told", diffs.every((d) => d.say !== "s") && diffs[0].all.join() === "set_stage" && diffs[0].fit.join() === "find" && diffs[1].more === true);
 }
 

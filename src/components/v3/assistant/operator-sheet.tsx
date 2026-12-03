@@ -208,7 +208,7 @@ export const OperatorSheet = forwardRef<OperatorHandle, Props>(function Operator
   // as well?"): a tap on the dial opens a realtime conversation — the voice hears the person itself, answers within a
   // second and can be talked over; what it is asked for goes through the same `ask` as everything else. For whoever
   // has it on (`liveVoice`); when the line cannot be opened, the tap gets the conversation of before.
-  const call = useOperatorCall({ ask, isBusy, onError: setVoiceError });
+  const call = useOperatorCall({ ask, isBusy, onError: setVoiceError, onHandOn: noteHandOn, onVoiceStart: noteVoiceStart });
   const onCall = call.phase !== "off";
   const canTalk = speech.mode !== "none" || (liveVoice && call.supported);
   /** A live conversation is on (listening, thinking or speaking, until it is ended) — on the voice line or the way before. */

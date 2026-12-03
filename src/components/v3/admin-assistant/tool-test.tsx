@@ -3,13 +3,15 @@
 // ADMIN · AI OPERATOR · THE TOOL TEST (2026-12-02, lib/assistant/bench runToolTest) — what a shorter tool list could
 // cost is a wrong tool, so it is measured: every tool's own example sentences are asked once with every tool shown
 // and once with only the tools the request needs. The AI's first step only — nothing is looked up, nothing is
-// changed. The card counts how often it picked the right tool each way and lists every sentence where the two ways
-// differ. The sentences are the tools' own examples, not anyone's words.
+// changed. The card says on how many sentences the AI's first step was THE SAME both ways, and lists the ones where
+// it was not, with what each way did. (Its first version led with "picked the card's tool at once", which read as
+// 49 of 131 on production: for most requests that name a client or a project the right first step is to find that
+// record, so that count undersells both ways alike.) The sentences are the tools' own examples, not anyone's words.
 
 import { useState } from "react";
 import { toast } from "@/components/ui/Toast";
 import type { ToolTestRun } from "@/lib/assistant/bench";
-import { summarizeToolTest, toolTestDiffs, type ToolTestRow } from "@/lib/assistant/route";
+import { summarizeToolTest, toolTestAgreement, type ToolTestRow } from "@/lib/assistant/route";
 import { readLines } from "@/lib/assistant/stream";
 import s from "@/components/v3/admin-overview/admin-shared.module.css";
 import a from "./assistant.module.css";
@@ -19,7 +21,8 @@ function when(iso: string): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + " " + d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
-const WHO: Record<string, string> = { all: "Only with every tool shown", fit: "Only with fewer tools", neither: "Neither way" };
+/** Which way went straight to the sentence's own tool, where the two differ. */
+const WHO: Record<string, string> = { all: "Every tool shown went straight to it", fit: "Fewer tools went straight to it", neither: "Both took another first step" };
 
 export function ToolTestCard({ last }: { last: ToolTestRun | null }) {
   const [run, setRun] = useState<ToolTestRun | null>(last);
@@ -68,9 +71,8 @@ export function ToolTestCard({ last }: { last: ToolTestRun | null }) {
   const shown = rows ?? run?.rows ?? [];
   const all = summarizeToolTest(shown, "all");
   const fit = summarizeToolTest(shown, "fit");
-  const diffs = busy ? [] : toolTestDiffs(shown);
-  const lost = diffs.filter((d) => d.rightWith === "all").length;
-  const gained = diffs.filter((d) => d.rightWith === "fit").length;
+  const agree = toolTestAgreement(shown);
+  const diffs = busy ? [] : agree.differ;
 
   return (
     <div className="card" data-tool-test={busy ? "running" : run ? "done" : "never"}>
@@ -95,26 +97,16 @@ export function ToolTestCard({ last }: { last: ToolTestRun | null }) {
         <>
           <div className={s.mix}>
             <div className={s.mixCell}>
-              <div className={s.mixLbl}>Every tool shown</div>
-              <div className={s.mixVal} data-tool-test-all>
-                {all.right} of {all.n}
+              <div className={s.mixLbl}>Same first step</div>
+              <div className={s.mixVal} data-tool-test-same-count>
+                {busy ? "…" : `${agree.same} of ${agree.n}`}
               </div>
             </div>
             <div className={s.mixCell}>
-              <div className={s.mixLbl}>Fewer tools</div>
-              <div className={s.mixVal} data-tool-test-fit>
-                {fit.right} of {fit.n}
+              <div className={s.mixLbl}>Different first step</div>
+              <div className={s.mixVal} data-tool-test-lost>
+                {busy ? "…" : agree.n - agree.same}
               </div>
-            </div>
-            <div className={s.mixCell}>
-              <div className={s.mixLbl}>Lost with fewer</div>
-              <div className={`${s.mixVal} ${lost ? a.bad : ""}`} data-tool-test-lost>
-                {busy ? "…" : lost}
-              </div>
-            </div>
-            <div className={s.mixCell}>
-              <div className={s.mixLbl}>Gained with fewer</div>
-              <div className={s.mixVal}>{busy ? "…" : gained}</div>
             </div>
             <div className={s.mixCell}>
               <div className={s.mixLbl}>Asked for more</div>
@@ -128,20 +120,32 @@ export function ToolTestCard({ last }: { last: ToolTestRun | null }) {
                 {all.shown ?? "—"} → {fit.shown ?? "—"}
               </div>
             </div>
+            <div className={s.mixCell}>
+              <div className={s.mixLbl}>Straight to its tool, all</div>
+              <div className={s.mixVal} data-tool-test-all>
+                {all.right} of {all.n}
+              </div>
+            </div>
+            <div className={s.mixCell}>
+              <div className={s.mixLbl}>Straight to its tool, fewer</div>
+              <div className={s.mixVal} data-tool-test-fit>
+                {fit.right} of {fit.n}
+              </div>
+            </div>
           </div>
           <p className={a.note}>
-            &quot;Right&quot; means the AI&apos;s first step called the tool the sentence belongs to. Some sentences only make sense inside a conversation (&quot;make it 14 wide&quot;, &quot;send it&quot;), so neither way gets every one; what matters is the difference between the two.
-            &quot;Asked for more&quot; is how often the AI, shown fewer tools, first asked for another group — that costs it one short extra step.
+            The first number is the one that matters: on how many sentences the AI took the same first step with fewer tools as with all of them. &quot;Straight to its tool&quot; counts only the sentences where that first step was already the final tool — for most requests that name a client or a project the right
+            first step is to find that record, so that count is low both ways and says little by itself. &quot;Asked for more&quot; is how often the AI, shown fewer tools, first asked for another group; that costs it one short extra step.
           </p>
           {diffs.length ? (
             <table className={`${s.tbl} ${s.tblBleed} ${a.tbl} ${a.tblNext}`} data-tool-test-diffs>
               <thead>
                 <tr>
-                  <th>Where the two ways differ, or both miss</th>
+                  <th>Where the first step differs</th>
                   <th className={a.cLooked}>Its tool</th>
                   <th className={a.cLooked}>Every tool shown picked</th>
                   <th className={a.cLooked}>Fewer tools picked</th>
-                  <th className={a.cLooked}>Right</th>
+                  <th className={a.cLooked}>Which went straight to it</th>
                 </tr>
               </thead>
               <tbody>
@@ -161,7 +165,7 @@ export function ToolTestCard({ last }: { last: ToolTestRun | null }) {
             </table>
           ) : busy ? null : (
             <p className={a.note} data-tool-test-same>
-              Both ways picked the right tool on every sentence.
+              The AI took the same first step on every sentence, both ways.
             </p>
           )}
         </>
