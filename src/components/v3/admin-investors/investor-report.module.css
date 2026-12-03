@@ -17,10 +17,12 @@
 .launchDay span { font: 600 11px var(--rep-mono); letter-spacing: .04em; color: var(--rep-muted); }
 .leadMore { margin: 8px 0 0; max-width: 84ch; font-size: 14.5px; line-height: 1.5; color: var(--rep-soft); text-wrap: pretty; }
 .leadFacts { display: flex; flex-wrap: wrap; gap: 12px 40px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rep-line); }
-.leadFacts > div { display: grid; gap: 3px; }
+/* Four across (2026-12-03: "after what they have paid" beside the cost to win): each takes an even share and its
+   caption wraps inside it, so the row stays one row on a desktop and stacks on a phone. */
+.leadFacts > div { display: grid; gap: 3px; align-content: start; flex: 1 1 220px; min-width: 0; }
 .leadFacts b { font-size: 30px; font-weight: 900; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; color: var(--rep-blue); }
 .lead[data-tone="late"] .leadFacts b { color: var(--rep-amber); }
-.leadFacts span { font: 600 11px var(--rep-mono); letter-spacing: .04em; color: var(--rep-muted); }
+.leadFacts span { font: 600 11px/1.45 var(--rep-mono); letter-spacing: .04em; color: var(--rep-muted); }
 
 .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 2px solid var(--rep-ink); border-radius: 2px; background: #fff; }
 .kpi { display: grid; gap: 6px; align-content: start; padding: 14px 16px 15px; border-right: 1px solid var(--rep-line); min-width: 0; }
