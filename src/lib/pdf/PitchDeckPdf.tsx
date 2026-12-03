@@ -436,7 +436,7 @@ function CustomerCostPage({ data }: { data: PitchData }) {
           </ChartFrame>
           <Legend
             items={[{ color: "#0a0a0a", text: `To win a customer: the ads${pts.some((p) => p.offsetCents > 0) ? " after one-time sales" : ""} ÷ the customers they became` }, { color: "#1854a0", text: "After paying: what a customer still costs once their payments are taken off" }, ...(pace.costCents !== null ? [{ color: "#96691a", text: "A new customer at today's pace", dash: true }] : [])]}
-            note={`Dashed: ahead, at today's pace${data.traction.ratePct !== null ? ` and ${data.traction.ratePct}% converting` : ""}. List prices; no churn modelled.`}
+            note={`${cost.paidIs === "collected" ? "To today: the money Stripe collected from them, refunds out. " : ""}Dashed: ahead, at today's pace${data.traction.ratePct !== null ? ` and ${data.traction.ratePct}% converting` : ""}${cost.paidIs === "collected" ? ", at plan prices" : ". List prices"}; no churn modelled.`}
           />
         </View>
         <Readings
