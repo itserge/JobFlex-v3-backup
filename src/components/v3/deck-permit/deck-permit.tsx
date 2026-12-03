@@ -69,7 +69,7 @@ export function DeckPermitSheet({ design, address, title, shop, initialPlan = nu
         <div className={s.empty} data-permit-turned>
           <div className={s.title}>Permit set</div>
           <p>This deck&apos;s joists run along the house. The permit and build sheets are not drawn for that framing yet. The 3D, the material list, the checks and the price are.</p>
-          <p>To print the sheets now, open the deck in the Deck Studio, go to Materials → The frame, and set &ldquo;Joists run&rdquo; to &ldquo;Out from the house&rdquo;.</p>
+          <p>To print the sheets now, open the deck in the Deck Studio, go to Materials, and set &ldquo;Joists run&rdquo; to &ldquo;Out from the house&rdquo;.</p>
         </div>
       </div>
     );
