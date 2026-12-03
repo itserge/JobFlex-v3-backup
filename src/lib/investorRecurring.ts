@@ -15,7 +15,14 @@
 // customers whose first month is over, the share who left — taken off every month once one is due, and none before
 // (said so). The likely range: the share's and the churn's 90% ranges together — the low side converts at the low
 // share and loses at the high churn, the high side the other way.
+//
+// YEARLY PLANS (owner, 2026-12-02; lib/yearlyPlans). A plan paid by the year counts in MRR as a twelfth of its year's
+// bill. Whoever paid a year up front cannot leave month by month: their MRR is held until the day their year ends —
+// then it is at the same monthly risk as everyone's, or it leaves that day if a cancellation is booked — and they are
+// no part of the measured monthly churn before that day (lib/investors). How many, what they paid and what part of
+// MRR they are is said beside the figures.
 import { addDays, daysBetween, dollars, longDate, wilson } from "@/lib/investorModel";
+import { yearlySentence, type YearlySummary } from "@/lib/yearlyPlans";
 
 export interface RecurringDay {
   date: string;
@@ -49,8 +56,12 @@ export interface RecurringInput {
   /** The measured trial-to-paid share: converted of ended. */
   converted: number;
   ended: number;
-  /** Of the customers whose first month is over (`due`), how many left; the first renewal still to come when none is. */
+  /** Of the customers whose first month is over (`due`), how many left; the first renewal still to come when none is.
+   *  A customer who paid a year up front is in neither number until that year is over. */
   churn: { left: number; due: number; firstRenewal: string | null };
+  /** The plans paid by the year, of the accounts counted here (lib/yearlyPlans): no name in it. Absent on a report
+   *  read before 2026-12-02 — then nothing is held and nothing is said. */
+  yearly?: YearlySummary | null;
 }
 
 export interface RecurringPoint {
@@ -106,11 +117,25 @@ function run(r: RecurringInput, q: number, c: number, signups: number, n: number
     ending.set(d, (ending.get(d) ?? 0) + t.cents);
   }
   const perDay = signups * q * r.newCustomerCents;
+  // PAID A YEAR UP FRONT: held, not at monthly risk, until the day the year ends. On that day a plan with a
+  // cancellation booked leaves; any other joins the MRR at risk, and loses the measured share from then on.
+  const yearEnds = new Map<string, { joins: number; held: number }>();
+  let held = 0;
+  for (const y of r.yearly?.renewals ?? []) {
+    if (y.date <= r.today || y.monthlyCents <= 0) continue;
+    const e = yearEnds.get(y.date) ?? { joins: 0, held: 0 };
+    yearEnds.set(y.date, { joins: e.joins + (y.stops ? 0 : y.monthlyCents), held: e.held + y.monthlyCents });
+    held += y.monthlyCents;
+  }
+  held = Math.min(held, r.mrrCents);
+  let risk = r.mrrCents - held;
   const out = [r.mrrCents];
-  let m = r.mrrCents;
   for (let k = 1; k <= n; k++) {
-    m = m * keep + q * (ending.get(addDays(r.today, k)) ?? 0) + (k > r.trialDays ? perDay : 0);
-    out.push(m);
+    const day = addDays(r.today, k);
+    const ends = yearEnds.get(day);
+    if (ends) held = Math.max(0, held - ends.held);
+    risk = risk * keep + q * (ending.get(day) ?? 0) + (k > r.trialDays ? perDay : 0) + (ends ? ends.joins : 0);
+    out.push(risk + held);
   }
   return out;
 }
@@ -183,7 +208,11 @@ export function milestoneWhen(m: RecurringMilestone, today: string): string {
 }
 
 /** The plain words above the chart. */
-export function recurringStory(r: RecurringInput, a: RecurringAhead): { now: string; moved: string | null; pace: string | null; ahead: string | null; churn: string } {
+export function recurringStory(r: RecurringInput, a: RecurringAhead): { now: string; yearly: string | null; yearlyBrief: string | null; moved: string | null; pace: string | null; ahead: string | null; churn: string } {
+  // Who paid a year up front (lib/yearlyPlans): how many, what they paid, their part of the MRR, the first renewal —
+  // and the same in one clause, for a slide.
+  const yearly = yearlySentence(r.yearly, dollars, (d) => dayOfYear(d, r.today));
+  const yearlyBrief = yearlySentence(r.yearly, dollars, (d) => dayOfYear(d, r.today), true);
   const arpa = r.customers > 0 ? Math.round(r.mrrCents / r.customers) : 0;
   const now = r.customers > 0
     ? `JobFlex bills ${dollars(r.mrrCents)} a month today — ${dollars(r.mrrCents * 12)} a year (ARR) — from ${plural(r.customers, "paying customer", "paying customers")}, ${dollars(arpa)} each on average${r.basis === "record" ? " (Stripe not read: the platform's own record, at list prices)" : ""}.`
@@ -202,6 +231,6 @@ export function recurringStory(r: RecurringInput, a: RecurringAhead): { now: str
     : `In ${a.points.length - 1 >= 365 ? "12 months" : `${a.points.length - 1} days`} (${longDate(end.date)}): ${dollars(end.mrrCents)} a month, ${bigDollars(end.mrrCents * 12)} ARR — likely ${bigDollars(end.lowCents * 12)} to ${bigDollars(end.highCents * 12)}.`;
   const churn = r.churn.due > 0
     ? `Of the ${plural(r.churn.due, "customer", "customers")} whose first month is over, ${r.churn.left} left — ${pct(a.churn)} a month, taken off every month ahead${a.plateauCents !== null ? `; at this pace MRR levels off near ${bigDollars(a.plateauCents)} (${bigDollars(a.plateauCents * 12)} ARR) unless the budget grows` : ""}.`
-    : `No customer has reached a renewal yet${r.churn.firstRenewal ? ` — the first comes ${daysBetween(r.today, r.churn.firstRenewal) <= 0 ? "today" : `on ${short(r.churn.firstRenewal)}`}` : ""} — so no churn is taken off; from then on, the measured share who leave is.`;
-  return { now, moved, pace, ahead, churn };
+    : `No customer has reached a renewal yet${r.churn.firstRenewal ? ` — the first comes ${daysBetween(r.today, r.churn.firstRenewal) <= 0 ? "today" : `on ${dayOfYear(r.churn.firstRenewal, r.today)}`}` : ""} — so no churn is taken off; from then on, the measured share who leave is.`;
+  return { now, yearly, yearlyBrief, moved, pace, ahead, churn };
 }

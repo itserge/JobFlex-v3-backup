@@ -129,7 +129,7 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
           return (
             <View wrap={false}>
               <Text style={s.h2}>Recurring revenue — MRR and ARR{rec.basis === "record" ? " (Stripe not read: the record, list prices)" : ""}</Text>
-              <Text style={s.li}>{[st.now, st.moved, st.pace, st.ahead, st.churn].filter(Boolean).join(" ")}</Text>
+              <Text style={s.li}>{[st.now, st.yearly, st.moved, st.pace, st.ahead, st.churn].filter(Boolean).join(" ")}</Text>
               <View style={s.row}><Text style={[s.c1, { fontFamily: "Helvetica-Bold" }]}>Day</Text><Text style={s.c2}>MRR</Text><Text style={s.c2}>ARR</Text><Text style={s.c3}>Likely ARR</Text></View>
               {[0, 90, 180, 365].map((k) => {
                 const p = aheadAt(a, k);

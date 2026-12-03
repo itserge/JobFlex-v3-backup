@@ -59,7 +59,7 @@ export async function readUsageReport(period: UsagePeriod, focusOrgId: string | 
   const [orgs, allTime, catalogCents, planNames, pageRows, payingSubs] = await Promise.all([
     db.organization.findMany({
       where: { id: { in: ids } },
-      select: { id: true, name: true, subscription: { select: { plan: true, status: true, provider: true } } },
+      select: { id: true, name: true, subscription: { select: { plan: true, status: true, provider: true, stripePriceId: true } } },
     }),
     db.apiSpendDaily.groupBy({ by: ["organizationId"], where: { organizationId: { in: ids } }, _sum: { cents: true } }),
     getMonthlyCentsBySlugUpper(),
@@ -72,7 +72,7 @@ export async function readUsageReport(period: UsagePeriod, focusOrgId: string | 
   ]);
   const orgById = new Map(orgs.map((o) => [o.id, o]));
   // A new-plans shop pays its plan AND its tools and extra people (2026-11-17, lib/toolPlans/numbersServer).
-  const toolsCents = await toolsMonthlyCentsByOrg(orgs.flatMap((o) => (o.subscription ? [{ organizationId: o.id, plan: o.subscription.plan }] : [])));
+  const toolsCents = await toolsMonthlyCentsByOrg(orgs.flatMap((o) => (o.subscription ? [{ organizationId: o.id, plan: o.subscription.plan, stripePriceId: o.subscription.stripePriceId }] : [])));
   const allById = new Map(allTime.map((a) => [a.organizationId, a._sum.cents ?? 0]));
   const pagesById = new Map(
     pageRows.map((p) => {

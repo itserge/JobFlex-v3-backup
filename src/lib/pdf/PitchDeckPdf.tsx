@@ -363,7 +363,7 @@ function RecurringPage({ rec }: { rec: NonNullable<PitchData["recurring"]> }) {
           ]}
         />
       </View>
-      <Note>{pdfSafe([story.now, story.ahead].filter(Boolean).join(" "))}</Note>
+      <Note>{pdfSafe([story.now, story.yearlyBrief, story.ahead].filter(Boolean).join(" "))}</Note>
     </View>
   );
 }

@@ -10,8 +10,8 @@ import { db } from "../../../src/lib/db";
 import { toolsMonthlyCentsByOrg } from "../../../src/lib/toolPlans/numbersServer";
 import { valueSignups } from "../../../src/lib/trialProjectionRead";
 import { readToolCatalog } from "../../../src/lib/toolPlans/prices";
-import { catalogToolsLines, lineMonthlyCents } from "../../../src/lib/toolPlans/numbers";
-import { emptyToolsRecord } from "../../../src/lib/toolPlans/shared";
+import { catalogToolsLines, lineMonthlyCents, yearlyToolsLines } from "../../../src/lib/toolPlans/numbers";
+import { emptyToolsRecord, YEAR_MONTHS } from "../../../src/lib/toolPlans/shared";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -63,6 +63,26 @@ async function main() {
   check("…a paying new-plans shop at its whole month", values.get(b.id)?.monthlyCents === wantB, values.get(b.id));
   const classic = (await db.pricingPlan.findUnique({ where: { slug: "professional" }, select: { priceCents: true } }).catch(() => null)) ?? (await db.pricingPlan.findFirst({ where: { slug: { equals: "PROFESSIONAL" } }, select: { priceCents: true } }).catch(() => null));
   check("…a Classic shop priced exactly as before (the plan's list price)", classic ? values.get(c.id)?.monthlyCents === classic.priceCents : values.get(c.id)?.monthlyCents == null, { got: values.get(c.id), classic });
+
+  // D (2026-12-02, lib/yearlyPlans): Professional + Roof, BILLED BY THE YEAR — its plan price is one the record
+  // remembers as a yearly one (lib/stripePriceCache's key). It pays ten months' price for the twelve, up front, so its
+  // month is a twelfth of that year's bill — not the monthly list price it used to read at.
+  const yearPrice = `price_tps_year_${Date.now()}`;
+  const yearKey = `stripePrice:test:tps-check-${Date.now()}:YEAR:${plan("professional").cents * YEAR_MONTHS}`;
+  keys.push(yearKey);
+  await db.syncState.create({ data: { key: yearKey, cursor: yearPrice } });
+  const recD = { ...emptyToolsRecord("professional", "roof"), lines: { roof: { itemId: "si_d1", cents: cents("roof"), since } } };
+  const d = await mk("Pro roof yearly", { plan: "tools-professional", status: "ACTIVE", stripePriceId: yearPrice }, recD);
+  const monthD = plan("professional").cents + cents("roof");
+  // Line by line, as the subscribers read counts Stripe's own yearly lines: a twelfth of each line's year.
+  const yearOf = (rec: object, slug: string) => yearlyToolsLines(catalogToolsLines(rec as never, slug, cat)).reduce((n, l) => n + lineMonthlyCents(l), 0);
+  const wantD = yearOf(recD, "tools-professional");
+  const yearMap = await toolsMonthlyCentsByOrg([{ organizationId: d.id, plan: "tools-professional", stripePriceId: yearPrice }, { organizationId: b.id, plan: "tools-professional", stripePriceId: "price_tools_pro_stand" }, { organizationId: a.id, plan: "tools-basic", yearly: true }]);
+  check("a shop billed by the year reads at ten months' price over twelve, not its monthly list price", yearMap.get(d.id) === wantD && Math.abs(wantD - (monthD * YEAR_MONTHS) / 12) <= 1 && wantD < monthD, { got: yearMap.get(d.id), wantD, monthD });
+  check("…a monthly shop's month is unchanged", yearMap.get(b.id) === wantB, { got: yearMap.get(b.id), wantB });
+  check("…and a card-less trial's yearly pick, said outright, counts the same way", yearMap.get(a.id) === yearOf(recA, "tools-basic") && Math.abs(yearMap.get(a.id)! - (wantA * YEAR_MONTHS) / 12) <= 2, { got: yearMap.get(a.id), wantA });
+  const yearValues = await valueSignups([{ orgId: d.id, createdAt: d.createdAt, state: "paying", sub: { plan: "tools-professional", status: "ACTIVE", trialEndsAt: null, stripePriceId: yearPrice, externalSubId: `sub_tps_${d.id}`, provider: "STRIPE" } }]);
+  check("…the investors link, the Traffic cards and the Trial board value it as that twelfth", yearValues.values.get(d.id)?.monthlyCents === wantD, yearValues.values.get(d.id));
 }
 
 main()
