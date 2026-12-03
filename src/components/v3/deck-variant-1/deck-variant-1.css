@@ -288,6 +288,9 @@
 .jf-deck-v1 .v1-more-title { grid-column: 1; font-size: 12.5px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
 .jf-deck-v1 .v1-more-now { grid-column: 1; font-size: 13.5px; line-height: 1.35; color: var(--ink-soft); overflow-wrap: anywhere; }
 .jf-deck-v1 .v1-more-body { display: grid; gap: 12px; padding: 12px; border-top: 1px solid var(--ink); }
+/* WHICH WAY THE JOISTS RUN (2026-12-03): the two answers, then what the other way would be on this deck. One block,
+   the full width of the frame's settings. */
+.jf-deck-v1 .v1-joists-run { display: grid; gap: 8px; grid-column: 1 / -1; min-width: 0; }
 
 .jf-deck-v1 .v1-facts { display: grid; gap: 4px; font-size: 13px; color: var(--ink-soft); }
 

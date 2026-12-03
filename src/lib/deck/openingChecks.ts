@@ -211,7 +211,14 @@ export function openingChecks(s: DeckStructure, add: (c: DeckCheck) => void): vo
         blocked.push(d.id);
         add({ id: `door-under-post${n}`, level: "warn", part: PART, text: `A post of the ${post.roof ? "roof" : "deck"} stands ${inches(post.y)} out from the wall in front of the ${what} on the floor below (${where(d)}). ${d.kind === "garage" ? "Nothing drives in or out past it" : `A door needs a clear landing ${LANDING_IN} in. deep outside it`}: slide the deck along the wall, or move that post clear of the doorway and size the beam for the longer span.`, rule: d.kind === "garage" ? undefined : "IRC R311.3" });
       }
-      const beam = d.kind === "garage" ? undefined : frame.beams.find((b) => b.y < LANDING_IN && overlapIn(sp, b) > 3 && b.bottomIn - th < HEAD_ROOM_IN);
+      // (JOISTS ALONG THE HOUSE, 2026-12-03 — lib/deck/frame turned: the beams then run OUT from the wall, so one stands
+      // in front of the door where its own line — its place along the house — falls inside the door's width.)
+      const crossing = frame.turned && d.kind !== "garage" ? frame.beams.find((b) => b.x0 < LANDING_IN && b.y + b.spec.thickIn / 2 > sp.x0 + 3 && b.y - b.spec.thickIn / 2 < sp.x1 - 3 && b.bottomIn - th < HEAD_ROOM_IN) : undefined;
+      if (crossing) {
+        blocked.push(d.id);
+        add({ id: `door-under-beam${n}`, level: "warn", part: PART, text: `A beam of the deck runs out from the wall in front of the ${what} on the floor below (${where(d)}), its underside ${ftIn(Math.round(crossing.bottomIn))} off the ground — ${ftIn(Math.round(crossing.bottomIn - th))} over the ${what}'s threshold. Move the ${what}, or raise the deck.` });
+      }
+      const beam = d.kind === "garage" || frame.turned ? undefined : frame.beams.find((b) => b.y < LANDING_IN && overlapIn(sp, b) > 3 && b.bottomIn - th < HEAD_ROOM_IN);
       if (beam) {
         blocked.push(d.id);
         add({ id: `door-under-beam${n}`, level: "warn", part: PART, text: `The deck's beam by the house runs ${inches(beam.y)} out from the wall with its underside ${ftIn(Math.round(beam.bottomIn))} off the ground — ${ftIn(Math.round(beam.bottomIn - th))} over the threshold of the ${what} on the floor below (${where(d)}). Walking out under it wants ${ftIn(HEAD_ROOM_IN)} of head room: raise the deck, or carry that end on the house.`, rule: "IRC R311.2" });

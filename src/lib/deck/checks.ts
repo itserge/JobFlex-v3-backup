@@ -40,7 +40,7 @@ import {
 } from "./codeTables";
 import { OC_BLOCKING_MAX_FT, OC_GUIDE_MAX_POSTS, OC_POST_MAX_HEIGHT_IN, OC_RULE, OC_SOURCES, ocPostCapacityLb } from "./ocLumber";
 import { GROUND_CONTACT_WITHIN_IN, MIN_FRAME_CLEAR_IN, PIER_BLOCK, footingDepthIn, type DeckFrame } from "./frame";
-import { DOUBLE_DECK_HEADROOM_IN, DOUBLE_DECK_STOREY_IN, FIXTURE_LABEL, GUTTER_LABEL, LOWER_LIMITS, ROOFING_LABEL, STAIR_LIMITS, WALL_FILL_LABEL, defaultStair, bowSideRadiusFt, normalizeDeckDesign, type DeckDesign, spaRectIn } from "./design";
+import { DOUBLE_DECK_HEADROOM_IN, DOUBLE_DECK_STOREY_IN, FIXTURE_LABEL, GUTTER_LABEL, LOWER_LIMITS, ROOFING_LABEL, STAIR_LIMITS, WALL_FILL_LABEL, defaultStair, bowSideRadiusFt, normalizeDeckDesign, joistTurn, type DeckDesign, spaRectIn } from "./design";
 import { STAIR_POST_CLEAR_IN, type RoofFrame } from "./roof";
 import { RULE_HIP, RULE_RAFTER, RULE_RIDGE, RULE_ROOF_LOAD, RULE_TIES } from "./roofTables";
 import { BETWEEN_LEVELS_STAIR_ID, betweenLevelsStair, type DeckStructure } from "./structure";
@@ -174,6 +174,10 @@ export function deckChecks(s: DeckStructure): DeckCheck[] {
   const out: DeckCheck[] = [];
   const add = (c: DeckCheck) => out.push(c);
   if (frame) deckFrameChecks(frame, add, roof, "");
+  // JOISTS ALONG THE HOUSE, ASKED FOR ON A DECK THAT CANNOT BE TURNED (2026-12-03; design joistTurn): it is framed with
+  // its joists out from the house, and the studio says why — never a silent change.
+  const turn = joistTurn(design);
+  if (frame && turn.asked && !turn.on && turn.why) add({ id: "joists-along-not", level: "info", part: "Joists", text: `Joists along the house are asked for, but this deck keeps them out from the house. ${turn.why}`, fix: { label: "Set the joists out from the house", patch: { framing: { joistsRun: "out" } } } });
   // THE DECK'S POSTS SET BY HAND (2026-11-13; lib/deck/frame): the beam stands on the builder's posts and on whatever
   // more its spans and its ends need, so what is said here is what that came to. (Ids clear of lib/deck/settle AUTO_FIX.)
   if (frame) {
@@ -185,7 +189,7 @@ export function deckChecks(s: DeckStructure): DeckCheck[] {
     const hand = frame.beamsByHand;
     if (hand.mine) add({ id: "deck-beams-set", level: "pass", part: "Joists", text: `${plural(hand.mine, "middle beam")} set by hand${hand.added ? `; ${plural(hand.added, "more beam")} ${hand.added === 1 ? "stands" : "stand"} where the joists' span needs ${hand.added === 1 ? "it" : "them"}` : ""}. The ${frame.joistSize} joists at ${frame.spacingIn} in. are checked on the spans the beams make.`, rule: "IRC Table R507.6 · joist spans and overhangs" });
     frame.beamLinesNotSet.forEach((nb, i) => add({ id: `deck-beam-not-set-${i + 1}`, level: "info", part: "Joists", text: `A middle beam set by hand could not be placed: ${nb.why}.`, fix: { label: "Take that beam off", patch: { framing: { beamLines: design.framing.beamLines.filter((x) => x.id !== nb.id), pins: design.framing.pins.filter((x) => x.line !== nb.id) } } } }));
-    const backBeam = typeof design.framing.backOverhangFt === "number" ? frame.zones.find((z) => z.back === "beam") : undefined;
+    const backBeam = typeof design.framing.backOverhangFt === "number" && !frame.turned ? frame.zones.find((z) => z.back === "beam") : undefined;
     if (backBeam && frame.beamStyle === "dropped") add({ id: "deck-beam-back-set", level: "pass", part: "Joists", text: `The beam by the house stands ${ftIn(Math.round(backBeam.beamYs[0] - backBeam.zone.y0))} in from the deck's back edge, as set by hand.` });
   }
   // PAST THE HOUSE'S CORNER (2026-11-14 — the owner: "go back past the house, on the sides… extend to the right and to
@@ -368,7 +372,7 @@ export function deckChecks(s: DeckStructure): DeckCheck[] {
         id: "decking-breaker",
         level: "pass",
         part: "Decking",
-        text: `${breakerWords(sf).replace(/^a /, "A ").replace(/^two /, "Two ")}, laid out from the house (${Math.round(sf.breakerLf)} ft of board): every row of the field stops against ${sf.breakers.length === 1 ? "it" : "them"}, so the longest board in a row is ${ftIn(Math.round(sf.longestRowIn))}${spliced ? ` — still longer than a ${Math.round(longestStockIn / 12)}-ft board, so those rows are spliced over a joist${sf.breakers.length === 1 ? "; a second breaker would make every row one board" : ""}` : " and no row has a butt joint"}. Under ${sf.breakers.length === 1 ? "it" : "each"}: a joist under each row of board ends and solid blocking between the two every 16 in. (${Math.round(sf.breakerBackingIn.reduce((a, v) => a + v, 0) / 12)} ft of ${frame.joistSize} added); leave the maker's gap at the board ends against it.${sf.breakersLeftOut > 0 ? ` One of the two asked for is left out: the boards beside it would be shorter than 2 ft.` : ""}`,
+        text: `${breakerWords(sf).replace(/^a /, "A ").replace(/^two /, "Two ")}, laid ${frame.turned ? "along the house" : "out from the house"} (${Math.round(sf.breakerLf)} ft of board): every row of the field stops against ${sf.breakers.length === 1 ? "it" : "them"}, so the longest board in a row is ${ftIn(Math.round(sf.longestRowIn))}${spliced ? ` — still longer than a ${Math.round(longestStockIn / 12)}-ft board, so those rows are spliced over a joist${sf.breakers.length === 1 ? "; a second breaker would make every row one board" : ""}` : " and no row has a butt joint"}. Under ${sf.breakers.length === 1 ? "it" : "each"}: a joist under each row of board ends and solid blocking between the two every 16 in. (${Math.round(sf.breakerBackingIn.reduce((a, v) => a + v, 0) / 12)} ft of ${frame.joistSize} added); leave the maker's gap at the board ends against it.${sf.breakersLeftOut > 0 ? ` One of the two asked for is left out: the boards beside it would be shorter than 2 ft.` : ""}`,
         ...(spliced && sf.breakers.length === 1 ? { fix: { label: "Two breaker boards", patch: { decking: { breakers: 2 as const } } } } : {}),
       });
     } else {
@@ -449,10 +453,14 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
   // OC LUMBER (2026-11-12): an OC frame's numbers are Owens Corning's, and say so.
   const oc = group === "OC";
   const R = rulesFor(group);
-  const attached = design.placement === "attached";
+  // (JOISTS ALONG THE HOUSE, 2026-12-03: a turned frame stands on its own posts — lib/deck/frame — so a deck set "on
+  // the house" then only TOUCHES it. `attached` is "hangs on the house" from here on; `onHouse` is the placement.)
+  const onHouse = design.placement === "attached";
+  const attached = onHouse && !frame.turned;
   const front = design.shape.kind === "rect" ? design.shape.front : undefined;
 
   /* ── Joists ─────────────────────────────────────────────────────── */
+  if (frame.turned) add({ id: "joists-along", level: "info", part: "Joists", text: `The joists run along the house, by choice: the beams run out from the house on posts of their own, the boards run out from the house, and nothing hangs on the wall. Sized from the same tables as any deck.`, rule: R.joist, fix: { label: "Run the joists out from the house", patch: { framing: { joistsRun: "out" } } } });
   const maxSpan = joistMaxSpanIn(load, group, frame.joistSize, frame.spacingIn);
   const worstSpan = Math.max(...frame.zones.flatMap((z) => z.spansIn));
   const middleBeams = frame.beams.filter((b) => b.role === "middle").length;
@@ -488,8 +496,9 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
           fix: { label: "Let the studio set the overhang", patch: { framing: { overhangFt: "auto", backOverhangFt: "auto" } } },
         });
     };
-    checkCant(z.frontCantIn + frame.frontExtraCantIn, z.spansIn[z.spansIn.length - 1], front?.kind === "curve" ? "outer beam at the middle of the bow" : "outer", `joist-overhang-${z.zone.id}`);
-    if (z.back === "beam") checkCant(z.backCantIn, z.spansIn[0], "house-side", `joist-overhang-back-${z.zone.id}`);
+    // (Where the joists run along the house, they run past a beam at each END of the deck.)
+    checkCant(z.frontCantIn + frame.frontExtraCantIn, z.spansIn[z.spansIn.length - 1], front?.kind === "curve" ? "outer beam at the middle of the bow" : frame.turned ? "right-end" : "outer", `joist-overhang-${z.zone.id}`);
+    if (z.back === "beam") checkCant(z.backCantIn, z.spansIn[0], frame.turned ? "left-end" : "house-side", `joist-overhang-back-${z.zone.id}`);
   }
   if (front?.kind === "curve") {
     // EVERY BOWED SIDE (2026-11-15): its radius, what carries it, and whether the board's border bends that tight.
@@ -547,7 +556,7 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
   }
   const joistDepth = joistDepthIn(frame.joistSize);
   for (const b of frame.beams) {
-    const name = `${b.spec.size} ${b.role === "middle" ? "middle " : b.role === "back" ? "house-side " : ""}beam`;
+    const name = `${b.spec.size} ${b.role === "middle" ? "middle " : frame.turned ? (b.role === "back" ? "left-end " : "right-end ") : b.role === "back" ? "house-side " : ""}beam`;
     const table = b.table === "DCA6" ? R.solidBeam : R.beam;
     const carried = b.table === "OC" ? (b.bothSides ? `joists on both sides (read as ${ftIn(b.tableSpanFt * 12)} of joist)` : `${ftIn(b.tableSpanFt * 12)} of joist`) : b.table === "DCA6" && !b.bothSides ? `${ftIn(b.tableSpanFt * 12)} joists` : `an effective joist span of ${ftIn(b.tableSpanFt * 12)}`;
     if (frame.flags.beamBeyondTable.includes(b.id) || !(b.maxSpanIn > 0)) {
@@ -627,14 +636,14 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
       add({ id: "footing-size", level: "pass", part: "Footings", text: `${plural(pours.length, "poured footing")}, ${min === max ? `${min} in.` : `${min} to ${max} in.`} across and ${thick} in. thick at the base, on ${design.soilPsf.toLocaleString("en-US")} psf soil — each sized for the deck its post carries.`, rule: R.footing });
     }
     if (design.footing.type === "pier-block") {
-      const allowed = !attached && frame.areaSqFt <= PIER_BLOCK_MAX_AREA_SQFT && design.heightIn <= PIER_BLOCK_MAX_HEIGHT_IN;
+      const allowed = !onHouse && frame.areaSqFt <= PIER_BLOCK_MAX_AREA_SQFT && design.heightIn <= PIER_BLOCK_MAX_HEIGHT_IN;
       const tooSmall = frame.posts.filter((p) => p.footing.required && p.footing.required.squareIn > PIER_BLOCK.baseIn);
       if (!allowed) {
         add({
           id: "footing-blocks",
           level: "fail",
           part: "Footings",
-          text: `Precast pier blocks carry a deck only when it stands free of the house, is no bigger than ${PIER_BLOCK_MAX_AREA_SQFT} sq ft and no higher than ${PIER_BLOCK_MAX_HEIGHT_IN} in. This one ${attached ? "hangs on the house" : frame.areaSqFt > PIER_BLOCK_MAX_AREA_SQFT ? `is ${Math.round(frame.areaSqFt)} sq ft` : `is ${design.heightIn} in. high`}.`,
+          text: `Precast pier blocks carry a deck only when it stands free of the house, is no bigger than ${PIER_BLOCK_MAX_AREA_SQFT} sq ft and no higher than ${PIER_BLOCK_MAX_HEIGHT_IN} in. This one ${attached ? "hangs on the house" : onHouse ? "is set on the house" : frame.areaSqFt > PIER_BLOCK_MAX_AREA_SQFT ? `is ${Math.round(frame.areaSqFt)} sq ft` : `is ${design.heightIn} in. high`}.`,
           rule: R.pierBlock,
           fix: { label: "Pour the footings", patch: { footing: { type: "poured" } } },
         });
@@ -642,7 +651,7 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
         add({ id: "footing-blocks", level: "warn", part: "Footings", text: `Pier blocks are allowed under a deck this small and low — but the code's wording is for joists set straight on the blocks, with no beams or posts. Where a permit is needed, ask the building office before building it this way.`, rule: R.pierBlock, fix: { label: "Pour the footings", patch: { footing: { type: "poured" } } } });
       }
       if (tooSmall.length) add({ id: "footing-block-size", level: "warn", part: "Footings", text: `${plural(tooSmall.length, "post")} need a footing wider than a ${PIER_BLOCK.baseIn}-in. block on this soil. More posts, or pour those.`, rule: R.footing, fix: { label: "Pour the footings", patch: { footing: { type: "poured" } } } });
-    } else if (attached) {
+    } else if (onHouse) {
       add({ id: "footing-depth", level: "pass", part: "Footings", text: depth > 12 ? `Dug ${depth} in. — below the ${design.frostIn}-in. frost line, as a deck on the house must be.` : `Dug ${depth} in. — the code's least depth; the frost line here is ${design.frostIn} in.`, rule: depth > 12 ? R.frost : R.footingDepth });
     } else {
       add({
@@ -676,9 +685,10 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
     add({ id: "ledger-flashing", level: "pass", part: "Ledger", text: "Flashed: metal cap flashing over the ledger, membrane behind it and over its top. No aluminum against copper-treated lumber.", rule: "IRC R507.2.4" });
     add({ id: "ledger-lateral", level: "pass", part: "Ledger", text: design.ledger.lateral === "four" ? "Four 750-lb ties hold the deck to the house against sideways movement." : "Two 1,500-lb hold-downs, one within 2 ft of each end, hold the deck to the house against sideways movement.", rule: R.lateral });
   } else {
+    if (frame.turned && onHouse) add({ id: "free-wall", level: "info", part: "Standing free", text: "The joists run along the house, so the beams run out from it on their own posts: nothing hangs on the wall, and no ledger is fastened to it.", rule: R.selfSupporting });
     if (design.placement === "beside") add({ id: "free-wall", level: "info", part: "Standing free", text: wall.ledger ? "Framed on its own posts beside the house, by choice: nothing hangs on the wall." : wall.why, rule: wall.ledger ? R.selfSupporting : R.ledgerWall });
     add({ id: "free-lateral", level: "warn", part: "Standing free", text: "A deck that stands free must resist sideways movement on its own. Neither the code nor the American Wood Council's guide prints a bracing design for one; the knee braces here are a starting point — have the bracing looked at where a permit is needed.", rule: "AWC DCA 6, commentary" });
-    if (frame.areaSqFt <= PERMIT_EXEMPT.maxAreaSqFt && design.heightIn <= PERMIT_EXEMPT.maxHeightIn) add({ id: "free-permit", level: "info", part: "Standing free", text: `No bigger than ${PERMIT_EXEMPT.maxAreaSqFt} sq ft, no higher than ${PERMIT_EXEMPT.maxHeightIn} in. and not attached: the model code asks for no permit, as long as the deck does not serve the house's required exit door. Local rules differ — ask.`, rule: R.permit });
+    if (!onHouse && frame.areaSqFt <= PERMIT_EXEMPT.maxAreaSqFt && design.heightIn <= PERMIT_EXEMPT.maxHeightIn) add({ id: "free-permit", level: "info", part: "Standing free", text: `No bigger than ${PERMIT_EXEMPT.maxAreaSqFt} sq ft, no higher than ${PERMIT_EXEMPT.maxHeightIn} in. and not attached: the model code asks for no permit, as long as the deck does not serve the house's required exit door. Local rules differ — ask.`, rule: R.permit });
   }
 
   /* ── The frame's lumber ─────────────────────────────────────────── */

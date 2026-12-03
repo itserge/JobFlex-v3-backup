@@ -300,7 +300,36 @@ export function breakerWords(s: Pick<DeckSurface, "breakers" | "product">): stri
 }
 
 /** The boards and the fascia for a frame. */
+/**
+ * JOISTS ALONG THE HOUSE (2026-12-03; DeckFrame.turned). The boards always cross the joists, so on a turned frame they
+ * run out from the house. They are laid on the deck as it was framed — seen from its side, where they are rows along
+ * that view's "house" line like any deck's (and the border keeps off the edge that lies against the real house) — and
+ * every piece is then turned back onto the plan with the frame: x and y change places. What is bought, the joints, the
+ * waste and the fasteners are the side view's own; a breaker's line stays in that view's axes (`x` out from the house
+ * line it was laid from), as a turned frame's beams do.
+ */
+function turnedSurface(s: DeckSurface): DeckSurface {
+  const piece = (p: BoardPiece): BoardPiece => {
+    // A piece's own turn is mirrored with it; one that ends up square to the plan is written square, with no turn.
+    const yaw = p.yaw === undefined ? 0 : -p.yaw;
+    const quarter = Math.abs(Math.abs(yaw) - Math.PI / 2) < 1e-6;
+    const flat = Math.abs(yaw) < 1e-6 || Math.abs(Math.abs(yaw) - Math.PI) < 1e-6;
+    const { yaw: _turn, ...rest } = p;
+    void _turn;
+    return { ...rest, cx: p.cy, cy: p.cx, sx: quarter ? p.sx : p.sy, sy: quarter ? p.sy : p.sx, ...(quarter || flat ? {} : { yaw }) };
+  };
+  const ring = (r: number[]) => r.map((_, i) => r[i % 2 === 0 ? i + 1 : i - 1]);
+  return {
+    ...s,
+    pieces: s.pieces.map(piece),
+    shaped: s.shaped.map(ring),
+    field: s.field.map((f) => ({ x0: f.y0, y0: f.x0, x1: f.y1, y1: f.x1 })),
+    borderEdges: s.borderEdges.map((e) => ({ x0: e.y0, y0: e.x0, x1: e.y1, y1: e.x1, inX: e.inY, inY: e.inX })),
+  };
+}
+
 export function deckSurface(frame: DeckFrame): DeckSurface {
+  if (frame.turned && frame.sideView) return turnedSurface(deckSurface(frame.sideView));
   const { design, decking: product } = frame;
   const pattern = design.decking.pattern;
   const diagonal = pattern !== "straight";

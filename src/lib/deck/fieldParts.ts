@@ -284,7 +284,7 @@ const RULES: Rule[] = [
     run: (c) => light(c, { boxIdx: partsOf(c.sc, FRAMING) }, `The framing · ${c.s.frame?.species.short ?? "treated lumber"}`),
   },
   {
-    when: (f) => named(f, "Joists", "Joist spacing", "Spans and prices as"),
+    when: (f) => named(f, "Joists", "Joists run", "Joist spacing", "Spans and prices as"),
     run: (c) => {
       const fr = c.s.frame;
       if (!fr) return null;

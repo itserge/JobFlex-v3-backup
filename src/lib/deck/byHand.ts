@@ -121,7 +121,9 @@ function lineIds(d: DeckDesign, f: DeckFrame): Map<string, string> {
 export function deckGrips(s: DeckStructure): DeckGrip[] {
   const out: DeckGrip[] = [];
   const d = s.design;
-  const f = s.frame;
+  // (JOISTS ALONG THE HOUSE, 2026-12-03: the tables place a turned frame's beams and posts — beams and posts set by
+  // hand were set for joists out from the house, lib/deck/frame — so none of its own can be taken hold of.)
+  const f = s.frame?.turned ? null : s.frame;
   if (f) {
     const usedPins = new Set(d.framing.pins.map((p) => p.id));
     const lines = lineIds(d, f);
@@ -462,7 +464,7 @@ function widest(at: number[]): { mid: number; w: number } | null {
 /** One more post under a beam: in the middle of its longest span. The beam's other posts stay where they stand. */
 export function addPostUnder(s: DeckStructure, beamId: string, grips: DeckGrip[] = deckGrips(s)): { patch: DeckPatch; at: number; spanIn: number } | null {
   const beam = s.frame?.beams.find((b) => b.id === beamId);
-  if (!beam) return null;
+  if (!beam || s.frame?.turned) return null;
   const taken = takePosts(s, beamId, grips);
   const gap = widest([...beam.postXs].sort((a, b) => a - b));
   if (!taken || !gap || gap.w < 2 * postClearIn(s.design) || taken.pins.length >= DECK_POST_LIMITS.pins) return null;
@@ -486,7 +488,7 @@ export function removePost(s: DeckStructure, id: string, grips: DeckGrip[] = dec
 /** One more beam under the joists: in the middle of the longest joist span, in the part of the deck the named beam runs under (the deepest, with none named). The beams there now stay where they stand. */
 export function addBeam(s: DeckStructure, nearBeamId?: string): { patch: DeckPatch; at: number; spanIn: number } | null {
   const f = s.frame;
-  if (!f) return null;
+  if (!f || f.turned) return null;
   const near = nearBeamId ? f.beams.find((b) => b.id === nearBeamId) : undefined;
   const zs = near ? f.zones.filter((z) => near.zoneIds.includes(z.zone.id)) : f.zones;
   const z = zs.reduce<(typeof zs)[number] | null>((m, q) => (!m || q.zone.y1 - q.zone.y0 > m.zone.y1 - m.zone.y0 ? q : m), null);

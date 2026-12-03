@@ -6,6 +6,7 @@
 // re-framed and re-priced as it moves. The drawing's geometry is the engine's own (lib/deck/structure) — the same
 // members deck-plan.tsx draws, read from the same build; nothing is redrawn by hand.
 import * as React from "react";
+import { beamOnPlan } from "@/lib/deck/frame";
 import type { DeckStructure } from "@/lib/deck/structure";
 import { structureLevels } from "@/lib/deck/structure";
 import { ftIn } from "@/lib/deck/codeTables";
@@ -261,12 +262,19 @@ export function DeckV2Plan({
           {sticks("rim").map((r, i) => rect(r, `r${i}`, "v2-joist"))}
           {sticks("blocking").map((b, i) => rect(b, `k${i}`, "v2-blocking"))}
           {sticks("ledger").map((l, i) => rect(l, `l${i}`, "v2-ledger"))}
-          {f.beams.map((b) => (
-            <g key={b.id}>
-              <rect x={b.x0 + ox} y={b.y + oy - b.spec.thickIn / 2} width={b.x1 - b.x0} height={b.spec.thickIn} className={cx("v2-beam", b.style === "flush" && "is-flush")} strokeWidth={lw * 2} strokeDasharray={b.style === "dropped" ? `${lw * 7} ${lw * 4}` : undefined} />
-              <line x1={b.x0 + ox} y1={b.y + oy} x2={b.x1 + ox} y2={b.y + oy} className="v2-hit" strokeWidth={px(14)} />
-            </g>
-          ))}
+          {/* Each beam where it stands: along the house — or out from it, where the joists run along the house
+              (2026-12-03; lib/deck/frame turned, beamOnPlan). */}
+          {f.beams.map((b) => {
+            const q = beamOnPlan(f, b);
+            const t = b.spec.thickIn;
+            const len = b.x1 - b.x0;
+            return (
+              <g key={b.id}>
+                <rect x={q.x0 + ox - (f.turned ? t / 2 : 0)} y={q.y0 + oy - (f.turned ? 0 : t / 2)} width={f.turned ? t : len} height={f.turned ? len : t} className={cx("v2-beam", b.style === "flush" && "is-flush")} strokeWidth={lw * 2} strokeDasharray={b.style === "dropped" ? `${lw * 7} ${lw * 4}` : undefined} />
+                <line x1={q.x0 + ox} y1={q.y0 + oy} x2={q.x1 + ox} y2={q.y1 + oy} className="v2-hit" strokeWidth={px(14)} />
+              </g>
+            );
+          })}
           {f.posts.filter((p) => !p.roof).map((p) => {
             const w = p.size === "8x8" ? 7.5 : p.size === "6x6" ? 5.5 : 3.5;
             const d = p.size === "4x6" ? 5.5 : w;
@@ -274,7 +282,7 @@ export function DeckV2Plan({
           })}
           {selFrame || !roof ? (
             f.beams.map((b) => (
-              <text key={`bt${b.id}`} x={b.x0 + ox + font * 0.5} y={b.y + oy - b.spec.thickIn / 2 - font * 0.45} fontSize={font} className="v2-note">
+              <text key={`bt${b.id}`} x={beamOnPlan(f, b).x0 + ox + font * 0.5} y={beamOnPlan(f, b).y0 + oy - (f.turned ? -font * 1.1 : b.spec.thickIn / 2 + font * 0.45)} fontSize={font} className="v2-note">
                 {`${b.spec.size} ${b.style === "flush" ? "flush " : ""}beam · posts ${ftIn(b.spanIn)} o.c.`}
               </text>
             ))

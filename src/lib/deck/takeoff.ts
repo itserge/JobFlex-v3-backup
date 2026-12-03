@@ -329,7 +329,8 @@ export function deckTakeoff(s: DeckStructure): DeckTakeoff {
       let screws3 = hardware.rimScrews;
       for (const b of frame.beams) screws3 += (b.spec.plies - 1) * rows(b.x1 - b.x0, 16);
       const sisterXs = frame.joists.filter((j) => j.sister).map((j) => j.x);
-      for (const st of byRole("joist")) if (sisterXs.some((x) => Math.abs(x - st.cx) < 0.01)) screws3 += rows(st.lengthIn, 12);
+      // (A joist's own line against the stick on it: its place along the house, or — a turned frame — out from it.)
+      for (const st of byRole("joist")) if (sisterXs.some((x) => Math.abs(x - (frame.turned ? st.cy : st.cx)) < 0.01)) screws3 += rows(st.lengthIn, 12);
       if (design.framing.doubleRim) screws3 += Math.round(byRole("rim").reduce((a, st) => a + rows(st.lengthIn, 12), 0) / 2);
       screws3 += 6 * byRole("blocking").length;
       const notchDepth = Math.max(6, ...frame.beams.filter((b) => b.spec.plies === 2).map((b) => Number(b.spec.stock.slice(2))));

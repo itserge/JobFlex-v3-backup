@@ -167,6 +167,16 @@ export const PLACEMENT_LABEL: Record<Placement, string> = {
   detached: "Away from the house",
 };
 
+/** Which way the joists run: out from the house (the boards along it), or along the house (the boards out from it). */
+export type JoistsRun = "out" | "along";
+export const JOISTS_RUN: readonly JoistsRun[] = ["out", "along"];
+export const JOISTS_RUN_LABEL: Record<JoistsRun, string> = { out: "Out from the house", along: "Along the house" };
+/** What each way means for the boards and the beams, in a line. */
+export const JOISTS_RUN_WORDS: Record<JoistsRun, string> = {
+  out: "Boards run along the house. Beams run along the house too, under the joists' far ends.",
+  along: "Boards run out from the house. Beams run out from the house on their own posts — nothing hangs on the house.",
+};
+
 /** A dropped beam sits under the joists; a flush beam is in their plane and the joists hang on it. */
 export type BeamStyle = "dropped" | "flush";
 export type BeamKind = "solid" | "built-up";
@@ -699,6 +709,15 @@ export interface DeckDesign {
      */
     beamLines: DeckBeamLine[];
     backOverhangFt: number | "auto";
+    /**
+     * WHICH WAY THE JOISTS RUN (2026-12-03 — the owner: "add an option to change the joists' direction if the user
+     * needs it"). "out": out from the house, the boards along it — what every deck was. "along": ALONG the house — the
+     * beams then run out from the house on posts of their own, nothing hangs on the house (the code's ledger tables
+     * are printed for joists, not for beams), and the boards turn with the joists and run out from the house. Framed
+     * by the same tables either way (lib/deck/frame). Only where the deck can be turned (joistTurn below); anywhere
+     * else the deck is framed "out" and the studio says why.
+     */
+    joistsRun: JoistsRun;
   };
   ledger: {
     fastener: LedgerFastener;
@@ -931,6 +950,7 @@ export function defaultDeckDesign(opts: { state?: string | null; frostIn?: numbe
       postSpacingFt: "auto",
       beamLines: [],
       backOverhangFt: "auto",
+      joistsRun: "out",
     },
     ledger: { fastener: "lag", lateral: "two" },
     footing: { type: "poured", aboveGradeIn: 3, frostAlways: false },
@@ -1344,6 +1364,7 @@ export function normalizeDeckDesign(raw: unknown, opts: { state?: string | null;
       postSpacingFt: typeof f.postSpacingFt === "number" && Number.isFinite(f.postSpacingFt) ? Math.round(clamp(f.postSpacingFt, DECK_POST_LIMITS.spacingFt.min, DECK_POST_LIMITS.spacingFt.max)) : "auto",
       beamLines: deckBeamLines(f.beamLines),
       backOverhangFt: typeof f.backOverhangFt === "number" && Number.isFinite(f.backOverhangFt) ? toInch(clamp(f.backOverhangFt, DECK_LIMITS.overhangFt.min, DECK_LIMITS.overhangFt.max)) : "auto",
+      joistsRun: oneOf(f.joistsRun, JOISTS_RUN, "out"),
     },
     ledger: { fastener, lateral: oneOf(l.lateral, ["two", "four"] as const, d.ledger.lateral) },
     footing: {
@@ -1814,6 +1835,34 @@ export function hasLowerLevel(design: DeckDesign): boolean {
 /** A DOUBLE DECK (2026-11-13): a deck of the same outline under the main one — a first-floor deck under a second-floor one. */
 export function isDoubleDeck(design: DeckDesign): boolean {
   return design.lower.place === "under" && hasLowerLevel(design);
+}
+
+/**
+ * CAN THIS DECK'S JOISTS RUN ALONG THE HOUSE, AND DO THEY (2026-12-03; `framing.joistsRun`)? A deck is turned by
+ * framing it as the same rectangle seen from its side (lib/deck/frame), so it can be turned where that side view is
+ * a deck the engine frames: ONE plain rectangle on one level. A front that is bowed or cut at its corners, an L, a
+ * deck set part by part along the wall or run past the house's corner, a lower level or a double deck all lean on
+ * which side the house is — those keep their joists out from the house, and `why` says so in the studio's words.
+ * `asked`: the design asks for joists along the house. `on`: it asks and can — the frame IS turned.
+ */
+export function joistTurn(design: DeckDesign): { asked: boolean; can: boolean; on: boolean; why: string | null } {
+  const asked = design.framing.joistsRun === "along";
+  const s = design.shape;
+  const bows = shapeBows(s);
+  const why = !hasDeck(design)
+    ? "There is no deck frame here: this stands on a slab or on footings."
+    : s.kind === "L"
+      ? "An L-shaped deck is framed leg by leg out from the house."
+      : s.kind === "wall"
+        ? "A deck set part by part along the wall is framed part by part, out from the house."
+        : s.front && s.front.kind !== "straight"
+          ? "A bowed front or cut corners are carried by joists that run out to them."
+          : bows.left > 0 || bows.right > 0 || bows.back > 0
+            ? "A bowed side is carried by joists that run out from the house."
+            : design.lower.on
+              ? "A lower level or a double deck is framed on the main deck's own lines, out from the house."
+              : null;
+  return { asked, can: why === null, on: asked && why === null, why };
 }
 
 /* ------------------------------------------------------------------ */

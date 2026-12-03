@@ -13,7 +13,7 @@
 // draws it. Nothing here is stored: a design builds the same structure every
 // time.
 
-import { buildDeckFrame, type BuildOptions, type DeckFrame, PIER_BLOCK } from "./frame";
+import { beamOnPlan, buildDeckFrame, type BuildOptions, type DeckFrame, PIER_BLOCK } from "./frame";
 import { buildRoofFrame, roofPostsForDeck, type RoofFrame, type StairOpening } from "./roof";
 import { deckSurface, type DeckSurface } from "./surface";
 import { buildStair, stairTopEdge, type StairBuild, type StairLevel } from "./stairs";
@@ -225,7 +225,7 @@ export function buildStructure(raw: DeckDesign, opts: StructureOptions = {}): De
       stairs: [],
       photo: null,
       spa: { ...design.spa, on: false },
-      framing: { ...design.framing, bracesOff: [], pins: [], beamLines: [], backOverhangFt: "auto", postSpacingFt: "auto" },
+      framing: { ...design.framing, bracesOff: [], pins: [], beamLines: [], backOverhangFt: "auto", postSpacingFt: "auto", joistsRun: "out" },
     });
     const lowerOpts = { ...opts, groundAt };
     const build = (upper: DeckFrame) => {
@@ -263,7 +263,7 @@ export function buildStructure(raw: DeckDesign, opts: StructureOptions = {}): De
       photo: null,
       // Its own beams are read from its own size; the posts and footings follow the main deck's choices.
       // Braces taken out by hand on the lower level are named "L:…" in the one list (lib/deck/parts).
-      framing: { ...design.framing, joist: "auto", beam: "auto", beamStyle: "auto", overhangFt: "auto", bracesOff: design.framing.bracesOff.filter((k) => k.startsWith(LOWER_KEY)).map((k) => k.slice(LOWER_KEY.length)), pins: [], beamLines: [], backOverhangFt: "auto" },
+      framing: { ...design.framing, joist: "auto", beam: "auto", beamStyle: "auto", overhangFt: "auto", bracesOff: design.framing.bracesOff.filter((k) => k.startsWith(LOWER_KEY)).map((k) => k.slice(LOWER_KEY.length)), pins: [], beamLines: [], backOverhangFt: "auto", joistsRun: "out" },
     });
     const lowerFrame = buildDeckFrame(lowerDesign, { ...opts, groundAt: (x, y) => groundAt(x + offsetXIn, y + offsetYIn) });
     lower = { design: lowerDesign, frame: lowerFrame, surface: deckSurface(lowerFrame), offsetXIn, offsetYIn, dropIn: design.lower.dropIn, place: "front" };
@@ -364,7 +364,9 @@ export function buildStructure(raw: DeckDesign, opts: StructureOptions = {}): De
           surfaceIn: frame.surfaceIn,
           board: { widthIn: surface.product.widthIn, thickIn: surface.product.thickIn, gapIn: surface.product.gapIn, nominal: surface.product.nominal },
           stairTops: stairTops.filter((t) => t.level === "upper"),
-          beams: [...frame.beams.map((b) => ({ x0: b.x0, y0: b.y, x1: b.x1, y1: b.y })), ...frame.cornerBeams.map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }))],
+          // (Each beam where it stands on the plan; the joists on their own lines, told which way they run — lib/deck/frame turned.)
+          beams: [...frame.beams.map((b) => beamOnPlan(frame, b)), ...frame.cornerBeams.map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }))],
+          ...(frame.turned ? { joistsAlong: true } : {}),
           joistDepthIn: frame.joistTopIn - frame.joistBottomIn,
           joists: frame.joists.filter((j) => !j.sister).flatMap((j) => {
             const z = frame.zones.find((q) => q.zone.id === j.zoneId)?.zone;

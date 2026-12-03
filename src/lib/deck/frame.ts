@@ -69,7 +69,7 @@ import {
 } from "./codeTables";
 import { deckingProduct, framingSpecies, isCompositeFraming, wallType, type DeckingProduct, type FramingSpecies, type WallType } from "./catalog";
 import { OC_BEAM_LAST_FT, OC_BLOCKING_MAX_FT, OC_POST, ocBeamMaxSpanIn, ocPostMaxAreaSqFt } from "./ocLumber";
-import { BRACE_ACTUAL_IN, BUILT_UP_CHOICES, DECK_BEAM_LIMITS, braceSizeFor, frontClips, frontEdgeAt, shapeBows, sideBowAt, isSolidBeam, normalizeDeckDesign, shapeAreaSqFt, shapeEdges, shapeOutline, shapeZones, type BeamKind, type BeamSize, type BeamStyle, type DeckDesign, type DeckEdge, type FrontClip, type Zone, spaRectIn } from "./design";
+import { BRACE_ACTUAL_IN, BUILT_UP_CHOICES, DECK_BEAM_LIMITS, braceSizeFor, frontClips, frontEdgeAt, shapeBows, sideBowAt, isSolidBeam, normalizeDeckDesign, shapeAreaSqFt, shapeEdges, shapeOutline, shapeZones, joistTurn, type BeamKind, type BeamSize, type BeamStyle, type DeckDesign, type DeckEdge, type FrontClip, type Zone, spaRectIn } from "./design";
 import { ringEdges } from "./ringEdges";
 import { deckingColor, deckingLook, deckingNamed } from "./deckingColors";
 import { deckRate, lumberKey, type DeckRateBook } from "./rates";
@@ -405,6 +405,50 @@ export interface DeckFrame {
   };
   /** Knee braces the layout would set that were taken out by hand (design.framing.bracesOff). */
   bracesLeftOut: number;
+  /**
+   * JOISTS ALONG THE HOUSE (2026-12-03; design.framing.joistsRun, design joistTurn). The frame was built by the same
+   * engine on the deck seen from its LEFT side, then laid back on the plan. So on a turned frame:
+   *   · everything that is DRAWN or counted where it stands is in the plan's own axes — `sticks`, `posts` and their
+   *     footings, `edges`, `seats`, `tieAt`, `skewAt`: x along the house, y out from it, as on every frame;
+   *   · the members that say where a beam or a joist LINE stands are in the frame's own axes, the two changed over —
+   *     a beam's `y`, `lineY`, `x0`, `x1`, `postXs`; a joist's `x`; a zone's `beamYs`; a blocking row's `y`. There
+   *     "y" is measured along the house from the deck's left end (the joists' run) and "x" out from the house (along
+   *     the beams). `framePoint` puts one of those on the plan; lengths, spans, sizes and counts read the same on
+   *     either. A zone's RECTANGLE is the plan's own (`zoneOnFrame` gives it in the frame's axes, to set beside a
+   *     joist's `x` or a `beamYs`). A beam's role is its place along the joists: "back" by the deck's left end,
+   *     "front" by its right.
+   * Nothing hangs on the house: `ledgers` is empty, and the footings go to frost as an attached deck's do.
+   */
+  turned?: boolean;
+  /** A turned frame as it was built — the deck seen from its left side, in that view's own axes, its edges that lie
+   *  against the house marked: the boards are laid on it and turned back with it (lib/deck/surface). */
+  sideView?: DeckFrame;
+}
+
+/** A place on a frame's own lines (a beam's `x0` and `y`, a joist's `x` and a point along it) as a place on the plan. */
+export function framePoint(f: Pick<DeckFrame, "turned">, x: number, y: number): { x: number; y: number } {
+  return f.turned ? { x: y, y: x } : { x, y };
+}
+/** A beam's centre line on the plan: along the house on every deck, out from the house on a turned one. */
+export function beamOnPlan(f: Pick<DeckFrame, "turned">, b: Pick<Beam, "x0" | "x1" | "y">): { x0: number; y0: number; x1: number; y1: number } {
+  const a = framePoint(f, b.x0, b.y);
+  const z = framePoint(f, b.x1, b.y);
+  return { x0: a.x, y0: a.y, x1: z.x, y1: z.y };
+}
+/**
+ * A beam's place, in the words a builder would use, by its role along the joists. Where the joists run out from the
+ * house: the beam by the house, a middle beam, the front beam. Where they run along the house (a turned frame) the
+ * beams run out from the house, one by each END of the deck: the left end's is its "back" beam, the right end's its
+ * "front".
+ */
+export function beamPlaceWords(f: Pick<DeckFrame, "turned">, role: Beam["role"]): string {
+  if (f.turned) return role === "front" ? "beam by the deck's right end" : role === "middle" ? "middle beam" : "beam by the deck's left end";
+  return role === "front" ? "front beam" : role === "middle" ? "middle beam" : "beam by the house";
+}
+
+/** A zone's rectangle in the frame's own axes — beside a joist's `x`, a beam's `x0`, a `beamYs` (the plan's on every frame but a turned one). */
+export function zoneOnFrame(f: Pick<DeckFrame, "turned">, zone: Zone): Zone {
+  return f.turned ? { ...zone, x0: zone.y0, x1: zone.y1, y0: zone.x0, y1: zone.x1 } : zone;
 }
 
 export interface BuildOptions {
@@ -435,6 +479,8 @@ export interface BuildOptions {
    * let into it, no post or footing of its own; everywhere else it stands on posts of its own.
    */
   seatOn?: Array<{ x: number; y: number }>;
+  /** The hot tub's footprint in this build's own inches, given instead of read off the design (a turned frame's side view: design spaRectIn reads the plan's). Null = no tub. */
+  spaAt?: { x0: number; x1: number; y0: number; y1: number } | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -887,6 +933,75 @@ export function splitRun(from: number, to: number, breaks: readonly number[]): A
 /** A design → its frame. Never throws: what cannot be done inside the tables is drawn and flagged. */
 export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFrame {
   const design = normalizeDeckDesign(raw);
+  // JOISTS ALONG THE HOUSE (2026-12-03): the same deck, framed as it is seen from its side (turnedFrame below). A
+  // double deck's floors are never turned (design joistTurn): the options that tie one floor to the other pass by.
+  if (joistTurn(design).on && !opts.follow && !opts.seatOn && (opts.carries ?? 1) <= 1) return turnedFrame(design, opts);
+  return frameOf(design, opts);
+}
+
+/** x and y changed over: a place on the plan seen from the deck's side, and back again. */
+const turnedXY = <T extends { x: number; y: number }>(p: T): T => ({ ...p, x: p.y, y: p.x });
+
+/**
+ * JOISTS ALONG THE HOUSE (2026-12-03 — the owner: "add an option to change the joists' direction if the user needs
+ * it"). Nothing about framing is written twice. A rectangle whose joists run along the house IS a rectangle whose
+ * joists run out from a line down its left side: as wide as this deck is deep, as deep as it is wide, standing free
+ * (its beams run out from the house on posts of their own; the code's ledger tables are printed for joists, so nothing
+ * is hung on the house). That deck is built by the engine as any other — the same joist, beam, post and footing
+ * tables, the same overhangs, braces and blocking — and every piece is then laid back on the plan with its x and y
+ * changed over. What says where a beam or a joist LINE stands stays in that side view's axes (see DeckFrame.turned).
+ *   · The footings go to frost where the deck is attached to the house, as the code asks of an attached deck.
+ *   · Beams and posts set by hand were set for joists out from the house: they are not applied, and are named so.
+ *   · The joists run past the beam at each END of the deck by the same overhang (the design's one "past the beam").
+ *   · A brace keeps the name the side view gave it (deckBraceKey), so one taken out by hand in the 3D stays out.
+ */
+function turnedFrame(design: DeckDesign, opts: BuildOptions): DeckFrame {
+  const side: DeckDesign = {
+    ...design,
+    shape: { kind: "rect", widthFt: design.shape.depthFt, depthFt: design.shape.widthFt },
+    placement: "detached",
+    footing: { ...design.footing, frostAlways: design.footing.frostAlways || design.placement === "attached" },
+    framing: { ...design.framing, joistsRun: "out", pins: [], beamLines: [], backOverhangFt: design.framing.overhangFt },
+  };
+  const tub = spaRectIn(design);
+  const groundAt = opts.groundAt;
+  const built = frameOf(side, {
+    ...opts,
+    follow: undefined,
+    seatOn: undefined,
+    carries: 1,
+    ...(groundAt ? { groundAt: (x: number, y: number) => groundAt(y, x) } : {}),
+    ...(opts.extraPosts ? { extraPosts: opts.extraPosts.map(turnedXY) } : {}),
+    spaAt: tub ? { x0: tub.y0, x1: tub.y1, y0: tub.x0, y1: tub.x1 } : null,
+  });
+  const edges = shapeEdges(design.shape, design.placement);
+  // The same sides as the side view sees them: the house's wall stands on ITS left.
+  const SIDE_SEEN: Record<DeckEdge["side"], DeckEdge["side"]> = { back: "left", front: "right", left: "back", right: "front" };
+  const sideView: DeckFrame = { ...built, edges: edges.map((e) => ({ ...e, x0: e.y0, y0: e.x0, x1: e.y1, y1: e.x1, side: SIDE_SEEN[e.side] })) };
+  const stick = (st: Stick): Stick => ({ ...st, cx: st.cy, cy: st.cx, sx: st.sy, sy: st.sx, ...(st.lean ? { lean: { axis: st.lean.axis === "x" ? ("y" as const) : ("x" as const), dir: st.lean.dir } } : {}), ...(st.yaw !== undefined ? { yaw: Math.PI / 2 - st.yaw } : {}) });
+  const byHand = "it was set for joists that run out from the house — with the joists along the house the tables place the beams and the posts";
+  return {
+    ...built,
+    design,
+    edges,
+    openEdgeFt: edges.filter((e) => !e.house).reduce((a, e) => a + e.lengthIn, 0) / 12,
+    houseEdgeFt: edges.filter((e) => e.house).reduce((a, e) => a + e.lengthIn, 0) / 12,
+    // (Each rectangle as the plan has it; its supports stay on the frame's own lines.)
+    zones: built.zones.map((z) => ({ ...z, zone: { ...z.zone, x0: z.zone.y0, x1: z.zone.y1, y0: z.zone.x0, y1: z.zone.x1 } })),
+    sticks: built.sticks.map(stick),
+    posts: built.posts.map((p) => ({ ...turnedXY(p), footing: turnedXY(p.footing) })),
+    seats: built.seats.map(turnedXY),
+    tieAt: built.tieAt.map(turnedXY),
+    ...(built.skewAt ? { skewAt: built.skewAt.map(turnedXY) } : {}),
+    pinsNotSet: design.framing.pins.map((pin) => ({ id: pin.id, why: byHand })),
+    beamLinesNotSet: design.framing.beamLines.map((line) => ({ id: line.id, why: byHand })),
+    turned: true,
+    sideView,
+  };
+}
+
+/** One design, already normalised, framed with its joists out from its back line. */
+function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
   // A board or a species of the contractor's own is named as they name it; it is framed as what it works like (2026-10-12).
   const species0 = framingSpecies(design.framing.species);
   const species = design.custom.species ? { ...species0, label: design.custom.species.name, short: design.custom.species.name } : species0;
@@ -1416,7 +1531,7 @@ export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFr
     // a filled 7-footer reads near 100 psf against the table's 40, and
     // sistering is how a deck actually carries one. The sisters ride the
     // same spans, land in the counts, and the checks say the rule.
-    const spaR = spaRectIn(design);
+    const spaR = opts.spaAt !== undefined ? opts.spaAt : spaRectIn(design);
     if (spaR) {
       for (const j of [...joists]) {
         if (j.sister || j.x < spaR.x0 - 1 || j.x > spaR.x1 + 1) continue;
