@@ -11,6 +11,7 @@ import { readToolPlansNumbers } from "@/lib/toolPlans/numbersServer";
 import { collectRevenue } from "@/lib/revenueCollect";
 import { revenuePoints } from "@/lib/revenuePoints";
 import { computeRenewals, type RenewalBill, type RenewalSub } from "@/lib/revenueRenewals";
+import { isYearly, yearlyList, yearlySummary, type YearlyReport } from "@/lib/yearlyPlans";
 
 const idOf = (v: string | { id: string } | null | undefined) => typeof v === "string" ? v : v?.id ?? null;
 const CAP = 10000;
@@ -118,6 +119,8 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     if (!list.some(p => planPartsLabel(p) === planPartsLabel(parts))) list.push(parts); row.plans = list.map(planPartsLabel).join(" / ");
     const statuses = new Set(row.status ? row.status.split(" / ") : []); statuses.add(s.status); row.status = [...statuses].join(" / ");
     if (f?.countsTowardMrr) row.monthly += f.amountCents;
+    // Paid by the year (lib/yearlyPlans): the row's month is a twelfth of this bill, and the Users tab says so.
+    if (f?.countsTowardMrr && isYearly(f.term)) row.yearly = { upfront: (row.yearly?.upfront ?? 0) + (f.termCents ?? 0), renews: f.currentPeriodEnd ? revenueDate(f.currentPeriodEnd.getTime() / 1000) : row.yearly?.renews ?? null };
   }
   // What came in: each captured charge on its plan bill, a paid bill no charge could be tied to from the bill itself,
   // refunds and disputes taken off; bills paid outside Stripe told apart (lib/revenueCollect).
@@ -198,6 +201,12 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
   });
   const metrics = computeMetrics(billing.rows, currency), mrr = metrics.mrrCents;
   if (metrics.mrrUnpriced || metrics.mrrPartlyPriced || metrics.mrrRestrictedDiscount) warnings.add("Some recurring prices or restricted discounts are incomplete; MRR is a floor. See Subscribers.");
+  // YEARLY PLANS, PAID UP FRONT (2026-12-02, lib/yearlyPlans): from the very rows the MRR is the sum of — each counts
+  // there as a twelfth of its year's bill, and its whole payment is in Collected on the day it was paid.
+  const yearly = await timedNow("yearly plans", (): YearlyReport => {
+    const day = (at: Date) => revenueDate(at.getTime() / 1000);
+    return { ...yearlySummary(billing.rows, new Date(now * 1000), mrr, day), list: yearlyList(billing.rows, day) };
+  });
   const collected = movements.reduce((a, m) => a + m.amount, 0);
   // The new plans' numbers (Base + Tools, part 5), from these very rows — never a second Stripe read. A failure here
   // leaves them out; it never costs the rest of the report.
@@ -210,7 +219,7 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     const notes = [...warnings, ...extra];
     if (cappedFrom) notes.push(`The chart starts ten years back: a payment is dated ${cappedFrom}, which cannot be right — see it in Stripe.`);
     const last = points.at(-1)!;
-    return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, fromBills: money.fromBills, outsideStripe: { count: money.outside.count, cents: money.outside.cents }, points, customers: [...customerBook.values()].map(c => ({ ...c, planList: c.planList ? [...c.planList] : c.planList })).sort((a, b) => b.collected - a.collected), warnings: notes, ...(toolPlans ? { toolPlans } : {}), renewals };
+    return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, fromBills: money.fromBills, outsideStripe: { count: money.outside.count, cents: money.outside.cents }, points, customers: [...customerBook.values()].map(c => ({ ...c, planList: c.planList ? [...c.planList] : c.planList })).sort((a, b) => b.collected - a.collected), warnings: notes, ...(toolPlans ? { toolPlans } : {}), renewals, yearly };
   };
   // THE FIGURES FIRST: everything but the bill previews, saved before they run.
   if (onFirst) {

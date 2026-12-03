@@ -95,10 +95,13 @@ export async function valueSignups(rows: readonly ValueInput[], now = Date.now()
   // THE NEW PLANS (Base + Tools, 2026-11-17): a "tools-…" shop is billed its plan AND its tools and extra people — one
   // Stripe line each — so neither the plan line's price nor a catalog row names its bill. Its whole monthly bill at the
   // prices in force (lib/toolPlans/numbersServer), for the trial's after-trial bill and a paying shop's month alike.
+  // A shop billed by the year counts as a twelfth of its year's bill (2026-12-02, lib/yearlyPlans): its own plan price
+  // says so, or the card-less trial's pick.
   const toolsCents = await toolsMonthlyCentsByOrg(
-    priced.flatMap((r) => {
-      const plans = [r.sub?.plan ?? "", trialPlans.get(r.orgId)?.planSlug ?? ""].filter((p) => isToolsSlug(p));
-      return plans.length ? [{ organizationId: r.orgId, plan: plans[0] }] : [];
+    priced.flatMap((r): Array<{ organizationId: string; plan: string; stripePriceId?: string | null; yearly?: boolean }> => {
+      if (r.sub && isToolsSlug(r.sub.plan)) return [{ organizationId: r.orgId, plan: r.sub.plan, stripePriceId: r.sub.stripePriceId }];
+      const pick = trialPlans.get(r.orgId);
+      return pick && isToolsSlug(pick.planSlug) ? [{ organizationId: r.orgId, plan: pick.planSlug, yearly: pick.interval === "YEAR" }] : [];
     }),
   );
   const priceById = new Map(planPrices.map((p) => [p.stripePriceId, p]));

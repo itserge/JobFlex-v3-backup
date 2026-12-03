@@ -32,6 +32,7 @@ import { readSubscriptionPayments } from "@/lib/investorPayments";
 import { readSubscribersData, type SubscribersData } from "@/lib/subscribersRead";
 import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
 import type { RecurringInput } from "@/lib/investorRecurring";
+import { isYearly, yearlySummary } from "@/lib/yearlyPlans";
 import { readInvestorUsage, type InvestorUsage } from "@/lib/investorUsage";
 import { oneTimeFromReports, type OneTimeSales } from "@/lib/investorOneTime";
 import { listPurchases } from "@/lib/roofReportShop/store";
@@ -644,6 +645,11 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     const countedOrgs = new Set([...listed, ...listedBefore].map((r) => r.orgId));
     const mine = subs.rows.filter((x) => x.organizationId !== null && countedOrgs.has(x.organizationId));
     const metrics = computeMetrics(mine, subs.metrics.currency);
+    // YEARLY PLANS, PAID UP FRONT (owner, 2026-12-02; lib/yearlyPlans): of these same rows — how many, what they paid,
+    // their part of the MRR (each a twelfth of its year's bill), the day each one's year ends. No name in it.
+    const yearly = yearlySummary(mine, new Date(), metrics.mrrCents, dayIn);
+    const yearEnds = new Map<string, string>();
+    for (const x of mine) if (x.countsTowardMrr && isYearly(x.term) && x.currentPeriodEnd) yearEnds.set(x.organizationId!, dayIn(x.currentPeriodEnd));
     const billedNow = new Map<string, number>();
     for (const x of mine) if (x.countsTowardMrr) billedNow.set(x.organizationId!, (billedNow.get(x.organizationId!) ?? 0) + x.amountCents);
     // What an account is (or was, or will be after its trial) billed a month: its own subscription's, else its newest.
@@ -682,8 +688,11 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     // First-month churn: the accounts of the period whose first payment kept is over a month old, and who of them pays
     // no more; else the first renewal still to come.
     const firsts = rows.map((r) => ({ r, first: keptFirst(r) })).filter((x): x is { r: (typeof rows)[number]; first: string } => !!x.first);
-    const due = firsts.filter((x) => x.first <= addDays(today, -31));
-    const renewals = firsts.filter((x) => (billedNow.get(x.r.orgId) ?? 0) > 0).map((x) => addDays(x.first, 30)).filter((d) => d > today).sort();
+    // Whoever paid a year up front has not been up for a renewal while that year runs: no part of the monthly churn
+    // until it ends (their MRR is held till then — lib/investorRecurring), and their renewal is that day, not day 30.
+    const yearRuns = (orgId: string) => (yearEnds.get(orgId) ?? "") > today;
+    const due = firsts.filter((x) => !yearRuns(x.r.orgId) && x.first <= addDays(today, -31));
+    const renewals = firsts.filter((x) => (billedNow.get(x.r.orgId) ?? 0) > 0).map((x) => (yearRuns(x.r.orgId) ? yearEnds.get(x.r.orgId)! : addDays(x.first, 30))).filter((d) => d > today).sort();
     recurring = {
       since, today,
       basis: subs.stripeLive ? "stripe" : "record",
@@ -700,6 +709,7 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
       converted: figures.rate.paid,
       ended: figures.rate.ended,
       churn: { left: due.filter((x) => (billedNow.get(x.r.orgId) ?? 0) === 0).length, due: due.length, firstRenewal: renewals[0] ?? null },
+      yearly,
     };
   }
   // What is kept apart, for the admin's page: the complimentary-only companies and the giveaway's ads since the start day.

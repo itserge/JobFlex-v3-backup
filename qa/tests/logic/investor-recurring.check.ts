@@ -81,5 +81,31 @@ check("churn measured: the share, and where MRR levels off", /^Of the 10 custome
 check("Stripe not read: the record, said so", /Stripe not read/.test(recurringStory({ ...base, basis: "record" }, a).now));
 check("big dollars", bigDollars(4_408_000) === "$44k" && bigDollars(52_896_000) === "$529k" && bigDollars(100_000_000) === "$1M" && bigDollars(250_000_000) === "$2.5M" && bigDollars(999_900) === "$9,999");
 
+console.log("── yearly plans, paid up front (2026-12-02)");
+// One of the ten customers paid a year up front: $1,200 — $100 a month of the MRR — and the year ends on day 200.
+const yearEnds = addDays(today, 200);
+const yearlyOf = (stops: boolean): NonNullable<RecurringInput["yearly"]> => ({
+  count: 1, mrrCents: 10_000, upfrontCents: 120_000, aheadCents: 65_753, sharePct: 10,
+  renewals: [{ date: yearEnds, monthlyCents: 10_000, upfrontCents: 120_000, stops }],
+  nextRenewal: stops ? null : yearEnds, stopping: stops ? 1 : 0, trials: { count: 0, upfrontCents: 0, mrrCents: 0, firstBill: null },
+});
+const withChurn = { ...base, churn: { left: 2, due: 10, firstRenewal: null } };
+const keepDay = Math.pow(0.8, 1 / 30);
+const held = recurringAhead({ ...withChurn, yearly: yearlyOf(false) });
+const stopped = recurringAhead({ ...withChurn, yearly: yearlyOf(true) });
+const gap = (k: number) => held.points[k].mrrCents - c.points[k].mrrCents;
+check("no churn measured: holding the prepaid year changes nothing", JSON.stringify(recurringAhead({ ...base, yearly: yearlyOf(false) }).points) === JSON.stringify(a.points));
+check("a report read before this (no yearly figures) runs as before", JSON.stringify(recurringAhead({ ...withChurn, yearly: null }).points) === JSON.stringify(c.points));
+check("with churn, the $100 paid for the year is not at risk: day 1 loses the measured share of the other $900 only", held.points[1].mrrCents === Math.round(90_000 * keepDay + 10_000), held.points[1].mrrCents);
+check("by day 100 the line is higher by what the churn would have taken from that $100 (about $52)", Math.abs(gap(100) - 10_000 * (1 - Math.pow(keepDay, 100))) <= 1 && gap(100) > 5_200 && gap(100) < 5_300, gap(100));
+check("the day the year ends (day 200) it is held no more: from then on it is at the same monthly risk", Math.abs(gap(200) - 10_000 * (1 - Math.pow(keepDay, 200))) <= 1 && Math.abs(gap(230) - gap(200) * 0.8) <= 2, [gap(200), gap(230)]);
+check("a booked cancellation: the same line until the year ends, then its $100 leaves that day", stopped.points.slice(0, 200).every((p, k) => p.mrrCents === held.points[k].mrrCents) && Math.abs(held.points[200].mrrCents - stopped.points[200].mrrCents - 10_000) <= 1, [held.points[200].mrrCents, stopped.points[200].mrrCents]);
+check("the likely range holds it too", held.points.every((p) => p.lowCents <= p.mrrCents && p.mrrCents <= p.highCents) && held.points[100].lowCents > c.points[100].lowCents);
+const ys = recurringStory({ ...base, yearly: yearlyOf(false) }, a);
+check("the words: how many paid a year up front, what part of the MRR, the money ahead, the renewal with its year", ys.yearly === "1 customer has paid a full year up front — $1,200 — and counts as a twelfth of it each month: $100 of the MRR, with $658 already paid for the months ahead; it renews on May 21, 2027.", ys.yearly);
+check("…and in one clause for a slide", ys.yearlyBrief === "1 customer has paid a full year up front ($1,200), counted as a twelfth each month.", ys.yearlyBrief);
+check("no yearly plan: nothing is said, the other words are the same", st.yearly === null && st.yearlyBrief === null && ys.now === st.now && ys.ahead === st.ahead);
+check("a first renewal a year away is written with its year", /the first comes on Dec 2, 2027 /.test(recurringStory({ ...base, today: "2026-12-02", churn: { left: 0, due: 0, firstRenewal: "2027-12-02" } }, a).churn), recurringStory({ ...base, today: "2026-12-02", churn: { left: 0, due: 0, firstRenewal: "2027-12-02" } }, a).churn);
+
 console.log(bad === 0 ? "\nAll recurring revenue checks passed." : `\n${bad} recurring revenue check(s) FAILED.`);
 process.exit(bad === 0 ? 0 : 1);

@@ -437,7 +437,7 @@ export function PitchDeck({ data, offer }: { data: PitchData; offer: ReactNode }
             <div className={rep.rep}>
               <RecurringChart input={rec} compact />
             </div>
-            <p className={s.note}>{[words.now, words.ahead].filter(Boolean).join(" ")}</p>
+            <p className={s.note}>{[words.now, words.yearlyBrief, words.ahead].filter(Boolean).join(" ")}</p>
           </div>
         ),
       });
