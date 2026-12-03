@@ -337,7 +337,7 @@ export interface InvestorReport {
   /** WHAT CAME IN (2026-10-24): Stripe's paid subscription invoices since the start day from the accounts counted
    *  here — all of them, and the part from the customers the period brought (signed up since the start day).
    *  read false = Stripe not read, with why; never a guess. */
-  collected: { read: boolean; error: string | null; cents: number; invoices: number; wonCents: number; /** Of those payments, refunded or lost to a chargeback since — already out of `cents` and `wonCents` (2026-11-02). */ refundedCents: number };
+  collected: { read: boolean; error: string | null; cents: number; invoices: number; wonCents: number; /** Of those payments, refunded or lost to a chargeback since — already out of `cents` and `wonCents` (2026-11-02). */ refundedCents: number; /** When Stripe was read for them (2026-12-03: from the bills Admin → Revenue keeps each hour — lib/investorPayments); null = not known. */ readAt: string | null };
   /** RECURRING REVENUE — MRR AND ARR (2026-11-02, lib/investorRecurring): what Stripe bills today by the MRR rule,
    *  a day at a time back to the start day, and the pace ahead's inputs. null = neither Stripe nor the record read. */
   recurring: RecurringInput | null;
@@ -468,11 +468,14 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // payment kept, by customer; and the customers who paid and got every cent back.
   const firstPaid = new Map<string, string>();
   const paidOnce = new Set<string>();
+  // …and each customer's payments kept, by day: what one that left since paid before it left (the cost of a customer).
+  const keptBy = new Map<string, SpendDay[]>();
   if (paid.ok) {
     for (const p of paid.payments) {
       paidOnce.add(p.customer);
       const d = firstPaid.get(p.customer);
       if (p.cents > p.refundedCents && (!d || p.date < d)) firstPaid.set(p.customer, p.date);
+      if (p.cents > p.refundedCents) keptBy.set(p.customer, [...(keptBy.get(p.customer) ?? []), { date: p.date, cents: p.cents - p.refundedCents }]);
     }
   }
   const refundedAll = (customer: string | null) => !!customer && paidOnce.has(customer) && !firstPaid.has(customer);
@@ -579,24 +582,27 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const firstAdDay = (startVisitors ?? cardVisitors)?.firstAdDay ?? null;
 
   // HOW EACH TRIAL ENDED (owner, 2026-10-25: "only deduct who cancelled during the trial; if they converted, keep
-  // them; how many came back later"; "keep the card-failed ones as converted for 2 weeks, then deduct"). Converted =
-  // a payment went through: within a day of the trial's end ("paid"), or later ("came-back" — a retry that went
-  // through, a card put in later, a return), one that left since still converted; or a first charge still failing
-  // inside its two-week retry window ("retrying"). Not converted = canceled before the end, or no payment two weeks
-  // after the end; paid and refunded in full; a cancel booked during the trial. Stripe not read: paying today = paid,
-  // the rest by status.
+  // them; how many came back later"). Converted = a payment went through: within a day of the trial's end ("paid"),
+  // or later ("came-back" — a retry that went through, a card put in later, a return), one that left since still
+  // converted — and it carries what it paid, for the cost of a customer (2026-12-03). Not converted = canceled
+  // before the end; a first charge still failing ("retrying" inside its two-week retry window — told apart, and
+  // converted the day it pays; "unpaid" after it); paid and refunded in full; a cancel booked during the trial.
+  // Stripe not read: paying today = paid, the rest by status — so nothing tells a customer that left from a trial
+  // that never paid, and the page says Stripe was not read.
   const outcomeOf = (r: (typeof rows)[number]): EndedTrial => {
     const base = { date: dayIn(r.createdAt), cohort: cohortOf(r.orgId), payingNow: r.state === "paying" };
     const end = r.trialEndsAt ? dayIn(r.trialEndsAt) : null;
     const first = r.customer ? firstPaid.get(r.customer) : undefined;
     if (first) {
       const after = end ? daysBetween(end, first) : 0;
-      return after >= 2 ? { ...base, outcome: "came-back", afterDays: after } : { ...base, outcome: "paid" };
+      const gone = base.payingNow ? {} : { paid: (r.customer ? keptBy.get(r.customer) : undefined) ?? [] };
+      return after >= 2 ? { ...base, ...gone, outcome: "came-back", afterDays: after } : { ...base, ...gone, outcome: "paid" };
     }
     if (base.payingNow) return { ...base, outcome: "paid" };
     if (refundedAll(r.customer)) return { ...base, outcome: "refunded" };
     const status = (r.sub?.status ?? "").toUpperCase();
-    // A first charge still failing: converted inside the two-week retry window, never paid after it — until it pays.
+    // A first charge still failing: "retrying" inside the two-week retry window, "unpaid" after it — neither is
+    // converted; the day it pays it reads "came-back".
     if (status === "PAST_DUE") return r.trialEndsAt && Date.now() - r.trialEndsAt.getTime() > RETRY_DAYS * 86_400_000 ? { ...base, outcome: "unpaid" } : { ...base, outcome: "retrying" };
     if (status === "TRIALING" && r.canceledAt) return { ...base, outcome: "canceled" };
     if (status === "CANCELED" && (!r.trialEndsAt || !r.canceledAt || r.canceledAt.getTime() <= r.trialEndsAt.getTime())) return { ...base, outcome: "canceled" };
@@ -610,8 +616,8 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const countedCustomers = new Set([...wonCustomers, ...rows.filter((r) => !onCard(r) && r.state === "paying" && r.customer).map((r) => r.customer as string), ...beforeRows.map((r) => r.customer).filter((c): c is string => !!c)]);
   const sum = (only: (customer: string) => boolean, of: (p: { cents: number; refundedCents: number }) => number = (p) => p.cents - p.refundedCents) => (paid.ok ? paid.payments.filter((p) => only(p.customer)).reduce((a, p) => a + of(p), 0) : 0);
   const collected = paid.ok
-    ? { read: true, error: null, cents: sum((c) => countedCustomers.has(c)), invoices: paid.payments.filter((p) => countedCustomers.has(p.customer)).length, wonCents: sum((c) => wonCustomers.has(c)), refundedCents: sum((c) => countedCustomers.has(c), (p) => p.refundedCents) }
-    : { read: false, error: paid.error, cents: 0, invoices: 0, wonCents: 0, refundedCents: 0 };
+    ? { read: true, error: null, cents: sum((c) => countedCustomers.has(c)), invoices: paid.payments.filter((p) => countedCustomers.has(p.customer)).length, wonCents: sum((c) => wonCustomers.has(c)), refundedCents: sum((c) => countedCustomers.has(c), (p) => p.refundedCents), readAt: paid.at ? new Date(paid.at).toISOString() : null }
+    : { read: false, error: paid.error, cents: 0, invoices: 0, wonCents: 0, refundedCents: 0, readAt: null };
 
   const wisetackPaid = await db.payment.findMany({ where: { provider: "WISETACK", status: "PAID" }, select: { proposalId: true, amount: true } }).catch(() => []);
   const financed = { jobs: new Set(wisetackPaid.map((p) => p.proposalId ?? "")).size, cents: Math.round(wisetackPaid.reduce((a, p) => a + p.amount, 0) * 100) };

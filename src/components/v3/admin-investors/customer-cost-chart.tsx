@@ -243,7 +243,7 @@ export function CustomerCostChart({ cost, story, today, ratePct, compact: slim =
               {weeks.map((w, i) => {
                 const cx = bPadL + slot * (i + 0.5);
                 const v = w.costCents;
-                const words = `${weekRange(w)}: ${dollars(lessOneTime(w.spendCents, w.offsetCents))} of ads${w.offsetCents > 0 ? " after one-time sales" : ""} ÷ ${w.paying} paying${w.expected ? ` + ≈${w.expected} of the trials running` : ""}${v === null ? "" : ` = ${dollars(v)} a customer`}${w.state === "trial" ? " (trials still running)" : ""}`;
+                const words = `${weekRange(w)}: ${dollars(lessOneTime(w.spendCents, w.offsetCents))} of ads${w.offsetCents > 0 ? " after one-time sales" : ""} ÷ ${w.left > 0 ? `${w.paying + w.left} customers (${w.paying} paying, ${w.left} stopped since)` : `${w.paying} paying`}${w.expected ? ` + ≈${w.expected} of the trials running` : ""}${v === null ? "" : ` = ${dollars(v)} a customer`}${w.state === "trial" ? " (trials still running)" : ""}`;
                 return (
                   <g key={w.from} data-week={w.from} data-state={w.state}>
                     <title>{words}</title>

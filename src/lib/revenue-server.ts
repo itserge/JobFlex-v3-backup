@@ -12,6 +12,7 @@ import { collectRevenue } from "@/lib/revenueCollect";
 import { revenuePoints } from "@/lib/revenuePoints";
 import { computeRenewals, type RenewalBill, type RenewalSub } from "@/lib/revenueRenewals";
 import { isYearly, yearlyList, yearlySummary, type YearlyReport } from "@/lib/yearlyPlans";
+import { paymentsBookRows, type BookRow } from "@/lib/stripePaymentsBook";
 
 const idOf = (v: string | { id: string } | null | undefined) => typeof v === "string" ? v : v?.id ?? null;
 const CAP = 10000;
@@ -44,6 +45,10 @@ export type ReadHooks = {
   flush?: () => Promise<void>;
   /** The read's figures before the bill previews (the forecast counts cancellations only), to be saved at once. */
   onFirst?: (report: RevenueReport) => Promise<void>;
+  /** Every paid plan bill of the read, cut down to a row each (lib/stripePaymentsBook), with whether the account read
+   *  is the live one — kept for the investors page, which reads them saved and never asks Stripe itself (2026-12-03:
+   *  its own read of the same list had been timing out on every view). */
+  onPayments?: (rows: BookRow[], live: boolean) => Promise<void>;
 };
 /** How long each part of the read took, in the server log and on the read's mark: a slow read says which part was slow. */
 function timer(progress?: ReadProgress, flush?: () => Promise<void>) {
@@ -88,7 +93,7 @@ export async function getRevenueReport(): Promise<RevenueReport> {
 /** The read itself, unguarded: the page checks the platform admin first, then this runs — inline or after the
  *  response (lib/revenueSaved), where the request's cookies are gone. */
 export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueReport> {
-  const { progress, flush, onFirst } = hooks;
+  const { progress, flush, onFirst, onPayments } = hooks;
   const started = Date.now();
   const { timed, timedNow } = timer(progress, flush);
   const stripe = getStripe();
@@ -103,6 +108,9 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     timed("disputes", collect(stripe.disputes.list({ limit: 100 }, REQ))),
   ]);
   if (!billing.stripeLive || billing.truncated) throw new Error("A complete Stripe subscription read is required.");
+  // The bills just read, kept for the investors page before anything else can go wrong with this read. Never worth
+  // the figures: a failure here is logged and the read goes on.
+  if (onPayments) await timed("payments book", onPayments(paymentsBookRows(invoices, refunds, disputes), invoices[0]?.livemode ?? subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST).catch((error: unknown) => { console.warn("[revenue] payments book not saved:", error instanceof Error ? error.message : error); }));
   const now = Math.floor(Date.now() / 1000), today = revenueDate(now), currency = billing.metrics.currency;
   const warnings = new Set<string>();
   const facts = new Map(billing.rows.filter(r => r.source === "stripe").map(r => [r.id, r]));
