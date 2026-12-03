@@ -3,7 +3,7 @@
 // what it expects of the running trials, the payback curve and its break-even
 // — on fixtures with hand-checked answers.
 //   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/investor-model.check.ts
-import { addDays, afterPayingFact, apartDays, countedAds, customerCostSeries, customersWords, lessOneTime, ONE_TIME_RULE, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput, type PayingAccount } from "../../../src/lib/investorModel";
+import { addDays, afterPayingFact, apartDays, breakEvenWords, countedAds, customerBreakEven, spanWords, customerCostSeries, customersWords, lessOneTime, ONE_TIME_RULE, customerCostStory, daysBetween, dollars, investorFigures, launchDay, monthlyPace, whatIfPoint, whatIfStory, noCardShareByDay, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, splitApart, perDay, spendPeriods, standingSentence, wilson, type ModelInput, type PayingAccount } from "../../../src/lib/investorModel";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -501,6 +501,27 @@ check("no customer counted yet (no trial of the period is over): no figure at al
 const odd = investorFigures({ ...realIn, paying: [{ ...A, paid: [{ date: "2026-10-17", cents: 7949 }] }, B, C, D] });
 const oddNow = odd.cost.points.find((p) => p.date === odd.today)!;
 check("the three figures add up in whole dollars, whatever the cents", (() => { const t = afterPayingFact(odd)!; const m = t.note.match(/\$([\d,]+) to win .* less \$([\d,]+) paid back each/); return !!m && Number(m[1].replace(/,/g, "")) - Number(m[2].replace(/,/g, "")) === Number(t.value.replace(/[$,]/g, "")) && t.value === dollars(oddNow.netCents!); })(), JSON.stringify(afterPayingFact(odd)));
+
+// ── BREAK-EVEN ON A CUSTOMER (owner, 2026-12-03: "add the average paying customer number and make a green highlighted
+// banner: how many days, or 2 months, or a month and a half, to break even with the customer"). What is left of a
+// customer's cost ÷ what the ads' customers pay a month on average; and the whole cost, from the first payment.
+console.log("── break-even on a customer");
+check("a span of days reads the way one says it", spanWords(1) === "1 day" && spanWords(12) === "12 days" && spanWords(29) === "29 days" && spanWords(30) === "a month" && spanWords(37) === "a month" && spanWords(45) === "a month and a half" && spanWords(60) === "2 months" && spanWords(75) === "2½ months" && spanWords(95) === "3 months" && spanWords(136) === "4½ months" && spanWords(365) === "12 months", [1, 12, 29, 30, 37, 45, 60, 75, 95, 136, 365].map(spanWords).join(" | "));
+// fr: $600 to win, $109 left after the $1,473 really paid; the ads' three customers are billed $95 a month on average.
+const even = customerBreakEven(fr, { avgMonthlyCents: 9500, customers: 3, basis: "stripe" })!;
+check("$109 left ÷ $95 a month = 34 days; the whole $600 ÷ $95 = 189 days", even.leftCents === 10900 && even.winCents === 60000 && even.toGoDays === 34 && even.fromWonDays === 189 && even.newPlansFromWonDays === null, JSON.stringify(even));
+const ew = breakEvenWords(even);
+check("the banner: about a month, what it divides, and the sentence that spells it out", ew.value === "about a month" && ew.label === "to break even on a customer · $109 left ÷ $95 a month" && ew.note === "The ads' customers pay $95 a month on average (3 subscriptions, what Stripe bills them today). One that keeps paying covers the $109 still left of their cost in about 34 days, and the whole $600 it took to win them in about 6½ months from the first payment.", JSON.stringify(ew));
+// "Should be over $100": the average over everyone still carries the earlier, cheaper plans — the new plans apart.
+const evenNew = customerBreakEven(fr, { avgMonthlyCents: 9500, customers: 3, basis: "stripe", newPlans: { avgMonthlyCents: 15000, customers: 1 } })!;
+check("the new plans' own average is told beside it: $150, and the whole cost at that — $600 ÷ $150 = 4 months", evenNew.newPlans?.avgMonthlyCents === 15000 && evenNew.newPlansFromWonDays === 120 && evenNew.toGoDays === even.toGoDays && breakEvenWords(evenNew).value === ew.value && breakEvenWords(evenNew).note === "The ads' customers pay $95 a month on average (3 subscriptions, what Stripe bills them today); the 1 on the new plans pays $150. One that keeps paying covers the $109 still left of their cost in about 34 days, and the whole $600 it took to win them in about 6½ months from the first payment — about 4 months at the new plans' $150.", breakEvenWords(evenNew).note);
+check("…two of them: \"pay\"", /; the 2 on the new plans pay \$150\./.test(breakEvenWords(customerBreakEven(fr, { avgMonthlyCents: 9500, customers: 3, basis: "stripe", newPlans: { avgMonthlyCents: 15000, customers: 2 } })!).note));
+check("…when every customer is on the new plans, the average is theirs already: nothing is said twice", customerBreakEven(fr, { avgMonthlyCents: 15000, customers: 3, basis: "stripe", newPlans: { avgMonthlyCents: 15000, customers: 3 } })!.newPlans === null && !/new plans/.test(breakEvenWords(customerBreakEven(fr, { avgMonthlyCents: 15000, customers: 3, basis: "stripe", newPlans: { avgMonthlyCents: 15000, customers: 3 } })!).note));
+check("the headline follows the days: 12 days, a month and a half, 2½ months", breakEvenWords({ ...even, toGoDays: 12 }).value === "about 12 days" && breakEvenWords({ ...even, toGoDays: 45 }).value === "about a month and a half" && breakEvenWords({ ...even, toGoDays: 75 }).value === "about 2½ months");
+const evenBack = customerBreakEven(investorFigures({ ...realIn, paying: [{ ...A, paid: [{ date: "2026-10-17", cents: 79000 }] }, B, C, D] }), { avgMonthlyCents: 9500, customers: 3, basis: "stripe" })!;
+check("covered already: \"Paid back\", nothing left to count — and what a new one takes", evenBack.leftCents === 0 && evenBack.toGoDays === 0 && breakEvenWords(evenBack).value === "Paid back" && breakEvenWords(evenBack).label === "the customers counted have covered what they cost" && /One that keeps paying covers the whole \$600 it took to win them in about 6½ months from the first payment\.$/.test(breakEvenWords(evenBack).note), JSON.stringify(breakEvenWords(evenBack)));
+check("Stripe not read: the plan prices stand in, and the sentence says so", /\(4 subscriptions, at their plan prices — Stripe not read\)/.test(breakEvenWords(customerBreakEven(fr, { avgMonthlyCents: 7900, customers: 4, basis: "plan" })!).note));
+check("no banner without both halves: no average, nobody paying, or no customer counted yet", customerBreakEven(fr, null) === null && customerBreakEven(fr, { avgMonthlyCents: 0, customers: 0, basis: "stripe" }) === null && customerBreakEven(investorFigures(base), { avgMonthlyCents: 9500, customers: 2, basis: "stripe" }) === null);
 
 console.log(bad === 0 ? "\nAll investor model checks passed." : `\n${bad} investor model check(s) FAILED.`);
 process.exit(bad === 0 ? 0 : 1);

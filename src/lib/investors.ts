@@ -25,7 +25,8 @@ import { signupState, type SignupState } from "@/lib/traffic-live";
 import { TRAFFIC_SINCE, TRAFFIC_SINCE_MS, TRAFFIC_TZ } from "@/lib/traffic-visitor";
 import { fetchInvestorVisitors } from "@/lib/traffic-server";
 import { valueSignups } from "@/lib/trialProjectionRead";
-import { investorFigures, splitApart, launchDay, daysBetween, RETRY_DAYS, PLATFORMS, PLATFORM_LABEL, spendPeriods, addDays, type InvestorFigures, type ModelSettings, type PolicySpan, type SpendDay, type SpendPlatform, type SpendPeriod, type TrialCohort, type EndedTrial } from "@/lib/investorModel";
+import { isToolsSlug } from "@/lib/toolPlans/shared";
+import { investorFigures, splitApart, launchDay, daysBetween, RETRY_DAYS, PLATFORMS, PLATFORM_LABEL, spendPeriods, addDays, type InvestorFigures, type ModelSettings, type PolicySpan, type SpendDay, type SpendPlatform, type SpendPeriod, type TrialCohort, type EndedTrial, type SubscriptionAverage } from "@/lib/investorModel";
 import { cardlessKey } from "@/lib/trialState";
 import { readTrialPolicyHistory, signupTrialState } from "@/lib/trialPolicyServer";
 import { readSubscriptionPayments } from "@/lib/investorPayments";
@@ -341,6 +342,12 @@ export interface InvestorReport {
   /** RECURRING REVENUE — MRR AND ARR (2026-11-02, lib/investorRecurring): what Stripe bills today by the MRR rule,
    *  a day at a time back to the start day, and the pace ahead's inputs. null = neither Stripe nor the record read. */
   recurring: RecurringInput | null;
+  /** WHAT THE ADS' CUSTOMERS PAY A MONTH, ON AVERAGE (owner, 2026-12-03: "find out the average per subscription we
+   *  have right now, and keep updating it"): the customers the card days' ads brought and paying today — what Stripe
+   *  bills each a month (the MRR rule), worked out with every view, so a plan changed, a tool added or a customer gone
+   *  moves it at once. Stripe not read: their plan prices. null = none of them pays. The break-even on a customer
+   *  divides by it (lib/investorModel customerBreakEven). */
+  subscription: SubscriptionAverage | null;
   /** JOBS PAID WITH FINANCING (2026-10-28, lib/financing): Wisetack's payouts to JobFlex contractors — Payment rows
    *  provider WISETACK + PAID, all time, measured. The page shows the line only once there is one. */
   financed: { jobs: number; cents: number };
@@ -651,6 +658,7 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // account from the day it started paying (payRowOf) to the end of its last paid period. Ahead: the card days' pace.
   const subs = await subsRead;
   let recurring: RecurringInput | null = null;
+  let billedByOrg: Map<string, number> | null = null;
   if (subs) {
     const countedOrgs = new Set([...listed, ...listedBefore].map((r) => r.orgId));
     const mine = subs.rows.filter((x) => x.organizationId !== null && countedOrgs.has(x.organizationId));
@@ -662,6 +670,7 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     for (const x of mine) if (x.countsTowardMrr && isYearly(x.term) && x.currentPeriodEnd) yearEnds.set(x.organizationId!, dayIn(x.currentPeriodEnd));
     const billedNow = new Map<string, number>();
     for (const x of mine) if (x.countsTowardMrr) billedNow.set(x.organizationId!, (billedNow.get(x.organizationId!) ?? 0) + x.amountCents);
+    if (subs.stripeLive) billedByOrg = billedNow;
     // What an account is (or was, or will be after its trial) billed a month: its own subscription's, else its newest.
     const billOf = (r: (typeof rows)[number]) => {
       const own = mine.filter((x) => x.organizationId === r.orgId);
@@ -722,6 +731,18 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
       yearly,
     };
   }
+  // WHAT THE ADS' CUSTOMERS PAY A MONTH, ON AVERAGE: the card days' customers paying today, each at what Stripe bills
+  // it a month now; with Stripe not read, at its plan price. One not billed yet (a first charge still on its way) waits.
+  // Of them, the ones on the plans new sign-ups get today (Base + Tools, lib/toolPlans): what a customer won now pays.
+  const adsPaying = rows.filter((r) => r.state === "paying" && onCard(r));
+  const billedEach = billedByOrg ? adsPaying.map((r) => ({ cents: billedByOrg!.get(r.orgId) ?? 0, fresh: isToolsSlug(r.sub?.plan ?? "") })).filter((x) => x.cents > 0) : [];
+  const pricedEach = adsPaying.map((r) => ({ cents: values.get(r.orgId)?.monthlyCents ?? 0, fresh: isToolsSlug(r.sub?.plan ?? "") })).filter((x) => x.cents > 0);
+  const each = billedEach.length ? billedEach : pricedEach;
+  const mean = (xs: ReadonlyArray<{ cents: number }>) => Math.round(xs.reduce((a, x) => a + x.cents, 0) / xs.length);
+  const freshEach = each.filter((x) => x.fresh);
+  const subscription: SubscriptionAverage | null = each.length
+    ? { avgMonthlyCents: mean(each), customers: each.length, basis: billedEach.length ? "stripe" : "plan", newPlans: freshEach.length ? { avgMonthlyCents: mean(freshEach), customers: freshEach.length } : null }
+    : null;
   // What is kept apart, for the admin's page: the complimentary-only companies and the giveaway's ads since the start day.
   const apartDays = (insights?.apart?.days ?? []).filter((d) => d.date >= since && d.date <= today);
   const compAccounts = await db.organization.count({ where: { deletedAt: null, ...COMP_ONLY_ORG } }).catch(() => 0);
@@ -731,5 +752,5 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // The sales the page's cost took off: the card days' own, from the figures' first day.
   const oneTimeSales = oneTimeRead.sales.filter((x) => x.date >= cardSince && x.date <= today && !apartSet.has(x.date)).length;
   const oneTime = figures.unit.offsetCents > 0 ? { cents: figures.unit.offsetCents, sales: oneTimeSales } : null;
-  return { figures, settings, startDay: since, keptApart, oneTime, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
+  return { figures, settings, startDay: since, keptApart, oneTime, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, subscription, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
 }

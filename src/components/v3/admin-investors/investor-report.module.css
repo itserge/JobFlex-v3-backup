@@ -23,6 +23,13 @@
 .leadFacts b { font-size: 30px; font-weight: 900; letter-spacing: -.04em; line-height: 1; font-variant-numeric: tabular-nums; color: var(--rep-blue); }
 .lead[data-tone="late"] .leadFacts b { color: var(--rep-amber); }
 .leadFacts span { font: 600 11px/1.45 var(--rep-mono); letter-spacing: .04em; color: var(--rep-muted); }
+/* BREAK-EVEN ON A CUSTOMER (owner, 2026-12-03: "a green highlighted banner"): the band under the top figures — the
+   time in green, what it divides beside it, the sentence that spells it out. Green whatever the lead's own tone. */
+.breakEven { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin-top: 16px; padding: 14px 16px; background: #e9f4eb; background: color-mix(in srgb, var(--rep-green) 12%, #fff); border: 1px solid #b9d9bf; border: 1px solid color-mix(in srgb, var(--rep-green) 40%, #fff); border-left: 5px solid var(--rep-green); border-radius: 2px; }
+.breakEvenMain { display: grid; gap: 4px; min-width: 0; }
+.breakEvenMain b { font-size: 30px; font-weight: 900; letter-spacing: -.04em; line-height: 1; color: var(--rep-green); }
+.breakEvenMain span { font: 700 11px/1.45 var(--rep-mono); letter-spacing: .04em; color: var(--rep-soft); }
+.breakEven p { flex: 1 1 340px; min-width: 0; margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--rep-soft); }
 
 .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 2px solid var(--rep-ink); border-radius: 2px; background: #fff; }
 .kpi { display: grid; gap: 6px; align-content: start; padding: 14px 16px 15px; border-right: 1px solid var(--rep-line); min-width: 0; }
@@ -196,6 +203,8 @@
   .leadMore { font-size: 13.5px; }
   .leadFacts { gap: 10px 24px; }
   .leadFacts b { font-size: 24px; }
+  .breakEven { padding: 12px 12px; }
+  .breakEvenMain b { font-size: 24px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi { padding: 12px 14px; }
   .cohortBar { padding: 10px 12px; }
