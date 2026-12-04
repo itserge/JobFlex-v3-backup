@@ -112,6 +112,35 @@ export async function withoutBlocked(recipients: readonly string[], mailClass?: 
   return recipients.filter((r) => !blocked.has(normalizeEmail(r) ?? r.trim().toLowerCase()));
 }
 
+/** THE UNDELIVERABLE LIST (lib/mailBounce, 2026-12-02): the recipients whose address is known not to exist are left
+ *  out of every letter but one the person asked for (a code, a password reset — lib/mailBounceShared REQUESTED_KINDS).
+ *  Transactional letters too: a bill to an address that does not exist only comes back. A list that cannot be read
+ *  stops nothing (the letter goes as it would have). */
+export async function withoutBounced(recipients: readonly string[], kind?: EmailKind | null): Promise<string[]> {
+  const held = await heldAmong(recipients, kind);
+  return held.size ? recipients.filter((r) => !held.has(r)) : [...recipients];
+}
+
+/** The recipients (as given) this letter may not go to: their address does not exist (lib/mailBounce). A letter the
+ *  person asked for (a code, a password reset) and an invite are never held. An address that is only UNCONFIRMED is not
+ *  held (owner, 2026-12-02, the correction the same day): trial, payment and receipt letters keep reaching people who
+ *  have not opened the app since signing up; a dead one is caught by its first bounce. A list that cannot be read
+ *  holds nothing. */
+export async function heldAmong(recipients: readonly string[], kind?: EmailKind | null): Promise<Map<string, "bounce">> {
+  const out = new Map<string, "bounce">();
+  const { deliverableAmong, isRequestedKind } = await import("@/lib/mailBounceShared");
+  if (!recipients.length || isRequestedKind(kind)) return out;
+  try {
+    const { bouncedAmong } = await import("@/lib/mailBounce");
+    const bounced = await bouncedAmong(recipients);
+    const kept = new Set(deliverableAmong(recipients, new Set(bounced.keys()), kind));
+    for (const r of recipients) if (!kept.has(r)) out.set(r, "bounce");
+  } catch (err) {
+    console.warn("[email] the undeliverable list could not be read; sending as before:", err instanceof Error ? err.message : err);
+  }
+  return out;
+}
+
 export async function sendEmail(opts: {
   to: string | string[];
   subject: string;
@@ -153,16 +182,28 @@ export async function sendEmail(opts: {
     return { id: "qa-test-mode:skipped", skipped: true as const };
   }
 
+  // THE UNDELIVERABLE LIST (lib/mailBounce, 2026-12-02): an address that does not exist gets nothing it did not ask for.
+  // An unconfirmed address is NOT held (owner's correction, 2026-12-02): its first bounce puts it here.
+  const held = await heldAmong(recipients, opts.kind);
+  const deliverable = recipients.filter((r) => !held.has(r));
+  if (held.size) {
+    const gone = recipients.filter((r) => held.has(r));
+    console.info(`[email] not sent to ${gone.length} undeliverable address(es): "${opts.subject}" (${opts.kind ?? "other"})`);
+    await log(gone, { transport: "skipped", status: "skipped", providerId: "mail-bounce:skipped" });
+    if (!deliverable.length) return { id: "mail-bounce:skipped", skipped: true as const };
+    opts = { ...opts, to: deliverable };
+  }
+
   // THE DO-NOT-EMAIL LIST (lib/mailBlock, 2026-11-11): a listed address is left out of every marketing letter
   // (lib/mailBlockShared). A letter left with nobody is logged as skipped and returns a skip, never an error. A list
   // that cannot be read stops a marketing letter (it throws); a transactional one never reads it.
-  const kept = await withoutBlocked(recipients, opts.mailClass);
-  if (kept.length < recipients.length) {
+  const kept = await withoutBlocked(deliverable, opts.mailClass);
+  if (kept.length < deliverable.length) {
     if (!kept.length) {
-      await log(recipients, { transport: "skipped", status: "skipped", providerId: "mail-block:skipped" });
+      await log(deliverable, { transport: "skipped", status: "skipped", providerId: "mail-block:skipped" });
       return { id: "mail-block:skipped", skipped: true as const };
     }
-    await log(recipients.filter((r) => !kept.includes(r)), { transport: "skipped", status: "skipped", providerId: "mail-block:skipped" });
+    await log(deliverable.filter((r) => !kept.includes(r)), { transport: "skipped", status: "skipped", providerId: "mail-block:skipped" });
     opts = { ...opts, to: kept };
   }
   // From, Reply-To and the help line (lib/email/senders): JobFlex's own letters leave from no-reply@, their answers go
@@ -173,14 +214,16 @@ export async function sendEmail(opts: {
   // A PREVIEW DEPLOYMENT (2026-10-18, lib/emailPreviewGuard): the same Gmail
   // box as production, so only our own addresses (PREVIEW_EMAIL_ALLOW) get a
   // letter; anyone else is dropped, and a letter left with nobody is logged.
-  const previewTo = previewRecipients(recipients);
+  // Of the addresses still on the letter: the two lists above may have taken some off.
+  const remaining = Array.isArray(opts.to) ? opts.to : [opts.to];
+  const previewTo = previewRecipients(remaining);
   if (previewTo) {
     if (!previewTo.length) {
-      console.info(`[email] preview: not sent — "${opts.subject}" to ${recipients.length} address(es) outside PREVIEW_EMAIL_ALLOW`);
-      await log(recipients, { transport: "skipped", status: "skipped", providerId: "preview:skipped" });
+      console.info(`[email] preview: not sent — "${opts.subject}" to ${remaining.length} address(es) outside PREVIEW_EMAIL_ALLOW`);
+      await log(remaining, { transport: "skipped", status: "skipped", providerId: "preview:skipped" });
       return { id: "preview:skipped", skipped: true as const };
     }
-    if (previewTo.length < recipients.length) console.info(`[email] preview: "${opts.subject}" sent to ${previewTo.length} of ${recipients.length} address(es)`);
+    if (previewTo.length < remaining.length) console.info(`[email] preview: "${opts.subject}" sent to ${previewTo.length} of ${remaining.length} address(es)`);
     opts = { ...opts, to: previewTo };
   }
 

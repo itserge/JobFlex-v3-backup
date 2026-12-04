@@ -206,6 +206,14 @@ export const TRAFFIC_EVENTS = {
   // "error" with `reason` when it refuses. Fired by
   // auth-register-blueprint/register-content.tsx; the analyst alone reads it.
   signupStep1: "signup_step1",
+  // CONFIRMING THE ADDRESS AFTER THE MONEY (owner, 2026-12-02; components/v3/email-ribbon EmailConfirmSheet): the window
+  // shown, a code sent, the address confirmed, the address corrected in it, a code refused (`reason`). Never the
+  // address itself; `mandatory` (an unconfirmed address) or not (a bounced one, Settings), `state`.
+  emailConfirmShown: "email_confirm_shown",
+  emailConfirmCodeSent: "email_confirm_code_sent",
+  emailConfirmVerified: "email_confirm_verified",
+  emailConfirmChanged: "email_confirm_changed",
+  emailConfirmFailed: "email_confirm_failed",
   // WATCHING THE SIGN-UP FORM (owner, 2026-10-14: "we need to see in real
   // time what they're doing exactly, and at which point they leave — is it
   // our side?"). Fired by lib/signup-watch on /auth/register:
@@ -264,6 +272,14 @@ export const TRAFFIC_EVENTS = {
   deploySkew: "deploy_skew",
   sessionExpired: "session_expired",
   uploadTooLarge: "upload_too_large",
+  // THE COOKIE BANNER (owner, 2026-11-30; components/consent/cookie-banner.tsx): `cookie_banner_shown` once per
+  // browser when it opens by itself, `cookie_accept_all` and `cookie_essential_only` on the choice — each with `mode`
+  // (notice | optin) and `country` (two letters, from api/consent). Only where analytics is allowed at that moment:
+  // an opt-in country sends nothing before a yes, and "Essential only" is this browser's last event. The whole count
+  // — every country, refusals included — is the banner's own (lib/consentStats, Admin → Traffic).
+  cookieShown: "cookie_banner_shown",
+  cookieAccept: "cookie_accept_all",
+  cookieEssential: "cookie_essential_only",
 } as const;
 
 /** Events that come several per visit: the report's `raw` CTE leaves them out (lib/traffic-query). */

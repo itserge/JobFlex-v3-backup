@@ -337,7 +337,9 @@ export function roofReportData(input: RoofReportInput): RoofReportData {
   const add = (label: string, value: string | null | undefined) => {
     if (value) facts2.push({ label, value });
   };
-  add("Roofing now", CLASS_WORDS(main?.material ?? null));
+  // EagleView's word; else what the AI read off the cover photo, said as such (./photoMaterialRead)
+  const readOffPhoto = facts?.existingMaterialFrom === "photo" && facts.existingMaterial ? `${facts.existingMaterial} — read from the photo, check on site` : null;
+  add("Roofing now", readOffPhoto ?? CLASS_WORDS(main?.material ?? null));
   add("Condition", CLASS_WORDS(main?.conditionRating ?? null));
   add("Roof age", main?.roofAgeYears != null ? `About ${Math.round(main.roofAgeYears)} years` : null);
   add("Roof shape", CLASS_WORDS(main?.shape ?? null));

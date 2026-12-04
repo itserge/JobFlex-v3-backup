@@ -1873,6 +1873,17 @@
 .bp :global(.content .ptabs-row) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 16px; }
 .bp :global(.content .ptabs-row .ptabs) { margin-bottom: 0; }
 .bp :global(.content .ptabs-row .flt-drop) { margin-left: auto; }
+/* Type and Made with share the row's right end (audit WORK-009, 2026-11-30); on a phone they wrap under the tabs. */
+.bp :global(.content .ptabs-row .ptabs-drops) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-left: auto; min-width: 0; }
+.bp :global(.content .ptabs-row .ptabs-drops .flt-drop) { margin-left: 0; }
+.bp :global([data-tool]) { --fam: var(--muted); }
+.bp :global([data-tool="deck"]) { --fam: var(--tool-deck); }
+.bp :global([data-tool="roof"]) { --fam: var(--tool-roof); }
+.bp :global([data-tool="fence"]) { --fam: var(--tool-fence); }
+.bp :global([data-tool="hvac"]) { --fam: var(--tool-hvac); }
+.bp :global([data-tool="smart"]) { --fam: var(--tool-smart); }
+.bp :global([data-tool="video"]) { --fam: var(--tool-video); }
+.bp :global([data-tool="blueprint"]) { --fam: var(--tool-plan); }
 
 .bp :global(.content .pjob .pjob-title), .bp :global(.content .psheet .pjob-title) { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
 

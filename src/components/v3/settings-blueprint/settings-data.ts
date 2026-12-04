@@ -185,6 +185,28 @@ export function railKeyFor(raw: string | null | undefined): RailKey | undefined 
 /** Donor default `.kicker` text (matches the initially active rail item). */
 export const DEFAULT_RAIL: RailKey = 'account';
 
+/**
+ * THE OPEN PANE RIDES IN THE ADDRESS (audit brief 10, SET-005, 2026-12-01). Choosing a pane changed only the page's
+ * memory, so Settings → SmartBook → "Texting" → Back came home to Account. The pane (and Integrations' sub-tab) is now
+ * written with replaceState as `?tab=` (+ `&sub=`): Back and Forward land on it, a link to it can be shared, and a
+ * clean /dashboard/settings still opens Account. The legacy `?pane=` is dropped once a pane is picked; every other
+ * parameter (a one-time ?stripe= note) is left alone. Pure — the two Settings shells write what this returns.
+ */
+export function settingsPlaceSearch(search: string, rail: RailKey, sub?: SubTabKey): string {
+  const q = new URLSearchParams(search);
+  q.delete('pane');
+  q.set('tab', rail);
+  if (rail === 'integrations' && sub) q.set('sub', sub);
+  else q.delete('sub');
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+/** Which pane an address asks for — the same rule both shells open with. */
+export function settingsPaneOf(tab: string | null, sub: string | null, subKeys: ReadonlySet<string>, initialPane?: RailKey): RailKey {
+  return sub && subKeys.has(sub) ? 'integrations' : (railKeyFor(tab) ?? initialPane ?? DEFAULT_RAIL);
+}
+
 /* ------------------------------------------------------------------ */
 /* Account pane                                                        */
 /* ------------------------------------------------------------------ */
@@ -1017,7 +1039,10 @@ export const TEXTING_COPY = {
   saveMobile: 'Save',
   cancel: 'Cancel',
   stopTexts: 'Stop texts',
-  turnOn: 'Text this number',
+  // "Text this number" read like a one-off test text; it turns this person's alert texts on for what comes next
+  // (audit brief 09, 2026-11-30). Nothing is texted then — only a crew member's first welcome text with the STOP line.
+  turnOn: 'Turn their alerts on',
+  turnOnHelp: 'Starts texting this person the alerts ticked for them. No test text is sent now — a crew member gets one welcome text the first time.',
   theirMobile: (name: string) => `${name.split(' ')[0]}’s mobile`,
   typedInNote: 'They get a welcome text with the STOP line the moment you save — that text is their notice.',
   all: 'All',
@@ -1750,6 +1775,8 @@ export interface PaneProps {
   navigate: (rail: RailKey, sub?: SubTabKey) => void;
   /** Integrations only: the subtab the page wants open. */
   sub?: SubTabKey;
+  /** Integrations only: the person picked a subtab — the page writes it into the address (audit brief 10). */
+  onSub?: (sub: SubTabKey) => void;
   /** What an OAuth round trip came back with (?gmail= / ?stripe= / ?square=),
    *  shown once as a note on the tab it concerns. */
   notice?: OAuthNotice;

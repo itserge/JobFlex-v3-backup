@@ -27,7 +27,8 @@
 //   Edit proposal    → /dashboard/proposals/<id>            (the live editor)
 //   View public page → /portal/q/<publicId>                 (the client page)
 //   Duplicate        → duplicateProposal()
-//   Send to client   → sendProposal()
+//   Send to client   → the Send box (components/send/ProposalSendSheet, a React island) → sendProposal()
+//   Invoice          → the rail, then the preview (components/send/InvoicePreviewSheet) → sendInstallmentInvoice()
 //   Order materials  → the MaterialsSheet component, mounted as a React island
 //                      (the accepted card's chip; out of the row menu 2026-09-25)
 //   View on Zillow   → zillowSearchUrl(), precomputed per row on the server
@@ -40,16 +41,17 @@
 // a page turn); a filter, a keystroke or a single-row change repaints silently,
 // and a row that LEAVES does so alone through leaveRow.
 
-import { ensureCompanyName } from "@/components/company-name/company-name-gate";
 import { photoDataUrlForAction } from "@/lib/imageShrink";
 import {
   bulkDeleteProposals,
   duplicateProposal,
-  sendProposal,
   updateProposalStatus,
   uploadProposalPhoto,
 } from "@/actions/proposals";
-import { notifyPaymentReminder, setProposalReminders, sendInstallmentInvoice, getInvoiceOptions } from "@/actions/notify";
+import { notifyPaymentReminder, setProposalReminders, getInvoiceOptions } from "@/actions/notify";
+import { ProposalSendSheet, type ProposalSent } from "@/components/send/ProposalSendSheet";
+import { InvoicePreviewSheet, type InvoiceAsk, type InvoiceSent } from "@/components/send/InvoicePreviewSheet";
+import type * as React from "react";
 import { sendFinancingLink } from "@/actions/financing";
 import { markInstallmentPaid, unmarkInstallmentPaid, recordRemainingPayment } from "@/actions/installments";
 // The handheld surface's route-local read of the SAME book this page renders
@@ -63,7 +65,9 @@ import { MDL_EXIT_MS, closeMdl, openMdl } from "@/components/v3/blueprint-shell/
 import { mountIsland, type Island } from "@/components/v3/blueprint-shell/react-island";
 import { clientProposalUrl } from "@/lib/proposalLink";
 import { whoHtml } from "@/lib/team/who";
-import { familyCounts, kindWord, type WorkFamily } from "@/lib/proposalKind";
+import { familyCounts, kindWord, toolCounts, type ProposalTool, type WorkFamily } from "@/lib/proposalKind";
+import { proposalsPlaceSearch, readProposalsPlace, type ProposalsTab } from "@/lib/proposals/listPlace";
+import { billedShare } from "@/lib/paymentSchedule";
 import { renderCardC, type CardKit } from "./cards";
 import {
   PAGE_ACC,
@@ -80,7 +84,6 @@ import {
   payState,
   sendState,
   stageFacts,
-  statusAfterSend,
   type Chain,
 } from "./proposals-data";
 
@@ -199,6 +202,8 @@ export function initProposalsContent(
     filter: "ALL",
     /** The type bar's pick (2026-10-17): every tab, chip and figure narrows to one family of work. */
     kind: "ALL" as "ALL" | WorkFamily,
+    /** "Made with" (audit WORK-009, 2026-11-30): the tool that made it — Blueprint estimator, Smart Proposal… */
+    tool: "ALL" as "ALL" | ProposalTool,
     pageAll: 1,
     pageAcc: 1,
     pageDone: 1,
@@ -423,7 +428,13 @@ export function initProposalsContent(
    *  filtering this list; it was removed with the box rather than left as a
    *  filter nothing can set. */
   function book() {
-    return pstate.kind === "ALL" ? proposalsData : proposalsData.filter((p) => (p.kind?.family ?? "other") === pstate.kind);
+    return byTool(byKind(proposalsData));
+  }
+  function byKind(list: ProposalRow[]) {
+    return pstate.kind === "ALL" ? list : list.filter((p) => (p.kind?.family ?? "other") === pstate.kind);
+  }
+  function byTool(list: ProposalRow[]) {
+    return pstate.tool === "ALL" ? list : list.filter((p) => (p.kind?.tool ?? "manual") === pstate.tool);
   }
   /** WHAT KIND (2026-10-17, lib/proposalKind): a square in the work's colour and the work's one word (owner,
    *  2026-10-20: "Roof", the tool that made it only in the tooltip). Above the title on the row and the cards. */
@@ -441,17 +452,21 @@ export function initProposalsContent(
   function renderKinds() {
     const dd = $("#pKinds");
     if (!dd) return;
-    const fams = familyCounts(proposalsData.map((p) => ({ family: p.kind?.family ?? "other" })));
-    if (pstate.kind !== "ALL" && !fams.some((f) => f.key === pstate.kind)) pstate.kind = "ALL";
+    // Every family the book holds is listed; each count is under the "Made with" pick, so the two menus agree.
+    const everyFam = familyCounts(proposalsData.map((p) => ({ family: p.kind?.family ?? "other" })));
+    if (pstate.kind !== "ALL" && !everyFam.some((f) => f.key === pstate.kind)) pstate.kind = "ALL";
     const menu = $("#pKindsMenu");
-    if (fams.length < 2) {
+    if (everyFam.length < 2) {
       setKindsOpen(false);
       dd.hidden = true;
       if (menu) menu.innerHTML = "";
       return;
     }
     dd.hidden = false;
-    const all = { key: "ALL", label: "All types", count: proposalsData.length };
+    const under = byTool(proposalsData);
+    const facet = new Map(familyCounts(under.map((p) => ({ family: p.kind?.family ?? "other" }))).map((f) => [f.key, f.count]));
+    const fams = everyFam.map((f) => ({ ...f, count: facet.get(f.key) ?? 0 }));
+    const all = { key: "ALL", label: "All types", count: under.length };
     const now = pstate.kind === "ALL" ? all : fams.find((f) => f.key === pstate.kind) ?? all;
     const dot = (key: string) =>
       key === "ALL" ? '<i class="flt-dot flt-dot--none" aria-hidden="true"></i>' : '<i class="flt-dot" data-fam="' + key + '" aria-hidden="true"></i>';
@@ -477,6 +492,58 @@ export function initProposalsContent(
     if (!dd) return;
     dd.classList.toggle("open", open);
     dd.querySelector(".flt-drop-btn")?.setAttribute("aria-expanded", String(open));
+    if (open) setToolsOpen(false);
+  }
+  /** "Made with" beside Type (audit WORK-009, 2026-11-30): each tool the book holds, counted under the Type pick —
+   *  drawn only when proposals were made more than one way. */
+  function renderTools() {
+    const dd = $("#pTools");
+    if (!dd) return;
+    const everyTool = toolCounts(proposalsData.map((p) => ({ tool: p.kind?.tool ?? "manual" })));
+    if (pstate.tool !== "ALL" && !everyTool.some((t) => t.key === pstate.tool)) pstate.tool = "ALL";
+    const menu = $("#pToolsMenu");
+    if (everyTool.length < 2) {
+      setToolsOpen(false);
+      dd.hidden = true;
+      if (menu) menu.innerHTML = "";
+      return;
+    }
+    dd.hidden = false;
+    const under = byKind(proposalsData);
+    const facet = new Map(toolCounts(under.map((p) => ({ tool: p.kind?.tool ?? "manual" }))).map((t) => [t.key, t.count]));
+    const tools = everyTool.map((t) => ({ ...t, count: facet.get(t.key) ?? 0 }));
+    const all = { key: "ALL", label: "Any tool", count: under.length };
+    const now = pstate.tool === "ALL" ? all : tools.find((t) => t.key === pstate.tool) ?? all;
+    const dot = (key: string) => (key === "ALL" ? '<i class="flt-dot flt-dot--none" aria-hidden="true"></i>' : '<i class="flt-dot" data-tool="' + key + '" aria-hidden="true"></i>');
+    const face = dd.querySelector<HTMLElement>(".flt-face");
+    if (face) face.innerHTML = (now.key === "ALL" ? "Any" : dot(now.key) + esc(now.label)) + ' <span class="flt-n">' + now.count + "</span>";
+    dd.classList.toggle("is-set", pstate.tool !== "ALL");
+    if (menu) {
+      menu.innerHTML = [all, ...tools]
+        .map((t) => {
+          const sel = pstate.tool === t.key;
+          return (
+            '<button class="flt-item' + (sel ? " active" : "") + '" type="button" role="option" aria-selected="' + sel + '" data-t="' + t.key + '">' +
+            dot(t.key) + esc(t.label) + '<span class="flt-n">' + t.count + "</span></button>"
+          );
+        })
+        .join("");
+    }
+  }
+  function setToolsOpen(open: boolean) {
+    const dd = $("#pTools");
+    if (!dd) return;
+    dd.classList.toggle("open", open);
+    dd.querySelector(".flt-drop-btn")?.setAttribute("aria-expanded", String(open));
+    if (open) setKindsOpen(false);
+  }
+  /** The list's choices into the address (no navigation), so browser Back from an opened proposal lands here again
+   *  (audit WORK-009, lib/proposals/listPlace). Only while this sheet is the page on screen. */
+  function keepPlace() {
+    if (window.location.pathname.replace(/\/+$/, "") !== "/dashboard/proposals") return;
+    const page = pstate.tab === "accepted" ? pstate.pageAcc : pstate.tab === "completed" ? pstate.pageDone : pstate.pageAll;
+    const search = proposalsPlaceSearch(window.location.search, { tab: pstate.tab as ProposalsTab, kind: pstate.kind, tool: pstate.tool, status: pstate.filter, page });
+    if (search !== window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname + search + window.location.hash);
   }
   function filteredAll() {
     const base = book();
@@ -1030,7 +1097,9 @@ export function initProposalsContent(
               inst.status === "PAID"
                 ? "Paid"
                 : inst.pct
-                  ? inst.amount + "% of total"
+                  ? // The share it is billed at — "40% of contract · capped from 70%" when the last stage is capped
+                    // at what is left (audit brief 08, FIN-EST-001; lib/paymentSchedule billedShare).
+                    billedShare(inst.amount, instDollars(p, inst), p.contract ?? p.total).words
                   : inst.due
                     ? "due " + esc(inst.due)
                     : "";
@@ -1084,7 +1153,11 @@ export function initProposalsContent(
       '<div class="pjob-foot-l">' +
       // Real: the scheduling surface. An anchor, not a handler, so ⌘-click and
       // "open in new tab" behave — the same shape the Pressroom edition uses.
-      '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar"><svg class="ic"><use href="#i-cal"/></svg>Schedule</a>' +
+      // A sold job still waiting for a day (audit brief 05, 2026-11-30): its own "Ready to book" card on the Calendar,
+      // its first open times shown — the whole calendar opened before, and the card had to be found.
+      (p.placeJobId
+        ? '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar?place=' + encodeURIComponent(p.placeJobId) + '" title="Its card on the Calendar, with the first open times" data-place-job><svg class="ic"><use href="#i-cal"/></svg>Book a time</a>'
+        : '<a class="btn btn-ghost btn--sm" href="/dashboard/calendar"><svg class="ic"><use href="#i-cal"/></svg>Schedule</a>') +
       // Real (2026-09-13): invoice the outstanding balance on a chosen rail —
       // card, bank transfer, or the client's choice (the invoice dialog).
       '<button class="btn btn--accent btn--sm" type="button" data-act="invoice"' +
@@ -1275,6 +1348,7 @@ export function initProposalsContent(
   }
   function renderProposals(stagger = false) {
     renderKinds();
+    renderTools();
     renderKpis();
     renderTabCounts();
     renderChipCounts();
@@ -1290,6 +1364,7 @@ export function initProposalsContent(
    */
   function repaintExcept(acted: "all" | "acc" | "done") {
     renderKinds();
+    renderTools();
     renderKpis();
     renderTabCounts();
     renderChipCounts();
@@ -1749,6 +1824,11 @@ export function initProposalsContent(
   $("#pTabs")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLElement>(".ptab");
     if (!btn || btn.classList.contains("active")) return;
+    showTab(btn);
+    keepPlace();
+  });
+  /** One tab on screen: its button, its panel, its masthead; its rows arrive the first time it is shown. */
+  function showTab(btn: HTMLElement) {
     pstate.tab = btn.dataset.tab || "all";
     root.querySelectorAll<HTMLElement>("#pTabs .ptab").forEach((t) => t.classList.toggle("active", t === btn));
     $$(".ppanel").forEach((pn) => pn.classList.toggle("is-hidden", pn.dataset.panel !== pstate.tab));
@@ -1764,7 +1844,7 @@ export function initProposalsContent(
         pstate.tab === "accepted" ? $("#propStack") : pstate.tab === "completed" ? $("#doneStack") : $("#propTableBody");
       if (stack) staggerIn(Array.from(stack.querySelectorAll<HTMLElement>(".prow, .prow-pay, .pjob, .psheet")));
     }
-  });
+  }
   // Through `on` (2026-10-20): a raw listener outlived a re-mount (StrictMode's second mount in development),
   // and the two of them toggled the menu open and shut on one click.
   const kindsDd = $("#pKinds");
@@ -1786,17 +1866,47 @@ export function initProposalsContent(
     pstate.pageDone = 1;
     // Narrowing by type is a repaint, not a list arriving — silently, every panel and figure at once.
     renderProposals();
+    keepPlace();
+  });
+  const toolsDd = $("#pTools");
+  if (toolsDd) on(toolsDd, "click", (e) => {
+    const target = e.target as HTMLElement;
+    if (target.closest(".flt-drop-btn")) {
+      setToolsOpen(!$("#pTools")?.classList.contains("open"));
+      return;
+    }
+    const item = target.closest<HTMLElement>("[data-t]");
+    if (!item) return;
+    setToolsOpen(false);
+    $<HTMLButtonElement>("#pTools .flt-drop-btn")?.focus();
+    const t = (item.dataset.t || "ALL") as "ALL" | ProposalTool;
+    if (t === pstate.tool) return;
+    pstate.tool = t;
+    pstate.pageAll = 1;
+    pstate.pageAcc = 1;
+    pstate.pageDone = 1;
+    renderProposals();
+    keepPlace();
   });
   // The Type menu closes on a click anywhere else and on Escape (focus back on its button).
   on(document, "pointerdown", (e) => {
     const dd = $("#pKinds");
     if (dd?.classList.contains("open") && !dd.contains(e.target as Node)) setKindsOpen(false);
+    const tt = $("#pTools");
+    if (tt?.classList.contains("open") && !tt.contains(e.target as Node)) setToolsOpen(false);
   });
   on(document, "keydown", (e) => {
+    if ((e as KeyboardEvent).key !== "Escape") return;
     const dd = $("#pKinds");
-    if ((e as KeyboardEvent).key !== "Escape" || !dd?.classList.contains("open")) return;
-    setKindsOpen(false);
-    dd.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    if (dd?.classList.contains("open")) {
+      setKindsOpen(false);
+      dd.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    }
+    const tt = $("#pTools");
+    if (tt?.classList.contains("open")) {
+      setToolsOpen(false);
+      tt.querySelector<HTMLButtonElement>(".flt-drop-btn")?.focus();
+    }
   });
   $("#pChips")?.addEventListener("click", (e) => {
     const chip = (e.target as HTMLElement).closest<HTMLElement>("[data-f]");
@@ -1806,6 +1916,7 @@ export function initProposalsContent(
     root.querySelectorAll<HTMLElement>("#pChips [data-f]").forEach((c) => c.classList.toggle("active", c === chip));
     // A filter toggle is NOT a list arriving — it repaints silently.
     renderAll();
+    keepPlace();
   });
 
   on(document, "click", (e) => {
@@ -1816,7 +1927,6 @@ export function initProposalsContent(
     if (dismiss) {
       if (pstate.writing) return; // never interrupt a write already on the wire
       const which = dismiss.dataset.mdl;
-      if (which === "send") closeDlg("sendMdl");
       if (which === "del") closeDlg("delMdl");
       if (which === "inv") closeDlg("invMdl");
       if (which === "alert") closeDlg("alertMdl");
@@ -1900,6 +2010,7 @@ export function initProposalsContent(
         pstate.pageDone += d;
         renderDone(true);
       }
+      keepPlace();
       return;
     }
 
@@ -2112,165 +2223,113 @@ export function initProposalsContent(
     syncInvoiceOptions();
     openDlg("invMdl");
   }
+  // THE RAIL OPENS THE PREVIEW, NOT THE SEND (owner, 2026-11-28: "when sending an invoice show a preview before"). The
+  // preview sheet (components/send/InvoicePreviewSheet, a React island) shows the email and the text, takes a ready
+  // message, and sends; Back comes back to this choice.
   for (const [id, method] of [["#invCard", "card"], ["#invBank", "bank"], ["#invAny", "any"]] as const) {
     const btn = $<HTMLButtonElement>(id);
     if (!btn) continue;
     on(btn, "click", () => {
       if (pstate.writing || !invCtx) return;
-      void sendInvoiceNow(method, btn);
+      openInvoicePreview(method);
     });
   }
-  async function sendInvoiceNow(method: "card" | "bank" | "any", btn: HTMLButtonElement) {
-    if (!invCtx) return;
-    pstate.writing = true;
-    btn.disabled = true;
-    setDlgError("#invErr", null);
-    try {
-      const r = await sendInstallmentInvoice(invCtx.proposalId, invCtx.installmentId, method);
-      if (!r.ok) {
-        setDlgError("#invErr", r.error ?? "Couldn't send the invoice.");
-        return;
-      }
-      closeDlg("invMdl");
-      // The stage says it went (Installment.invoiceSentAt, stamped by sendInvoice) on the row and the card.
-      const p = byId(invCtx.proposalId);
-      const stage = p?.inst?.find((i) => i.id === invCtx?.installmentId);
-      if (stage) {
-        stage.invoiced = "just now";
-        stage.invoiceVia = method;
-        renderAll();
-        renderAccepted();
-      }
-      showAlert(
-        "Invoice sent",
-        `${fmtCents(r.amount)} — ${r.label}. Email ${r.email}, text ${r.sms}. The client pays from the link${method === "bank" ? " or by bank transfer using the details in the email" : ""}.`,
-      );
-    } catch (err) {
-      setDlgError("#invErr", actionError(err));
-    } finally {
-      pstate.writing = false;
-      btn.disabled = false;
-      syncInvoiceOptions();
-    }
+  let invIsland: Island<React.ComponentProps<typeof InvoicePreviewSheet>> | null = null;
+  let invProps: React.ComponentProps<typeof InvoicePreviewSheet> = { ask: null, onClose: closeInvoicePreview, onSent: invoiceSent, onBack: backToRails };
+  function renderInvoicePreview() {
+    const host = $("#pInvHost");
+    if (!host) return;
+    if (!invIsland) invIsland = mountIsland(host, InvoicePreviewSheet, invProps);
+    else invIsland.update(invProps);
   }
+  function openInvoicePreview(method: "card" | "bank" | "any") {
+    if (!invCtx) return;
+    closeDlg("invMdl");
+    invProps = { ...invProps, ask: { proposalId: invCtx.proposalId, installmentId: invCtx.installmentId, method } };
+    renderInvoicePreview();
+  }
+  function closeInvoicePreview() {
+    invProps = { ...invProps, ask: null };
+    renderInvoicePreview();
+  }
+  function backToRails() {
+    closeInvoicePreview();
+    setDlgError("#invErr", null);
+    syncInvoiceOptions();
+    openDlg("invMdl");
+  }
+  function invoiceSent(r: InvoiceSent, ask: InvoiceAsk) {
+    closeInvoicePreview();
+    // The stage says it went (Installment.invoiceSentAt, stamped by sendInvoice) on the row and the card.
+    const p = byId(ask.proposalId);
+    const stage = p?.inst?.find((i) => i.id === ask.installmentId);
+    if (stage) {
+      stage.invoiced = "just now";
+      stage.invoiceVia = ask.method;
+      renderAll();
+      renderAccepted();
+    }
+    showAlert(
+      "Invoice sent",
+      `${fmtCents(r.amount)} — ${r.label}. Email ${r.email}, text ${r.sms}. The client pays from the link${ask.method === "bank" ? " or by bank transfer using the details in the email" : ""}.`,
+    );
+  }
+  disposers.push(() => {
+    invIsland?.destroy();
+    invIsland = null;
+  });
 
+  // THE SEND BOX (owner, 2026-11-28) — components/send/ProposalSendSheet, a React island: the address (written onto
+  // the client record by the send, as the old dialog did since 2026-10-13), what changed since the client last saw it,
+  // "ask them to accept the update" for one they had accepted, a ready message or their own words, and the email
+  // itself. The sheet sends; this module only updates the row.
+  let sendIsland: Island<React.ComponentProps<typeof ProposalSendSheet>> | null = null;
+  let sendProps: React.ComponentProps<typeof ProposalSendSheet> = { open: false, target: null, onClose: closeSend, onSent: proposalSent };
+  function renderSend() {
+    const host = $("#pSendHost");
+    if (!host) return;
+    if (!sendIsland) sendIsland = mountIsland(host, ProposalSendSheet, sendProps);
+    else sendIsland.update(sendProps);
+  }
   function promptSend(p: ProposalRow) {
     sendId = p.id;
-    const title = $("#sendTitle");
-    if (title) title.textContent = p.sentAgo ? `Send "${p.title}" again` : `Send "${p.title}"`;
-    // THE BOX TAKES AN ADDRESS (owner, 2026-10-13: "the email is set and it
-    // doesn't appear — make it work to send"). It used to be locked, because
-    // the send read only the client record; sendProposal now writes what is
-    // typed here onto that record first (or makes the client, for a proposal
-    // that has none), so the box is honest.
-    const unassigned = !p.clientId;
-    const nameRow = $("#sendNameRow");
-    nameRow?.classList.toggle("is-hidden", !unassigned);
-    const name = $<HTMLInputElement>("#sendName");
-    if (name) name.value = "";
-    const email = $<HTMLInputElement>("#sendEmail");
-    if (email) {
-      email.value = p.clientEmail ?? "";
-      email.placeholder = "client@example.com";
-      email.disabled = false;
-    }
-    syncSendNote();
-    setDlgError("#sendErr", null);
-    pstate.writing = false;
-    openDlg("sendMdl");
-    // Straight to the first empty box.
-    after(50, () => {
-      const first = unassigned && name && !name.value ? name : email && !email.value ? email : null;
-      first?.focus();
-    });
+    sendProps = {
+      ...sendProps,
+      open: true,
+      target: { id: p.id, title: p.title, clientId: p.clientId ?? null, clientName: p.clientId ? p.client : null, clientEmail: p.clientEmail ?? null },
+    };
+    renderSend();
   }
-  /** The line under the boxes and the button's words follow what is typed. */
-  function syncSendNote() {
+  function closeSend() {
+    sendProps = { ...sendProps, open: false };
+    renderSend();
+  }
+  function proposalSent(r: ProposalSent) {
     const p = byId(sendId);
+    closeSend();
     if (!p) return;
-    const typed = ($<HTMLInputElement>("#sendEmail")?.value ?? "").trim();
-    const note = $("#sendNote");
-    const changed = Boolean(p.clientId && p.clientEmail && typed && typed.toLowerCase() !== p.clientEmail.toLowerCase());
-    const line = !typed
-      ? p.clientId
-        ? `${p.client} has no email on file. Add it here and it is saved on their client record — or leave it empty to mark the proposal sent without an email.`
-        : "This proposal has no client yet. Add their name and email — they are added to your clients and the proposal is filed under them."
-      : changed
-        ? `This also changes ${p.client}'s email on their client record.`
-        : !p.clientEmail
-          ? p.clientId
-            ? `Saved on ${p.client}'s client record, then sent.`
-            : "Added to your clients, then sent."
-          : "";
-    if (note) {
-      note.textContent = line;
-      note.classList.toggle("is-hidden", !line);
+    p.status = r.status;
+    p.sentAgo = "just now";
+    p.updated = "just now";
+    if (r.clientId) {
+      p.clientId = r.clientId;
+      if (r.client) p.client = r.client;
     }
-    setSaving($("#sendOk"), false, "", typed ? "Send proposal" : "Mark as sent");
+    p.clientEmail = r.to ?? p.clientEmail;
+    syncAllAfterChange(p.id);
+    // Say it went (owner, 2026-09-26) — the row's stamp alone was easy to miss.
+    const updated = r.change === "discount" || r.change === "updated";
+    showAlert(
+      r.to ? (updated ? "Update sent" : "Proposal sent") : "Marked as sent",
+      r.to
+        ? `"${p.title}" is on its way to ${r.to}.${r.reopened ? " It waits for their OK again — the earlier acceptance is kept in the history." : ""}`
+        : "No email went out — there is no client email. Add one and send it again, or share the client link.",
+    );
   }
-  for (const sel of ["#sendEmail", "#sendName"]) {
-    const box = $(sel);
-    if (box) {
-      on(box, "input", () => syncSendNote());
-      on(box, "keydown", (e) => {
-        if ((e as KeyboardEvent).key === "Enter" && !pstate.writing) {
-          e.preventDefault();
-          void confirmSend();
-        }
-      });
-    }
-  }
-  const sendOk = $("#sendOk");
-  if (sendOk) {
-    on(sendOk, "click", () => {
-      if (pstate.writing) return;
-      void confirmSend();
-    });
-  }
-  async function confirmSend() {
-    const p = byId(sendId);
-    if (!p) return;
-    const email = ($<HTMLInputElement>("#sendEmail")?.value ?? "").trim();
-    const name = ($<HTMLInputElement>("#sendName")?.value ?? "").trim();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setDlgError("#sendErr", "That email address doesn't look right — check it and try again.");
-      return;
-    }
-    // A new client needs a name; one already on file by this email is found by the server.
-    // The first send to a client names the business first (lib/orgName).
-    if (!(await ensureCompanyName())) return;
-    setDlgError("#sendErr", null);
-    pstate.writing = true;
-    setSaving($("#sendOk"), true, email ? "Sending…" : "Saving…", "");
-    try {
-      const r = await sendProposal(p.id, email ? { email, name } : undefined);
-      p.status = statusAfterSend(p.status);
-      p.sentAgo = "just now";
-      p.updated = "just now";
-      if (r.clientId) {
-        p.clientId = r.clientId;
-        if (r.client) p.client = r.client;
-      }
-      p.clientEmail = r.to ?? p.clientEmail;
-      pstate.writing = false;
-      setSaving($("#sendOk"), false, "", "Send proposal");
-      closeDlg("sendMdl");
-      syncAllAfterChange(p.id);
-      // Say it went (owner, 2026-09-26) — the row's stamp alone was easy to miss.
-      showAlert(
-        r.to ? "Proposal sent" : "Marked as sent",
-        r.to
-          ? `"${p.title}" is on its way to ${r.to}.`
-          : "No email went out — there is no client email. Add one and send it again, or share the client link.",
-      );
-    } catch (err) {
-      pstate.writing = false;
-      syncSendNote();
-      // sendProposal refuses BEFORE writing when the provider fails, so the
-      // proposal is genuinely still unsent — say so instead of closing.
-      setDlgError("#sendErr", actionError(err));
-    }
-  }
+  disposers.push(() => {
+    sendIsland?.destroy();
+    sendIsland = null;
+  });
 
   let delId: string | null = null;
   function promptDelete(p: ProposalRow) {
@@ -2630,8 +2689,21 @@ export function initProposalsContent(
   }
 
   // ================= INITIALIZATION =================
+  // Where the list was left (audit WORK-009): the address's tab, Type, Made with, status and page. A page past the
+  // end is clamped by the pagers to the last one there is, and the address follows.
+  const cameTo = readProposalsPlace(window.location.search);
+  pstate.kind = cameTo.kind;
+  pstate.tool = cameTo.tool;
+  pstate.filter = cameTo.status;
+  root.querySelectorAll<HTMLElement>("#pChips [data-f]").forEach((c) => c.classList.toggle("active", c.dataset.f === pstate.filter));
+  if (cameTo.tab === "accepted") pstate.pageAcc = cameTo.page;
+  else if (cameTo.tab === "completed") pstate.pageDone = cameTo.page;
+  else pstate.pageAll = cameTo.page;
   renderProposals();
   pstate.revealed.all = true;
+  const cameTab = cameTo.tab === "all" ? null : root.querySelector<HTMLElement>(`#pTabs .ptab[data-tab="${cameTo.tab}"]`);
+  if (cameTab) showTab(cameTab);
+  keepPlace();
 
   // The mobile nav drawer and FLUID SCALE belong to the persistent chrome and
   // now live in components/v3/blueprint-shell/shell-behavior.ts.

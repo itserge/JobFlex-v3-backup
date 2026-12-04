@@ -27,7 +27,9 @@ import { customPriceCents, normalizeCustomPages } from "@/lib/customPlan";
 import { CARD_EXPAND, expandedCustomer, NO_CARD, paymentCardOf, paymentCardsFor, type PaymentCard } from "@/lib/paymentCard";
 import { planLine } from "@/lib/deckAddon";
 import { isToolsSlug, parseToolsRecord, planIdOfKind } from "@/lib/toolPlans/shared";
-import { catalogToolsLines, lineMonthlyCents, toolsRowParts, type ToolsLine } from "@/lib/toolPlans/numbers";
+import { monthOfTerm, sharedTerm, termMonths, type BillingTerm } from "@/lib/yearlyPlans";
+import { yearlyPriceIds } from "@/lib/priceInterval";
+import { catalogToolsLines, lineMonthlyCents, toolsRowParts, yearlyToolsLines, type ToolsLine } from "@/lib/toolPlans/numbers";
 import { namedPlanParts, planPartsLabel, type PlanParts } from "@/lib/planParts";
 import { readToolCatalog } from "@/lib/toolPlans/prices";
 import { baseCode } from "@/lib/promoDiscount";
@@ -78,6 +80,12 @@ export interface SubscriberRow extends BillingFacts {
    *  (lib/toolPlans/numbers). From Stripe's items when Stripe was read, else at the catalog's prices (fromRecord);
    *  absent on a Classic row and on a row that bills nothing (a grant, an unconfirmed record). */
   toolsLines?: ToolsLine[] | null;
+  /** WHAT IT IS BILLED BY (2026-12-02, lib/yearlyPlans): every `count` `interval`s — a yearly plan is paid up front
+   *  and `amountCents` is a twelfth of its year's bill. Null or absent when nothing names one term (lines that do not
+   *  share one, a Classic row priced from the catalog, a grant, a record Stripe did not return). */
+  term?: BillingTerm | null;
+  /** One whole term's bill after the standing discount — for a yearly plan, what was paid up front. 0 without a term. */
+  termCents?: number;
 }
 
 export interface SubscribersData {
@@ -544,7 +552,13 @@ async function fromStripe(withCards: boolean): Promise<SubscribersData> {
     const priceable = recurringItems.filter((i) => i.price?.unit_amount != null);
     const gross = priceable.reduce((a, i) => a + monthlyCentsFor(i.price, i.quantity ?? 1), 0);
     const discount = standingDiscount(sub, cust, coupons);
-    const amountCents = afterDiscount(gross, currency, discount);
+    // THE TERM (2026-12-02, lib/yearlyPlans): what the lines are billed by, and one whole term's bill. A plan billed
+    // by the year is paid up front and counts as a twelfth of that bill each month (monthlyCentsFor above).
+    const term = sharedTerm(recurringItems.map((i) => ({ interval: i.price?.recurring?.interval, count: i.price?.recurring?.interval_count })));
+    const termCents = term ? afterDiscount(priceable.reduce((a, i) => a + (i.price?.unit_amount ?? 0) * (i.quantity ?? 1), 0), currency, discount) : 0;
+    // A fixed-amount coupon comes off each BILL. On a term that is not one month — a year, above all — that is once a
+    // term, so the month's worth is the term's bill after it, spread over the term; never the whole coupon off a month.
+    const amountCents = term && termMonths(term) !== 1 && discount?.coupon.amount_off ? monthOfTerm(termCents, term) : afterDiscount(gross, currency, discount);
     const pricedBy: PricedBy =
       priceable.length === 0
         ? "none"
@@ -612,6 +626,8 @@ async function fromStripe(withCards: boolean): Promise<SubscribersData> {
       card: cardBook ? (cardBook.has(sub.id) ? cardBook.get(sub.id)! : paymentCardOf(sub, cust)) : null,
       onFree: isFreeRecord(status, recordBySubId.get(sub.id), sub.id),
       toolsLines,
+      term,
+      termCents,
     };
   });
 
@@ -754,6 +770,9 @@ async function fromRecord(
     getMonthlyCentsBySlugUpper(),
     getPlanNamesBySlug(),
   ]);
+  // Which of the rows' prices are yearly ones, from the record alone (lib/priceInterval): the newer plans' prices are not
+  // in the ledger read above, and a yearly shop must not read at its monthly list price.
+  const yearlyIds = await yearlyPriceIds(priceIds);
 
   const attrBySub = new Map(attributions.map((a) => [a.stripeSubscriptionId, a]));
   const priceById = new Map(planPrices.map((p) => [p.stripePriceId, p]));
@@ -784,15 +803,23 @@ async function fromRecord(
     let pricedBy: PricedBy = "none";
     let currency = primaryCurrency;
     let toolsLines: ToolsLine[] | null = null;
+    let term: BillingTerm | null = null;
+    let termCents = 0;
     const priceRow = r.stripePriceId ? priceById.get(r.stripePriceId) : undefined;
     if (priceRow) {
       amountCents = monthlyCentsFromPlanPrice(priceRow.unitAmountCents, priceRow.interval);
       currency = priceRow.currency.toLowerCase();
       pricedBy = "price-row";
+      term = { interval: priceRow.interval.toUpperCase() === "YEAR" ? "year" : "month", count: 1 };
+      termCents = priceRow.unitAmountCents;
     } else if (isToolsSlug(r.plan) && toolsCatalog) {
-      // The plan, the main tool, the tools on its bill and the extra people, at the prices in force — monthly list
-      // prices, so a yearly shop is overstated exactly as a yearly Classic row priced from the catalog is ("catalog").
+      // The plan, the main tool, the tools on its bill and the extra people, at the prices in force ("catalog"). The
+      // list prices are monthly; a shop billed by the year pays ten months' price for the twelve, up front, and counts
+      // as a twelfth of that, line by line (yearlyToolsLines) — its price is a remembered yearly one (lib/priceInterval).
       toolsLines = catalogToolsLines(toolsRecordByOrg.get(r.organizationId) ?? null, r.plan, toolsCatalog);
+      term = { interval: r.stripePriceId && yearlyIds.has(r.stripePriceId) ? "year" : "month", count: 1 };
+      if (term.interval === "year") toolsLines = yearlyToolsLines(toolsLines);
+      termCents = toolsLines.reduce((n, l) => n + l.unitCents * l.quantity, 0);
       amountCents = toolsLines.reduce((n, l) => n + lineMonthlyCents(l), 0);
       pricedBy = "catalog";
     } else {
@@ -807,6 +834,8 @@ async function fromRecord(
       amountCents = 0;
       pricedBy = "none";
       toolsLines = null;
+      term = null;
+      termCents = 0;
     }
 
     const mrrExcludedFor: MrrExclusion =
@@ -855,6 +884,8 @@ async function fromRecord(
       card: null, // Stripe was not read
       onFree: onFreePlan(r),
       toolsLines,
+      term,
+      termCents,
     };
   });
 

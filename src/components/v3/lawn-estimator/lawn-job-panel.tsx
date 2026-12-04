@@ -141,6 +141,8 @@ export function JobPanel(props: {
   clearingRead: ClearingRead | null;
   stateCode: string | null;
   ownRate: boolean;
+  /** The quick estimate (no map): the empty hints say to pick a size or type the square feet, not to draw. */
+  quick?: boolean;
 }) {
   const { w, jobType, quote, chosen, lines, totals, options, setOptions } = props;
   const services = quote ? [...quote.services].sort((a, b) => lead(a.id) - lead(b.id)) : [];
@@ -156,7 +158,7 @@ export function JobPanel(props: {
           {t === "once" ? <Zap size={15} aria-hidden="true" /> : <Repeat size={15} aria-hidden="true" />}
           {t === "once" ? w.once : w.plan}
         </span>
-        <span className={s.jobLine}>{disabled && t === "plan" && props.canOnce ? w.planNeedsGrass : t === "once" ? w.onceLine : w.planLine}</span>
+        <span className={s.jobLine}>{disabled && t === "plan" && props.canOnce ? (props.quick ? w.planNeedsGrassQuick : w.planNeedsGrass) : t === "once" ? w.onceLine : w.planLine}</span>
         {disabled ? null : t === "once" ? (
           <>
             <span className={s.jobPrice} data-lawn-job-price="once">
@@ -193,7 +195,7 @@ export function JobPanel(props: {
         </div>
         {!jobType || !quote ? (
           <p className={s.note} data-lawn-pick-job>
-            {props.canOnce ? w.pickJobHint : w.nothingYet}
+            {props.canOnce ? w.pickJobHint : props.quick ? w.nothingYetQuick : w.nothingYet}
           </p>
         ) : (
           <>

@@ -1,0 +1,215 @@
+// The Operator's board (lib/assistant/board, 2026-12-03 — the owner's two demos of the screen that is to be the App
+// Store app: "when the results coming back it should show as well, and offer to open it, actual proposal or deck or
+// anything"). The conversation read as tasks — the pure part: which lines start a card and which answer one, a card's
+// state and colour from its change, what it offers to open (the records the answer names, the ones its words mention
+// first) and the next step; the notes a reply is kept with (shared packMeta / metaOf); and the glue read from the
+// source: the engine keeps those notes with every reply, the screen is a platform admin's, and it never pretends to
+// pause a request.
+//
+//   npx --no-install tsx --tsconfig tsconfig.json qa/tests/logic/assistant-board.check.ts
+import "../_lib/_server-only";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { boardFrom, cardText, countLine, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
+import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
+import { EMPTY_TURN, takeEvent } from "../../../src/lib/assistant/stream";
+import { APP_HREF, CLASSIC_HREF, MOBILE_HREF, operatorHref } from "../../../src/components/v3/assistant/events";
+
+let bad = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => {
+  if (!ok) bad++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail !== "" ? ` — ${JSON.stringify(detail)}` : ""}`);
+};
+const src = (rel: string) => readFileSync(join(__dirname, "../../../", rel), "utf8");
+
+const NOW = new Date("2026-12-03T18:00:00.000Z");
+const at = (min: number) => new Date(NOW.getTime() - min * 60_000).toISOString();
+const rec = (kind: WorkItem["kind"], id: string, label: string): WorkItem => ({ kind, id, label, at: at(5) });
+let n = 0;
+const msg = (direction: "IN" | "OUT", body: string, min: number, more: Partial<FeedMessage> = {}): FeedMessage => ({ id: `m${++n}`, direction, body, createdAt: at(min), action: null, ...more });
+const action = (tool: string, status: FeedAction["status"], more: Partial<FeedAction> = {}): FeedAction => ({ id: `a-${tool}-${status}`, tool, status, readback: `Read back: ${tool}.`, result: null, createdAt: at(9), facts: [], progress: null, link: null, records: [], ...more });
+const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): AssistantFeed => ({ messages, awaiting, usage: { used: 3, limit: 300 }, lang: "en-US" });
+
+// ── a reply's notes ──
+{
+  const packed = packMeta({ records: [rec("proposal", "p1", "Smith roof replacement"), rec("client", "c1", "Dana Smith")], tools: ["find", "find", "open_proposals"], ms: 1234.6 });
+  const back = metaOf(packed, at(1));
+  check("a reply's notes are kept as names, ids, tools and a time — and read back the same", back !== null && back.records.length === 2 && back.records[0].id === "p1" && back.records[0].label === "Smith roof replacement" && back.records[0].at === at(1), back);
+  check("…a tool is noted once, the time in whole milliseconds", back?.tools.join() === "find,open_proposals" && back?.ms === 1235);
+  check("nothing to keep is kept as nothing", packMeta({ records: [], tools: [], ms: null }) === null && packMeta({}) === null);
+  check("at most eight records and twelve tools are kept", (metaOf(packMeta({ records: Array.from({ length: 20 }, (_, i) => rec("client", `c${i}`, `Client ${i}`)), tools: Array.from({ length: 30 }, (_, i) => `t${i}`) }), at(0))?.records.length ?? 0) === 8 && (metaOf(packMeta({ tools: Array.from({ length: 30 }, (_, i) => `t${i}`) }), at(0))?.tools.length ?? 0) === 12);
+  check("notes that are not of the shape are left out, never thrown on", metaOf("not json", at(0)) === null && metaOf(null, at(0)) === null && metaOf(JSON.stringify({ records: [{ kind: "invoice", id: "x" }, { kind: "client" }, { kind: "client", id: "c9", label: 5 }], tools: "find", ms: -4 }), at(0))?.records.length === 1);
+  check("…an id too long to be one of ours is left out", metaOf(JSON.stringify({ records: [{ kind: "client", id: "x".repeat(80), label: "A" }] }), at(0))?.records.length === 0);
+}
+
+// ── words ──
+{
+  check("a card's text has no link and no tap prompt (it has its own buttons)", cardText("Sent to Dana. Open it: https://www.jobflex.app/dashboard/proposals/abc123 Tap Do it to go ahead, or Cancel.") === "Sent to Dana.", cardText("Sent to Dana. Open it: https://www.jobflex.app/dashboard/proposals/abc123 Tap Do it to go ahead, or Cancel."));
+  check("…the PIN prompt and the texting prompts go too", cardText("Pay $500 to Ace Plumbing? Enter your PIN and tap Do it, or Cancel.") === "Pay $500 to Ace Plumbing?" && cardText("Send it? Reply YES to do it, or NO.") === "Send it?");
+  check("the first sentence is the card's face — a price's point or a time's is not its end", firstLine("You collected $12,480.50 last month. Three invoices are still open.") === "You collected $12,480.50 last month." && firstLine("Tomorrow: 9:30 a.m. site visit at Lee's, then the Smith roof. Mike's crew is on both.") === "Tomorrow: 9:30 a.m. site visit at Lee's, then the Smith roof.", firstLine("Tomorrow: 9:30 a.m. site visit at Lee's, then the Smith roof. Mike's crew is on both."));
+  check("…a long one is cut at a word, with an ellipsis", firstLine("word ".repeat(80)).length <= 151 && firstLine("word ".repeat(80)).endsWith("…"));
+  check("their words as a title: one line, a capital, no full stop, cut at a word", titleOf("  send the smith proposal.  ") === "Send the smith proposal" && titleOf("how much did we make last month and who still owes us money and what is on the calendar for tomorrow").endsWith("…") && titleOf("how much did we make last month and who still owes us money and what is on the calendar for tomorrow").length <= 65);
+  check("how long it took, in words", tookWords(700) === "0.7 s" && tookWords(1650) === "1.7 s" && tookWords(125_000) === "2 min" && tookWords(null) === "");
+}
+
+// ── which lines are answers ──
+{
+  check("a tap on Do it or Cancel is an answer, not a request", isAnswerLine("Do it") && isAnswerLine("Do it (with PIN)") && isAnswerLine("Cancel") && isAnswerLine("yes") && isAnswerLine("the first one"));
+  check("…a request is not", !isAnswerLine("Send the Smith proposal") && !isAnswerLine("What's on tomorrow?") && !isAnswerLine("no, make it Friday at nine"));
+  check("…and a bare yes with nothing to answer is a request, as the engine takes it", !isAnswerLine("send it", false) && !isAnswerLine("yes", false) && isAnswerLine("Do it", false) && isTapLine("Cancel") && !isTapLine("yes"));
+}
+
+// ── what a card offers to open ──
+{
+  const records = [rec("proposal", "p1", "Lee fence"), rec("proposal", "p2", "Smith roof replacement"), rec("client", "c1", "Dana Smith"), rec("visit", "v1", "Site visit")];
+  const opens = opensFor(records, "The Smith roof replacement proposal is $18,400, sent Monday.", ["find"]);
+  check("the record the answer's own words name comes first", opens[0].href === "/dashboard/proposals/p2" && opens[0].label === "Open proposal" && opens[0].name === "Smith roof replacement", opens[0]);
+  check("…then the others, each on its own page", opens.map((o) => o.href).join() === "/dashboard/proposals/p2,/dashboard/proposals/p1,/dashboard/clients/c1,/dashboard/calendar", opens.map((o) => o.href));
+  check("…and only that one is what the answer is about", opens[0].about === true && opens.slice(1).every((o) => !o.about));
+  const list = opensFor([rec("proposal", "p1", "Lee fence"), rec("proposal", "p2", "Smith roof replacement")], "Two proposals are waiting.", ["open_proposals"], null, "proposal");
+  check("a list is about none of them: the list's own page comes first, then each record", list[0].href === "/dashboard/proposals" && list[0].kind === "page" && list.length === 3 && list.every((o) => !o.about), list.map((o) => o.href));
+  check("…and no next step guesses at one of them", nextFor({ state: "done", kind: "proposal", asked: "how many proposals are waiting", action: null, opens: list }).length === 0);
+  check("every kind of record has a page", opensFor([rec("lead", "l1", "A"), rec("job", "j1", "B"), rec("project", "pr1", "C"), rec("worker", "w1", "D")], null, []).map((o) => o.href).join() === "/dashboard/leads/l1,/dashboard/jobs/j1,/dashboard/projects/pr1,/dashboard/workers/w1");
+  check("a plain look-up with no record opens the page it is about", opensFor([], "Two visits tomorrow.", ["schedule"])[0]?.href === "/dashboard/calendar" && opensFor([], null, ["money"])[0]?.label === "Open financials" && opensFor([], null, ["open_proposals"])[0]?.href === "/dashboard/proposals");
+  check("what a change made is the first thing to open, once", opensFor([rec("proposal", "p9", "12 × 12 deck")], null, [], "/dashboard/proposals/p9").length === 1 && opensFor([rec("proposal", "p9", "12 × 12 deck")], null, [], "/dashboard/proposals/p9")[0].name === "12 × 12 deck");
+  const sentRecords = [rec("client", "c1", "Dana Smith"), rec("proposal", "p2", "")];
+  check("a card opens what it is about first: a sent proposal's card the proposal, before the client it went to", opensFor(sentRecords, "Sent to Dana Smith.", [], null, "proposal")[0].href === "/dashboard/proposals/p2" && opensFor(sentRecords, "Sent to Dana Smith.", [], null, "people")[0].href === "/dashboard/clients/c1");
+  check("six at most", opensFor(Array.from({ length: 12 }, (_, i) => rec("client", `c${i}`, `Client ${i}`)), null, []).length === 6);
+}
+
+// ── kinds and next steps ──
+{
+  check("a card's kind: its change's, else its look-ups', else its records'", kindOf(action("send_proposal", "DONE"), [], []) === "proposal" && kindOf(action("build_deck", "RUNNING"), [], []) === "build" && kindOf(null, ["find", "money"], []) === "money" && kindOf(null, ["find"], [rec("client", "c1", "Dana")]) === "people" && kindOf(null, [], []) === "answer");
+  const found = { state: "done" as const, kind: "proposal" as const, asked: "find the smith proposal", action: null, opens: opensFor([rec("proposal", "p2", "Smith roof replacement")], null, []) };
+  check("a proposal found offers to send it and to ask whether it was opened — by its own name", nextFor(found).map((x) => x.label).join() === "Send it,Did they open it?" && nextFor(found)[0].say === 'Send the proposal "Smith roof replacement"');
+  check("money owed offers the reminder; money in general offers who owes", nextFor({ state: "done", kind: "money", asked: "who owes us money", action: null, opens: [] })[0]?.label === "Remind them" && nextFor({ state: "done", kind: "money", asked: "how much did we make last month", action: null, opens: [] })[0]?.label === "Who owes us?");
+  check("a request that didn't go offers to try again, in their own words", nextFor({ state: "failed", kind: "answer", asked: "what's on tomorrow", action: null, opens: [] })[0]?.say === "what's on tomorrow");
+  check("nothing is offered on a card that is working or waiting for a yes", nextFor({ ...found, state: "working" }).length === 0 && nextFor({ ...found, state: "needs" }).length === 0);
+  check("there is something to try on an empty board", TRY_SAYING.length >= 3 && TRY_SAYING.every((s) => !isAnswerLine(s)));
+}
+
+// ── the conversation as tasks ──
+{
+  n = 0;
+  const waiting = action("send_proposal", "AWAITING", { id: "a-wait", readback: "Send the Smith roof replacement proposal ($18,400) to Dana Smith by email? Tap Do it to go ahead, or Cancel.", records: [rec("proposal", "p2", "Smith roof replacement")] });
+  const build = action("build_deck", "RUNNING", { id: "a-build", progress: null, readback: "On it: a 12 × 12 deck for Lee." });
+  const sent = action("text_crew", "DONE", { id: "a-sent", result: "Sent to Mike and Ana." });
+  const feed = feedOf(
+    [
+      msg("OUT", "Good morning. Two visits today and one proposal to follow up.", 240),
+      msg("IN", "what's on tomorrow", 60),
+      msg("OUT", "Tomorrow: 9:30 a.m. site visit at Lee's, then the Smith roof. Mike's crew is on both.", 59, { records: [rec("visit", "v1", "Site visit"), rec("job", "j1", "Smith roof")], tools: ["schedule"], ms: 900 }),
+      msg("IN", "text the crew the schedule", 50),
+      msg("OUT", "Text Mike and Ana tomorrow's schedule? Tap Do it to go ahead, or Cancel.", 49, { action: sent }),
+      msg("IN", "Do it", 48),
+      msg("OUT", "Sent to Mike and Ana.", 47),
+      msg("IN", "build a 12 by 12 deck for lee", 30),
+      msg("OUT", "On it: a 12 × 12 deck for Lee.", 29, { action: build }),
+      msg("IN", "find the smith proposal", 20),
+      msg("OUT", "The Smith roof replacement proposal is $18,400, sent Monday.", 19, { records: [rec("proposal", "p1", "Lee fence"), rec("proposal", "p2", "Smith roof replacement")], tools: ["find"], ms: 1400 }),
+      msg("IN", "send it", 10),
+      msg("OUT", waiting.readback, 9, { action: waiting }),
+    ],
+    waiting,
+  );
+  const board = boardFrom({ feed, now: NOW });
+  const by = (asked: string | null) => board.tasks.find((t) => t.asked === asked);
+  check("every request is a card, newest first; a tap on Do it is not one", board.tasks.length === 6 && board.tasks[0].asked === "send it" && !board.tasks.some((t) => t.asked === "Do it"), board.tasks.map((t) => t.asked));
+  check("what the Operator said on its own is its own card", by(null)?.title === "From your operator" && by(null)?.state === "done");
+  const sched = by("what's on tomorrow");
+  check("an answer is done, with its first sentence, its time and the page to open", sched?.state === "done" && sched.chip === "Schedule ready" && sched.kind === "schedule" && sched.ms === 900 && sched.line?.startsWith("Tomorrow: 9:30 a.m.") === true && sched.opens.some((o) => o.href === "/dashboard/jobs/j1"), sched);
+  const text = by("text the crew the schedule");
+  check("the reply after a yes lands on the card of the change it answers", text?.state === "done" && text.chip === "Done" && text.text === "Sent to Mike and Ana." && text.kind === "crew", text);
+  const deck = by("build a 12 by 12 deck for lee");
+  check("a build under way is working, with its progress — begun is not nought", deck?.state === "working" && deck.kind === "build" && deck.progress !== null && deck.progress.at === 0 && deck.progress.of >= 2 && deck.opens.length === 0, deck?.progress);
+  const found = by("find the smith proposal");
+  check("the proposal the answer names opens first, and the next step is offered", found?.opens[0]?.href === "/dashboard/proposals/p2" && found.opens[0]?.about === true && found.next[0]?.label === "Send it" && found.chip === "Proposal found", found?.opens);
+  const need = by("send it");
+  check("the one open read-back needs a yes: its words without the tap prompt", need?.state === "needs" && need.waiting && need.chip === "Needs you" && need.text === "Send the Smith roof replacement proposal ($18,400) to Dana Smith by email?" && need.opens[0]?.href === "/dashboard/proposals/p2", need);
+  check("the counts: one working, one needing a yes, the rest done today", board.counts.working === 1 && board.counts.needs === 1 && board.counts.done === 4 && board.counts.failed === 0, board.counts);
+  check("…said in one line", countLine(board.counts) === "1 working · 4 done today · 1 needs you" && countLine({ working: 0, needs: 0, done: 0, failed: 0 }).startsWith("All quiet") && countLine({ working: 2, needs: 2, done: 0, failed: 1 }) === "2 working · 2 need you · 1 didn't go");
+
+  // A newer read-back takes the older one's place: the older shows as expired, never as waiting.
+  const older = action("book_visit", "AWAITING", { id: "a-older" });
+  const b2 = boardFrom({ feed: feedOf([msg("IN", "book a visit with lee friday", 40), msg("OUT", "Book it?", 39, { action: older }), msg("IN", "send the smith proposal", 10), msg("OUT", waiting.readback, 9, { action: waiting })], waiting), now: NOW });
+  check("only the open read-back takes a yes; one it replaced is off", b2.tasks.filter((t) => t.state === "needs").length === 1 && b2.tasks.find((t) => t.action?.id === "a-older")?.state === "off" && b2.tasks.find((t) => t.action?.id === "a-older")?.chip === "Expired");
+
+  // The states of a change.
+  // A change is given an id; the look-up before it read the name: the card has both.
+  const named = boardFrom({ feed: feedOf([msg("IN", "send the smith proposal", 6), msg("OUT", "Send it?", 5, { action: action("send_proposal", "DONE", { id: "a-n", result: 'Sent "Smith roof replacement" to Dana.', records: [rec("client", "c1", "Dana Smith"), rec("proposal", "p2", "")] }), records: [rec("proposal", "p2", "Smith roof replacement")], tools: ["find", "send_proposal"] }), msg("IN", "Do it", 4), msg("OUT", 'Sent "Smith roof replacement" to Dana.', 3)]), now: NOW }).tasks[0];
+  check("a sent proposal's card opens the proposal, by its name, and offers what follows", named.state === "done" && named.opens[0]?.href === "/dashboard/proposals/p2" && named.opens[0]?.name === "Smith roof replacement" && named.next[0]?.label === "Did they open it?", named.opens);
+  const stateOf = (a: FeedAction) => boardFrom({ feed: feedOf([msg("IN", "do the thing", 5), msg("OUT", "ok", 4, { action: a })]), now: NOW }).tasks[0];
+  check("a change that failed didn't go, and offers to try again", stateOf(action("send_proposal", "FAILED", { result: "No email on file." })).state === "failed" && stateOf(action("send_proposal", "FAILED", { result: "No email on file." })).text === "No email on file." && stateOf(action("send_proposal", "FAILED")).next[0]?.label === "Try again");
+  check("a cancelled one is off and says so", stateOf(action("send_proposal", "CANCELED")).chip === "Cancelled" && stateOf(action("send_proposal", "EXPIRED")).chip === "Expired");
+  check("a reminder set for later is done, as Set", stateOf(action("remind_me", "QUEUED")).state === "done" && stateOf(action("remind_me", "QUEUED")).chip === "Set");
+  check("a build that landed is Ready and opens what it made", stateOf(action("build_deck", "DONE", { link: "/dashboard/proposals/p9", result: "Done: $14,969 with tax." })).chip === "Ready" && stateOf(action("build_deck", "DONE", { link: "/dashboard/proposals/p9" })).opens[0]?.href === "/dashboard/proposals/p9");
+
+  // Words with no answer after them.
+  const lost = feedOf([msg("IN", "what's on tomorrow", 30)]);
+  check("their words with no answer after them didn't go — unless the request is still out", boardFrom({ feed: lost, now: NOW }).tasks[0].state === "failed" && boardFrom({ feed: lost, now: NOW }).tasks[0].text === "No answer came back. Ask again." && boardFrom({ feed: lost, busy: true, now: NOW }).tasks[0].state === "working");
+
+  // The request that is out, and the line behind it.
+  let turn = takeEvent(EMPTY_TURN, { t: "step", id: "0:0", tool: "money", label: "Money", kind: "read" });
+  const live = boardFrom({ feed: feedOf([]), pending: "how much did we make last month", turn, queue: [{ id: "q:2", text: "who owes us" }, { id: "q:3", text: "what's on tomorrow" }], now: NOW });
+  check("the request that is out is a working card that says what it is checking; the ones in line are Next, in order", live.tasks.length === 3 && live.tasks[2].id === "live" && live.tasks[2].state === "working" && live.tasks[2].kind === "money" && live.tasks[2].steps[0].label === "Money" && !live.tasks[2].steps[0].done && live.tasks[1].id === "q:2" && live.tasks[0].id === "q:3" && live.tasks[0].state === "next", live.tasks.map((t) => [t.id, t.state]));
+  check("…all three count as working", live.counts.working === 3);
+  turn = takeEvent(turn, { t: "stepDone", id: "0:0" });
+  turn = takeEvent(turn, { t: "words", text: "You collected $12,480 last month." });
+  check("…and shows the answer's words as they are written", boardFrom({ feed: feedOf([]), pending: "how much", turn, now: NOW }).tasks[0].line === "You collected $12,480 last month." && boardFrom({ feed: feedOf([]), pending: "how much", turn, now: NOW }).tasks[0].steps[0].done);
+  const onWay = boardFrom({ feed, pending: "Do it", answering: "a-wait", now: NOW });
+  check("a yes on its way is not a card of its own: the change's card stays, its buttons at rest, until the answer is back", onWay.tasks.filter((t) => t.id === "live").length === 0 && onWay.tasks[0].state === "needs" && onWay.tasks[0].chip === "On it" && onWay.tasks[0].waiting === false && onWay.counts.needs === 1);
+  check("no conversation yet is an empty board, not an error", boardFrom({ feed: null, now: NOW }).tasks.length === 0);
+}
+
+// ── the glue, read from the source ──
+{
+  const engine = src("src/lib/assistant/engine.ts");
+  const app = src("src/components/v3/operator-app/operator-app.tsx");
+  const boardHook = src("src/components/v3/operator-app/use-operator-board.ts");
+  const page = src("src/app/(mobile)/operator/page.tsx");
+  const open = src("src/lib/assistant/open.ts");
+  const css = src("src/components/v3/operator-app/operator-app.css");
+  // (three places a result comes from, each noted once: a look-up made ahead, the instant lane's, the model's own calls)
+  check("the engine keeps a reply with its notes: every tool result is noted once, for the workset and for the reply", /const noteResult = \(name: string, data: unknown\) => \{[\s\S]{0,400}void noteWorkset\(actor, items\);/.test(engine) && (engine.match(/noteResult\(/g) ?? []).length === 3 && /noteResult\(hit\.tool, data\);\s+return say\(reply\);/.test(engine) &&/meta: packMeta\(\{ records: mergeWorkItems\(\[\], touched, 8\), tools: ran, ms: Date\.now\(\) - t0 \}\)/.test(engine));
+  check("…written only when there are any, and read back with the conversation", /\.\.\.\(extra\.meta \? \{ metaJson: extra\.meta \} : \{\}\)/.test(engine) && /metaJson: true/.test(engine) && /metaOf\(r\.metaJson, at\)/.test(engine));
+  check("a change's card knows its records: what it made first, then what it was given", /records = mergeWorkItems\(workItemsFrom\(args, at\), workItemsFrom\(made, at\), 6\);/.test(engine));
+  check("the screen is a platform admin's, by one rule the page asks", /export async function operatorAppFor\(userId: string\): Promise<boolean>/.test(open) && /isPlatformAdmin: true/.test(open.slice(open.indexOf("operatorAppFor"))) && /if \(!\(await operatorAppFor\(userId\)\)\) redirect\("\/mobile-assistant-v1"\);/.test(page));
+  check("…and signs a stranger in first", /redirect\(`\/auth\/login\?next=\$\{encodeURIComponent\("\/operator"\)\}`\)/.test(page) && /"\/operator": "\/dashboard\/proposals"/.test(src("src/app/(mobile)/layout.tsx")));
+  check("a request asked while another is out waits its turn and is never refused", /while \(alive\.current && line\.current\.length\)/.test(boardHook) && /if \(stateRef\.current\.isBusy\(\)\) \{\s+await sleep\(120\);\s+continue;/.test(boardHook) && /next\.resolve\(reply\)/.test(boardHook));
+  check("a yes waits for a request that is out, never lost to a refusal", /for \(let i = 0; i < 400 && stateRef\.current\.isBusy\(\); i\+\+\) await sleep\(120\);/.test(boardHook));
+  check("the screen never pretends to pause a request", !/pause/i.test(app.replace(/\/\/.*$/gm, "")) && !/pause/i.test(boardHook.replace(/\/\/.*$/gm, "")));
+  check("a record opens on its real page, in a new tab", /href=\{first\.href\} target="_blank" rel="noopener noreferrer"/.test(app) && /href=\{o\.href\} target="_blank" rel="noopener noreferrer"/.test(app));
+  check("a change's two buttons, and the PIN when it is money", /data-opx-do/.test(app) && /data-opx-cancel/.test(app) && /PIN_TOOLS\.includes\(a\.tool\)/.test(app) && /disabled=\{busy \|\| \(needPin && pin\.length !== 4\)\}/.test(app));
+  // Every colour, radius and shadow is a token of the first rule: no rule after it names one.
+  const afterTokens = css.slice(css.indexOf("position: fixed;"));
+  check("the look is changed in one place: no colour is named outside the screen's own tokens", !/#[0-9a-fA-F]{3,8}\b/.test(afterTokens) && !/rgba?\(/.test(afterTokens), (afterTokens.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) ?? []).slice(0, 5));
+  check("motion stops for whoever asks for less of it", /@media \(prefers-reduced-motion: reduce\)/.test(css));
+}
+
+// ── on a phone, the Operator is the one they have (owner, 2026-12-03: "mobile still same interface on ai operator") ──
+{
+  check("the row and the dial go to the new screen for those who have it, the handheld page for everyone else", operatorHref(true) === "/operator" && operatorHref(false) === "/mobile-assistant-v1" && APP_HREF === "/operator" && MOBILE_HREF === "/mobile-assistant-v1");
+  check("…listening when it was the dial, tapped", operatorHref(true, true) === "/operator?talk=1" && operatorHref(false, true) === "/mobile-assistant-v1?talk=1");
+  check("the handheld page stays reachable by name", CLASSIC_HREF === "/mobile-assistant-v1?classic=1");
+  const actions = src("src/actions/assistant.ts");
+  const row = src("src/components/v3/assistant/assistant-row.tsx");
+  const fab = src("src/components/v3/assistant/operator-fab.tsx");
+  const old = src("src/app/(mobile)/mobile-assistant-v1/page.tsx");
+  const page = src("src/app/(mobile)/operator/page.tsx");
+  const app = src("src/components/v3/operator-app/operator-app.tsx");
+  const door = actions.slice(actions.indexOf("export async function assistantDoor"), actions.indexOf("export async function setAssistantOpen"));
+  check("which one is theirs is the one rule's answer, asked with the row's own question — and never yes for someone without the Operator", /operatorAppFor\(actor\.userId\)/.test(door) && /return \{ visible, app: visible && app \};/.test(door) && /return \{ visible: false, app: false \};/.test(door), door.slice(0, 200));
+  check("…one question per page load for the rows and the dial together", (row.match(/assistantDoor\(\)/g) ?? []).length === 1 && /asked \?\?= assistantDoor\(\)\.catch\(\(\) => SHUT\)/.test(row) && /useAssistantDoor\(\)/.test(fab) && !/assistantDoor\(\)/.test(fab));
+  check("the row's link and the dial's tap ask the same helper", /href=\{operatorHref\(app\) as Route\}/.test(row) && /router\.push\(operatorHref\(app, true\) as Route\)/.test(fab));
+  check("the dial is not drawn on either Operator's own page", /pathname === MOBILE_HREF \|\| pathname === APP_HREF/.test(fab));
+  check("the new screen's people are not shown the sheet before it on a hold", /const timer = app\s+\? 0\s+: window\.setTimeout/.test(fab));
+  check("the handheld page sends them on, unless they asked for it by name — after its own gates", /if \(sp\.classic !== "1" && \(await operatorAppFor\(userId\)\)\) redirect\(sp\.talk === "1" \? "\/operator\?talk=1" : "\/operator"\);/.test(old) && old.indexOf("assistantOpenFor(userId)") < old.indexOf("operatorAppFor(userId)") && old.indexOf("operatorAppFor(userId)") < old.indexOf("customPageGate("));
+  check("the new screen comes up listening from the dial, once, and its address is its own again", /<OperatorApp talk=\{sp\.talk === "1"\} \/>/.test(page) && /if \(!wantTalk\.current \|\| !voice\.canTalk\) return;/.test(app) && /wantTalk\.current = false;\s+openVoice\.current\(\);\s+window\.history\.replaceState\(null, "", APP_HREF\);/.test(app));
+  check("…and its menu leads back to the Operator before", /href=\{CLASSIC_HREF\} data-opx-classic/.test(app));
+  const voice = src("src/components/v3/operator-app/use-operator-voice.ts");
+  check("the voice line's messages name this screen's microphone, never the sheet's dial", /onError: \(m\) => setError\(m\.replace\(\/\\bthe dial\\b\/g, "the microphone"\)\)/.test(voice) && "Allow it in the browser's settings, then tap the dial again.".replace(/\bthe dial\b/g, "the microphone") === "Allow it in the browser's settings, then tap the microphone again.");
+  check("while a conversation is on, the dock says so", /voice\.live \? "Conversation on" : "Operator ready"/.test(app) && /voice\.live \? "Talk, or tap to end"/.test(app));
+}
+
+console.log(bad ? `\n${bad} FAILED` : "\nall passed");
+process.exit(bad ? 1 : 0);

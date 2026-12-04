@@ -7,7 +7,7 @@ import * as React from "react";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { InvestorReport } from "@/lib/investors";
 import { aheadAt, bigDollars, dayOfYear, milestoneWhen, recurringAhead, recurringStory } from "@/lib/investorRecurring";
-import { countedAds, customerCostStory, daysBetween, dollars, ONE_TIME_RULE, longDate, monthlyPace, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, standingSentence, type CurvePoint } from "@/lib/investorModel";
+import { countedAds, customerCostStory, customersWords, daysBetween, dollars, ONE_TIME_RULE, longDate, monthlyPace, outlookSentence, payMonthlyDay, runRateReading, runRateStory, runRateWindow, standingSentence, type CurvePoint } from "@/lib/investorModel";
 
 const s = StyleSheet.create({
   page: { padding: 40, fontFamily: "Helvetica", fontSize: 10, color: "#0a0a0a" },
@@ -53,12 +53,14 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
   const ex = f.expected;
   const m = f.unit.matured;
   const got = report.collected;
+  // A first charge still being retried: not converted until it goes through (2026-12-03), told apart.
+  const retrying = f.outcomes?.retrying ?? 0;
   const read =new Date(report.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
   const about = (v: number) => (Number.isInteger(v) ? String(v) : `about ${Math.round(v)}`);
   const range = r.lowPct !== null && r.highPct !== null ? `likely ${r.lowPct}–${r.highPct}%` : "";
   const exRange = ex.payersLow !== null && ex.payersHigh !== null && ex.payersLow !== ex.payersHigh ? `likely ${ex.payersLow}–${ex.payersHigh} · ` : "";
   const rows: Array<[string, string, string, boolean?]> = [
-    ["Trials that ended", String(r.ended), r.ended === 0 ? "none yet" : `${r.paid} converted, ${r.ended - r.paid} did not${f.outcomes && f.outcomes.refunded > 0 ? ` (${f.outcomes.refunded} paid, then got it all back)` : ""}`],
+    ["Trials that ended", String(r.ended), r.ended === 0 ? "none yet" : `${r.paid} converted, ${r.ended - r.paid - retrying} did not${f.outcomes && f.outcomes.refunded > 0 ? ` (${f.outcomes.refunded} paid, then got it all back)` : ""}${retrying > 0 ? ` · ${retrying} with a card still being retried` : ""}`],
     ...(f.outcomes ? [["Came back later", String(f.outcomes.cameBack), "paid after their trial had ended"] as [string, string, string]] : []),
     ["Trial to paid", pct(r.pct), r.pct === null ? "measured once a trial ends" : `${r.paid} of ${r.ended}${range ? ` · ${range}` : ""}`, true],
     ["On trial now", String(f.trials.count), `${dollars(f.trials.mrrCents)}/mo at list price`],
@@ -68,12 +70,12 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
   const costs: Array<[string, string, string, boolean?]> = [
     ["Spent on ads", dollars(f.spend.totalCents), `since ${longDate(f.since)}`],
     ["Collected so far", got.read ? dollars(got.cents) : "—", got.read ? `Stripe, ${got.invoices} payments${got.refundedCents > 0 ? ` · ${dollars(got.refundedCents)} refunded, taken out` : ""}${got.cents !== got.wonCents ? ` · ${dollars(got.wonCents)} from the ads' customers` : ""}` : "Stripe not read", true],
-    ["Customers the ads brought", String(f.paying.won), `paying · ${dollars(f.paying.wonMrrCents)}/mo`],
+    ["Customers the ads brought", String(f.won.count), f.won.left > 0 ? `${f.won.paying} paying · ${dollars(f.paying.wonMrrCents)}/mo · ${f.won.left} paid and stopped since` : `paying · ${dollars(f.paying.wonMrrCents)}/mo`],
     ["Per lead (signup)", money(f.unit.costPerSignupCents), `${f.signups} signed up`, true],
     ["Per customer, expected", f.unit.costPerCustomerExpectedCents !== null ? `≈ ${dollars(f.unit.costPerCustomerExpectedCents)}` : "—", f.unit.costPerCustomerExpectedCents !== null ? `once the running trials convert at ${r.pct}%` : "once a trial has ended"],
     // Counted on the signups whose trial is over (2026-11-02, lib/investorModel unit.matured).
-    ["Per paying customer", money(f.unit.costPerPayingCents), m.through === null ? "once the first trials are over" : m.won > 0 ? `${countedAds(m.spendCents, m.offsetCents)} ÷ ${m.won} paying · ads up to ${longDate(m.through)}, trials over` : `none yet from signups up to ${longDate(m.through)}`],
-    ["Earns the spend back in", pct(f.unit.paybackMonths, " mo"), m.wonMrrCents > 0 ? `at ${dollars(m.wonMrrCents)} a month` : "once a customer pays"],
+    ["Per customer, counted", money(f.unit.costPerPayingCents), m.through === null ? "once the first trials are over" : m.won + m.left > 0 ? `${countedAds(m.spendCents, m.offsetCents)} ÷ ${customersWords(m.won, m.left)} · ads up to ${longDate(m.through)}, trials over` : `none yet from signups up to ${longDate(m.through)}`],
+    ["Earns the spend back in", pct(f.unit.paybackMonths, " mo"), m.wonMrrCents > 0 ? `at ${dollars(m.wonMrrCents)} a month${m.left > 0 ? " from the ones paying today" : ""}` : "once a customer pays"],
   ];
   return (
     <Document title="JobFlex · Investor figures" author="JobFlex">
@@ -129,7 +131,7 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
           return (
             <View wrap={false}>
               <Text style={s.h2}>Recurring revenue — MRR and ARR{rec.basis === "record" ? " (Stripe not read: the record, list prices)" : ""}</Text>
-              <Text style={s.li}>{[st.now, st.moved, st.pace, st.ahead, st.churn].filter(Boolean).join(" ")}</Text>
+              <Text style={s.li}>{[st.now, st.yearly, st.moved, st.pace, st.ahead, st.churn].filter(Boolean).join(" ")}</Text>
               <View style={s.row}><Text style={[s.c1, { fontFamily: "Helvetica-Bold" }]}>Day</Text><Text style={s.c2}>MRR</Text><Text style={s.c2}>ARR</Text><Text style={s.c3}>Likely ARR</Text></View>
               {[0, 90, 180, 365].map((k) => {
                 const p = aheadAt(a, k);
@@ -220,7 +222,7 @@ export function InvestorPdfDocument({ report }: { report: InvestorReport }) {
         <View wrap={false}>
         <Text style={s.h2}>How these are figured</Text>
         <Text style={s.li}>· Counting from {longDate(report.startDay)}, the day the first campaign went live{f.since !== report.startDay ? ` — the figures from ${longDate(f.since)}, from when every trial needed a card` : ""} — only what happened from that day on. Visitors are unique people on www.jobflex.app, bots and previews out.</Text>
-        <Text style={s.li}>· Nothing here is a share we chose. &quot;Trial to paid&quot; is measured on the trials that have ended ({r.pct === null ? "none has ended yet" : `${r.paid} of ${r.ended} converted`}): converted means the trial moved to a paid plan (one paid after its trial had ended counted as &quot;came back later&quot;); not converted means canceled during the trial (from the day the cancel is booked), not paid two weeks after it ended — and converted again if it pays later — or paid and then refunded in full or lost to a chargeback. MRR is what Stripe bills a month by the rule Admin → Revenue reads (active paid plans, a standing coupon taken off, no trials, grants or test accounts); ARR is MRR × 12; ahead, at today&apos;s pace — signups at the last full week&apos;s, converting at the measured rate, billed what a new customer is billed — with the measured churn taken off once a renewal is due, and the rate&apos;s and churn&apos;s 90% ranges as the likely range. &quot;Likely&quot; is the 90% range for that many trials. The running trials are expected to pay at the measured rate.</Text>
+        <Text style={s.li}>· Nothing here is a share we chose. &quot;Trial to paid&quot; is measured on the trials that have ended ({r.pct === null ? "none has ended yet" : `${r.paid} of ${r.ended} converted`}): converted means a payment went through and was kept (one that left since still converted; one paid after its trial had ended counted as &quot;came back later&quot;); not converted means canceled during the trial (from the day the cancel is booked), no payment yet — a first charge that failed is not converted until it goes through, and converts the day it pays — or paid and then refunded in full or lost to a chargeback. A customer is a signup whose payment went through: the cost of a customer divides the ads by the ones paying today and the ones that paid and have stopped since alike — what it costs to win a customer, not how long one stays. MRR is what Stripe bills a month by the rule Admin → Revenue reads (active paid plans, a standing coupon taken off, no trials, grants or test accounts); ARR is MRR × 12; ahead, at today&apos;s pace — signups at the last full week&apos;s, converting at the measured rate, billed what a new customer is billed — with the measured churn taken off once a renewal is due, and the rate&apos;s and churn&apos;s 90% ranges as the likely range. &quot;Likely&quot; is the 90% range for that many trials. The running trials are expected to pay at the measured rate.</Text>
         <Text style={s.li}>· Ad spend is {a.dailyBudgetCents !== null && a.dailyBudgetCents !== undefined && a.budgetFrom ? `the daily budget, ${dollars(a.dailyBudgetCents)} for all ads together, counted as spent every day since ${longDate(a.budgetFrom)}` : "what was booked per day"}; tomorrow on it runs at the last full week&apos;s pace, {dollars(f.spend.perDayProjectedCents)} a day. &quot;Collected so far&quot; is what Stripe took for subscriptions since the start day from the accounts counted here, less refunds and chargebacks lost.</Text>
         <Text style={s.li}>· {f.since !== report.startDay ? `Ad spend, visitors, signups and the trial-to-paid rate are counted from ${longDate(f.since)}, from when every trial needed a card. ` : "Every trial counted here took a card. "}{f.paying.fromNoCard > 0 ? `${f.paying.fromNoCard} paying ${f.paying.fromNoCard === 1 ? "customer" : "customers"} who started on an earlier free trial without a card ${f.paying.fromNoCard === 1 ? "is" : "are"} counted as paying — not as signups, in the rate, or in the cost of a customer.` : ""}</Text>
         {/* One-time sales lessen the cost of a customer (owner, 2026-11-23; lib/investorOneTime) — the rule, no amount. */}

@@ -56,7 +56,8 @@ export function initBlueprintShell(root: HTMLElement, opts: {
     on(burger, "click", () => setNav(!sb.classList.contains("open")));
     on(overlay, "click", () => setNav(false));
     on(sb, "click", (e) => {
-      if ((e.target as HTMLElement).closest(".sb-link")) setNav(false);
+      // An inventory's stock count is a link of its own beside its row (sidebar.tsx, audit CON-003): it closes it too.
+      if ((e.target as HTMLElement).closest(".sb-link, .sb-badge-link")) setNav(false);
     });
   })();
 

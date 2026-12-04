@@ -149,5 +149,28 @@ check("a cancel that ended the trial early (its end still ahead) is dated by the
 const before = buildTrialBoard([acct("B", { createdAt: now - 14 * DAY, trialEndsAt: Date.parse("2026-10-05T22:00:00-07:00"), status: "ACTIVE" })], now);
 check("a trial that ended the night before the first of the seven days is not in the week", before.decided.week.total === 0, JSON.stringify(before.decided.week));
 
+// A FIRST CHARGE THAT FAILED, THEN PAID (2026-11-29): dated by the day the money came, not the trial's end; and a row
+// whose trial date was erased still reads as a trial, never "Paid at signup".
+{
+  const failedAt = now - 9 * DAY;
+  const paidAt = now - 2 * HOUR;
+  const late = buildTrialBoard(
+    [
+      acct("F1", { createdAt: now - 16 * DAY, trialEndsAt: now - 9 * DAY - HOUR, status: "ACTIVE", firstCharge: { failedAt, tries: 4, paidAt } }),
+      acct("F2", { createdAt: now - 12 * DAY, trialEndsAt: null, status: "ACTIVE", firstCharge: { failedAt: now - 5 * DAY, tries: 1, paidAt: now - 3 * DAY } }),
+      acct("F3", { createdAt: now - 10 * DAY, trialEndsAt: null, status: "PAST_DUE", firstCharge: { failedAt: now - 3 * DAY, tries: 3, paidAt: null } }),
+      acct("F4", { createdAt: now - 20 * DAY, trialEndsAt: now - 13 * DAY, status: "ACTIVE" }),
+    ],
+    now,
+  );
+  const f = (id: string) => late.rows.find((r) => r.orgId === id)!;
+  check("F1: failed at the trial's end, paid today — paying from the payment, not the trial's end", f("F1").paidHow === "paid-after-failing" && f("F1").paidFrom === paidAt && f("F1").decidedAt === paidAt, JSON.stringify({ how: f("F1").paidHow, from: f("F1").paidFrom }));
+  check("F1 is first in Started paying, ahead of an older payer", late.startedPaying[0] === "F1" && late.startedPaying.indexOf("F2") < late.startedPaying.indexOf("F4"), late.startedPaying.join(","));
+  check("F2: trial date erased, first charge failed then paid — a card trial, not 'Paid at signup'", f("F2").kind === "card" && f("F2").paidHow === "paid-after-failing" && f("F2").paidFrom === now - 3 * DAY && f("F2").trialEnd === now - 5 * DAY, JSON.stringify({ k: f("F2").kind, how: f("F2").paidHow }));
+  check("F3: trial date erased, first charge still failing — a failed trial, dated by the failure", f("F3").kind === "card" && f("F3").phase === "failed" && f("F3").decidedAt === now - 3 * DAY, JSON.stringify({ k: f("F3").kind, ph: f("F3").phase, d: f("F3").decidedAt }));
+  check("F4: no failure — still card at signup, from the trial's end", f("F4").paidHow === "card-at-signup" && f("F4").paidFrom === now - 13 * DAY);
+  check("A10 is untouched: no trial date and no failure is still paid at signup", buildTrialBoard([acct("Z", { createdAt: now - 5 * DAY, trialEndsAt: null, status: "ACTIVE", firstCharge: null })], now).rows[0].paidHow === "paid-at-signup");
+}
+
 console.log(bad ? `\n${bad} FAILED` : "\nALL PASS");
 process.exit(bad ? 1 : 0);

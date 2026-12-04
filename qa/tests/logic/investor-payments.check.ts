@@ -15,6 +15,7 @@ delete process.env.STRIPE_SECRET_KEY_TEST;
 
 import { emptyMockStore, readMockStore, writeMockStore, type MockInvoice, type MockMoneyBack } from "../../../src/lib/sdk/stripeMock";
 import { readSubscriptionPayments } from "../../../src/lib/investorPayments";
+import { parsePaymentsBook, paymentsBookRows, paymentsSince, readPaymentRows, type BookRow, type PaymentsBook } from "../../../src/lib/stripePaymentsBook";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -80,6 +81,39 @@ writeMockStore(MOCK, store);
   const asked = (m: string) => calls.find((c) => c.method === m)?.args[0] as { expand?: string[]; created?: { gte?: number } } | undefined;
   check("the invoices are asked with their payments", !!asked("invoices.list")?.expand?.includes("data.payments"), asked("invoices.list"));
   check("refunds and disputes are asked from the start day", asked("refunds.list")?.created?.gte === SINCE && asked("disputes.list")?.created?.gte === SINCE);
+
+  // ── THE SAVED BILLS (owner, 2026-12-03: "check the investors link"): the page's own Stripe read had been timing out
+  // on every view; the bills Admin → Revenue reads each hour are kept, a row each, and the page reads those.
+  console.log("── the saved bills");
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  // Every bill of the account, as Admin → Revenue lists them: any status, any customer, all time.
+  const all = [...store.invoices, inv("in_open", "cus_a", 9900, 14, { status: "open", paid: false, amount_paid: 0 }), inv("in_zero", "cus_c", 0, 2)] as unknown as Parameters<typeof paymentsBookRows>[0];
+  const rows = paymentsBookRows(all, store.refunds ?? [], store.disputes ?? []);
+  check("a row for each paid plan bill with money taken — no open bill, no $0 trial bill, no lead; every customer, every date", rows.length === 10 && !rows.some((r) => r.cents === 0) && rows.some((r) => r.customer === "cus_zz") && rows.some((r) => r.created < SINCE), rows.length);
+  const fromRows = paymentsSince(rows, SINCE * 1000, customers, day);
+  const same = (a: typeof read.payments, b: typeof read.payments) => JSON.stringify([...a].sort((x, y) => x.customer.localeCompare(y.customer))) === JSON.stringify([...b].sort((x, y) => x.customer.localeCompare(y.customer)));
+  check("the saved rows give the page the very payments its own Stripe read gives — one rule for both", same(fromRows, read.payments), fromRows.length);
+  const NOW = 1_800_000_000_000;
+  const book = (ageMs: number, r: BookRow[] = rows): PaymentsBook => ({ at: NOW - ageMs, live: true, rows: r });
+  let stripeAsked = 0;
+  const stripeOk = async () => { stripeAsked++; return rows.slice(0, 3); };
+  const opts = { freshMs: 3 * 3_600_000, waitMs: 40, now: () => NOW };
+  const fresh = await readPaymentRows({ ...opts, book: async () => book(50 * 60_000), stripe: stripeOk });
+  check("fresh saved bills (50 minutes old): read as they are, Stripe is not asked at all", fresh.ok && fresh.saved && fresh.rows.length === 10 && fresh.at === NOW - 50 * 60_000 && stripeAsked === 0);
+  const none = await readPaymentRows({ ...opts, book: async () => null, stripe: stripeOk });
+  check("nothing saved: Stripe is asked, and its answer is dated now", none.ok && !none.saved && none.rows.length === 3 && none.at === NOW && stripeAsked === 1);
+  const old = await readPaymentRows({ ...opts, book: async () => book(5 * 3_600_000), stripe: stripeOk });
+  check("saved bills five hours old: Stripe is asked again and its answer wins", old.ok && !old.saved && old.rows.length === 3 && stripeAsked === 2);
+  const slow = await readPaymentRows({ ...opts, book: async () => book(5 * 3_600_000), stripe: () => new Promise<BookRow[]>((done) => setTimeout(() => done([]), 400)) });
+  check("…and when Stripe is too slow, the older bills with their own date — never 'not read' while bills are saved", slow.ok && slow.saved && slow.rows.length === 10 && slow.at === NOW - 5 * 3_600_000);
+  const broke = await readPaymentRows({ ...opts, book: async () => book(5 * 3_600_000), stripe: async () => { throw new Error("rate limited"); } });
+  check("…the same when Stripe fails", broke.ok && broke.saved);
+  const nothing = await readPaymentRows({ ...opts, book: async () => { throw new Error("db down"); }, stripe: () => new Promise<BookRow[]>((done) => setTimeout(() => done([]), 400)) });
+  check("nothing saved and Stripe too slow: not read, in the page's words", !nothing.ok && nothing.error === "Stripe took too long to answer.");
+  const failed = await readPaymentRows({ ...opts, book: async () => null, stripe: async () => { throw new Error("rate limited"); } });
+  check("nothing saved and Stripe failing: not read, with Stripe's own words", !failed.ok && failed.error === "Stripe: rate limited");
+  const round = parsePaymentsBook(JSON.stringify(book(0)));
+  check("the saved row reads back whole; anything else is no book", round?.rows.length === 10 && round.live === true && parsePaymentsBook(null) === null && parsePaymentsBook("{") === null && parsePaymentsBook(JSON.stringify({ rows: [] })) === null && parsePaymentsBook(JSON.stringify({ at: 1, live: false, rows: [{ customer: "c" }, rows[0]] }))?.rows.length === 1 && parsePaymentsBook(JSON.stringify({ at: 1, live: false, rows: [] }))?.live === false);
   fs.rmSync(MOCK, { force: true });
   console.log(bad === 0 ? "\nAll investor payment checks passed." : `\n${bad} investor payment check(s) FAILED.`);
   process.exit(bad === 0 ? 0 : 1);

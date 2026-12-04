@@ -2710,6 +2710,9 @@
 .bp :global(.content .tray-slots) { display: none; }
 .bp :global(.content .tray-slots.open) { display: flex; flex-direction: column; gap: 5px; margin-top: 8px; padding-top: 8px; border-top: 1.5px solid var(--hair-soft); cursor: default; }
 .bp :global(.content .tray-slots-h) { font-family: var(--font-mono); font-size: 9px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+/* What a pick does, before it is made (audit brief 05, 2026-11-30), and the card an accepted proposal's "Book a time" opened. */
+.bp :global(.content .tray-slots-note) { font-size: 11px; line-height: 1.35; color: var(--muted); }
+.bp :global(.content .tray-card.tray-card--asked) { border-color: var(--blueprint); box-shadow: 0 0 0 2px var(--accent-soft); }
 .bp :global(.content .tray-slot) { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border: 1.5px solid var(--ink); border-radius: var(--radius); background: #fff; font-size: 11.5px; text-align: left; cursor: pointer; }
 .bp :global(.content .tray-slot:hover) { background: var(--ink); color: #fff; }
 .bp :global(.content .tray-slot span) { color: var(--muted); }

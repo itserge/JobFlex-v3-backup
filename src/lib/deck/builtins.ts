@@ -248,6 +248,8 @@ export interface BuiltInsInput {
   joistDepthIn?: number;
   /** The deck's joists (not the sisters already beside some): where each runs, for the ones a kitchen's weight doubles. */
   joists?: ReadonlyArray<{ x: number; y0: number; y1: number }>;
+  /** The joists run ALONG the house (2026-12-03; lib/deck/frame turned): each one's `x` is then its place out from the house, and `y0`–`y1` its run along it. */
+  joistsAlong?: boolean;
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -480,8 +482,10 @@ export function buildBuiltIns(input: BuiltInsInput): BuiltInBuild[] {
       // The joists under it, doubled their whole length: the ones that pass under its footprint.
       const fx = footprint.map((q) => q.x);
       const fy = footprint.map((q) => q.y);
+      // (Across the joists and along them: the plan's x and y, or — the joists along the house — the other way round.)
+      const [across, along] = input.joistsAlong ? [fy, fx] : [fx, fy];
       for (const j of input.joists ?? []) {
-        if (j.x < Math.min(...fx) - 2 || j.x > Math.max(...fx) + 2 || j.y1 < Math.min(...fy) || j.y0 > Math.max(...fy)) continue;
+        if (j.x < Math.min(...across) - 2 || j.x > Math.max(...across) + 2 || j.y1 < Math.min(...along) || j.y0 > Math.max(...along)) continue;
         sisters += 1;
         sisterIn += j.y1 - j.y0;
       }

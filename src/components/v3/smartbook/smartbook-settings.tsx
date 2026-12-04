@@ -10,7 +10,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { CalendarCheck } from "lucide-react";
 import { loadSmartBookSettings, saveSmartBook, sendSmartBookTest, type SmartBookSettingsView } from "@/actions/smartBookOffice";
-import { FIRST_MESSAGE_MAX, type SmartBookSettings, type SmartBookSources } from "@/lib/smartbook/settings";
+import { FIRST_MESSAGE_MAX, smartBookReach, smartBookTestWords, type SmartBookSettings, type SmartBookSources } from "@/lib/smartbook/settings";
 import { firstText } from "@/lib/smartbook/words";
 import styles from "./smartbook.module.css";
 
@@ -32,6 +32,30 @@ function CallFix({ why }: { why: string }) {
   if (/number|business|minutes/.test(why)) return <>Open the <a href="/dashboard/phone">AI desk</a> page.</>;
   if (/plan|month's calls/.test(why)) return <>See <a href="/dashboard/upgrade">Plans &amp; upgrade</a>.</>;
   return <>That&rsquo;s on JobFlex&rsquo;s side — nothing to do on yours.</>;
+}
+
+/**
+ * Where this account sets the hours SmartBook offers (audit brief 10, SET-004): a link that really opens — Online
+ * booking for the accounts that have it, the AI desk's Booking step for the rest — or the reason there is none.
+ * The old link went to Online booking for everyone, an early-access page that sent other accounts on to Overview.
+ */
+function HoursFix({ hours, lead }: { hours: SmartBookSettingsView["hours"]; lead: string }) {
+  if (hours.href)
+    return (
+      <>
+        {lead}{" "}
+        <a href={hours.href} data-smartbook-hours-link>
+          {hours.label}
+        </a>
+        .
+      </>
+    );
+  return (
+    <span data-smartbook-hours-why>
+      {hours.why}{" "}
+      <a href="/dashboard/upgrade">See Plans &amp; upgrade</a>.
+    </span>
+  );
 }
 
 export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boolean; onOpen?: (where: "notifications" | "meta") => void }) {
@@ -141,15 +165,18 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
       <div className={styles.body}>
         <div className={styles.sec}>
           <p className={styles.lead}>
-            A new lead gets {s.offers} open times from your calendar by text and email, in a minute. They tap one and they&rsquo;re booked. If they name their own
+            A new lead gets {s.offers} open times from your calendar by {s.text && s.email ? "text and email" : s.text ? "text" : s.email ? "email" : "text or email"}, in a minute. They tap one and they&rsquo;re booked. If they name their own
             time, SmartBook says &ldquo;let me check&rdquo; and asks you — answer YES or NO by text, and it tells them.
           </p>
           {!p.bookingOn ? (
-            <p className={styles.warn}>
-              Online booking is off. SmartBook offers the open hours you set there — <a href="/dashboard/booking">turn on Online booking</a> first.
+            <p className={styles.warn} data-smartbook-booking-off>
+              Booking is off, so SmartBook has no open hours to offer. <HoursFix hours={view.hours} lead="Turn it on in" />
             </p>
           ) : !p.count ? (
-            <p className={styles.warn}>Nothing is open on your calendar in the next {p.horizonDays} days, so a lead would be asked to wait while SmartBook asks you. Check your hours in <a href="/dashboard/booking">Online booking</a>.</p>
+            <p className={styles.warn} data-smartbook-nothing-open>
+              Nothing is open on your calendar in the next {p.horizonDays} days, so a lead would be asked to wait while SmartBook asks you.{" "}
+              <HoursFix hours={view.hours} lead="Check your hours in" />
+            </p>
           ) : null}
           {s.on && !view.settings.on ? <p className={styles.note}>Leads that came in before you turn it on are left alone — use Offer times on a lead for those.</p> : null}
           {!s.on && view.settings.on ? <p className={styles.note}>Turning it off stops new leads. Conversations already going finish — pause one on its lead page.</p> : null}
@@ -168,6 +195,17 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
               </label>
             ))}
           </div>
+          {/* Said beside the source it affects (audit brief 10, SET-002) — it used to wait at the foot of the page. */}
+          {s.sources.facebook && !view.facebook.connected ? (
+            <p className={styles.note} data-smartbook-fb-off>
+              Facebook isn&rsquo;t connected yet, so no Facebook or Instagram lead reaches SmartBook. The other sources work without it.{" "}
+              {onOpen ? (
+                <button className={styles.linkBtn} type="button" onClick={() => onOpen("meta")}>
+                  Connect it in Integrations → Meta business
+                </button>
+              ) : null}
+            </p>
+          ) : null}
         </div>
 
         <div className={styles.sec}>
@@ -203,8 +241,18 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
               SmartBook can&rsquo;t call yet: {view.call.blocked} Until then it follows up by text and email. <CallFix why={view.call.blocked} />
             </p>
           ) : null}
-          {s.text && !p.textingNumber ? <p className={styles.warn}>No texting number yet — SmartBook emails until you get one in <a href="/dashboard/texting">Texting</a>.</p> : null}
-          {s.text && view.textsUsed ? <p className={styles.warn}>This month&rsquo;s texts are used — SmartBook goes on by email until next month.</p> : null}
+          {/* What can really reach a lead with these ticks (audit brief 10, SET-002; lib/smartbook/settings smartBookReach). */}
+          {smartBookReach({ text: s.text, email: s.email, textingNumber: p.textingNumber, textsUsed: view.textsUsed }).map((r) => (
+            <p key={r.words} className={r.tone === "warn" ? styles.warn : styles.note} data-smartbook-reach={r.tone}>
+              {r.words}
+              {r.fix === "texting" ? (
+                <>
+                  {" "}
+                  <a href="/dashboard/texting">Texting</a>.
+                </>
+              ) : null}
+            </p>
+          ))}
         </div>
 
         <div className={styles.sec}>
@@ -234,7 +282,7 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
               </div>
             </div>
           </div>
-          <p className={styles.help}>The times come from your Online booking hours — the soonest open one, another day, the other half of the day — and never one already offered to someone else.</p>
+          <p className={styles.help}>The times come from your booking hours ({view.hours.label}) — the soonest open one, another day, the other half of the day — and never one already offered to someone else.</p>
         </div>
 
         <div className={styles.sec}>
@@ -290,8 +338,12 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
             />
           </label>
           <div className={styles.preview}>
-            <span className={styles.label}>What a new lead named Alex gets</span>
-            <p className={styles.bubble} data-smartbook-preview>
+            {/* With nothing open the times are made up: said ABOVE the text, and the frame is dashed, so the example
+                can't be taken for a real offer (audit brief 10, SET-002). */}
+            <span className={styles.label} data-smartbook-preview-label>
+              {p.count ? "What a new lead named Alex gets" : "An example only — these are sample times, not open ones"}
+            </span>
+            <p className={styles.bubble} data-smartbook-preview data-sample={p.count ? undefined : "true"}>
               {preview}
             </p>
             <div className={styles.bubbleMeta}>
@@ -303,7 +355,7 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
               ) : null}
             </div>
             {cut ? <p className={styles.warn}>Your words are too long for one text with the times, the link and STOP — the end is cut (…). Shorten them a little.</p> : null}
-            {!p.count ? <p className={styles.help}>Sample times — your calendar has nothing open right now.</p> : null}
+            {!p.count ? <p className={styles.help}>Your calendar has nothing open right now, so no lead would get these times.</p> : null}
           </div>
           <p className={styles.help}>The link opens their own page with every open time and &ldquo;Suggest a time&rdquo;. The email says the same, with a button for each time.</p>
         </div>
@@ -373,10 +425,10 @@ export function SmartBookSettingsForm({ mobile = false, onOpen }: { mobile?: boo
               {pending && which === "test" ? "Sending…" : "Send me a test"}
             </button>
           </div>
-          <p className={styles.help}>
+          <p className={styles.help} data-smartbook-test-goes>
             {dirty
               ? "Save first — the test uses your saved settings."
-              : `The test plays you as a new lead: ${[view.me.phone ? `a text to ${view.me.phone}` : null, view.me.email ? `an email to ${view.me.email}` : null].filter(Boolean).join(" and ") || "verify your mobile in Notifications to get it"}. Nothing is booked.`}
+              : smartBookTestWords({ text: s.text, email: s.email, textingNumber: p.textingNumber, phone: view.me.phone, myEmail: view.me.email })}
           </p>
           {error ? <p className={styles.err} role="alert">{error}</p> : null}
           {saved ? <p className={styles.ok} role="status">{saved}</p> : null}

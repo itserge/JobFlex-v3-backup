@@ -20,6 +20,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
+import Link from "next/link";
+import { proposalsOfType } from "@/lib/proposals/listPlace";
 import { useBlueprintContent } from "@/components/v3/blueprint-shell/use-blueprint-content";
 import { initFenceEstimatorContent } from "./fence-estimator-behavior";
 import type { WebFenceSeed } from "@/lib/webHandoff";
@@ -63,6 +65,16 @@ export function FenceEstimatorContent({ initialAddress, webFence: webFenceProp =
         <div>
           <div className="kicker">Automation · Estimating</div>
           <h1 className="page-title">Fence studio</h1>
+        </div>
+        {/* The fence proposals, one click (audit brief 03, 2026-11-30): Proposals opened on Type Fence
+            (lib/proposals/listPlace) — before, the list opened on every trade, sixteen pages of it. */}
+        <div className="page-actions">
+          <Link className="btn btn-ghost" href={proposalsOfType("fence") as Route} data-fence-proposals>
+            <svg className="ic">
+              <use href="#i-file" />
+            </svg>
+            Fence proposals
+          </Link>
         </div>
       </div>
 

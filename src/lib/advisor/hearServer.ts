@@ -7,7 +7,8 @@ import "server-only";
 //
 // The models are the ones the AI Operator's route settled on in production (api/assistant/transcribe):
 // gpt-4o-mini-transcribe, and Whisper when that one is refused for this key or writes English in another alphabet.
-// The Advisor speaks English for now (other languages are a later stage), so the model is told English.
+// Stage 21 (the founder's choice): the Advisor understands Spanish as well as English, so the first try is told no
+// language and writes what was said as it was said; only a reply in another alphabet is tried again, told English.
 import { toFile } from "openai";
 import { getOpenAI, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { unitCents } from "@/lib/paidApiCosts";
@@ -28,8 +29,8 @@ export async function hearOwner(audio: Blob, seconds: number): Promise<HeardResu
     const type = audio.type || "audio/webm";
     const ext = /ogg/.test(type) ? "ogg" : /mp4|m4a|aac/.test(type) ? "m4a" : /wav/.test(type) ? "wav" : "webm";
     const file = await toFile(Buffer.from(await audio.arrayBuffer()), `advisor.${ext}`, { type });
-    const ask = async (model: string) => {
-      const res = await getOpenAI().audio.transcriptions.create({ file, model, language: "en" });
+    const ask = async (model: string, language?: "en") => {
+      const res = await getOpenAI().audio.transcriptions.create({ file, model, ...(language ? { language } : {}) });
       cents += hearCents(seconds);
       return (res.text ?? "").trim();
     };
@@ -46,9 +47,9 @@ export async function hearOwner(audio: Blob, seconds: number): Promise<HeardResu
       model = FALLBACK_MODEL;
       text = await ask(model);
     }
-    // Told English and written in another alphabet (an accent can do that): Whisper keeps to the language it is told.
-    if (model !== FALLBACK_MODEL && OTHER_SCRIPT.test(text)) {
-      const again = await ask(FALLBACK_MODEL).catch(() => "");
+    // Written in another alphabet (English or Spanish heard through an accent can do that): Whisper, told English, keeps to it.
+    if (OTHER_SCRIPT.test(text)) {
+      const again = await ask(FALLBACK_MODEL, "en").catch(() => "");
       if (again && !OTHER_SCRIPT.test(again)) {
         text = again;
         model = FALLBACK_MODEL;

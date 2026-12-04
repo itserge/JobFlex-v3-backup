@@ -40,6 +40,7 @@ import type {
 import { STATUS_ORDER } from "@/components/v3/crm-blueprint/crm-data";
 import { readCrmBrief } from "@/lib/crm/briefServer";
 import { smartCrmAccess } from "@/lib/crm/smartAccessServer";
+import { readTalkCounts } from "@/lib/crm/sheetServer";
 
 export const dynamic = "force-dynamic";
 
@@ -108,7 +109,7 @@ export default async function CrmPage() {
     leads,
     freshLeads,
     activityEvents,
-    conversations,
+    talk,
     clients,
     ruleRows,
     org,
@@ -127,9 +128,12 @@ export default async function CrmPage() {
       orderBy: { createdAt: "desc" },
       take: 8,
     }),
-    db.conversation.count({ where: { organizationId } }),
+    // Who is talking (audit WORK-012): this person's own team chats, and — where the plan has the Inbox — the clients
+    // waiting for an answer. It was every team chat in the company under the name "Shared inbox".
+    readTalkCounts(organizationId, userId, smartCrm.open),
     db.client.findMany({
-      where: { organizationId },
+      // A deleted client is out of the book, as on Clients and in Office (it stayed here while it had a proposal).
+      where: { organizationId, deletedAt: null },
       include: {
         proposals: { select: { id: true, total: true, status: true, createdAt: true } },
         payments: { where: { status: "PAID" }, select: { amount: true, paidAt: true } },
@@ -247,7 +251,8 @@ export default async function CrmPage() {
       active: leads.filter((l) =>
         ["NEW", "ROUTED", "CLAIMED", "CONTACTED", "QUOTED"].includes(l.status),
       ).length,
-      conversations,
+      teamChats: talk.teamChats,
+      needsAnswer: talk.needsAnswer,
     },
     fresh,
     activity,

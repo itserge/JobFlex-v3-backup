@@ -115,6 +115,28 @@ export function initReportsContent(
   // Only the two selections are per mount, which is what the donor's
   // module-level `rp` amounted to on a fresh page load.
   const rp: { range: RangeKey; format: string } = { range: "q", format: "csv" };
+  // THE PERIOD SURVIVES BACK (audit brief 08, AUTO-002, 2026-11-30): This month → AI desk → browser Back came back on
+  // the default quarter. The period rides in the address (`?range=mtd`, replaceState), so Back lands on it — the
+  // heading's dates, the chart, the conversion, the pipeline and the crew together. A fresh Reports opens on the quarter.
+  const RANGE_KEYS: readonly RangeKey[] = ["mtd", "q", "ytd", "12m"];
+  try {
+    const want = new URLSearchParams(window.location.search).get("range") as RangeKey | null;
+    if (want && RANGE_KEYS.includes(want)) rp.range = want;
+  } catch {
+    /* the address is a convenience */
+  }
+  function keepRangeInAddress() {
+    try {
+      const url = new URL(window.location.href);
+      if (url.pathname !== "/dashboard/reports" && url.pathname !== "/dashboard/reports/") return;
+      if (rp.range === "q") url.searchParams.delete("range");
+      else url.searchParams.set("range", rp.range);
+      const next = url.pathname + url.search + url.hash;
+      if (next !== window.location.pathname + window.location.search + window.location.hash) window.history.replaceState(window.history.state, "", next);
+    } catch {
+      /* the address is a convenience */
+    }
+  }
 
   function money(n: number) {
     return "$" + Math.round(n).toLocaleString("en-US");
@@ -714,6 +736,7 @@ export function initReportsContent(
       if (next === rp.range) return;
       rp.range = next;
       renderReports(true);
+      keepRangeInAddress();
       return;
     }
     // The dialog's enter AND exit both come from mdl-motion / blueprint-global.

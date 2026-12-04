@@ -73,9 +73,9 @@ check("snippet: reads the server's <meta name=jf-pixel>", snip.includes(`meta[na
 check("snippet: counts a landing visit only on /", snip.includes("if(location.pathname==='/'){try{navigator.sendBeacon('/api/pixel-beacon'"));
 // A page whose address is its key (lib/keyPages, 2026-11-19 — a roof report buyer's page): Meta is never told it.
 {
-  const run = (pathname: string) => {
+  const run = (pathname: string, cookie = "", gpc = false) => {
     const loaded: string[] = [];
-    const fake = { location: { pathname, search: "", protocol: "https:" }, document: { cookie: "", querySelector: () => null, createElement: () => ({}), getElementsByTagName: () => [{ parentNode: { insertBefore: (t: { src?: string }) => loaded.push(String(t.src)) } }] }, sessionStorage: { getItem: () => JSON.stringify({ at: Date.now(), M: { d: DECK, w: {}, p: {} } }), setItem: () => undefined }, navigator: { sendBeacon: () => true }, console, fetch: () => Promise.resolve({ ok: false }), setTimeout: () => 0, CustomEvent: class {}, dispatchEvent: () => true } as Record<string, unknown>;
+    const fake = { location: { pathname, search: "", protocol: "https:" }, document: { cookie, querySelector: () => null, createElement: () => ({}), getElementsByTagName: () => [{ parentNode: { insertBefore: (t: { src?: string }) => loaded.push(String(t.src)) } }] }, sessionStorage: { getItem: () => JSON.stringify({ at: Date.now(), M: { d: DECK, w: {}, p: {} } }), setItem: () => undefined }, navigator: { sendBeacon: () => true, globalPrivacyControl: gpc }, addEventListener: () => undefined, console, fetch: () => Promise.resolve({ ok: false }), setTimeout: () => 0, CustomEvent: class {}, dispatchEvent: () => true } as Record<string, unknown>;
     fake.window = fake;
     // the snippet as a page runs it: every bare name (location, document, the fbq it defines) is the window's
     new Function("window", `with (window) {${snip}}`)(fake);
@@ -83,6 +83,22 @@ check("snippet: counts a landing visit only on /", snip.includes("if(location.pa
   };
   check("snippet: on a roof report buyer's page no Pixel is loaded at all", run("/roof-report/my/abcdefghjkmnpqrstuvwxyz23456").length === 0 && snip.includes('["/roof-report/my/"]'));
   check("snippet: …and on the page that sells the report it is, as on every other page", run("/roof-report").some((src) => src.includes("fbevents.js")) && run("/").some((src) => src.includes("fbevents.js")));
+  // CONSENT (owner, 2026-11-30; lib/consent): nothing of Meta's without marketing consent.
+  const no = encodeURIComponent(JSON.stringify({ v: 1, at: "", analytics: false, marketing: false }));
+  const yes = encodeURIComponent(JSON.stringify({ v: 1, at: "", analytics: true, marketing: true }));
+  const loads = (cookie: string, gpc = false) => run("/", cookie, gpc).some((src) => src.includes("fbevents.js"));
+  check("snippet: a notice country with no choice loads the Pixel", loads("jf_region=notice"));
+  check("snippet: an opt-in country with no choice loads nothing", !loads("jf_region=optin"));
+  check("snippet: …and loads it after a yes", loads(`jf_region=optin; jf_consent=${yes}`));
+  check("snippet: a refusal loads nothing, in a notice country too", !loads(`jf_region=notice; jf_consent=${no}`));
+  check("snippet: Global Privacy Control loads nothing", !loads("jf_region=notice", true));
+  check("snippet: …unless the person said yes themselves", loads(`jf_region=notice; jf_consent=${yes}`, true));
+  check("snippet: listens for the choice, revokes and grants without a reload", snip.includes("addEventListener('jf:consent'") && snip.includes("fbq('consent','revoke')") && snip.includes("fbq('consent','grant')"));
+  check("snippet: no un-gated start", snip.includes("if(jfMk())begin();") && snip.includes("if(done)return;if(!jfMk())"));
+  // PAGES FOR PEOPLE WHO ARE NOT OUR OWN VISITORS (owner, 2026-11-30; lib/outsidePages): never, even after a yes.
+  const outside = ["/portal/q/abc", "/p/t", "/q/t/deposits", "/w/t", "/b/t", "/c/t", "/l/t", "/s/t", "/buy/t", "/book/acme", "/plan/t", "/request/t", "/home", "/home/k/project/t", "/homeowner/price/roof", "/r/acme", "/influencer/login", "/investors/t"];
+  check("snippet: no Pixel on a client's, homeowner's, crew member's or partner's page — with a yes too", outside.every((p) => run(p, `jf_region=notice; jf_consent=${yes}`).length === 0));
+  check("snippet: …and our own pages with a like first letter keep it", ["/pricing", "/cost/roof", "/security", "/switch", "/roof-report", "/blog", "/privacy"].every((p) => run(p, "jf_region=notice").some((src) => src.includes("fbevents.js"))));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall good");

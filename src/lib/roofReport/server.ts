@@ -13,7 +13,9 @@ import "server-only";
 //   · Google's reading of the roof's faces, when one is on file with the roof's height map (SolarCache) — for "which
 //     way the roof faces" and its steepness by area;
 //   · THE ROOF'S PARTS, PINNED on its photo (./roofPins, owner 2026-11-20: "don't draw any lines, but … pins with the
-//     names above it") — each pin a spot the roof's height map confirms; only when the roof has a height map.
+//     names above it") — each pin a spot the roof's height map confirms; only when the roof has a height map;
+//   · WHAT THE ROOF IS COVERED WITH, when EagleView did not say: read off the cover photo by the AI once a roof
+//     (./photoMaterialRead, 2026-11-27), so a tile roof is offered tile. The one OpenAI call here.
 // The measurement must be whole first: the callers collect EagleView's late details (lib/roofInstantFinish) before
 // they load a report, and a report made while one is still missing says which (`waiting`).
 // Then ./report says what the report says and lib/pdf/RoofReportPdf lays it out.
@@ -28,9 +30,13 @@ import { pdfLogoSrc } from "@/lib/orgLogoServer";
 import { resolveStateCode, stateFromAddress } from "@/lib/pricing/salesTax";
 import { toDTO } from "@/lib/roofDiagram/dto";
 import { rowFigures } from "@/lib/roofDiagram/instantTotals";
+import { familyOfMaterial } from "@/lib/roofPackage/catalog";
+import { isFlatRoof } from "@/lib/roofPackage/flatRule";
 import { roofFactsFromMeasurement } from "@/lib/roofPackage/measurementFacts";
 import type { RoofFacts } from "@/lib/roofPackage/takeoff";
 import type { ReportPdfPictures } from "@/lib/pdf/RoofReportPdf";
+import { runVisionJson } from "@/lib/sdk/openaiVision";
+import { PHOTO_MATERIAL_SYSTEM, PHOTO_MATERIAL_USER, photoMaterialKey, photoMaterialWord, savedPhotoMaterial, type PhotoMaterialSaved } from "./photoMaterialRead";
 import { roofReportParts, roofReportPicture, shotDateWords } from "./picture";
 import { roofReportData, storiesFromEave, type PitchFrom, type RoofFaceReading, type RoofReportCopy, type RoofReportData } from "./report";
 
@@ -95,6 +101,39 @@ async function googleFaces(row: { address: string | null; city: string | null; s
 
 const jpegSrc = (jpeg: Buffer) => `data:image/jpeg;base64,${jpeg.toString("base64")}`;
 
+/** How long a report waits for the photo read before it goes on without it (the answer is still kept when it comes). */
+const PHOTO_READ_WAIT_MS = 12_000;
+
+/**
+ * What the roof is covered with, read off the report's cover photo by the AI (./photoMaterialRead) — ONE OpenAI vision
+ * call a roof: the answer, sure or not, is kept in a SyncState row by the measurement and read from there after. Null
+ * when the read is not sure, when there is no AI key, or when it took too long.
+ */
+async function materialFromPhoto(measurementId: string, jpeg: Buffer): Promise<string | null> {
+  const key = photoMaterialKey(measurementId);
+  const kept = savedPhotoMaterial((await db.syncState.findUnique({ where: { key }, select: { cursor: true } }))?.cursor);
+  if (kept) return photoMaterialWord(kept.answer);
+  const ask = runVisionJson<unknown>({ systemPrompt: PHOTO_MATERIAL_SYSTEM, userPrompt: PHOTO_MATERIAL_USER, imageUrl: jpegSrc(jpeg), detail: "high" })
+    .then(async (answer) => {
+      // no answer (no key, or not JSON): nothing kept, so the next report asks again
+      if (answer == null) return null;
+      const cursor = JSON.stringify({ answer, at: new Date().toISOString() } satisfies PhotoMaterialSaved);
+      await db.syncState.upsert({ where: { key }, update: { cursor }, create: { key, cursor } });
+      return answer;
+    })
+    .catch((err) => {
+      console.warn("[roof-report] the photo read failed:", err instanceof Error ? err.message : err);
+      return null;
+    });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((done) => {
+    timer = setTimeout(() => done(null), PHOTO_READ_WAIT_MS);
+  });
+  const answer = await Promise.race([ask, late]);
+  clearTimeout(timer);
+  return photoMaterialWord(answer);
+}
+
 /**
  * `preparedBy`: the name and phone the report carries in place of the measuring company's — a report bought on its
  * own (lib/roofReportShop) is measured under the shop's company and prepared by its buyer. No logo, the report's own
@@ -139,7 +178,16 @@ export async function loadRoofReport(measurementId: string, copy: RoofReportCopy
   const eaveFromHeightsFt = parts?.eaveM != null ? Math.round(parts.eaveM * 3.28084 * 10) / 10 : null;
   const evEaves = main?.eaveHeightFt ? Object.values(main.eaveHeightFt).filter((n): n is number => typeof n === "number" && n > 0) : [];
   const storeys = storiesFromEave(evEaves.length ? Math.max(...evEaves) : null) ?? storiesFromEave(eaveFromHeightsFt);
-  const facts = roofFactsFromMeasurement(dto, { state, storeys: (storeys ?? 1) as 1 | 2 | 3, existingSaid: null }) ?? plainFacts(shown, state);
+  const said = roofFactsFromMeasurement(dto, { state, storeys: (storeys ?? 1) as 1 | 2 | 3, existingSaid: null }) ?? plainFacts(shown, state);
+  // WHAT THE ROOF IS (2026-11-27): when EagleView did not say (or Google measured it), the AI reads it off the cover
+  // photo — a sloped roof only (a flat one is offered membranes whatever it is), and not while EagleView's material
+  // pack is still on its way.
+  const materialComing = waiting.includes("property_data_id_003") && opts.waitingGone !== true;
+  const seen =
+    said && picture && !familyOfMaterial(said.existingMaterial) && !isFlatRoof(said) && !materialComing
+      ? await quiet("no material read off the photo", materialFromPhoto(measurementId, picture.hero.jpeg))
+      : null;
+  const facts: RoofFacts | null = said && seen ? { ...said, existingMaterial: seen, existingMaterialFrom: "photo" } : said;
   const flown = (dto.instant?.imagery ?? []).find((im) => im.shotDate)?.shotDate ?? null;
   // Other buildings the measurement saw on the lot and this report does not cover.
   const ms = provenance.mainStructure as { others?: number; othersSqft?: number } | undefined;

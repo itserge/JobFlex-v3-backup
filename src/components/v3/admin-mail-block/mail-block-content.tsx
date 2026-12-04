@@ -16,7 +16,7 @@ import { Pagination } from "@/components/ui/Pagination";
 import { toast } from "@/components/ui/Toast";
 import { TEAM_TZ } from "@/lib/adminTasks/teamShared";
 import { SOURCE_LABEL, type MailBlockSource } from "@/lib/mailBlockShared";
-import { adminBlockEmail, adminUnblockEmail } from "@/actions/mailBlock";
+import { adminBlockEmail, adminClearBounce, adminUnblockEmail } from "@/actions/mailBlock";
 import { Chip, Empty, Ic, KpiStrip, actionError, cx, useReveal, type Tone } from "@/components/v3/admin-influencers/admin-ui";
 import ui from "@/components/v3/admin-influencers/admin-ui.module.css";
 import styles from "./mail-block.module.css";
@@ -31,6 +31,8 @@ export interface MailBlockRow {
   company: string | null;
   /** The accounts this address owns. */
   owns: string[];
+  /** On the undeliverable list (lib/mailBounce, 2026-12-02): a letter came back — the address does not exist. */
+  bounce?: { code: string; label: string; count: number };
 }
 
 const SOURCE_TONE: Record<MailBlockSource, Tone> = { link: "bp", reply: "wait", admin: "mute", office: "ok", bounce: "wait" };
@@ -74,11 +76,11 @@ export function AdminMailBlockContent({ rows, total, q }: { rows: MailBlockRow[]
     }
   }
 
-  async function remove(email: string) {
+  async function remove(email: string, bounced: boolean) {
     if (saving) return;
     setSaving(email);
     try {
-      const r = await adminUnblockEmail(email);
+      const r = bounced ? await adminClearBounce(email) : await adminUnblockEmail(email);
       if (!r.ok) throw new Error(r.error);
       toast.success("Removed", `${email} gets emails again.`);
       router.refresh();
@@ -102,8 +104,8 @@ export function AdminMailBlockContent({ rows, total, q }: { rows: MailBlockRow[]
         cells={[
           { label: "On the list", value: String(total), accent: true },
           { label: "Unsubscribe link", value: String(counts.link) },
-          { label: "Replied stop", value: String(counts.reply) },
-          { label: "Admin, company or bounced", value: String(counts.admin + counts.office + counts.bounce) },
+          { label: "Stop, admin or company", value: String(counts.reply + counts.admin + counts.office) },
+          { label: "Undeliverable", value: String(counts.bounce) },
         ]}
       />
 
@@ -177,7 +179,7 @@ export function AdminMailBlockContent({ rows, total, q }: { rows: MailBlockRow[]
             </div>
             <ul className={styles.list} aria-label="Addresses on the do-not-email list">
               {pageItems.map((r) => (
-                <li key={r.email} className={cx(ui.tr, styles.cols, styles.item)} data-mail-block-row={r.email}>
+                <li key={`${r.bounce ? "b" : "m"}:${r.email}`} className={cx(ui.tr, styles.cols, styles.item)} data-mail-block-row={r.email} data-mail-bounce-row={r.bounce ? r.bounce.code || "bounce" : undefined}>
                   <span className={ui.tdWide}>
                     <span className={ui.tdLbl}>Address</span>
                     <span className={styles.addr}>{r.email}</span>
@@ -190,14 +192,24 @@ export function AdminMailBlockContent({ rows, total, q }: { rows: MailBlockRow[]
                   </span>
                   <span>
                     <span className={ui.tdLbl}>How</span>
-                    <Chip tone={SOURCE_TONE[r.source]}>{SOURCE_LABEL[r.source]}</Chip>
+                    {r.bounce ? (
+                      <>
+                        <Chip tone="bad">{r.bounce.code ? `Bounce ${r.bounce.code}` : "Bounced"}</Chip>
+                        <span className={styles.sub} data-mail-bounce-label>
+                          {r.bounce.label}
+                          {r.bounce.count > 1 ? ` · ${r.bounce.count} reports` : ""}
+                        </span>
+                      </>
+                    ) : (
+                      <Chip tone={SOURCE_TONE[r.source]}>{SOURCE_LABEL[r.source]}</Chip>
+                    )}
                   </span>
                   <span className={styles.when}>
                     <span className={ui.tdLbl}>Since</span>
                     {r.at ? DAY.format(new Date(r.at)) : "—"}
                   </span>
                   <span className={styles.act}>
-                    <button type="button" className={cx("btn", "btn-ghost", ui.btnSm)} onClick={() => void remove(r.email)} disabled={!!saving} data-mail-block-remove={r.email}>
+                    <button type="button" className={cx("btn", "btn-ghost", ui.btnSm)} onClick={() => void remove(r.email, !!r.bounce)} disabled={!!saving} data-mail-block-remove={r.email}>
                       {saving === r.email ? "Removing…" : "Remove"}
                     </button>
                   </span>

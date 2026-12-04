@@ -10,6 +10,9 @@ import { revenueDate, type RevenueCustomer, type RevenueReport } from "./revenue
 import { readToolPlansNumbers } from "@/lib/toolPlans/numbersServer";
 import { collectRevenue } from "@/lib/revenueCollect";
 import { revenuePoints } from "@/lib/revenuePoints";
+import { computeRenewals, type RenewalBill, type RenewalSub } from "@/lib/revenueRenewals";
+import { isYearly, yearlyList, yearlySummary, type YearlyReport } from "@/lib/yearlyPlans";
+import { paymentsBookRows, type BookRow } from "@/lib/stripePaymentsBook";
 
 const idOf = (v: string | { id: string } | null | undefined) => typeof v === "string" ? v : v?.id ?? null;
 const CAP = 10000;
@@ -42,6 +45,10 @@ export type ReadHooks = {
   flush?: () => Promise<void>;
   /** The read's figures before the bill previews (the forecast counts cancellations only), to be saved at once. */
   onFirst?: (report: RevenueReport) => Promise<void>;
+  /** Every paid plan bill of the read, cut down to a row each (lib/stripePaymentsBook), with whether the account read
+   *  is the live one — kept for the investors page, which reads them saved and never asks Stripe itself (2026-12-03:
+   *  its own read of the same list had been timing out on every view). */
+  onPayments?: (rows: BookRow[], live: boolean) => Promise<void>;
 };
 /** How long each part of the read took, in the server log and on the read's mark: a slow read says which part was slow. */
 function timer(progress?: ReadProgress, flush?: () => Promise<void>) {
@@ -86,7 +93,7 @@ export async function getRevenueReport(): Promise<RevenueReport> {
 /** The read itself, unguarded: the page checks the platform admin first, then this runs — inline or after the
  *  response (lib/revenueSaved), where the request's cookies are gone. */
 export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueReport> {
-  const { progress, flush, onFirst } = hooks;
+  const { progress, flush, onFirst, onPayments } = hooks;
   const started = Date.now();
   const { timed, timedNow } = timer(progress, flush);
   const stripe = getStripe();
@@ -101,6 +108,9 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     timed("disputes", collect(stripe.disputes.list({ limit: 100 }, REQ))),
   ]);
   if (!billing.stripeLive || billing.truncated) throw new Error("A complete Stripe subscription read is required.");
+  // The bills just read, kept for the investors page before anything else can go wrong with this read. Never worth
+  // the figures: a failure here is logged and the read goes on.
+  if (onPayments) await timed("payments book", onPayments(paymentsBookRows(invoices, refunds, disputes), invoices[0]?.livemode ?? subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST).catch((error: unknown) => { console.warn("[revenue] payments book not saved:", error instanceof Error ? error.message : error); }));
   const now = Math.floor(Date.now() / 1000), today = revenueDate(now), currency = billing.metrics.currency;
   const warnings = new Set<string>();
   const facts = new Map(billing.rows.filter(r => r.source === "stripe").map(r => [r.id, r]));
@@ -117,6 +127,8 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     if (!list.some(p => planPartsLabel(p) === planPartsLabel(parts))) list.push(parts); row.plans = list.map(planPartsLabel).join(" / ");
     const statuses = new Set(row.status ? row.status.split(" / ") : []); statuses.add(s.status); row.status = [...statuses].join(" / ");
     if (f?.countsTowardMrr) row.monthly += f.amountCents;
+    // Paid by the year (lib/yearlyPlans): the row's month is a twelfth of this bill, and the Users tab says so.
+    if (f?.countsTowardMrr && isYearly(f.term)) row.yearly = { upfront: (row.yearly?.upfront ?? 0) + (f.termCents ?? 0), renews: f.currentPeriodEnd ? revenueDate(f.currentPeriodEnd.getTime() / 1000) : row.yearly?.renews ?? null };
   }
   // What came in: each captured charge on its plan bill, a paid bill no charge could be tied to from the bill itself,
   // refunds and disputes taken off; bills paid outside Stripe told apart (lib/revenueCollect).
@@ -177,8 +189,32 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     }
     return out;
   });
+  // RENEWALS (2026-11-29): every plan bill of a new period by outcome — paid at once, paid after failing, still being
+  // retried, lost after Stripe's last try — from the bills and subscriptions already read (lib/revenueRenewals).
+  const renewals = await timedNow("renewals", () => {
+    const bills: RenewalBill[] = [];
+    for (const i of invoiceById.values()) {
+      const sub = invoiceSubscriptionId(i); const customer = idOf(i.customer);
+      if (!sub || !customer || !i.id) continue;
+      bills.push({ id: i.id, customer, subscription: sub, created: i.created, currency: i.currency, billingReason: i.billing_reason ?? null, status: i.status ?? "", amountDue: i.amount_due, amountPaid: i.amount_paid, attempts: i.attempt_count ?? 0, attempted: Boolean(i.attempted), nextTry: i.next_payment_attempt ?? null, paidAt: i.status_transitions?.paid_at ?? null });
+    }
+    const subs: RenewalSub[] = subscriptions.map(s => ({
+      id: s.id, customer: idOf(s.customer)!, status: s.status,
+      periodEnd: s.items.data.length ? Math.min(...s.items.data.map(i => i.current_period_end)) : null,
+      trialEnd: s.trial_end ?? null, cancelAtPeriodEnd: Boolean(s.cancel_at_period_end), cancelAt: s.cancel_at ?? null,
+      endedAt: s.ended_at ?? null, canceledAt: s.canceled_at ?? null, cancelReason: s.cancellation_details?.reason ?? null,
+      monthlyCents: facts.get(s.id)?.amountCents ?? 0,
+    }));
+    return computeRenewals({ bills, subs, currency, now, nameOf: c => customerBook.get(c)?.name ?? "Customer" });
+  });
   const metrics = computeMetrics(billing.rows, currency), mrr = metrics.mrrCents;
   if (metrics.mrrUnpriced || metrics.mrrPartlyPriced || metrics.mrrRestrictedDiscount) warnings.add("Some recurring prices or restricted discounts are incomplete; MRR is a floor. See Subscribers.");
+  // YEARLY PLANS, PAID UP FRONT (2026-12-02, lib/yearlyPlans): from the very rows the MRR is the sum of — each counts
+  // there as a twelfth of its year's bill, and its whole payment is in Collected on the day it was paid.
+  const yearly = await timedNow("yearly plans", (): YearlyReport => {
+    const day = (at: Date) => revenueDate(at.getTime() / 1000);
+    return { ...yearlySummary(billing.rows, new Date(now * 1000), mrr, day), list: yearlyList(billing.rows, day) };
+  });
   const collected = movements.reduce((a, m) => a + m.amount, 0);
   // The new plans' numbers (Base + Tools, part 5), from these very rows — never a second Stripe read. A failure here
   // leaves them out; it never costs the rest of the report.
@@ -191,7 +227,7 @@ export async function readRevenueReport(hooks: ReadHooks = {}): Promise<RevenueR
     const notes = [...warnings, ...extra];
     if (cappedFrom) notes.push(`The chart starts ten years back: a payment is dated ${cappedFrom}, which cannot be right — see it in Stripe.`);
     const last = points.at(-1)!;
-    return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, fromBills: money.fromBills, outsideStripe: { count: money.outside.count, cents: money.outside.cents }, points, customers: [...customerBook.values()].map(c => ({ ...c, planList: c.planList ? [...c.planList] : c.planList })).sort((a, b) => b.collected - a.collected), warnings: notes, ...(toolPlans ? { toolPlans } : {}) };
+    return { asOf: new Date(now * 1000).toISOString(), currency, live: subscriptions[0]?.livemode ?? !process.env.STRIPE_SECRET_KEY_TEST, mrr, arr: mrr * 12, gross, refunds: refunded, collected, projectedMrr: last.forecastMrr ?? mrr, projectedCollected: last.forecastCollected ?? collected, eligibleTrials, excludedTrials, overdue, fromBills: money.fromBills, outsideStripe: { count: money.outside.count, cents: money.outside.cents }, points, customers: [...customerBook.values()].map(c => ({ ...c, planList: c.planList ? [...c.planList] : c.planList })).sort((a, b) => b.collected - a.collected), warnings: notes, ...(toolPlans ? { toolPlans } : {}), renewals, yearly };
   };
   // THE FIGURES FIRST: everything but the bill previews, saved before they run.
   if (onFirst) {

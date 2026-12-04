@@ -108,6 +108,22 @@ export const HAIL_STATES: ReadonlySet<string> = new Set<string>(["TX", "KS", "OK
 export const HURRICANE_STATES: ReadonlySet<string> = new Set<string>(["FL", "TX", "LA", "MS", "AL", "SC", "NC"]);
 /** Cool-roof rule for steep-slope reroofs (Title 24: climate zones 4 and 8–15). */
 export const COOL_ROOF_STATES: ReadonlySet<string> = new Set<string>(["CA"]);
+/**
+ * Where clay and concrete tile is a common roof on houses (2026-11-27, researched for the roof report's choices — owner:
+ * "if its tile roof then suggest tile material or make smart"). No public source gives tile's share state by state;
+ * these four are the ones the sources name, and no other state has one:
+ *   · Home Innovation Research Labs (NAHB's research arm), "Exterior Materials Trends from Annual Builder Practices
+ *     Survey", 2014-07-03 — "the California and Florida markets, which traditionally favor clay and concrete tile roofs"
+ *     (homeinnovation.com/insights/blog/exterior-materials-trends-from-annual-builder-practices-survey/41823);
+ *   · Home Innovation Research Labs, 2019 remodeling study — concrete tile "most common in Arizona, Nevada, and
+ *     California, at about 20% of the market in each state" (re-roofing; read from a search summary, the page is gone);
+ *   · Freedonia Group, 2017-10-24 — tile demand centred on "southern California; Las Vegas, Nevada; Phoenix, Arizona;
+ *     and many parts of Florida", and "Concrete roofing tiles dominate demand"
+ *     (freedoniagroup.com/press-releases/roofing-tile-demand-to-grow-5-4-annually-through-2021).
+ * Concrete is the one offered: it is most of the tile sold, and the lower-cost one. Texas, New Mexico and Hawaii have
+ * no source and are left out.
+ */
+export const TILE_COMMON_STATES: ReadonlySet<string> = new Set<string>(["CA", "AZ", "NV", "FL"]);
 /** Cold winters: an SBS / flexible shingle earns a mention. */
 export const COLD_STATES: ReadonlySet<string> = new Set<string>(["AK", "ME", "NH", "VT", "MN", "WI", "MI", "ND", "SD", "MT", "WY", "ID"]);
 

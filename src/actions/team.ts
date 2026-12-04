@@ -41,7 +41,7 @@ async function sendInviteEmail(
         href: `${appUrl}/auth/invite/${rawToken}`,
       }),
     );
-    await sendEmail({ mailClass: "transactional", to: email, subject, html });
+    await sendEmail({ mailClass: "transactional", to: email, subject, html, kind: "invite" });
   } catch (err) {
     console.warn("[invite] email failed:", err);
   }
@@ -172,6 +172,10 @@ export async function acceptInvite(token: string) {
       },
     });
     requiresLogin = true;
+  }
+  // The invite's link came in a letter to this address: opening it proves the inbox (lib/emailConfirm, 2026-12-02).
+  if (!user.emailVerified && user.email.toLowerCase() === invite.email.toLowerCase()) {
+    user = await db.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } });
   }
 
   // Create membership

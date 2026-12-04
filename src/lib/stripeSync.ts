@@ -360,9 +360,15 @@ export async function syncSubscriptionFromStripe(
   const discount = discounts[0] ?? null;
   const currentPeriodEnd = mirrorPeriodEnd(sub);
   const status = mirrorStatusFor(sub);
-  // The trial's end, while it is one — Stripe moves it (an operator, a test
-  // clock), and the card-less trial's banner and lock read it from the row.
-  const trialEndsAt = sub.status === "trialing" && sub.trial_end ? new Date(sub.trial_end * 1000) : undefined;
+  // The trial's end — Stripe moves it (an operator, a test clock), and the
+  // card-less trial's banner and lock read it from the row. Written after the
+  // trial too (2026-11-29): Stripe keeps trial_end on the subscription, and the
+  // Trials board, the investor link and the payment-failure record date a
+  // converted trial by it. A row whose date was erased (lib/subscriptionAccess,
+  // before that day) gets it back here — on the next event, or on the
+  // six-hourly reconcile (lib/reconcile), which passes every subscription.
+  // A subscription with no trial leaves the row's date as it is.
+  const trialEndsAt = sub.trial_end ? new Date(sub.trial_end * 1000) : undefined;
 
   const subCreatedMs = (sub.created ?? Math.floor(Date.now() / 1000)) * 1000;
   if (await mirrorAccepts(organizationId, externalSubId, status, subCreatedMs)) {

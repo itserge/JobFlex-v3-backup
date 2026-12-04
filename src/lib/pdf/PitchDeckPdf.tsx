@@ -18,7 +18,7 @@
 import * as React from "react";
 import { Circle, Document, Font, Image, Line, Link, Page, Path, Rect, Svg, Text, View } from "@react-pdf/renderer";
 import type { PitchData } from "@/components/v3/investor-deck/pitch-deck";
-import { countedAds } from "@/lib/investorModel";
+import { countedAds, customersWords } from "@/lib/investorModel";
 import { ALL_TRADE_SHOPS, FINANCING, HOURS_FACT, LEAD_PRICES, LEADER, MARKET_FACTS, type PitchSource } from "@/components/v3/investor-deck/pitch-facts";
 import { aheadAt, bigDollars, dayOfYear, recurringAhead, recurringStory } from "@/lib/investorRecurring";
 import { COMPARE_ROWS_PER_PAGE, FIGURE_PAGES, PITCH_BLURB, pdfSafe, pitchPages, referencePlan, type PitchPageId, type PitchPerson, type PitchPricing } from "@/lib/pitchDeckPdfShared";
@@ -363,7 +363,7 @@ function RecurringPage({ rec }: { rec: NonNullable<PitchData["recurring"]> }) {
           ]}
         />
       </View>
-      <Note>{pdfSafe([story.now, story.ahead].filter(Boolean).join(" "))}</Note>
+      <Note>{pdfSafe([story.now, story.yearlyBrief, story.ahead].filter(Boolean).join(" "))}</Note>
     </View>
   );
 }
@@ -436,7 +436,7 @@ function CustomerCostPage({ data }: { data: PitchData }) {
           </ChartFrame>
           <Legend
             items={[{ color: "#0a0a0a", text: `To win a customer: the ads${pts.some((p) => p.offsetCents > 0) ? " after one-time sales" : ""} ÷ the customers they became` }, { color: "#1854a0", text: "After paying: what a customer still costs once their payments are taken off" }, ...(pace.costCents !== null ? [{ color: "#96691a", text: "A new customer at today's pace", dash: true }] : [])]}
-            note={`Dashed: ahead, at today's pace${data.traction.ratePct !== null ? ` and ${data.traction.ratePct}% converting` : ""}. List prices; no churn modelled.`}
+            note={`${cost.paidIs === "collected" ? "To today: the money Stripe collected from them, refunds out. " : ""}Dashed: ahead, at today's pace${data.traction.ratePct !== null ? ` and ${data.traction.ratePct}% converting` : ""}${cost.paidIs === "collected" ? ", at plan prices" : ". List prices"}; no churn modelled.`}
           />
         </View>
         <Readings
@@ -902,8 +902,8 @@ function Pages({ data }: { data: PitchPdfData }) {
             <View>
               <Title>What a customer costs, and how fast it comes back</Title>
               <Kpis items={[
-                [money(u.costPerPayingCents), u.matured.through === null ? "ad spend per paying customer · once the first trials are over" : u.matured.won > 0 ? `ad spend per paying customer · ${countedAds(u.matured.spendCents, u.matured.offsetCents)} ÷ ${n(u.matured.won)} · the ads up to ${longDate(u.matured.through)}, whose trials are over` : "ad spend per paying customer · none yet from the trials that are over"],
-                [u.paybackMonths === null ? "—" : `${Math.round(u.paybackMonths * 10) / 10} mo`, u.matured.wonMrrCents > 0 ? `to earn the spend back · at those customers' ${dollars(u.matured.wonMrrCents)} a month` : "to earn the spend back · once a customer pays"],
+                [money(u.costPerPayingCents), u.matured.through === null ? "ad spend per customer · once the first trials are over" : u.matured.won + (u.matured.left ?? 0) > 0 ? `ad spend per customer · ${countedAds(u.matured.spendCents, u.matured.offsetCents)} ÷ ${customersWords(u.matured.won, u.matured.left ?? 0)} · the ads up to ${longDate(u.matured.through)}, whose trials are over` : "ad spend per customer · none yet from the trials that are over"],
+                [u.paybackMonths === null ? "—" : `${Math.round(u.paybackMonths * 10) / 10} mo`, u.matured.wonMrrCents > 0 ? ((u.matured.left ?? 0) > 0 ? `to earn the spend back · at the ${dollars(u.matured.wonMrrCents)} a month the ones paying today bring` : `to earn the spend back · at those customers' ${dollars(u.matured.wonMrrCents)} a month`) : "to earn the spend back · once a customer pays"],
                 [dollars(u.arrCents), d.recurring ? "ARR · what Stripe bills, × 12" : "a year, at today's paying customers"],
                 [money(u.costPerSignupCents), "ad spend per sign-up with a card"],
                 [u.expectedPayers === null ? "—" : `about ${n(Math.round(u.expectedPayers))}`, u.expectedPayers === null ? "of the running trials will pay · once a trial has ended" : `of the running trials will pay at the measured rate${u.expectedMrrCents ? ` · +${dollars(u.expectedMrrCents)}/mo` : ""}`],
@@ -926,7 +926,7 @@ function Pages({ data }: { data: PitchPdfData }) {
               <View style={{ borderTopWidth: 1.5, borderTopColor: "#0a0a0a" }}>
                 {([
                   ["Do trials turn into customers?", t.ratePct === null ? "No trial has ended yet" : `${t.ratePct}% — ${t.ratePaid} of ${t.rateEnded} ended trials`, t.rateLowPct !== null && t.rateHighPct !== null ? `The 90% range is ${t.rateLowPct}–${t.rateHighPct}%; it narrows with every trial that ends.` : "Measured as each trial ends."],
-                  ["Does the ad money come back?", u.paybackMonths === null ? "Not yet measured" : `${money(u.costPerPayingCents)} a customer, back in ${Math.round(u.paybackMonths * 10) / 10} months`, `Spend${u.matured.offsetCents > 0 ? ", less what one-time sales left," : ""} ÷ the paying customers the ads brought — counted on the signups whose trial is over — then months of their plan to repay it.`],
+                  ["Does the ad money come back?", u.paybackMonths === null ? "Not yet measured" : `${money(u.costPerPayingCents)} a customer, back in ${Math.round(u.paybackMonths * 10) / 10} months`, `Spend${u.matured.offsetCents > 0 ? ", less what one-time sales left," : ""} ÷ the customers the ads won, the ones that have stopped paying since among them — counted on the signups whose trial is over — then months of the paying ones' plans to repay it.`],
                   ["Is the second engine ready?", "Built — not open yet", "The homeowner portal, the routing to one shop and the charge on Accept all work today; it is not open to homeowners yet."],
                   ["Does a shop earn JobFlex more than its plan?", tools ? "Tools, people and two more lines" : "Two more lines, built", `${tools ? `${data.pricing.tools.length} tools sold one by one, people beyond the plan's count, ` : ""}AI desk minute packs (${price(d.deskPack.cents)} for ${n(d.deskPack.minutes)}), and homeowner leads charged on Accept once the portal opens.`],
                 ] as Array<[string, string, string]>).map(([q, a, why]) => (

@@ -348,7 +348,7 @@ export async function tellAdvisor(text: string, how: "text" | "voice" = "text"):
     if (!read.ok) return { ok: false, error: read.error };
     const draft = mergeDraft(thread.draft, read.fields, new Date().toISOString());
     await writeDraft(g.org, thread.id, draft);
-    await addMessage(g.org, thread.id, "advisor", read.fields.length ? `Understood ${read.fields.length} ${read.fields.length === 1 ? "thing" : "things"} from that. Nothing is saved until you press Save.` : NOTHING_UNDERSTOOD, { model: read.model, promptTokens: read.promptTokens, completionTokens: read.completionTokens, cents: read.cents });
+    await addMessage(g.org, thread.id, "advisor", read.fields.length ? `Understood ${read.fields.length} ${read.fields.length === 1 ? "thing" : "things"} from that. Nothing is saved until you press Save.` : NOTHING_UNDERSTOOD, { model: read.model, promptTokens: read.promptTokens, completionTokens: read.completionTokens, cents: read.cents, offered: read.offered, dropped: read.dropped });
     return { ok: true, draft: draftView(draft), understood: read.fields.length, note: read.fields.length ? null : NOTHING_UNDERSTOOD };
   } catch (err) {
     logServerError("advisor:tell", err, { kind: "action", organizationId: g.org });

@@ -323,7 +323,10 @@ export function initTradeContent(
     if (publishing) return;
     title.value = "";
     postBodyEl.value = "";
-    setPostCat("question");
+    // The form starts in the category the board is showing (audit brief 10, AUTO-005): from Equipment or Subcontractor
+    // it opened on Question, so the category had to be picked a second time. From All it stays Question; the field
+    // stays editable either way.
+    setPostCat(td.cat && td.cat !== "all" ? td.cat : "question");
     closeCatDd();
     dlgError(null);
     openMdl(postMdl);

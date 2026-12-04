@@ -9,6 +9,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { DEFAULT_SPEECH_LANG, isSpeechLang, type SpeechLang } from "@/lib/assistant/shared";
 import { MY_WORDS_MAX, tidyWords, type OperatorEngine, type OperatorVoice } from "@/lib/assistant/words";
+import type { OperatorRoute, OperatorTools } from "@/lib/assistant/route";
 
 export interface AssistantPrefs {
   /** projects: the Overview's projects paragraph in it (part 2, 2026-11-09) — on unless they turn it off. */
@@ -25,9 +26,15 @@ export interface AssistantPrefs {
   /** A live conversation on the realtime voice line, or the way before; null = the default for their engine
    *  (lib/assistant/words liveVoiceFor). */
   voice: OperatorVoice | null;
+  /** The short way to an answer (2026-12-02, lib/assistant/route) or every request the long way; null = the default
+   *  for their engine (routeFor). */
+  route: OperatorRoute | null;
+  /** Only the tools a request needs (2026-12-02, lib/assistant/route fitGroups) or every tool; null = the default
+   *  (toolsFor: off until switched on). */
+  tools: OperatorTools | null;
 }
 
-export const DEFAULT_PREFS: AssistantPrefs = { briefing: { on: false, time: "06:30", projects: true }, alerts: { proposalOpened: false, newLead: false, promises: true }, lang: DEFAULT_SPEECH_LANG, engine: null, words: [], voice: null };
+export const DEFAULT_PREFS: AssistantPrefs = { briefing: { on: false, time: "06:30", projects: true }, alerts: { proposalOpened: false, newLead: false, promises: true }, lang: DEFAULT_SPEECH_LANG, engine: null, words: [], voice: null, route: null, tools: null };
 
 const PREFIX = "assistant:prefs:";
 const keyOf = (organizationId: string, userId: string) => `${PREFIX}${organizationId}:${userId}`;
@@ -37,7 +44,7 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function parsePrefs(raw: string | null | undefined): AssistantPrefs {
   if (!raw) return DEFAULT_PREFS;
   try {
-    const v = JSON.parse(raw) as Partial<{ briefing: Partial<AssistantPrefs["briefing"]>; alerts: Partial<AssistantPrefs["alerts"]>; lang: unknown; engine: unknown; words: unknown; voice: unknown }>;
+    const v = JSON.parse(raw) as Partial<{ briefing: Partial<AssistantPrefs["briefing"]>; alerts: Partial<AssistantPrefs["alerts"]>; lang: unknown; engine: unknown; words: unknown; voice: unknown; route: unknown; tools: unknown }>;
     const time = typeof v.briefing?.time === "string" && TIME_RE.test(v.briefing.time) ? v.briefing.time : DEFAULT_PREFS.briefing.time;
     return {
       briefing: { on: v.briefing?.on === true, time, projects: v.briefing?.projects !== false },
@@ -46,6 +53,8 @@ export function parsePrefs(raw: string | null | undefined): AssistantPrefs {
       engine: v.engine === "new" || v.engine === "classic" ? v.engine : null,
       words: Array.isArray(v.words) ? tidyWords(v.words, MY_WORDS_MAX) : [],
       voice: v.voice === "live" || v.voice === "classic" ? v.voice : null,
+      route: v.route === "short" || v.route === "all" ? v.route : null,
+      tools: v.tools === "fit" || v.tools === "all" ? v.tools : null,
     };
   } catch {
     return DEFAULT_PREFS;

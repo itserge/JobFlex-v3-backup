@@ -9,6 +9,7 @@ import { approve, callOff, handleTurn, readFeed } from "@/lib/assistant/engine";
 import { SPEECH_LANGS, type AssistantFeed, type FeedAction, type SpeechLang } from "@/lib/assistant/shared";
 import type { AssistantPrefs } from "@/lib/assistant/prefs";
 import type { OperatorEngine, TurnSpeed } from "@/lib/assistant/words";
+import { span, traceFacts, withTrace } from "@/lib/assistant/trace";
 import { db } from "@/lib/db";
 
 /** `running`: a build left to run after the reply (a minute's AI estimate) — the panel runs it next (/api/assistant/run). */
@@ -20,10 +21,13 @@ const answerInput = z.object({ actionId: z.string().min(1).max(64), answer: z.en
 export async function askAssistant(raw: unknown): Promise<AskResult> {
   const parsed = askInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "Say or type what you need." };
-  const actor = await actorForSession();
-  const turn = await handleTurn({ actor, text: parsed.data.text, spoken: parsed.data.spoken });
-  // How long it took, for the readout — only while this person is on the new engine (lib/assistant/speed).
-  return { ok: true, reply: turn.reply, feed: await readFeed(actor), running: turn.running ?? null, speed: turn.speed?.engine === "new" ? turn.speed : null };
+  // Timed like the route that tells a turn as it happens (lib/assistant/trace): the sign-in, the turn, the read back.
+  return withTrace<AskResult>("action", async () => {
+    const actor = await span("auth", actorForSession());
+    const turn = await handleTurn({ actor, text: parsed.data.text, spoken: parsed.data.spoken });
+    // How long it took, for the readout — only while this person is on the new engine (lib/assistant/speed).
+    return { ok: true, reply: turn.reply, feed: await span("feed", readFeed(actor)), running: turn.running ?? null, speed: turn.speed?.engine === "new" ? turn.speed : null };
+  });
 }
 
 /** "Do it" / "Cancel" on a read-back in the panel. The answer is kept in the
@@ -33,16 +37,20 @@ export async function askAssistant(raw: unknown): Promise<AskResult> {
 export async function answerAssistant(raw: unknown): Promise<AskResult> {
   const parsed = answerInput.safeParse(raw);
   if (!parsed.success) return { ok: false, error: "That answer couldn't be read." };
-  const actor = await actorForSession();
-  const { actionId, answer, pin } = parsed.data;
-  const keep = (direction: "IN" | "OUT", body: string) =>
-    db.assistantMessage.create({ data: { organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, direction, body } });
-  // The PIN itself is never kept in the conversation.
-  await keep("IN", answer === "yes" ? (pin ? "Do it (with PIN)" : "Do it") : "Cancel");
-  const stopped = answer === "yes" ? 0 : await callOff(actor, actionId);
-  const reply = answer === "yes" ? await approve(actor, actionId, new Date(), pin ?? null) : stopped > 1 ? "OK — I won't do any of it." : stopped ? "OK — I won't do it." : "That's no longer waiting.";
-  await keep("OUT", reply);
-  return { ok: true, reply, feed: await readFeed(actor) };
+  // Timed too (lib/assistant/trace): a tap on Do it is a request like any other, and what it runs is its `tool` stage.
+  return withTrace<AskResult>("answer", async () => {
+    const actor = await span("auth", actorForSession());
+    traceFacts({ organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, kind: "quick" });
+    const { actionId, answer, pin } = parsed.data;
+    const keep = (direction: "IN" | "OUT", body: string) =>
+      db.assistantMessage.create({ data: { organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, direction, body } });
+    // The PIN itself is never kept in the conversation.
+    await span("start", keep("IN", answer === "yes" ? (pin ? "Do it (with PIN)" : "Do it") : "Cancel"));
+    const stopped = answer === "yes" ? 0 : await span("tool:cancel", callOff(actor, actionId));
+    const reply = answer === "yes" ? await span("tool:approve", approve(actor, actionId, new Date(), pin ?? null)) : stopped > 1 ? "OK — I won't do any of it." : stopped ? "OK — I won't do it." : "That's no longer waiting.";
+    await span("keep", keep("OUT", reply));
+    return { ok: true, reply, feed: await span("feed", readFeed(actor)) };
+  });
 }
 
 export async function loadAssistantFeed(): Promise<AssistantFeed> {
@@ -75,20 +83,28 @@ export interface AssistantPhoneView {
   /** The morning briefing and the alerts this person turned on (lib/assistant/prefs). */
   prefs: AssistantPrefs;
   /** Platform admins only, while it is tested (2026-11-13): which engine they talk to, and their own words for the ears. */
-  speed: { engine: OperatorEngine; words: string[]; liveVoice: boolean } | null;
+  speed: { engine: OperatorEngine; words: string[]; liveVoice: boolean; shortWay: boolean; fewTools: boolean } | null;
 }
 
 /** Should this person see the Assistant's rows: it is open to them, and their role has it. Never throws. */
 export async function assistantVisible(): Promise<boolean> {
+  return (await assistantDoor()).visible;
+}
+
+/** The rows' and the dial button's one question per page load: do they have the Operator (`visible`), and is
+ *  theirs the new screen (`app` — /operator, lib/assistant/open operatorAppFor: platform admins until the owner
+ *  opens it)? A phone's row and dial go to whichever is theirs (owner, 2026-12-03). Never throws. */
+export async function assistantDoor(): Promise<{ visible: boolean; app: boolean }> {
   try {
     const actor = await actorForSession();
-    const { OPERATOR_PAUSED, refusal } = await import("@/lib/assistant/actor");
+    const [{ OPERATOR_PAUSED, refusal }, { operatorAppFor }] = await Promise.all([import("@/lib/assistant/actor"), import("@/lib/assistant/open")]);
     // On the Free plan the row stays (owner, 2026-11-09): the panel opens and says the Operator is paused. On the
     // new plans without the Operator tool it is gone (OPERATOR_NOT_ON_PLAN — no locks, owner 2026-11-10).
-    const why = await refusal(actor, "today", false);
-    return why === null || why === OPERATOR_PAUSED;
+    const [why, app] = await Promise.all([refusal(actor, "today", false), operatorAppFor(actor.userId)]);
+    const visible = why === null || why === OPERATOR_PAUSED;
+    return { visible, app: visible && app };
   } catch {
-    return false;
+    return { visible: false, app: false };
   }
 }
 
@@ -129,19 +145,22 @@ export async function loadAssistantPhone(): Promise<AssistantPhoneView> {
   };
 }
 
-async function speedView(organizationId: string, userId: string): Promise<{ engine: OperatorEngine; words: string[]; liveVoice: boolean }> {
+async function speedView(organizationId: string, userId: string): Promise<{ engine: OperatorEngine; words: string[]; liveVoice: boolean; shortWay: boolean; fewTools: boolean }> {
   const { readPrefs } = await import("@/lib/assistant/prefs");
   const { engineFor, liveVoiceFor } = await import("@/lib/assistant/words");
+  const { routeFor, toolsFor } = await import("@/lib/assistant/route");
   const prefs = await readPrefs(organizationId, userId);
   const engine = engineFor(true, prefs.engine);
-  return { engine, words: prefs.words, liveVoice: liveVoiceFor(engine, prefs.voice) };
+  return { engine, words: prefs.words, liveVoice: liveVoiceFor(engine, prefs.voice), shortWay: routeFor(engine, prefs.route) === "short", fewTools: toolsFor(engine, prefs.tools) === "fit" };
 }
 
 /** The speed test (2026-11-13, owner: "understand me better and speak back faster"): the new ears and brain or the
  *  ones before, and the person's own words the new ears are given. Platform admins only while it is tested. */
 export async function setAssistantSpeed(raw: unknown): Promise<AssistantPhoneView> {
   // `voice` (2026-11-22): the live voice line on or off; a page that does not send it keeps what was set.
-  const input = z.object({ engine: z.enum(["new", "classic"]), words: z.string().max(4000), voice: z.enum(["live", "classic"]).optional() }).parse(raw);
+  // `route` (2026-12-02): the short way to an answer on or off (lib/assistant/route); the same.
+  // `tools` (2026-12-02): only the tools a request needs, or every tool; the same.
+  const input = z.object({ engine: z.enum(["new", "classic"]), words: z.string().max(4000), voice: z.enum(["live", "classic"]).optional(), route: z.enum(["short", "all"]).optional(), tools: z.enum(["fit", "all"]).optional() }).parse(raw);
   const { requirePlatformAdmin } = await import("@/lib/orgContext");
   await requirePlatformAdmin();
   const actor = await actorForSession();
@@ -149,7 +168,7 @@ export async function setAssistantSpeed(raw: unknown): Promise<AssistantPhoneVie
   const { parseMyWords } = await import("@/lib/assistant/words");
   const { forgetOperatorSpeed } = await import("@/lib/assistant/speed");
   const before = await readPrefs(actor.organizationId, actor.userId);
-  await writePrefs(actor.organizationId, actor.userId, { ...before, engine: input.engine, words: parseMyWords(input.words), voice: input.voice ?? before.voice });
+  await writePrefs(actor.organizationId, actor.userId, { ...before, engine: input.engine, words: parseMyWords(input.words), voice: input.voice ?? before.voice, route: input.route ?? before.route, tools: input.tools ?? before.tools });
   forgetOperatorSpeed(actor.organizationId, actor.userId);
   return loadAssistantPhone();
 }
@@ -182,6 +201,8 @@ export async function setAssistantPrefs(raw: unknown): Promise<AssistantPhoneVie
     engine: before.engine,
     words: before.words,
     voice: before.voice,
+    route: before.route,
+    tools: before.tools,
   });
   if (input.briefing.on && (!before.briefing.on || before.briefing.time !== input.briefing.time)) {
     const now = new Date();

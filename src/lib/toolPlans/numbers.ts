@@ -373,6 +373,16 @@ export function catalogToolsLines(record: ToolsRecord | null, planSlug: string, 
   ];
 }
 
+/**
+ * The same lines for a shop BILLED BY THE YEAR (2026-12-02, lib/yearlyPlans): each at ten months' price for the twelve
+ * (YEAR_MONTHS), paid up front, as its yearly Stripe price is (lib/toolPlans/billing kindCents). A month of each is
+ * then a twelfth of that (lineMonthlyCents) — line by line, the way the subscribers read counts Stripe's own lines —
+ * and never the monthly list price, which is a fifth more.
+ */
+export function yearlyToolsLines(lines: readonly ToolsLine[]): ToolsLine[] {
+  return lines.map((l) => (l.interval === "month" && l.intervalCount === 1 ? { ...l, unitCents: l.unitCents * YEAR_MONTHS, interval: "year" as const } : l));
+}
+
 /** A line's name in words: "Professional", "Deck Studio", "2 more people". */
 function lineWords(line: ToolsLine, cat: Catalog): string {
   const plan = planIdOfKind(line.kind);

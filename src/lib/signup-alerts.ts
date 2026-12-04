@@ -16,6 +16,8 @@ import type { VisitorScope } from "@/lib/traffic-visitor";
 
 const STATE_KEY = "signupAlerts";
 export const ALERT_WINDOW_MINUTES = 60;
+/** Each ask's wait for PostHog (the pages keep 8 s): 12 + a 0.7 s pause + 12 fits the cron route's 30 s. */
+const ALERT_QUERY_TIMEOUT_MS = 12_000;
 /** The office screen shows the last check's alerts while the check is this fresh (the cron runs every 15 min). */
 const SHOW_FOR_MS = 40 * 60_000;
 
@@ -90,7 +92,10 @@ export interface SignupAlertRun { checked: number; alerts: SignupAlert[]; emaile
 
 /** One check: read the last hour, keep what is worth showing, email what was not emailed lately. */
 export async function runSignupAlertCheck(now = Date.now()): Promise<SignupAlertRun> {
-  const rows = await runTrafficQuery(buildAlertQuery(ALERT_WINDOW_MINUTES, signupWatchScope()), "signup alerts");
+  // PostHog's query API is slowest on the hour and the half hour: two eight-second waits there both ran out
+  // (production, 2026-11-27 — about a third of all checks). Nobody waits on this cron, so each ask may take 12 s
+  // (two asks and the pause stay inside the route's 30 s), and vercel.json runs it at :07/:22/:37/:52.
+  const rows = await runTrafficQuery(buildAlertQuery(ALERT_WINDOW_MINUTES, signupWatchScope()), "signup alerts", { timeoutMs: ALERT_QUERY_TIMEOUT_MS });
   const groups = rows.map(problemGroupFromRow).filter((g): g is SignupProblemGroup => !!g);
   const alerts = signupAlertsOf(groups);
   const state = await readState();

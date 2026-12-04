@@ -18,7 +18,9 @@ import "server-only";
 // Never throws, never slows a page (callers use after()). The key never reaches a log (lib/ads/metaGraph).
 //
 // CONSENT: only with marketing consent (lib/consent — the cookie banner's rule; on by default outside the opt-in
-// regions). What is sent: the owner's email hashed (SHA-256), the browser's _fbp / _fbc, IP and user agent, the
+// regions, off for a browser that sends Global Privacy Control). A person who refuses marketing later ("Essential
+// only", "Do not sell or share") takes the kept copy's consent away too (withdrawCapiConsent, from api/consent), so
+// the Purchase that Stripe brings is not sent either. What is sent: the owner's email hashed (SHA-256), the browser's _fbp / _fbc, IP and user agent, the
 // company id hashed. The same, kept on Organization.metaSignupJson at the first event, lets the Purchase — which comes
 // from Stripe, not a browser — carry it.
 import { createHash } from "node:crypto";
@@ -51,7 +53,7 @@ export async function capiVisitor(path: string | null = null): Promise<CapiVisit
   try {
     const jar = await cookies();
     const h = await headers();
-    const consent = consentFromCookies(jar.get(CONSENT_COOKIE)?.value, jar.get(REGION_COOKIE)?.value);
+    const consent = consentFromCookies(jar.get(CONSENT_COOKIE)?.value, jar.get(REGION_COOKIE)?.value, h.get("sec-gpc") === "1");
     const fbp = jar.get("_fbp")?.value ?? null;
     const fbc = jar.get("_fbc")?.value ?? null;
     const ip = (h.get("x-forwarded-for") ?? "").split(",")[0]?.trim() || h.get("x-real-ip") || null;
@@ -67,6 +69,20 @@ export async function capiVisitor(path: string | null = null): Promise<CapiVisit
 }
 
 interface Stored { v: 2; marketing: boolean; fbp: string | null; fbc: string | null; ip: string | null; ua: string | null; emHash: string | null; at: string }
+
+/** Marketing was refused in the owner's browser: what was kept for the Purchase loses its consent. Never throws. */
+export async function withdrawCapiConsent(organizationId: string): Promise<void> {
+  try {
+    const org = await db.organization.findUnique({ where: { id: organizationId }, select: { metaSignupJson: true } });
+    if (!org?.metaSignupJson) return;
+    const kept = JSON.parse(org.metaSignupJson) as Stored;
+    if (!kept || kept.v !== 2 || !kept.marketing) return;
+    const next: Stored = { v: 2, marketing: false, fbp: null, fbc: null, ip: null, ua: null, emHash: null, at: new Date().toISOString() };
+    await db.organization.update({ where: { id: organizationId }, data: { metaSignupJson: JSON.stringify(next) } });
+  } catch {
+    /* nothing kept, or unreadable: nothing to take back */
+  }
+}
 
 /** The account (with its key) whose Pixel gets this company's server events, or why none does. */
 export async function targetFor(organizationId: string): Promise<{ accountId: string; pixelId: string; key: string } | { skip: string }> {

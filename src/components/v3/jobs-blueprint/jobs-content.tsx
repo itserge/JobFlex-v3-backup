@@ -358,8 +358,10 @@ export function JobsContent({
             <div className="fld">
               <span className="fld-lbl">Roster</span>
               <div className="fseg" id="jCrewList" role="group" aria-label="Assign crew"></div>
-              <span className="fld-hint">
-                Newly invited crew start as pending until they accept in the worker portal.
+              {/* What saving does and where the answer shows (audit brief 06, DEL-004, 2026-11-30). */}
+              <span className="fld-hint" data-crew-save-hint>
+                Saving sends each newly added person a request for this job — they accept or decline in their worker
+                portal, and stay pending until then. Follow their answers in Calendar → Crew inbox.
               </span>
             </div>
           </form>

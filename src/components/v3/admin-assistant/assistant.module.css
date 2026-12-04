@@ -119,3 +119,72 @@
 :global(.jf-blueprint .content) .warn {
   color: var(--warn, var(--muted));
 }
+
+/* ── Speed (2026-12-02): the period switch, the time columns and a stage's share as a thin bar ── */
+:global(.jf-blueprint .content) .periods {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+:global(.jf-blueprint .content) .periodOn {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 700;
+}
+:global(.jf-blueprint .content) .cTime {
+  width: 112px;
+  text-align: right;
+  white-space: nowrap;
+}
+:global(.jf-blueprint .content) .cShare {
+  width: 26%;
+  font-size: 11px;
+  color: var(--muted);
+}
+:global(.jf-blueprint .content) .share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:global(.jf-blueprint .content) .shareTrack {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--hair-soft);
+}
+:global(.jf-blueprint .content) .shareBar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+:global(.jf-blueprint .content) .shareNum {
+  flex: 0 0 auto;
+  width: 34px;
+  text-align: right;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--muted);
+}
+:global(.jf-blueprint .content) .tblNext {
+  margin-top: 22px;
+}
+/* The speed test's columns hold a time and a line under it ("1 round · looked up ahead"): wider than a bare time. */
+:global(.jf-blueprint .content) .cWay {
+  width: 200px;
+  text-align: right;
+  white-space: nowrap;
+}
+/* …and that line may fold under its time ("1 round · ahead · 14 tools · 62% less"). */
+:global(.jf-blueprint .content) .cWay .toolId {
+  white-space: normal;
+}
+:global(.jf-blueprint .content) .cLooked {
+  width: 22%;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

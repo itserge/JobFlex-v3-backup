@@ -72,6 +72,8 @@ const DESKTOP_TWIN: Record<string, string> = {
   // The JobFlex Assistant (2026-11-04): the office's and the pipeline's, never
   // the crew's — gated on the page every one of those roles holds.
   "/mobile-assistant-v1": "/dashboard/proposals",
+  // The Operator's own screen (2026-12-03, platform admins while it is tested): the same roles as the Operator.
+  "/operator": "/dashboard/proposals",
 };
 
 function desktopTwin(pathname: string): string | null {

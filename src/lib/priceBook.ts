@@ -324,7 +324,7 @@ export function hvacRateRows(card: HvacRateCard, defaults: HvacRateCard): BookRo
   const top: Array<keyof HvacRateCard> = ["equipmentMarkupPct", "materialsMarkupPct", "permitFee", "disposalFee", "craneFee"];
   for (const k of top) {
     const v = card[k] as number;
-    rows.push({ trade: "hvac", kind: "hvac-rate", id: String(k), group: "Rate card · fees & markups", name: humanize(String(k)), specs: `typical ${defaults[k] as number}`, unit: rateUnit(String(k)), price: v, labor: null, companyDefault: v !== (defaults[k] as number), custom: false, fields: { value: v, section: "top" } });
+    rows.push({ trade: "hvac", kind: "hvac-rate", id: String(k), group: "Rate card · fees & markups", name: humanize(String(k)), specs: `typical ${defaults[k] as number}${rateUnit(String(k)) === "%" ? "%" : ""}`, unit: rateUnit(String(k)), price: v, labor: null, companyDefault: v !== (defaults[k] as number), custom: false, fields: { value: v, section: "top" } });
   }
   for (const section of ["labor", "materials"] as const) {
     const group = card[section] as Record<string, number>;

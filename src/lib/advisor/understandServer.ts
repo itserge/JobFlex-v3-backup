@@ -6,10 +6,10 @@ import "server-only";
 // (./access) and the meter (./meterServer); this function prices the call and reports the price back.
 import { getOpenAI, isOpenAIEnabled, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { openAiChatCents } from "@/lib/paidApiCosts";
-import { TEXT_MAX, UNDERSTAND_SYSTEM, checkProposal, proposalSchema, type Draft, type DraftField } from "./understand";
+import { TEXT_MAX, UNDERSTAND_SYSTEM, proposalSchema, readProposal, type Draft, type DraftField, type Dropped } from "./understand";
 
 export type ReadResult =
-  | { ok: true; fields: DraftField[]; model: string; promptTokens: number; completionTokens: number; cents: number }
+  | { ok: true; fields: DraftField[]; offered: number; dropped: Dropped[]; model: string; promptTokens: number; completionTokens: number; cents: number }
   | { ok: false; error: string; cents: number };
 
 export const AI_OFF = "The AI reader is not set up on this server, so the Advisor cannot read text yet.";
@@ -56,9 +56,14 @@ export async function readOwnerWords(text: string, draft: Draft, from: DraftFiel
     const promptTokens = completion.usage?.prompt_tokens ?? 0;
     const completionTokens = completion.usage?.completion_tokens ?? 0;
     cents = openAiChatCents(model, promptTokens, completionTokens);
-    const parsed = proposalSchema.safeParse(jsonOf(completion.choices[0]?.message?.content ?? ""));
+    const raw = jsonOf(completion.choices[0]?.message?.content ?? "");
+    const parsed = proposalSchema.safeParse(raw);
     if (!parsed.success) return { ok: false, error: AI_FAILED, cents };
-    return { ok: true, fields: checkProposal(said, parsed.data, from), model, promptTokens, completionTokens, cents };
+    // How many fields the model offered, and why each one not kept was not kept — names and reasons only.
+    const offered = Math.min(40, Array.isArray((raw as { fields?: unknown }).fields) ? (raw as { fields: unknown[] }).fields.length : 0);
+    const read = readProposal(said, parsed.data, from);
+    const shape: Dropped[] = Array.from({ length: Math.max(0, offered - parsed.data.fields.length) }, () => ({ id: null, why: "shape" }));
+    return { ok: true, fields: read.fields, offered, dropped: [...shape, ...read.dropped].slice(0, 40), model, promptTokens, completionTokens, cents };
   } catch (err) {
     console.warn(`[advisor] model read failed: ${err instanceof Error ? err.message : String(err)}`);
     return { ok: false, error: AI_FAILED, cents };

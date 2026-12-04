@@ -319,7 +319,9 @@ export function doNowOf(r: OverviewInput): OvItem[] {
     if (inv.status === "RECEIVED") push({ key: `sub-inv:${inv.id}`, tone: "amber", text: `${inv.contractorName} invoice${inv.amount != null ? ` ${dollars(inv.amount)}` : ""} to review`, why: inv.flags[0]?.text ?? inv.stageName, act: { t: "open", href: `${r.subsHref}?tab=invoices`, label: "Review" }, alt: null, rank: 13 });
     else if (inv.status === "APPROVED" && inv.left != null && inv.left > 0) {
       const due = inv.dueAt ? daysFrom(inv.dueAt, t) : 0;
-      if (due >= 0) push({ key: `sub-pay:${inv.id}`, tone: due > 0 ? "red" : "amber", text: `Pay ${inv.contractorName} ${dollars(inv.left)}`, why: inv.dueAt ? (due > 0 ? `Due ${shortDay(inv.dueAt)}, ${plural(due, "day")} ago` : "Due today") : "Approved, not paid", act: { t: "open", href: `${r.subsHref}?tab=invoices`, label: "Record it" }, alt: null, rank: due > 0 ? 7 : 14 });
+      const when = inv.dueAt ? (due > 0 ? `Due ${shortDay(inv.dueAt)}, ${plural(due, "day")} ago` : "Due today") : "Approved, not paid";
+      // The stage it pays for beside it (audit brief 04, CON-005): a payment is a decision, not the next stage.
+      if (due >= 0) push({ key: `sub-pay:${inv.id}`, tone: due > 0 ? "red" : "amber", text: `Pay ${inv.contractorName} ${dollars(inv.left)}`, why: inv.stageName ? `For ${inv.stageName} · ${when}` : when, act: { t: "open", href: `${r.subsHref}?tab=invoices`, label: "Record it" }, alt: null, rank: due > 0 ? 7 : 14 });
     }
   }
   const quotes = r.subs?.quotes ?? [];
@@ -355,13 +357,31 @@ export function doNowOf(r: OverviewInput): OvItem[] {
   if (next && next.ready && next.state === "PLANNED") push({ key: `draw:${next.id}`, tone: "amber", text: `Draw ${next.number} ready to ask: ${dollars(next.amount)}`, why: next.phase ? `${next.phase.name} is closed` : null, act: { t: "go", card: "payments", label: "Request it" }, alt: null, rank: 18 });
 
   // 8 · the stages themselves
+  // A stage under way with every task ticked (audit brief 04, CON-005, 2026-11-30): ticking the last task never closes
+  // the stage — closing it is the office's call, so it is said here as one, with the inspection that still holds it.
+  for (const s of r.stages) {
+    const tasks = s.tasks ?? [];
+    if (s.status !== "ACTIVE" || !tasks.length || tasks.some((x) => !x.done)) continue;
+    if (out.some((x) => x.key === `late:${s.id}`)) continue;
+    const holding = (s.gates ?? []).filter((g) => g.result !== "PASSED");
+    push({
+      key: `ticked:${s.id}`,
+      tone: "amber",
+      text: `${s.name}: all ${plural(tasks.length, "task")} ticked`,
+      why: holding.length ? `Waits on ${holding.map((g) => g.name).join(", ")} before it can close` : "Close the stage when the work is really done",
+      act: { t: "go", card: "stages", label: "Open the stage", stageId: s.id },
+      alt: holding.length ? null : { t: "stage-done", stageId: s.id, label: "Mark it done" },
+      rank: 12,
+    });
+  }
   if (!r.stages.length) push({ key: "no-stages", tone: "amber", text: "No stages yet", why: "A template lays the work out in a minute", act: { t: "go", card: "stages", label: "Add stages" }, alt: null, rank: 20 });
 
   return finishItems(r, out);
 }
 
 function finishItems(r: OverviewInput, out: OvItem[]): OvItem[] {
-  for (const f of r.finish) out.push({ key: `finish:${f.kind}`, tone: "amber", text: f.text, why: null, act: { t: "go", card: "finish", label: "Next step" }, alt: null, rank: 19 });
+  // "Next step" said nothing of where it led (audit brief 04, CON-006): the finish line's rows say they open the closeout.
+  for (const f of r.finish) out.push({ key: `finish:${f.kind}`, tone: "amber", text: f.text, why: null, act: { t: "go", card: "finish", label: f.kind === "punch" ? "Open the punch list" : "Open the closeout" }, alt: null, rank: 19 });
   for (const x of out) x.op = opOf(x, r);
   return out.sort((a, b) => (a.tone === b.tone ? a.rank - b.rank : a.tone === "red" ? -1 : 1));
 }
@@ -394,6 +414,13 @@ export function opOf(x: OvItem, r: OverviewInput): OvOp | null {
     case "start": {
       const s = stage();
       return s ? { label: `start ${s.name}`, tool: "set_stage", args: { projectId, stage: s.name, status: "ACTIVE" } } : null;
+    }
+    case "ticked": {
+      // Every task ticked (audit brief 04): the Operator plans the close and reads it back for a yes, as the card's
+      // own Mark it done — and only when no inspection still holds the stage.
+      const s = stage();
+      if (!s) return null;
+      return x.alt?.t === "stage-done" ? { label: `mark ${s.name} done`, tool: "set_stage", args: { projectId, stage: s.name, status: "DONE" } } : { label: `see what holds ${s.name} up`, ask: `What's holding up ${s.name}` };
     }
     case "order":
       return id ? { label: `order the ${id} materials`, ask: `Order the materials for ${id}` } : null;
@@ -679,6 +706,21 @@ export function historyOf(r: OverviewInput): OvEvent[] {
   return ev.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6);
 }
 
+/** WHAT IS GOING ON SITE (audit brief 04, CON-005, 2026-11-30): with Site Prep and Footings both under way, the line
+ *  named Site Prep alone. Every stage under way, with its ticked tasks — "Site Prep 1/3 and Footings 2/2 under way" —
+ *  then the next planned stage on its own ("next: Foundation"). Nothing under way: the first open stage, said as next. */
+type StageNow = { name: string; status: string; tasks?: ReadonlyArray<{ done: boolean }> };
+export function stagesNowWords(stages: ReadonlyArray<StageNow>): string[] {
+  const named = (s: StageNow) => (s.tasks?.length ? `${s.name} ${s.tasks.filter((x) => x.done).length}/${s.tasks.length}` : s.name);
+  const going = stages.filter((s) => s.status === "ACTIVE");
+  const next = stages.find((s) => s.status === "PLANNED");
+  const list = (xs: string[]) => (xs.length <= 2 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+  const out: string[] = [];
+  if (going.length) out.push(`${list(going.map(named))} under way`);
+  if (next) out.push(`next: ${next.name}`);
+  return out;
+}
+
 /** The whole Overview. */
 export function overviewOf(r: OverviewInput): Overview {
   const t = r.today;
@@ -691,13 +733,12 @@ export function overviewOf(r: OverviewInput): Overview {
   const spentAny = tot ? tot.spent + tot.committed > 0 : false;
   const moneyWords = tot && tot.budget > 0 ? (tot.over > 0 ? `${dollars(tot.over)} over budget` : !spentAny ? "nothing spent yet" : tot.over < 0 ? `${dollars(-tot.over)} under budget` : "on budget") : null;
   const scheduleWords = !r.stages.length ? "no stages yet" : r.stages.every((s) => s.status === "DONE") ? "all stages done" : behind > 0 ? `${plural(behind, "day")} behind` : "on schedule";
-  const now = r.stages.find((s) => s.status === "ACTIVE") ?? r.stages.find((s) => s.status !== "DONE") ?? null;
   const red = doNow.some((x) => x.tone === "red");
   let tone: Overview["tone"] = red ? "red" : doNow.length ? "amber" : "green";
   let word = red ? "At risk" : doNow.length ? "Needs you" : "On track";
   if (r.project.status === "ON_HOLD") [tone, word] = ["amber", "On hold"];
   if (r.project.status === "COMPLETED" || r.project.status === "ARCHIVED") [tone, word] = [doNow.length ? "amber" : "green", "Finished"];
-  const subParts = [now ? now.name : null, r.done != null ? `${r.done}% done` : null, doNow.length ? `${plural(doNow.length, "thing")} to do now` : "nothing to do now"].filter(Boolean);
+  const subParts = [...stagesNowWords(r.stages), r.done != null ? `${r.done}% done` : null, doNow.length ? `${plural(doNow.length, "thing")} to do now` : "nothing to do now"].filter(Boolean);
   const tot2 = tot ?? null;
   return {
     tone,

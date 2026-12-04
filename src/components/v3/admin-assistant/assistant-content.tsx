@@ -16,6 +16,11 @@ import type { Route } from "next";
 import { toast } from "@/components/ui/Toast";
 import { runAssistantReadiness, setAssistantToolDisabled } from "@/actions/adminAssistant";
 import type { OperatorReadiness, ToolHealth } from "@/lib/assistant/health";
+import type { OperatorSpeed } from "@/lib/assistant/speedReport";
+import { SpeedCard } from "./speed-card";
+import { SpeedTestCard } from "./speed-test";
+import { ToolTestCard } from "./tool-test";
+import type { SpeedTestRun, ToolTestRun } from "@/lib/assistant/bench";
 import { Ic, shortDay } from "@/components/v3/admin-overview/admin-ui";
 import { useAdminMotion } from "@/components/v3/admin-overview/admin-motion";
 import s from "@/components/v3/admin-overview/admin-shared.module.css";
@@ -57,7 +62,7 @@ function StateChip({ t }: { t: ToolHealth }) {
   }
 }
 
-export function AdminAssistantContent({ data, last }: { data: OperatorReadiness; last: Last }) {
+export function AdminAssistantContent({ data, last, speed, speedTest, toolTest }: { data: OperatorReadiness; last: Last; speed: OperatorSpeed; speedTest: SpeedTestRun | null; toolTest: ToolTestRun | null }) {
   useAdminMotion();
   const [tools, setTools] = useState(data.tools);
   const [pending, startTransition] = useTransition();
@@ -101,6 +106,10 @@ export function AdminAssistantContent({ data, last }: { data: OperatorReadiness;
           <h1 className="page-title">AI Operator</h1>
         </div>
         <div className="page-actions">
+          {/* The Operator's own screen (2026-12-03): the one that is to be the App Store app, a platform admin's while it is tested. */}
+          <a className="btn btn-ghost" href="/operator" target="_blank" rel="noopener noreferrer" data-operator-app-link>
+            Open the new Operator screen
+          </a>
           <button type="button" className="btn btn-ghost" onClick={runCheck} disabled={pending}>
             <Ic id="i-check" />
             Run the check
@@ -143,6 +152,12 @@ export function AdminAssistantContent({ data, last }: { data: OperatorReadiness;
           Every row is a tool&apos;s own card (lib/assistant/tools): the registry, the prompt and the phone&apos;s labels are read from it, so a feature that ships is in use the moment it deploys. The build fails when a card is missing or its arguments can&apos;t be given to the model (qa/tests/logic/assistant-registry.check.ts).
         </p>
       </div>
+
+      <SpeedCard speed={speed} />
+
+      <SpeedTestCard last={speedTest} />
+
+      <ToolTestCard last={toolTest} />
 
       {data.warnings.length ? (
         <div className="card">

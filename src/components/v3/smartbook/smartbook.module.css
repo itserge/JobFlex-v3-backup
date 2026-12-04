@@ -93,6 +93,8 @@
 .sb .bubbleMeta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; color: var(--ink-muted); font-size: 12.5px; }
 
 /* notes and warnings */
+/* A preview built from sample times (nothing is open): a dashed frame, so it can't pass for a real offer. */
+.sb .bubble[data-sample] { border-style: dashed; color: var(--ink-muted); }
 .sb .note { padding: 10px 14px; border: 1px solid var(--ink-line); background: var(--paper); color: var(--ink-soft); font-size: 13px; }
 .sb .warn { padding: 10px 14px; border: 1.5px solid var(--amber); border-left-width: 4px; background: color-mix(in srgb, var(--amber) 7%, white); color: var(--ink); font-size: 13px; font-weight: 600; }
 .sb .err { padding: 10px 14px; border: 2px solid var(--rose); background: color-mix(in srgb, var(--rose) 6%, white); color: var(--rose); font-size: 13px; font-weight: 700; }

@@ -188,6 +188,7 @@ model Organization {
   assistantLinks         AssistantLink[]
   assistantMessages      AssistantMessage[]
   assistantActions       AssistantAction[]
+  assistantTraces        AssistantTrace[]
   advisorThreads         AdvisorThread[]
   advisorMessages        AdvisorMessage[]
   advisorFacts           AdvisorFact[]
@@ -404,6 +405,7 @@ model User {
   assistantLinks    AssistantLink[]
   assistantMessages AssistantMessage[]
   assistantActions  AssistantAction[]
+  assistantTraces   AssistantTrace[]
   advisorThreads    AdvisorThread[]
   clientPromises    ClientPromise[]
   clientThreads     ClientThread[]
@@ -4900,6 +4902,10 @@ model AssistantMessage {
   externalId      String?  @unique
   countsAsCommand Boolean  @default(false)
   actionId        String?
+  // A reply's own notes (2026-12-03, lib/assistant/shared MessageMeta): the records its look-ups named, the tools
+  // that ran and the turn's time — what the Operator's own screen needs to offer "Open" on an answer. Null on
+  // everything kept before and on the person's own words.
+  metaJson        String?
   createdAt       DateTime @default(now())
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -4936,6 +4942,49 @@ model AssistantAction {
   @@index([organizationId, status])
   @@index([userId, status])
   @@index([status, executeAfter])
+}
+
+// ONE REQUEST TO THE AI OPERATOR, TIMED STAGE BY STAGE (2026-12-02, lib/assistant/trace). The id is the Trace ID
+// the page, the response header and the server log all carry. Names and times only — never the words said or
+// answered. Kept 30 days (lib/assistant/runner).
+model AssistantTrace {
+  id             String   @id
+  organizationId String
+  userId         String
+  channel        String // app | sms | voice
+  entry          String // turn (the route that tells it as it happens) | action | sms | answer
+  kind           String // model | quick | pick | closed | limit | error
+  spoken         Boolean  @default(false)
+  ok             Boolean  @default(true)
+  engine         String?
+  model          String?
+  rounds         Int      @default(0)
+  tools          String   @default("") // the tools called, in order
+  toolsShown     Int      @default(0) // how many tools the model was given
+  promptTokens   Int      @default(0)
+  cachedTokens   Int      @default(0)
+  totalMs        Int // the whole request on the server
+  replyMs        Int? // …until the answer's words were handed to the page
+  firstMs        Int? // …until the first sign of life reached the page (a step, the first words)
+  authMs         Int      @default(0)
+  startMs        Int      @default(0)
+  contextMs      Int      @default(0)
+  modelMs        Int      @default(0)
+  modelFirstMs   Int? // of modelMs, the wait before the model's first piece (streamed rounds)
+  toolMs         Int      @default(0)
+  keepMs         Int      @default(0)
+  feedMs         Int      @default(0)
+  dbCount        Int      @default(0)
+  dbMs           Int      @default(0) // every query's time added up (queries asked together overlap)
+  spansJson      String   @default("[]")
+  clientJson     String? // the page's own times: the wait after the last word, the writing down, the voice
+  createdAt      DateTime @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([organizationId, createdAt])
 }
 
 // ─────────────────────────────────────────────

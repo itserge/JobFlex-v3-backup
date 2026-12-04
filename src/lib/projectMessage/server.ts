@@ -48,6 +48,34 @@ export async function contractorChannels(organizationId: string, contractorId: s
   return { name: c.name, email: c.email?.trim() || null, phone: c.phone?.trim() || null, from, text, consent };
 }
 
+/**
+ * WHETHER A TEXT CAN GO TO THIS PHONE, AND IF NOT THE ONE THING IN THE WAY — for anyone by their number (audit brief 09,
+ * 2026-11-30). The Inbox asked only for the company's own number, so it greyed out Text for a phone the Clients message
+ * window texted fine: the sender also lends JobFlex's own line to JobFlex's own company (lib/sms/houseLine). The same
+ * order as lib/sms/send decides it: a phone, no STOP, a number to send from, the plan's texting, their yes (a team
+ * phone needs none), and texting switched on here.
+ */
+export async function phoneTextState(organizationId: string, rawPhone: string | null | undefined): Promise<{ text: TextState; from: string | null }> {
+  const phone = toE164(rawPhone ?? "");
+  const [org, consent, twilio] = await Promise.all([
+    db.organization.findUnique({ where: { id: organizationId }, select: { smsFromNumber: true } }),
+    phone ? textConsentOf(organizationId, phone).catch(() => null) : Promise.resolve(null),
+    isTwilioEnabled().catch(() => false),
+  ]);
+  const from = org?.smsFromNumber ?? (await houseLineFor(organizationId).catch(() => null));
+  let text: TextState = "ok";
+  if (!phone) text = "no-phone";
+  else if (await db.smsOptOut.findUnique({ where: { phone }, select: { phone: true } }).catch(() => null)) text = "opted-out";
+  else if (!from) text = "no-number";
+  else {
+    const team = await isTeamPhone(organizationId, phone).catch(() => false);
+    if (!team && (await toolsTextingClosed(organizationId).catch(() => false))) text = "not-on-plan";
+    else if (!team && !consent) text = "no-consent";
+    else if (!twilio) text = "off";
+  }
+  return { text, from };
+}
+
 /** The typed words as an email's body: everything literal, a blank line a new paragraph. */
 function textToHtml(body: string): string {
   const escaped = body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

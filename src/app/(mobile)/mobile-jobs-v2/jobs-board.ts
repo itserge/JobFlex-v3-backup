@@ -22,9 +22,10 @@
 
 import { db } from "@/lib/db";
 import { requireRouteAccess, isWorkerRole, isOwnerOrManager } from "@/lib/orgContext";
+import { wallParts } from "@/lib/companyClock";
+import { DEFAULT_TIMEZONE } from "@/lib/usTimezone";
 import {
   siteOf,
-  toDay,
   type Job,
   type JobClientOption,
   type JobCrewOption,
@@ -75,6 +76,8 @@ export async function loadJobsBoard(): Promise<JobsBoard> {
         assignments: {
           include: { worker: { select: { id: true, displayName: true } } },
         },
+        // Its visits on the Calendar, for a job whose own window was never set (audit brief 05, as the desk's list).
+        events: { orderBy: { startsAt: "asc" }, select: { startsAt: true, endsAt: true } },
       },
     }),
     db.client.findMany({
@@ -101,14 +104,22 @@ export async function loadJobsBoard(): Promise<JobsBoard> {
     }),
   ]);
 
+  // The days on the company's clock, not the server's UTC (audit brief 05, CAL-001 — app/dashboard/jobs/page.tsx).
+  const org = await db.organization.findUnique({ where: { id: organizationId }, select: { timezone: true } }).catch(() => null);
+  const tz = org?.timezone?.trim() || DEFAULT_TIMEZONE;
+  const companyDay = (d: Date | null | undefined): string | null => {
+    if (!d) return null;
+    const p = wallParts(d, tz);
+    return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+  };
   const rows: Job[] = jobs.map((j) => ({
     id: j.id,
     title: j.title,
     client: j.client?.name ?? null,
     clientId: j.clientId ?? null,
     status: j.status as JobStatus,
-    start: toDay(j.startsAt),
-    end: toDay(j.endsAt),
+    start: companyDay(j.startsAt ?? j.events[0]?.startsAt),
+    end: companyDay(j.startsAt ? j.endsAt : j.events[j.events.length - 1]?.endsAt),
     crew: j.assignments.map((a) => a.worker.displayName),
     assignments: j.assignments.map((a) => ({
       id: a.id,

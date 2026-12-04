@@ -54,6 +54,11 @@
 //   model, reasoning_effort and parallel_tool_calls are kept. POST /__fake/ears {refuse:[models], refuseKeywords:bool,
 //   refuseChat:[models], refuseParallel:bool} makes a model answer 404 (or 400 for the keywords / the several-at-once),
 //   and GET /__fake/ears reads it all back — so a check can see the ladder fall a step at a time.
+//   {refuseAhead:true} (2026-12-02, the short way) answers 400 to a request that carries a look-up the engine made
+//   ahead (tool_call_id "ahead_0"); every kept chat says whether it carried one (`ahead`) and how many tools it
+//   was shown (`tools`). A request that offers more_tools (the fitted list) and gets a script answer naming a
+//   tool it did not show is answered with a more_tools call for that tool's group instead (`more` on its chat);
+//   the script never sees those exchanges.
 //   {queue:[…]} gives the takes their words one by one and silence ("") after the last — a quiet room on timed
 //   takes; {delayMs} is how long a take is being written down.
 //   A turn told as it happens (2026-11-22, lib/assistant/stream): a chat completion asked with stream:true is the
@@ -70,11 +75,12 @@
 //   fake's host so the app may open it.
 //   NODE_PATH="" npx --no-install tsx qa/fixtures/assistant-fake-openai.ts     (FAKE_OPENAI_PORT, default 4601)
 import http from "node:http";
+import { CATALOG } from "../../src/lib/assistant/catalog.generated";
 import { readBudgetText } from "../../src/lib/projectBudgetImport";
 
 const PORT = Number(process.env.FAKE_OPENAI_PORT || 4601);
 /** The Operator's new engine on the stand: what the ears "hear", which models refuse, and what was asked of them. */
-const ears: { text: string; queue: string[] | null; delayMs: number; refuse: string[]; refuseKeywords: boolean; refuseChat: string[]; refuseParallel: boolean; refuseStream: boolean; pieceMs: number; heard: Array<{ model: string; languages: string[]; language: string | null; keywords: string[]; prompt: boolean }>; chats: Array<{ model: string; effort: string | null; parallel: boolean | null; temperature: number | null; systemStart: string; stream: boolean; maxTokens: number | null }> } = {
+const ears: { text: string; queue: string[] | null; delayMs: number; refuse: string[]; refuseKeywords: boolean; refuseChat: string[]; refuseParallel: boolean; refuseStream: boolean; refuseAhead: boolean; pieceMs: number; heard: Array<{ model: string; languages: string[]; language: string | null; keywords: string[]; prompt: boolean }>; chats: Array<{ model: string; effort: string | null; parallel: boolean | null; temperature: number | null; systemStart: string; stream: boolean; maxTokens: number | null; ahead: boolean; tools: number; more?: boolean }> } = {
   text: "How many proposals are waiting?",
   queue: null,
   delayMs: 0,
@@ -83,6 +89,7 @@ const ears: { text: string; queue: string[] | null; delayMs: number; refuse: str
   refuseChat: [],
   refuseParallel: false,
   refuseStream: false,
+  refuseAhead: false,
   pieceMs: 0,
   heard: [],
   chats: [],
@@ -1355,7 +1362,7 @@ http
       if (req.url?.startsWith("/__fake/ears")) {
         if ((req.method ?? "GET").toUpperCase() === "POST") {
           const set = JSON.parse(raw || "{}") as Partial<typeof ears> & { reset?: boolean };
-          if (set.reset) Object.assign(ears, { queue: null, delayMs: 0, refuse: [], refuseKeywords: false, refuseChat: [], refuseParallel: false, refuseStream: false, pieceMs: 0, heard: [], chats: [] });
+          if (set.reset) Object.assign(ears, { queue: null, delayMs: 0, refuse: [], refuseKeywords: false, refuseChat: [], refuseParallel: false, refuseStream: false, refuseAhead: false, pieceMs: 0, heard: [], chats: [] });
           if (typeof set.text === "string") ears.text = set.text;
           if (Array.isArray(set.queue)) ears.queue = set.queue.map(String);
           if (typeof set.delayMs === "number") ears.delayMs = Math.max(0, set.delayMs);
@@ -1364,6 +1371,7 @@ http
           if (Array.isArray(set.refuseChat)) ears.refuseChat = set.refuseChat;
           if (typeof set.refuseParallel === "boolean") ears.refuseParallel = set.refuseParallel;
           if (typeof set.refuseStream === "boolean") ears.refuseStream = set.refuseStream;
+          if (typeof set.refuseAhead === "boolean") ears.refuseAhead = set.refuseAhead;
           if (typeof set.pieceMs === "number") ears.pieceMs = Math.max(0, set.pieceMs);
         }
         res.end(JSON.stringify(ears));
@@ -1465,7 +1473,9 @@ http
           // The Operator's turns (they carry tools): what was asked is kept, and a model set to refuse does.
           if (Array.isArray(body.tools) && body.tools.length) {
             const system = (body.messages ?? []).find((m) => m.role === "system");
-            ears.chats.push({ model: body.model ?? "", effort: body.reasoning_effort ?? null, parallel: body.parallel_tool_calls ?? null, temperature: body.temperature ?? null, systemStart: typeof system?.content === "string" ? system.content.slice(0, 60) : "", stream: body.stream === true, maxTokens: body.max_completion_tokens ?? null });
+            // The short way (2026-12-02, lib/assistant/route): a request that carries a look-up made ahead by the engine.
+            const ahead = (body.messages ?? []).some((m) => (m as { tool_call_id?: unknown }).tool_call_id === "ahead_0");
+            ears.chats.push({ model: body.model ?? "", effort: body.reasoning_effort ?? null, parallel: body.parallel_tool_calls ?? null, temperature: body.temperature ?? null, systemStart: typeof system?.content === "string" ? system.content.slice(0, 60) : "", stream: body.stream === true, maxTokens: body.max_completion_tokens ?? null, ahead, tools: body.tools.length });
             if (ears.chats.length > 200) ears.chats.shift();
             if (ears.refuseChat.includes(body.model ?? "")) {
               res.statusCode = 404;
@@ -1475,6 +1485,11 @@ http
             if (ears.refuseParallel && body.parallel_tool_calls === true) {
               res.statusCode = 400;
               res.end(JSON.stringify({ error: { message: "Unsupported parameter: 'parallel_tool_calls'.", code: "unsupported_parameter" } }));
+              return;
+            }
+            if (ears.refuseAhead && ahead) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: { message: "Invalid parameter: messages with role 'tool' must be a response to a preceding message with 'tool_calls'.", code: "invalid_request_error" } }));
               return;
             }
             if (ears.refuseStream && body.stream === true) {
@@ -1637,7 +1652,27 @@ http
             res.end(JSON.stringify(reply(JSON.stringify(fakeEstimate(prompt)))));
             return;
           }
-          const whole = answer(body as { messages: Msg[] });
+          // ONLY THE TOOLS A REQUEST NEEDS (2026-12-02, lib/assistant/route): shown a fitted list, a model that wants a
+          // tool it was not shown asks for its group first (more_tools) and uses the tool on its next step, when it is
+          // there. The script itself never sees those exchanges: it plays the conversation as if every tool had been
+          // shown from the start.
+          const offered = new Set(((body.tools ?? []) as Array<{ function?: { name?: string } }>).map((t) => t.function?.name ?? ""));
+          const all = (body.messages ?? []) as Msg[];
+          const moreIds = new Set(all.flatMap((m) => (m.role === "assistant" ? (m.tool_calls ?? []).filter((c) => c.function.name === "more_tools").map((c) => c.id) : [])));
+          const plain = all
+            .filter((m) => !(m.role === "tool" && m.tool_call_id && moreIds.has(m.tool_call_id)))
+            .filter((m) => !(m.role === "assistant" && (m.tool_calls ?? []).length > 0 && (m.tool_calls ?? []).every((c) => c.function.name === "more_tools")));
+          let whole = answer({ messages: plain });
+          if (offered.has("more_tools")) {
+            const wanted = (whole.choices[0]?.message as { tool_calls?: ToolCall[] }).tool_calls ?? [];
+            const missing = wanted.map((c) => c.function.name).filter((n) => !offered.has(n));
+            if (missing.length) {
+              const groups = [...new Set(missing.map((n) => (CATALOG as Record<string, { group?: string }>)[n]?.group).filter((g): g is string => Boolean(g)))];
+              whole = reply(null, [{ id: callId(), type: "function", function: { name: "more_tools", arguments: JSON.stringify({ groups: groups.length ? groups : ["projects"] }) } }]);
+              const last = ears.chats[ears.chats.length - 1];
+              if (last) last.more = true;
+            }
+          }
           // A turn told as it happens (2026-11-22): the same answer, a piece at a time.
           if (body.stream === true) streamOut(res, whole, ears.pieceMs, body.stream_options?.include_usage === true);
           // Asked whole while pieces are slowed: the whole answer takes a few pieces' time, as a real round does.

@@ -1363,6 +1363,10 @@
 .bp :global(.content .cb-tile) { border: var(--border); border-radius: var(--radius); background: #fff; box-shadow: 3px 3px 0 var(--shadow); padding: 14px 16px 15px; }
 .bp :global(.content .cb-val) { margin-top: 8px; font-size: 26px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 .bp :global(.content .cb-hint) { margin-top: 8px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; color: var(--muted); }
+/* Who is on the list, and where the others are (audit WORK-008). */
+.bp :global(.content .cb-note) { margin: -6px 0 14px; font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--muted); }
+.bp :global(.content .cb-note-link) { min-height: 28px; margin-left: 5px; padding: 0 2px; border: 0; background: none; font: inherit; font-weight: 800; color: var(--blueprint); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bp :global(.content .cb-note-link:hover) { color: var(--ink); }
 .bp :global(.content .cb-filters) { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .bp :global(.content .cb-chips) { display: flex; flex-wrap: wrap; gap: 6px; }
 .bp :global(.content .cb-chip) {

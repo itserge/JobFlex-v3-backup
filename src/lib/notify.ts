@@ -61,6 +61,8 @@ import {
 } from "@/lib/email/build/platform";
 import { parseGmailSettings } from "@/lib/settings";
 import { trialBlocksText } from "@/lib/trialMeter";
+import { isUpdate, type SendChange } from "@/lib/proposals/sendChange";
+import { defaultUpdateMessage, messageParagraphs } from "@/lib/proposals/sendMessages";
 
 export { formatUSD };
 
@@ -76,6 +78,17 @@ export function replyToFor(org: {
 
 interface NotifyProposalSentInput {
   proposalId: string;
+  /** The Send box's words (lib/proposals/sendMessages). Empty = the ready message for an update, else the template. */
+  message?: string | null;
+  /** What changed since the client last saw it (lib/proposals/sendChange) — set by the send core. */
+  change?: SendChange | null;
+  /** They had accepted the earlier version and are asked to accept this one. */
+  reaccept?: boolean;
+  acceptedOn?: Date | null;
+  /** Signed and sent again unchanged: a copy for their records. */
+  copy?: boolean;
+  /** The preview only: the address and name typed in the Send box. */
+  as?: { email?: string | null; name?: string | null };
 }
 
 // Uses an EmailTemplate matching the given category; falls back to a reasonable default body.
@@ -124,40 +137,70 @@ Circling back on the proposal we sent. Any questions, just reply to this email.
   }
 }
 
-export async function notifyProposalSent({ proposalId }: NotifyProposalSentInput) {
+/** The company's own "Proposal sent" template (Settings → Email templates), filled in — null when it has none. The
+ *  Send box offers it as "Your template" (lib/proposals/sendMessages). */
+export async function ownProposalTemplate(organizationId: string, vars: TemplateVars): Promise<string | null> {
+  const tpl = await pickTemplate(organizationId, "proposal-send");
+  const body = tpl?.body?.trim() ? renderTemplate(tpl.body, vars) : "";
+  return body.trim() ? body.trim() : null;
+}
+
+/**
+ * THE PROPOSAL EMAIL AS IT WOULD GO — the send and the Send box's preview build it in one place, so the preview is the
+ * mail (owner, 2026-11-28). `as` is the preview's only use: the address and name typed in the box before they are on
+ * the client record (the send writes them there first, lib/proposals/sendCore). Null when the proposal is gone.
+ */
+async function proposalEmail(input: NotifyProposalSentInput) {
   const proposal = await db.proposal.findUnique({
-    where: { id: proposalId },
+    where: { id: input.proposalId },
     include: {
       client: true,
       lineItems: { orderBy: { position: "asc" }, take: 13 },
+      discounts: { take: 1, select: { label: true } },
       organization: {
         select: { id: true, name: true, billingEmail: true, gmailSettingsJson: true, gmailTokensJson: true, logoUrl: true, phone: true },
       },
     },
   });
-  if (!proposal) return { skipped: true as const, reason: "not-found" };
-  if (!proposal.client?.email) return { skipped: true as const, reason: "no-client-email" };
-
-  const tpl = await pickTemplate(proposal.organizationId, "proposal-send");
-  const fallback = defaultBodyFor("proposal-send");
-  const body = tpl?.body ?? fallback.body;
+  if (!proposal) return null;
+  const clientName = input.as?.name?.trim() || proposal.client?.name || "there";
+  const to = input.as?.email?.trim() || proposal.client?.email || null;
 
   const appUrl = await appBaseUrl();
   const vars: TemplateVars = {
-    client_name: proposal.client.name,
+    client_name: clientName,
     total: formatUSD(proposal.total),
     link: `${appUrl}/portal/q/${proposal.publicId}`,
     org: proposal.organization.name,
     title: proposal.title,
   };
 
-  // Contractor keeps their own words (from the template body) — the system
-  // supplies the structured box. Bare-URL-only paragraphs are dropped since
-  // the CTA already carries the link.
-  const prose = renderTemplate(body, vars)
-    .split(/\n{2,}/)
-    .map((p) => p.replace(/\n/g, " ").trim())
-    .filter((p) => p && !isBareUrlParagraph(p));
+  // SENT AGAIN, CHANGED (2026-11-28): the mail says what moved — "Good news, a discount for you" or "your updated
+  // proposal" — and, for a client who had accepted, asks them to accept the update.
+  const change = input.change ?? null;
+  const update =
+    change && isUpdate(change.kind)
+      ? { kind: change.kind, was: change.was, off: change.off, reaccept: Boolean(input.reaccept), acceptedOn: input.acceptedOn ?? null }
+      : null;
+
+  // The words: what the Send box sent; else, for an update, its ready message; else the contractor's own template
+  // (or the house one) — the system supplies the structured box. Bare-URL-only paragraphs are dropped since the CTA
+  // already carries the link.
+  const typed = messageParagraphs(input.message).filter((p) => !isBareUrlParagraph(p));
+  const ready = !typed.length && change
+    ? defaultUpdateMessage({ clientName, org: proposal.organization.name, title: proposal.title, change, reaccept: Boolean(input.reaccept), copy: Boolean(input.copy) })
+    : null;
+  let prose: string[];
+  if (typed.length) prose = typed;
+  else if (ready) prose = messageParagraphs(ready);
+  else {
+    const tpl = await pickTemplate(proposal.organizationId, "proposal-send");
+    const body = tpl?.body ?? defaultBodyFor("proposal-send").body;
+    prose = renderTemplate(body, vars)
+      .split(/\n{2,}/)
+      .map((p) => p.replace(/\n/g, " ").trim())
+      .filter((p) => p && !isBareUrlParagraph(p));
+  }
 
   // A fence traced on the map (2026-09-27): the client's page stands it up in
   // 3D and draws it on the lot — the email says so, so they go and look.
@@ -171,7 +214,7 @@ export async function notifyProposalSent({ proposalId }: NotifyProposalSentInput
     after = undefined;
   }
 
-  const { subject: subj, html } = renderEmail(
+  const { subject, html } = renderEmail(
     buildProposalSent({
       org: {
         name: proposal.organization.name,
@@ -179,9 +222,10 @@ export async function notifyProposalSent({ proposalId }: NotifyProposalSentInput
         logoUrl: proposal.organization.logoUrl,
         phone: proposal.organization.phone,
       },
-      clientName: proposal.client.name,
+      clientName,
       title: proposal.title,
       lineItems: proposal.lineItems.map((li) => ({ name: li.name, total: li.total })),
+      discount: proposal.discountTotal > 0 ? { label: proposal.discounts[0]?.label || "Discount", amount: proposal.discountTotal } : null,
       taxRate: proposal.taxRate,
       taxTotal: proposal.taxTotal,
       total: proposal.total,
@@ -189,16 +233,33 @@ export async function notifyProposalSent({ proposalId }: NotifyProposalSentInput
       href: `${appUrl}/portal/q/${proposal.publicId}`,
       prose,
       after,
+      update,
+      copy: Boolean(input.copy) && !update,
     }),
   );
+  return { proposal, to, subject, html, update };
+}
+
+/** The Send box's preview (actions/proposals previewProposalSend): the mail, built exactly as the send builds it. */
+export async function previewProposalEmail(input: NotifyProposalSentInput): Promise<{ to: string | null; subject: string; html: string } | null> {
+  const mail = await proposalEmail(input);
+  return mail ? { to: mail.to, subject: mail.subject, html: mail.html } : null;
+}
+
+export async function notifyProposalSent(input: NotifyProposalSentInput) {
+  // The send never uses `as`: the typed address is on the client record by now (lib/proposals/sendCore).
+  const mail = await proposalEmail({ ...input, as: undefined });
+  if (!mail) return { skipped: true as const, reason: "not-found" };
+  const { proposal, update } = mail;
+  if (!proposal.client?.email) return { skipped: true as const, reason: "no-client-email" };
 
   // Customer-facing: goes out FROM the contractor's connected Gmail when they
   // opted in (Settings → Integrations → Gmail), else from the platform with
   // the contractor as reply-to. sendOrgEmail owns that decision.
   const sent = await sendOrgEmail(proposal.organization, { mailClass: "transactional",
     to: proposal.client.email,
-    subject: subj,
-    html,
+    subject: mail.subject,
+    html: mail.html,
     kind: "proposal",
   });
   // Gmail meant, platform sent: the feed says so, the send is not lost.
@@ -210,7 +271,7 @@ export async function notifyProposalSent({ proposalId }: NotifyProposalSentInput
   });
   // The client's phone gets the link too (2026-09-24), when the company
   // texts clients and the client has a number.
-  await textClientProposalSent(proposal.id);
+  await textClientProposalSent(proposal.id, update ? { kind: update.kind, off: update.off } : null);
   await fireTextRules("proposal.sent", proposalContext(proposal.id));
 
   return {

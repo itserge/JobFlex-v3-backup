@@ -63,13 +63,14 @@ export function LeadOfferPopup() {
   // new offer (different id) still surfaces.
   const dismissed = React.useRef<Set<string>>(new Set());
 
-  const load = React.useCallback(async () => {
+  /** One ask of both feeds. False when both refused — signed out, the session expired — so the poll can stop. */
+  const load = React.useCallback(async (): Promise<boolean> => {
     try {
       // Both feeds, one queue. Live offers come first — they expire.
-      const [live, routed] = await Promise.all([
-        pendingLeadOffers().catch(() => []),
-        pendingRoutedLeads().catch(() => []),
-      ]);
+      const [liveRead, routedRead] = await Promise.allSettled([pendingLeadOffers(), pendingRoutedLeads()]);
+      if (liveRead.status === "rejected" && routedRead.status === "rejected") return false;
+      const live = liveRead.status === "fulfilled" ? liveRead.value : [];
+      const routed = routedRead.status === "fulfilled" ? routedRead.value : [];
       const list: Offer[] = [
         ...live.map((o) => ({ ...o, kind: "offer" as const })),
         ...routed.map((l) => ({
@@ -93,20 +94,40 @@ export function LeadOfferPopup() {
     } catch {
       // Role not allowed / signed out mid-poll — stay silent.
     }
+    return true;
   }, []);
 
+  // THE POLL ASKS ONLY WHILE SOMEONE CAN SEE IT (2026-11-27). A hidden tab
+  // used to keep asking — the browser runs a background timer about once a
+  // minute — and once its session had expired every ask was two server calls
+  // and two "Unauthorized" errors in the production log, all night. Now a
+  // hidden tab asks nothing, coming back to the tab asks at once, and a tab
+  // whose asks were both refused stops until the window is focused again.
   React.useEffect(() => {
-    load();
-    const t = setInterval(load, POLL_MS);
-    const onFocus = () => load();
-    window.addEventListener("focus", onFocus);
+    let stopped = false;
+    const tick = async () => {
+      if (stopped || document.hidden) return;
+      if (!(await load())) stopped = true;
+    };
+    const wake = () => {
+      stopped = false;
+      void tick();
+    };
+    const onVisible = () => {
+      if (!document.hidden) wake();
+    };
+    void tick();
+    const t = setInterval(tick, POLL_MS);
+    window.addEventListener("focus", wake);
+    document.addEventListener("visibilitychange", onVisible);
     // A lead paid for anywhere (this card, the Leads page, back from Stripe)
     // leaves the queue at once, not at the next poll.
-    window.addEventListener(PURCHASED_EVENT, onFocus);
+    window.addEventListener(PURCHASED_EVENT, wake);
     return () => {
       clearInterval(t);
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener(PURCHASED_EVENT, onFocus);
+      window.removeEventListener("focus", wake);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener(PURCHASED_EVENT, wake);
     };
   }, [load]);
 

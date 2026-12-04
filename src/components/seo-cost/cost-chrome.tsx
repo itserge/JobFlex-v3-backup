@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { BrandLockup } from "@/components/brand/BrandLockup";
-import { CookieSettingsLink } from "@/components/consent/cookie-settings-link";
+import { CookieSettingsLink, DoNotSellLink } from "@/components/consent/cookie-settings-link";
 import s from "./cost.module.css";
 
 // The cost guides' frame (2026-10-26): the product mark, a way back to the
@@ -35,6 +35,7 @@ export function CostChrome({ children, footPro }: { children: ReactNode; footPro
             <a href="/privacy">Privacy</a>
             <a href="/terms">Terms</a>
             <CookieSettingsLink />
+            <DoNotSellLink />
           </nav>
           <p className={s.small}>Prices are estimates from JobFlex&apos;s contractor price book, before sales tax. A licensed contractor&apos;s quote for your home is the number to plan with.</p>
         </div>

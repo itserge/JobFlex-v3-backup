@@ -111,7 +111,7 @@ function projectHref(id: string): string {
  * no-op: `2026-02-31` rolls over in the Date constructor, so the only proof the
  * date was real is that it survives the round trip.
  */
-function readEntryParams(): { date: Date | null; create: boolean; ev: string | null } {
+function readEntryParams(): { date: Date | null; create: boolean; ev: string | null; view?: "week" | "team"; place?: string } {
   if (typeof window === "undefined") return { date: null, create: false, ev: null };
   // THIS EDITION IS NOT ALWAYS THE ONE THE USER GETS. `ResponsiveDashboardShell`
   // renders desktop on the server — it cannot know the viewport — and corrects
@@ -146,17 +146,32 @@ function readEntryParams(): { date: Date | null; create: boolean; ev: string | n
   // visit" on a call the AI desk booked, 2026-10-13). An id the loaded range does not
   // hold is a no-op in `openDetail`.
   const ev = q.get("ev");
-  return { date, create: q.get("new") === "1", ev: ev && /^[a-z]+:[A-Za-z0-9_-]{1,64}$/.test(ev) ? ev : null };
+  // `?view=week` (audit brief 05, CAL-003, 2026-11-30): a service visit's "Show on Calendar" opens its WEEK with the
+  // visit's sheet open — five Next clicks and a hunt for the tune-up before. Only week and team are read here
+  // (`view=standalone` belongs to the page itself).
+  const view = q.get("view");
+  // `?place=<jobId>` (audit brief 05, 2026-11-30): an accepted proposal's "Book a time" — the job's own "Ready to
+  // book" card, open on its first open times.
+  const place = q.get("place");
+  return {
+    date,
+    create: q.get("new") === "1",
+    ev: ev && /^[a-z]+:[A-Za-z0-9_-]{1,64}$/.test(ev) ? ev : null,
+    ...(view === "week" || view === "team" ? { view } : {}),
+    ...(place && /^[A-Za-z0-9_-]{1,64}$/.test(place) ? { place } : {}),
+  };
 }
 
-/** Drop `date` / `new` / `ev` from the address bar without a navigation. */
+/** Drop `date` / `new` / `ev` / `place` (and a `view` they came with) from the address bar without a navigation. */
 function clearEntryParams(): void {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
-  if (!url.searchParams.has("date") && !url.searchParams.has("new") && !url.searchParams.has("ev")) return;
+  if (!url.searchParams.has("date") && !url.searchParams.has("new") && !url.searchParams.has("ev") && !url.searchParams.has("place")) return;
   url.searchParams.delete("date");
   url.searchParams.delete("new");
   url.searchParams.delete("ev");
+  url.searchParams.delete("place");
+  if (url.searchParams.get("view") === "week" || url.searchParams.get("view") === "team") url.searchParams.delete("view");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
 
@@ -404,7 +419,7 @@ export function initCalendarContent(
   const entry = readEntryParams();
 
   const cal = {
-    view: "month" as "month" | "week" | "team",
+    view: (entry.view ?? "month") as "month" | "week" | "team",
     cursor: new Date(entry.date ?? TODAY),
     trayOpen: true,
     workers: [] as string[],
@@ -1440,9 +1455,12 @@ export function initCalendarContent(
     if (host.classList.contains("open")) { host.classList.remove("open"); host.innerHTML = ""; return; }
     const people = peopleFor(j);
     const slots = findOpenTimes({ from: new Date(Date.now() + 30 * 60_000), people, busy: busySpans(), durationMin: trayLen(j), count: 3 });
+    const visit = j.kind === "visit";
     host.classList.add("open");
     host.innerHTML = slots.length
+      // What a pick does, said before it is made (audit brief 05): it books the time and offers the job to that person.
       ? '<div class="tray-slots-h">First open times</div>' +
+        '<div class="tray-slots-note" data-slots-note>' + (visit ? "Picking one books the visit then, with that person on it." : "Picking one books the job then and offers it to that person — they get a text to accept. The client is not told.") + "</div>" +
         slots.map(function (sl) {
           return '<button class="tray-slot" type="button" data-book="' + esc(j.id) + "|" + sl.start.toISOString() + "|" + esc(sl.personId) + '">' +
             "<b>" + esc(sl.start.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })) + " · " + clockWords(sl.start.getHours() * 60 + sl.start.getMinutes()) + "</b>" +
@@ -2126,7 +2144,10 @@ export function initCalendarContent(
     };
     return '<div class="sf-links">' + (e.clientId ? btn("/dashboard/client-detail?client=" + encodeURIComponent(e.clientId), "i-user", "Open client") : "") +
       (!e.clientId && e.leadId ? btn("/dashboard/leads/" + encodeURIComponent(e.leadId), "i-target", "Open lead") : "") +
-      (e.rid ? btn("/dashboard/visits/" + encodeURIComponent(e.rid), "i-file", "Visit page") : "") +
+      // The proposal it was booked from, by its own link (audit brief 05, 2026-11-30); the HVAC visit page (units and
+      // tune-up readings) only for a visit that is not another trade's — a lawn job's asked for the thermostat.
+      (e.proposalId ? btn("/dashboard/proposals/" + encodeURIComponent(e.proposalId), "i-file", "Open proposal") : "") +
+      (e.rid && !e.otherTrade ? btn("/dashboard/visits/" + encodeURIComponent(e.rid), "i-file", "Visit page") : "") +
       (e.via === "ai-desk" ? btn("/dashboard/phone", "i-phone", "Call log") : "") + "</div>";
   }
   function visitMetaHtml(e: CalEvent) {
@@ -2378,7 +2399,9 @@ export function initCalendarContent(
             ? '<button class="btn btn-primary btn--sm" type="button" data-act="confirm"><svg class="ic"><use href="#i-check"/></svg>Mark accepted</button>'
             : "") +
           "</div></div>";
-      }).join("") : '<div class="pempty"><b>Everyone has confirmed</b><br>All crew assignments have been accepted.</div>');
+      // No request at all is not "everyone confirmed" (audit brief 06, DEL-004, 2026-11-30): a job with no crew read
+      // as handled. Requests appear here once someone is put on a job.
+      }).join("") : '<div class="pempty" data-inbox-empty><b>No crew requests yet</b><br>When you put someone on a job — Jobs → Assign crew, or a pick from the first open times — they get a request to accept in their worker portal. Their answers, accepted or declined, show here.</div>');
   }
   function readCrew() {
     return cal.form.crew.slice();
@@ -3104,16 +3127,17 @@ export function initCalendarContent(
     targetWorker: string | null,
   ) {
     try {
-      const res = await scheduleJobFromTray(job.id, day.toISOString());
+      // The day as the calendar names it ("YYYY-MM-DD"); the action books 9:00–14:00 on the company's clock.
+      const res = await scheduleJobFromTray(job.id, day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" + String(day.getDate()).padStart(2, "0"));
       created.id = res.id;
       created.rid = res.id;
       created.jobId = job.id;
       if (exactTime) {
         await rescheduleJobEventTime(res.id, created.start.toISOString(), created.end.toISOString());
       } else {
-        // No time was named, so the action's own 9:00–14:00 is the truth.
-        created.start = atMins(day, 9 * 60);
-        created.end = atMins(day, 14 * 60);
+        // No time was named, so the action's own 9:00–14:00 (the company's clock) is the truth.
+        created.start = new Date(res.startsAt);
+        created.end = new Date(res.endsAt);
       }
       if (targetWorker && canManage) {
         await assignWorker(job.id, targetWorker);
@@ -3807,6 +3831,8 @@ export function initCalendarContent(
     // click-to-create paths still exist (they are the same gesture as a click on
     // an empty cell) and answer with the one-line explanation in `openQuickAdd`.
     byId("newEventBtn")?.classList.toggle("is-hidden", CREATE_KINDS.length === 0);
+    // A view asked for in the address (`?view=week`): its switch pressed to match.
+    if (cal.view !== "month") $$("#calViews .vsw-btn").forEach(function (x) { x.classList.toggle("active", x.dataset.view === cal.view); });
     renderCal();
 
     // `?date=` already moved the cursor (see `entry` above, read before `cal`
@@ -3819,12 +3845,29 @@ export function initCalendarContent(
       openQuickAdd(atMins(day, 8 * 60), atMins(day, 10 * 60));
     } else if (entry.ev) {
       openDetail(entry.ev);
+    } else if (entry.place) {
+      // The job's own "Ready to book" card, its first open times shown and brought into view. A job already placed
+      // (or not this person's to place) is not in the list: the calendar simply opens. After the first paint — the
+      // entrance redraws the tray once it has run.
+      const place = entry.place;
+      if (trayJobs.some(function (j) { return j.id === place; })) {
+        if (!cal.trayOpen) { cal.trayOpen = true; renderCal(); }
+        const open = function () {
+          const card = root.querySelector<HTMLElement>('.tray-card[data-job="' + CSS.escape(place) + '"]');
+          if (!card) return;
+          card.classList.add("tray-card--asked");
+          if (!root.querySelector('[data-slots="' + CSS.escape(place) + '"].open')) showOpenTimes(place);
+          card.scrollIntoView({ block: "center" });
+        };
+        requestAnimationFrame(function () { requestAnimationFrame(open); });
+        window.setTimeout(open, 900);
+      }
     }
     // Consumed either way: leaving them in the URL means Back re-opens the
     // sheet, and a stale `?date=` outliving the day it was about. A no-op at
     // handheld width, where `readEntryParams` declined to read them and the
     // handheld build owns the clearing — see its guard.
-    if (entry.date || entry.create || entry.ev) clearEntryParams();
+    if (entry.date || entry.create || entry.ev || entry.place) clearEntryParams();
   });
 
   // Keep the week's "now" marker honest while the page stays open (outside the

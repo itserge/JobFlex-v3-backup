@@ -777,6 +777,10 @@ const CARD_NAME: Record<string, [string, string]> = {
   architectural: ["30-year shingle", "Architectural"],
   designer: ["Presidential shingle", "Designer"],
   standing_seam: ["Metal roof", "Standing seam"],
+  // 2026-11-27: the state's own picks (lib/roofReport/materials) — names short enough for one line
+  impact_resistant: ["Class 4 shingle", "Impact-resistant"],
+  concrete_tile: ["Concrete tile", "Tile"],
+  clay_tile: ["Clay tile", "Tile"],
 };
 const cardName = (o: ReportMaterialChoice): [string, string] => CARD_NAME[o.id] ?? [o.label.split(" · ")[0], o.label.split(" · ").slice(1).join(" · ")];
 const sentence = (t: string) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);

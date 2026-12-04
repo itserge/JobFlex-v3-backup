@@ -56,6 +56,7 @@ import {
   JD_ASSIGN,
   ST,
   STATUS_BUTTONS,
+  completeWords,
   fmt,
   type JobDetailRecord, KEY_TO_STATUS } from "@/components/v3/job-detail-blueprint/job-detail-data";
 import { useJobDetailActions } from "@/components/v3/job-detail-blueprint/use-job-detail-actions";
@@ -407,6 +408,8 @@ export function MobileJobDetail({ record }: { record: JobDetailRecord }) {
                       {onSiteLine(record.progress, KEY_TO_STATUS[a.status]) ? (
                         <div className="mjd-onsite" data-onsite>{onSiteLine(record.progress, KEY_TO_STATUS[a.status])}</div>
                       ) : null}
+                      {/* What Completed also does (audit brief 07) — as the desk's job page. */}
+                      {a.status !== "done" ? <div className="mjd-onsite" data-complete-note>{completeWords(record.contact)}</div> : null}
                     </div>
                   )}
 

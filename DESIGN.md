@@ -528,6 +528,32 @@ monthly" is one 12px line (weight 600) under the price.
   rules list. The lead's Visits & calls card says the promise in the line where
   the desk's blocker stands — ink while it waits, amber when the desk could not
   place it — with "Don't call" as an underlined blue link.
+- The Operator's own screen, `/operator` (owner, 2026-12-03 — A SECOND WRITTEN
+  EXCEPTION to Blueprint, for the one screen that is to become the App Store app;
+  [operator-app.css](src/components/v3/operator-app/operator-app.css)). He brought
+  two demos — a neon task board (one flat picture with buttons over it) and a calm
+  glass voice screen — and asked for the best of both. From the glass one: the
+  structure (a voice-first home with the orb, three pages Voice · Results · Needs
+  you, the bell for the activity, a dock with the microphone and the keyboard,
+  result cards that offer the next step, a note when a result arrives). From the
+  board: every request as a card with its state in its own colour, a build's real
+  progress, and the count line under the title. The look: deep night glass
+  (#040d16 to #071a28, a #0b2a3c glow at the top), rounded — cards 22px, buttons
+  13px, pills, the sheet 28px — hairlines in a pale cyan at 24% and 42%, Inter as
+  everywhere (display 800 for the title and the caption under the orb), JetBrains
+  Mono only in the PIN box. The colours of a request, and nothing else is
+  coloured: working cyan #5fdcec (the bar runs cyan to violet #9a86ff), next in
+  line muted, needs you amber #ffc861, done green #62e3a4, didn't go coral
+  #ff8573. One filled button per card at most — "Do it" in cyan with night type;
+  everything else is glass. The orb: a 136px glass sphere with two slow rings
+  and two wave lines, a soft round halo behind it (a gradient, not a shadow); it
+  breathes while it listens, its rings quicken while it works. No pause button
+  anywhere: a request cannot be paused, so none pretends to — one still waiting
+  its turn has a cross that takes it out of the line. A phone-sized column at any
+  width: full-bleed on a phone, a 440px framed column (38px corners) on a desk.
+  EVERY colour, radius and shadow is a token of the stylesheet's first rule and no
+  rule after it names one (qa/tests/logic/assistant-board.check.ts holds that), so
+  the look changes in one place. A platform admin's while it is tested (CLAUDE.md).
 - The AI Operator on a phone, Rev 2 (owner, 2026-11-05 — THE ONE WRITTEN
   EXCEPTION to the handheld's light paper;
   [operator.css](src/components/v3/assistant/operator.css)). While the Operator
@@ -1431,6 +1457,34 @@ content-only public pages with no app state; anything with a signed-in
 shell keeps the switch. The same exception covers the homeowner portal `/home/*`
 (owner, 2026-10-31).
 
+The cookie strip (owner, 2026-11-30; EU / EEA / UK / Switzerland only
+since 2026-12-02 —
+[cookie-banner.tsx](src/components/consent/cookie-banner.tsx)) opens by
+itself only for a visitor in an opt-in country; everyone else sees it only
+from the footer's "Cookie settings" / "Do not sell or share". It is a white
+card in a 1.5px ink frame, square corners, 13px
+text in one or two lines on a phone and two equal 40px buttons in a row —
+"Accept all" ink-filled, "Essential only" outlined — about 96px tall at
+390px; on the desk the same card, at most 27rem wide, in a bottom
+corner. It is a strip, never a dialog: no scrim, no scroll lock, no close
+cross, and the page under it stays live. It is `position: fixed` and fades
+in, so it moves nothing. It stands at the bottom above whatever already
+holds that edge (a sticky bar, the sign-up sheet, the tab bar, a floating
+button); where the bottom would cover the page's main button (a landing's
+trial button at the foot of the first screen), a form's fields, or a sheet
+leaves no room above it, it goes to the top of the screen — it never stands
+over or right above the trial button (owner, 2026-12-02). It is never
+hidden for want of a place; it steps
+aside only while a phone's keyboard is up. It finds its place by
+reading the page ([cookie-banner-place.ts](src/components/consent/cookie-banner-place.ts)),
+so no page positions it; a page may mark a block `data-cookie-keep` to be
+left uncovered. Its user-agent test is only "never show a robot the
+notice" — not a layout switch. On a page for a contractor's
+client, a homeowner, a crew member or a partner
+([outsidePages.ts](src/lib/outsidePages.ts)) it reads "We use cookies to run
+this page and measure how it works.", keeps clear of every button and the
+signature box, and steps aside while one passes under it.
+
 ## Implementation and review
 
 Deck estimator (owner refinements, 2026-10-18): use one continuous scrolling
@@ -1764,29 +1818,49 @@ with Copy / Open, files as lines with a "client sees it" tag that flips
 when pressed, and the photo picker as a portalled grid of square thumbs
 dimmed until ticked, the ticked ones outlined in accent.
 
-Deck Studio, the new look (owner, 2026-11-26, his design file "Deck Studio ·
-JobFlex": "new design for deck studio dont change logic but only design only
-for admin"; [deck-v1-studio](src/components/v3/deck-variant-1/deck-v1-studio.tsx)
+Deck Studio, the new look (owner, 2026-11-26, then 2026-11-27 "here is the
+link with the better design … make sure everything will be in that design that
+we have right now" — his file JobFlex_Deck_Studio_Three_Columns.html;
+[deck-v1-studio](src/components/v3/deck-variant-1/deck-v1-studio.tsx)
 `newLook`, [styles](src/components/v3/deck-variant-1/deck-v2.css)). Platform
-admins only while it is tried; everyone else keeps the two-column studio. The
-same studio laid out as his design: the name and a grey line (the deck in
-words · "Changes save as a draft"), four sections in one framed bar (Design ·
-Checks with a count · Package & price · Deck inventory, the open one in ink),
-Drafts, Save draft and the blue Save as proposal. Under it seven numbered
-steps in one framed row (Choose structure · Size & shape · House & site ·
-Materials · Stairs & extras · Checks · Package & price); a step opens its
-settings in a framed panel over the model — "STEP 02 / 07" in mono, the
-section's question on the left, its fields beside it in two columns, Back /
-Done / Next · <next step>; tapping the open step again closes it. The model is
-one framed panel: "Deck design", the view switch (Plan + 3D · 3D only ·
-Framing plan), Send to client, Permit plans, Talk, Full view; in Plan + 3D the
-house plan sits on the left and the 3D on the right, each under a blue mono
-kicker; the tools in one row under them (Edit in 3D and the adds, the build
-slider, then X-ray · Connections · Night · Reset view as plain words); the
-facts along the foot as tiles, the last "Before tax" opening the package.
+admins only while it is tried; everyone else keeps the two-column studio.
+Three columns. A slim white rail (68px) stands right against the JobFlex
+sidebar — no gap, the full height of the window, a thin line on its right
+(owner, 2026-11-27: "the closest possible to the main job flex sidebar … we
+need more space") — and holds the studio's four sections: Design · Checks (a
+count on a dark or rose dot) · Package & price · Deck inventory, each an icon
+over its name, the open one on `--accent-soft` with a 3px accent bar at its
+edge. Beside it: a 48px ink square with the studio's
+mark, "Deck Studio" in 800 sentence case and a grey line (the deck in words ·
+"Changes save as a draft"), then Drafts, Save draft (ink, filled) and Save as
+proposal. Under them seven numbered steps in one white bar, the open one in
+the accent with a 3px underline. Then the work: the open step's settings in a
+~380px white column (the room the rail gave up; choices of three or more two to a row) ("STEP 02 / 07" in mono accent, the section's question in
+800 sentence case with one grey line under it, its fields one to a row, Back
+and a blue Next · <next step>), and beside it the deck design — one white card
+under a dark ink bar ("Deck design", Send to client, Permit plans, Talk, Full
+view as light-outlined buttons), a soft sub-bar with the views (House & deck +
+3D · 3D only · Framing plan) and the facts line, the house plan beside the 3D
+(stacked when the card is under 760px), a "3D model" tag and "Edit in 3D" over
+the 3D, then one tool row (Build it in ink with its slider, X-ray · Joints ·
+Night · Reset view as plain words, Tools — a menu with Lock the wall and the
+adds, closed by a pick) and the facts as tiles (Footprint · Area · Height ·
+Before tax in the accent). The card stays in sight while the settings scroll.
+His design's softer hand: 8px corners and thin grey lines on the cards and on
+every field inside them; a chosen or focused field keeps its own colour.
 Checks and Package & price are pages: the findings or the estimate on the
-left, the design under review or the price card on the right. Phone: one
-column, the bars scroll sideways, every control 44px.
+left, the design under review or the price card on the right. Under 960px one
+column (the rail a row of four on top); at <=768px every control is 44px.
+
+A gazebo or a pergola with no deck under it (2026-11-27 — "the gazebo on the
+slab away from the house … moving toggles from the map, it doesn't react on a
+3D"; [deck-v1-own-plan](src/components/v3/deck-variant-1/deck-v1-own-plan.tsx),
+both layouts): the map is its own outline, never a house and a deck — the
+posts' ring in `--accent-soft` with an accent line on a 1-ft grid, its name and
+size in mono, dimension lines, and white accent-ringed handles (the right side,
+the front, the corner; one at the right for a round or many-sided one) that set
+the Size step's own numbers half a foot at a time, the 3D following. Against
+the house its wall is drawn behind it. The view is called "From above".
 
 Deck Studio, the slab and the hardware (owner, 2026-11-06, from the live
 pergola: "more realistic concrete slab … hangers, bolts … better quality").

@@ -4,7 +4,7 @@ import localFont from "next/font/local";
 import Script from "next/script";
 import "./globals.css";
 import { publicOrigin } from "@/lib/publicUrl";
-import { BRAND_ICON_V, MARK_INK } from "@/lib/brand/mark";
+import { MARK_INK } from "@/lib/brand/mark";
 import { ToastHostLazy } from "@/components/ui/toast-host-lazy";
 import { AttributionCapture } from "@/components/attribution-capture";
 import { FirstTouchCapture } from "@/components/first-touch-capture";
@@ -12,6 +12,7 @@ import { pixelLive, pixelSnippet } from "@/lib/ads/pixelPick";
 import { EXISTING_PIXEL_ID } from "@/lib/ads/shared";
 import { PostHogCapture } from "@/components/providers/posthog-capture";
 import { CookieBanner } from "@/components/consent/cookie-banner";
+import { PixelFence } from "@/components/consent/pixel-fence";
 import { ActionHaltBanner } from "@/components/action-halt-banner";
 
 /* Bundle the official variable fonts so local and production builds never
@@ -47,14 +48,17 @@ export const metadata: Metadata = {
     "The modern operating system for contractors. AI-powered proposals, lead pipelines, scheduling, and client portals.",
   metadataBase: new URL(publicOrigin()),
   // The JobFlex mark's icons (owner, 2026-11-26; scripts/brand-icons.mts writes them from lib/brand/mark): the white
-  // JF on the black square, which reads in a light and a dark tab alike. New names (and ?v= on /favicon.ico, whose
-  // name is fixed), so no browser keeps the old J from its cache. The 16 and 32 px draw the gap a little wider.
-  // 192 px for Google (a multiple of 48); app/manifest.ts lists the home-screen set; mask-icon for Safari's pinned tab.
+  // JF on the black square, which reads in a light and a dark tab alike — and in Google's round frame on a light
+  // results page. GOOGLE'S RULES (2026-12-01): every address here is permanent and carries no ?v= (Google may ask
+  // for the bare one), each size is a multiple of 48 px or SVG — so the 32 px PNG is no longer declared (the .ico
+  // carries 16 / 32 / 48 for tabs); the 192 px PNG and the SVG first, the ones Google reads. These are declared on
+  // every page, the home page included, from this root layout. app/manifest.ts lists the home-screen set;
+  // mask-icon for Safari's pinned tab.
   icons: {
     icon: [
-      { url: `/favicon.ico?v=${BRAND_ICON_V}`, sizes: "16x16 32x32 48x48", type: "image/x-icon" },
-      { url: "/brand/jf-icon-32.png", sizes: "32x32", type: "image/png" },
       { url: "/brand/jf-icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/brand/jf-mark-tile.svg", type: "image/svg+xml" },
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48", type: "image/x-icon" },
       { url: "/brand/jf-icon-512.png", sizes: "512x512", type: "image/png" },
     ],
     apple: [{ url: "/brand/jf-apple-touch-180.png", sizes: "180x180", type: "image/png" }],
@@ -80,17 +84,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             names (components/meta-pixel-hint). Only that Pixel is initialised and every event is sent to it by id
             (trackSingle): PageView here, Lead (lib/metaLead), CompleteRegistration and StartTrial (dashboard
             layout) through lib/ads/pixelClient; the server's copies (lib/ads/capi) carry the same event ids. Every page of the live site only
-            (VERCEL_ENV=production: not preview, not local, not the QA Lab), no consent gate; a stand off Vercel may
-            turn it on with META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
-            The <noscript> image (no JavaScript, so no pick) is the default's. */}
+            (VERCEL_ENV=production: not preview, not local, not the QA Lab); a stand off Vercel may turn it on with
+            META_PIXEL_STAND=1. Loaded after the page is interactive — never in the way of the form.
+            CONSENT (owner, 2026-11-30): the snippet itself asks lib/consent — nothing of Meta's loads or is sent
+            without marketing consent, and it follows `jf:consent` without a reload. Meta's <noscript> image is gone
+            for the same reason: a page without JavaScript cannot ask, so it sends nothing.
+            NEVER on a page for people who are not our own visitors — a contractor's client, a homeowner, a crew
+            member, a partner (lib/outsidePages): the snippet stops there before anything, whatever the consent. */}
         {pixelLive() ? (
-          <>
-            <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />
-            <noscript>
-              {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/alt-text -- Meta's tag as given, no attributes added */}
-              <img height="1" width="1" style={{ display: "none" }} src={`https://www.facebook.com/tr?id=${EXISTING_PIXEL_ID}&ev=PageView&noscript=1`} />
-            </noscript>
-          </>
+          <Script id="meta-pixel" strategy="afterInteractive" dangerouslySetInnerHTML={{ __html: pixelSnippet(EXISTING_PIXEL_ID) }} />
         ) : null}
         {/* End Meta Pixel Code */}
       </head>
@@ -115,9 +117,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Suspense fallback={null}>
           <PostHogCapture />
         </Suspense>
-        {/* Opens by itself only in the opt-in countries while no choice is
-            recorded; the footer's "Cookie settings" opens it for everyone. */}
+        {/* Opens by itself only in the EU / EEA / UK / CH until a choice
+            (owner, 2026-12-02); the footer's "Cookie settings" opens it for anyone. */}
         <CookieBanner />
+        {/* A client's, homeowner's or crew member's page never has the Pixel speaking (lib/outsidePages). Renders null. */}
+        <PixelFence />
         <ToastHostLazy />
         {/* A server action that never reached our code — a page from an older build, a sign-in that ran out, a body
             Vercel refused (lib/actionGuard): "JobFlex was just updated. Reload to continue." / "Your session expired

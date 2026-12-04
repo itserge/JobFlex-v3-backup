@@ -150,6 +150,9 @@ async function main() {
   // The conversation these checks are about is the one before the live voice line (operator-live-call.walk has that one).
   await page.locator(`${CARD} [data-operator-voice='classic']`).click();
   await page.locator(`${CARD} [data-operator-voice='classic'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
+  // These checks are about the long way — the model picks the look-up, then words the answer (operator-fast.walk has the short one).
+  await page.locator(`${CARD} [data-operator-route='all']`).click();
+  await page.locator(`${CARD} [data-operator-route='all'][aria-pressed='true']`).waitFor({ timeout: 30_000 });
   await page.waitForTimeout(5500);
 
   // ── the panel opens: the server gets ready before the first request ──

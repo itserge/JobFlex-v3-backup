@@ -192,7 +192,7 @@ class PosthogQueryError extends Error {
   constructor(message: string, readonly retry: boolean, readonly status = 0, readonly retryAfterMs = 0) { super(message); }
 }
 
-async function askPosthog(config: { host: string; key: string; id: string }, sql: string, name: string, attempt: number): Promise<Rows> {
+async function askPosthog(config: { host: string; key: string; id: string }, sql: string, name: string, attempt: number, timeoutMs = QUERY_TIMEOUT_MS): Promise<Rows> {
   const started = Date.now();
   let response: Response;
   try {
@@ -200,7 +200,7 @@ async function askPosthog(config: { host: string; key: string; id: string }, sql
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.key}` },
       body: JSON.stringify({ name: `JobFlex traffic / ${name}`, query: { kind: "HogQLQuery", query: sql }, refresh: "blocking" }),
-      cache: "no-store", signal: AbortSignal.timeout(QUERY_TIMEOUT_MS),
+      cache: "no-store", signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
@@ -233,17 +233,19 @@ async function askPosthog(config: { host: string; key: string; id: string }, sql
 }
 
 /** One HogQL query, asked now — uncached. The pages read through lib/posthog-cache; only a cron that runs less
- *  often than any cache would keep its answer (the sign-up alarm) asks directly. */
-export async function runTrafficQuery(sql: string, name: string): Promise<Rows> {
+ *  often than any cache would keep its answer (the sign-up alarm) asks directly. `timeoutMs` is each attempt's
+ *  wait: a page keeps the eight seconds, a cron that nobody waits on may give PostHog longer. */
+export async function runTrafficQuery(sql: string, name: string, opts: { timeoutMs?: number } = {}): Promise<Rows> {
   const config = posthogApiConfig();
   if (!config) throw new Error("Set POSTHOG_PERSONAL_API_KEY and POSTHOG_PROJECT_ID.");
-  try { return await askPosthog(config, sql, name, 1); }
+  const timeoutMs = opts.timeoutMs ?? QUERY_TIMEOUT_MS;
+  try { return await askPosthog(config, sql, name, 1, timeoutMs); }
   catch (err) {
     const again = err instanceof PosthogQueryError ? err.retry : err instanceof Error && err.name === "TimeoutError";
     if (!again) throw err;
   }
   await new Promise((r) => setTimeout(r, RETRY_PAUSE_MS));
-  return askPosthog(config, sql, name, 2);
+  return askPosthog(config, sql, name, 2, timeoutMs);
 }
 
 export function emptyTrafficReport(filters: TrafficFilters): TrafficReport {

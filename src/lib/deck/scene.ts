@@ -22,7 +22,7 @@
 // front. Versions 1 and 2 still read: their layers are the first ten and
 // twenty of these, in order.
 
-import type { DeckFrame } from "./frame";
+import { framePoint, zoneOnFrame, type DeckFrame } from "./frame";
 import type { DeckSurface } from "./surface";
 import { FLASH_LEG_IN, type RoofMember, type RoofPlane } from "./roof";
 import { POST_ACTUAL_IN, ftIn } from "./codeTables";
@@ -504,12 +504,16 @@ export function deckScene(s: DeckStructure): DeckScene {
     const zones = f.zones.map((z) => z.zone);
     width = Math.max(width, Math.max(...zones.map((z) => z.x1)) + ox);
     depth = Math.max(depth, Math.max(...zones.map((z) => z.y1)) + oy);
+    // JOISTS ALONG THE HOUSE (2026-12-03; DeckFrame.turned): a joist's and a beam's own lines are in the frame's axes.
+    // `onPlan` puts a place on those lines where it stands; `hw` draws a piece of hardware there, turned with the frame.
+    const onPlan = (x: number, y: number) => { const q = framePoint(f, x, y); return { x: q.x + ox, y: q.y + oy }; };
+    const hw = (x: number, y: number, z: number, sx: number, sy: number, sz: number, tag: number) => { const q = onPlan(x, y); box("hardware", q.x, q.y, z, f.turned ? sy : sx, f.turned ? sx : sy, sz, tag); };
     if (level.id === "upper") heightIn = f.surfaceIn;
     const lvl = level.id === "lower" ? "lower level " : "";
     const noteFor = (st: typeof f.sticks[number]): string => {
       switch (st.role) {
         case "joist":
-          return `${lvl}${st.nominal} joist, ${f.spacingIn} in. on centre, ${speciesWords(f.species)}. Square-cut both ends; ${f.beamStyle === "flush" ? "hung in a hanger at each beam" : f.design.placement === "attached" ? "a hanger at the ledger, a hurricane tie at each beam" : "a hurricane tie at each beam"}.`;
+          return `${lvl}${st.nominal} joist, ${f.spacingIn} in. on centre, ${speciesWords(f.species)}. Square-cut both ends; ${f.beamStyle === "flush" ? "hung in a hanger at each beam" : f.ledgers.length ? "a hanger at the ledger, a hurricane tie at each beam" : "a hurricane tie at each beam"}.`;
         case "rim":
           return st.curved ? `${lvl}Curved rim: three plies of ½-in. treated plywood bent to the arc, glued and screwed to every joist end.` : `${lvl}${st.nominal} rim across the joist ends${st.yaw ? ", mitred at the clipped corner (22.5° each face)" : ""}: three structural screws into each joist.`;
         case "ledger":
@@ -560,17 +564,19 @@ export function deckScene(s: DeckStructure): DeckScene {
     // An outside joist's outer flange would sit where the fascia is; the fascia hides it, so it is not drawn.
     const hanger = (x: number, y: number, back: 1 | -1, flanges: { left: boolean; right: boolean }) => {
       const h = joistDepth * 0.75;
-      box("hardware", x, y, f.joistBottomIn - 0.09, 1.9, 1.8, 0.12, hangerTag);
-      if (flanges.left) box("hardware", x - 0.85, y, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
-      if (flanges.right) box("hardware", x + 0.85, y, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
-      box("hardware", x, y - back * 0.85, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag);
+      hw(x, y, f.joistBottomIn - 0.09, 1.9, 1.8, 0.12, hangerTag);
+      if (flanges.left) hw(x - 0.85, y, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
+      if (flanges.right) hw(x + 0.85, y, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
+      hw(x, y - back * 0.85, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag);
     };
     for (const j of f.joists) {
       if (j.sister) continue;
       const zf = f.zones.find((z) => z.zone.id === j.zoneId);
       if (!zf) continue;
-      const flanges = { left: j.x - 0.76 > zf.zone.x0 + 0.05, right: j.x + 0.76 < zf.zone.x1 - 0.05 };
-      if (zf.back === "ledger") hanger(j.x + ox, zf.zone.y0 + oy + 1.5 + 0.9, 1, flanges);
+      // (The joist's own line against its rectangle in the same axes; `hw` puts the hanger on the plan.)
+      const zr = zoneOnFrame(f, zf.zone);
+      const flanges = { left: j.x - 0.76 > zr.x0 + 0.05, right: j.x + 0.76 < zr.x1 - 0.05 };
+      if (zf.back === "ledger") hanger(j.x, zr.y0 + 1.5 + 0.9, 1, flanges);
       for (const by of zf.beamYs) {
         const b = f.beams.find((bb) => Math.abs(bb.lineY - by) < 0.6 && bb.zoneIds.includes(j.zoneId));
         if (!b) continue;
@@ -578,8 +584,8 @@ export function deckScene(s: DeckStructure): DeckScene {
         // beam along the cut, below, and their hangers stood in the air past the corner.)
         if (b.style === "flush" && (j.x < b.x0 - 0.5 || j.x > b.x1 + 0.5)) continue;
         if (b.style === "flush") {
-          hanger(j.x + ox, b.y + oy - b.spec.thickIn / 2 - 0.9, -1, flanges);
-          if (b.role === "middle") hanger(j.x + ox, b.y + oy + b.spec.thickIn / 2 + 0.9, 1, flanges);
+          hanger(j.x, b.y - b.spec.thickIn / 2 - 0.9, -1, flanges);
+          if (b.role === "middle") hanger(j.x, b.y + b.spec.thickIn / 2 + 0.9, 1, flanges);
         }
       }
     }
@@ -596,13 +602,16 @@ export function deckScene(s: DeckStructure): DeckScene {
     }
     // The ties where a joist sits on a dropped beam — the frame's own list (lib/deck/frame tieAt), so the 3D shows the
     // ties the material list counts: none past a beam cut back at a corner, one on each joist over an angled beam.
-    for (const t of f.tieAt ?? []) box("hardware", t.x + ox + 1.2, t.y + oy, f.joistBottomIn - 0.1, 1.2, 2.5, 3, tieTag);
+    // (Beside its joist: along the house from it, or — the joists along the house — out from the house.)
+    for (const t of f.tieAt ?? []) box("hardware", t.x + ox + (f.turned ? 0 : 1.2), t.y + oy + (f.turned ? 1.2 : 0), f.joistBottomIn - 0.1, f.turned ? 2.5 : 1.2, f.turned ? 1.2 : 2.5, 3, tieTag);
     if (f.joists.length && f.beams.length) {
       const j0 = f.joists[Math.floor(f.joists.length / 2)];
       const zf = f.zones.find((z) => z.zone.id === j0.zoneId);
-      if (zf && zf.back === "ledger") callout(j0.x + ox, zf.zone.y0 + oy + 3, f.joistBottomIn + joistDepth / 2, "connection", "Joist hanger at the ledger", `Each ${f.joistSize} joist sits in a galvanized face-mount hanger nailed to the ledger: ${joistDepth > 9 ? "ten" : "eight"} 10d nails into the ledger, 10d×1½ into the joist.`);
+      const atLedger = onPlan(j0.x, (zf ? zoneOnFrame(f, zf.zone).y0 : 0) + 3);
+      if (zf && zf.back === "ledger") callout(atLedger.x, atLedger.y, f.joistBottomIn + joistDepth / 2, "connection", "Joist hanger at the ledger", `Each ${f.joistSize} joist sits in a galvanized face-mount hanger nailed to the ledger: ${joistDepth > 9 ? "ten" : "eight"} 10d nails into the ledger, 10d×1½ into the joist.`);
       const b = f.beams[f.beams.length - 1];
-      callout(j0.x + ox, b.y + oy, f.joistBottomIn, "connection", b.style === "flush" ? "Joists hung on the flush beam" : "Joists over the beam", b.style === "flush" ? `The joists hang on the ${b.spec.size} beam in hangers; the beam is the deck's rim.` : `The joists bear on the ${b.spec.size} beam and run ${Math.round((zf?.frontCantIn ?? 0) / 12 * 10) / 10} ft past it; an H2.5A tie at every joist, blocking over the beam.`);
+      const overBeam = onPlan(j0.x, b.y);
+      callout(overBeam.x, overBeam.y, f.joistBottomIn, "connection", b.style === "flush" ? "Joists hung on the flush beam" : "Joists over the beam", b.style === "flush" ? `The joists hang on the ${b.spec.size} beam in hangers; the beam is the deck's rim.` : `The joists bear on the ${b.spec.size} beam and run ${Math.round((zf?.frontCantIn ?? 0) / 12 * 10) / 10} ft past it; an H2.5A tie at every joist, blocking over the beam.`);
     }
     const baseTag = hwTag("post base", `ABU-type ${f.design.framing.post}`, "Galvanized stand-off base on a ½-in. anchor bolt set in the footing; it holds the post 1 in. off the concrete so its end stays dry.");
     const capTag = hwTag("post cap", `BC/PC-type ${f.design.framing.post}`, "Galvanized cap, post to beam, nailed both ways; a three-ply beam needs the wide cap (AWC DCA 6).");
@@ -1214,16 +1223,17 @@ export function deckScene(s: DeckStructure): DeckScene {
   // The handles (edit mode): the deck's width, depth and height at its front-right corner, the roof's eave, each stair along its edge, the lower level's depth.
   const handles: SceneHandle[] = [];
   if (frame) {
-    const Wd = Math.max(...frame.zones.map((z) => z.zone.x1));
-    const Dd = Math.max(...frame.zones.map((z) => z.zone.y1));
+    const planZones = frame.zones.map((z) => z.zone);
+    const Wd = Math.max(...planZones.map((z) => z.x1));
+    const Dd = Math.max(...planZones.map((z) => z.y1));
     handles.push({ kind: "width", id: "width", x: r3(Wd), y: r3(Dd / 2), z: r3(frame.surfaceIn + 1), axis: "x", value: design.shape.widthFt, perUnit: 1, label: "Width along the house" });
     // THE LEFT END TOO (2026-11-14 — the owner: "there is no toggle on the left side that moves the left side of the
     // deck"): the same width, taken hold of at the other end. It travels a foot LEFT for every foot wider (`follow`
     // −1), and the house stays where it is (lib/deck/frontByHand leftEndPatch). Not on a deck in the yard, which has
     // no house to stay put against — its one Width knob is enough.
     if (design.placement !== "detached") {
-      const X0 = Math.min(...frame.zones.map((z) => z.zone.x0));
-      const sideD = Math.max(...frame.zones.filter((z) => z.zone.x0 <= X0 + 0.5).map((z) => z.zone.y1));
+      const X0 = Math.min(...planZones.map((z) => z.x0));
+      const sideD = Math.max(...planZones.filter((z) => z.x0 <= X0 + 0.5).map((z) => z.y1));
       handles.push({ kind: "width-left", id: "width-left", x: r3(X0), y: r3(sideD / 2), z: r3(frame.surfaceIn + 1), axis: "x", value: design.shape.widthFt, perUnit: 1, follow: -1, label: "Width — the deck's left end" });
     }
     // ROUND THE HOUSE'S CORNER (2026-11-21 — owner: "make me the option to go on the side of the wall, kind of walk

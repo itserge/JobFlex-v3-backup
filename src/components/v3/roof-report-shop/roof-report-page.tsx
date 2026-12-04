@@ -22,6 +22,7 @@ import * as React from "react";
 import Link from "next/link";
 import { buyReportPack, sendMyReportLink } from "@/actions/roofReportShop";
 import { Logo } from "@/components/v3/landing-e/logo";
+import { CookieSettingsLink, DoNotSellLink } from "@/components/consent/cookie-settings-link";
 import { REPORT_SAMPLE, REPORT_SHOP_PATH, fromCents, packById, type ReportPack } from "@/lib/roofReportShop/shared";
 import "@/components/v3/landing-e/landing-e.css";
 import { PackPicker, firstPick } from "./pack-picker";
@@ -269,6 +270,8 @@ export function ShopFooter() {
             <Link href="/pricing">JobFlex plans</Link>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
+            <CookieSettingsLink />
+            <DoNotSellLink />
           </nav>
         </div>
         <p className={s.fine}>

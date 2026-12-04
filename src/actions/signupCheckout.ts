@@ -1284,7 +1284,9 @@ async function createAccountFromPending(
       const endsAt = compEndsAt(new Date());
       after(() => sendCompWelcome({ to: welcome.to, name: welcome.name, nameIsCompany: welcome.nameIsCompany, endsAt }).catch((e) => console.warn("[signup] complimentary welcome failed:", e)));
     } else
-    // A sign-up by text: the welcome waits for the address to be proven (actions/phoneSetup sends it then).
+    // A sign-up by text: the welcome waits for the address to be proven (actions/phoneSetup sends it then). The short
+    // sign-up by email sends it at once (owner, 2026-12-02): if it comes back, the address goes on the undeliverable
+    // list (lib/mailBounce) and the person fixes it in the dashboard's window.
     if (phone) {
       const { to: _to, firstChargeAt, ...rest } = welcome;
       void _to;

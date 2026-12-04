@@ -4,8 +4,10 @@
 // ink frame — a blue square holding Lucide AudioLines in white, ink "Assistant",
 // a square "NEW" tag framed in blue. Flat, square, no shadow at rest.
 //   desk / blueprint → opens the desk panel; the folded rail draws the square alone.
-//   drawer / more    → goes to the handheld page (the host closes itself first).
-// Drawn only for those who have the Assistant (actions/assistant assistantVisible:
+//   drawer / more    → goes to the Operator's page on a phone (the host closes itself
+//                      first): the new screen (/operator) for those who have it, the
+//                      handheld page for everyone else (./events operatorHref).
+// Drawn only for those who have the Assistant (actions/assistant assistantDoor:
 // platform admins until the owner opens it, never the field crew), asked once per
 // page load and hidden until the answer is yes.
 
@@ -13,34 +15,42 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { AudioLines } from "lucide-react";
-import { assistantVisible } from "@/actions/assistant";
+import { assistantDoor } from "@/actions/assistant";
 import { useNavRole } from "@/components/v3/blueprint-shell/nav-role";
-import { MOBILE_HREF, openAssistant } from "./events";
+import { openAssistant, operatorHref } from "./events";
 import styles from "./assistant-row.module.css";
 
 type Variant = "desk" | "blueprint" | "drawer" | "more";
 
-/** One question per page load, shared by every row on the page. */
-let asked: Promise<boolean> | null = null;
+export type AssistantDoor = { visible: boolean; app: boolean };
+const SHUT: AssistantDoor = { visible: false, app: false };
 
-export function useAssistantVisible(): boolean {
-  const [visible, setVisible] = useState(false);
+/** One question per page load, shared by every row and the dial button on the page. */
+let asked: Promise<AssistantDoor> | null = null;
+
+/** Do they have the Operator, and is theirs the new screen (/operator)? Shut until the answer is in. */
+export function useAssistantDoor(): AssistantDoor {
+  const [door, setDoor] = useState<AssistantDoor>(SHUT);
   useEffect(() => {
     let live = true;
-    asked ??= assistantVisible().catch(() => false);
-    void asked.then((v) => {
-      if (live) setVisible(v);
+    asked ??= assistantDoor().catch(() => SHUT);
+    void asked.then((d) => {
+      if (live) setDoor(d);
     });
     return () => {
       live = false;
     };
   }, []);
-  return visible;
+  return door;
+}
+
+export function useAssistantVisible(): boolean {
+  return useAssistantDoor().visible;
 }
 
 export function AssistantRow({ variant, onBeforeOpen, role }: { variant: Variant; onBeforeOpen?: () => void; role?: string | null }) {
   const navRole = useNavRole();
-  const visible = useAssistantVisible();
+  const { visible, app } = useAssistantDoor();
   if (!visible || (role ?? navRole) === "INSTALLER") return null;
   const inner = (
     <>
@@ -57,7 +67,7 @@ export function AssistantRow({ variant, onBeforeOpen, role }: { variant: Variant
   return (
     <div className={`${styles.wrap} ${styles[variant]}`} data-nest="">
       {variant === "drawer" || variant === "more" ? (
-        <Link className={styles.row} href={MOBILE_HREF as Route} aria-label={label} onClick={() => onBeforeOpen?.()}>
+        <Link className={styles.row} href={operatorHref(app) as Route} aria-label={label} onClick={() => onBeforeOpen?.()}>
           {inner}
         </Link>
       ) : (

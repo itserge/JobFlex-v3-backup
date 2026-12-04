@@ -2,6 +2,11 @@
 // Pixel and leaves its id on window.__jfPixel; every event after the PageView goes through sendPixelEvent, which waits
 // for that Pixel and sends to it BY ID (fbq trackSingle / trackSingleCustom) — an event never reaches an account the
 // person is not bound to. Nothing happens where the Pixel is not on the page (preview, local, QA Lab).
+//
+// CONSENT (owner, 2026-11-30; lib/consent): no event without marketing consent AT THE MOMENT IT HAPPENS — an event that
+// came up while marketing was off is dropped, never held for a later yes.
+import { effectiveConsent } from "@/lib/consent";
+import { isOutsidePage } from "@/lib/outsidePages";
 
 type Fbq = (...args: unknown[]) => void;
 type PixelWindow = Window & { __jfPixel?: string; fbq?: Fbq };
@@ -9,9 +14,13 @@ type PixelWindow = Window & { __jfPixel?: string; fbq?: Fbq };
 const STANDARD = new Set(["PageView", "Lead", "CompleteRegistration", "StartTrial", "Purchase", "Subscribe", "Contact", "ViewContent", "InitiateCheckout"]);
 const COUNTED: Record<string, string> = { Lead: "Lead", StartTrial: "StartTrial" };
 
-/** The Pixel this page initialised, or null before the snippet ran (or where there is none). */
+/** The Pixel this page initialised, or null before the snippet ran (or where there is none, or while marketing is
+ *  refused). */
 export function pagePixel(): string | null {
   if (typeof window === "undefined") return null;
+  if (!effectiveConsent().marketing) return null;
+  // A client's, homeowner's, crew member's or partner's page (lib/outsidePages): never, even in a tab that loaded it.
+  if (isOutsidePage(window.location.pathname)) return null;
   const px = (window as PixelWindow).__jfPixel;
   return typeof px === "string" && /^\d{10,20}$/.test(px) ? px : null;
 }
@@ -49,6 +58,7 @@ export function sendPixelEvent(
   opts: { eventId?: string; pixel?: string | null; waitMs?: number } = {},
 ): Promise<boolean> {
   if (typeof window === "undefined") return Promise.resolve(false);
+  if (!effectiveConsent().marketing || isOutsidePage(window.location.pathname)) return Promise.resolve(false);
   return new Promise((resolve) => {
     let settled = false;
     const finish = (v: boolean) => {

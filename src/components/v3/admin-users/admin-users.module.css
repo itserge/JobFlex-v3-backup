@@ -330,3 +330,6 @@
 :global(.jf-blueprint .content) .au-mb .au-mb-why { font-weight: 400; font-size: 13px; color: var(--ink-muted); }
 :global(.jf-blueprint .content) .au-mb .au-mb-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 :global(.jf-blueprint .content) .au-mb .au-mb-fine { margin: 0; font-size: 12px; color: var(--ink-muted); }
+/* The undeliverable list (lib/mailBounce, 2026-12-02): "Address does not exist · 5.1.1 · Dec 1, 2026", in rose. */
+:global(.jf-blueprint .content) .au-mb .au-mb-bounce { margin: 0; display: grid; gap: 2px; padding: 8px 10px; border-left: 3px solid var(--rose); background: color-mix(in srgb, var(--rose) 6%, transparent); font-size: 14px; font-weight: 700; color: var(--rose); }
+:global(.jf-blueprint .content) .au-mb .au-mb-bounce .au-mb-why { color: var(--ink-muted); }

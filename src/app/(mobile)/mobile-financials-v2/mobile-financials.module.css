@@ -528,6 +528,9 @@
 .mtOk { border-color: var(--success); color: var(--success-dark); background: var(--success-soft); }
 .mtWarn { border-color: var(--warning); color: var(--warning-dark); background: var(--warning-soft); }
 .mtBad { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+/* No revenue in the 30 days and nothing spent (audit brief 08, MONEY-001): no margin to read. */
+.mtNone { border-color: var(--hair); color: var(--muted); background: transparent; }
+.toneNone { color: var(--muted); }
 .gaugeWrap {
   display: flex; align-items: center; justify-content: center;
   padding: 16px var(--card-pad) 10px;

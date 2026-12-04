@@ -30,6 +30,7 @@
 
 import { BRACE_ABOVE_IN, JOIST_SIZES, POST_ACTUAL_IN, POST_SIZES, SOLID_BEAMS, SPACINGS, ftIn } from "./codeTables";
 import { wallType } from "./catalog";
+import { beamPlaceWords } from "./frame";
 import { BOW_SIDES, BOW_SIDE_LABEL, BOW_SIDE_WORDS, bowLimits, bowOf, bowRadiusWords, withBow } from "./curve";
 import { addBeam, addPostUnder, addRoofPost, deckGrips, gripOfPart, removeBeamLine, removePost, roofCornerSides, roofSideOf, type DeckGrip } from "./byHand";
 import { applyDeckPatch, deckChecks, type DeckPatch } from "./checks";
@@ -185,7 +186,8 @@ export function partAt(s: DeckStructure, scene: DeckScene, boxIdx: number | null
         else if (st.role === "rim") ref = { kind: "rim", id: "", level: level.id };
         else if (st.role === "ledger") ref = { kind: "ledger", id: "", level: level.id };
         else if (st.role === "blocking") {
-          const row = f.blockingRows.find((r) => Math.abs(r.y - st.cy) < 1);
+          // (A row's place is along the joists: out from the house, or — a turned frame, lib/deck/frame — along it.)
+          const row = f.blockingRows.find((r) => Math.abs(r.y - (f.turned ? st.cx : st.cy)) < 1);
           ref = { kind: "blocking", id: row?.why ?? "", level: level.id };
         }
         if (ref) best = { ref, d };
@@ -403,7 +405,7 @@ export function partCard(s: DeckStructure, ref: PartRef, opts: DeckPriceOptions 
       const many = f.beams.length > 1;
       const choices: PartChoice[] = [];
       let stays: string | undefined;
-      const title = `${under ? "Lower-deck " : lvl ? "Lower-level " : ""}${beam.role === "front" ? "front beam" : beam.role === "middle" ? "middle beam" : "beam by the house"}`.replace(/^./, (c) => c.toUpperCase());
+      const title = `${under ? "Lower-deck " : lvl ? "Lower-level " : ""}${beamPlaceWords(f, beam.role)}`.replace(/^./, (c) => c.toUpperCase());
       let does = `${beam.spec.size} ${beam.style === "flush" ? "flush beam (the joists hang on it)" : "beam under the joists"} ${under ? "let into" : "on"} ${plural(beam.postXs.length, "post")}${under ? " of the upper deck" : ""}, ${ftIn(beam.spanIn)} between them. `;
       if (beam.role === "middle") {
         does += "It is here because the joists, at the size and spacing set, do not span the whole depth in one piece.";

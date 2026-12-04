@@ -30,6 +30,7 @@ import { useInAppBrowser } from "@/components/auth/use-in-app-browser";
 import { rememberFbclidForGoogle, writeLandingCookies } from "@/components/v3/landing-e/landing-variant-effects";
 import type { UtmParams } from "@/components/v3/landing-e/landing-variants";
 import { Logo } from "@/components/v3/landing-e/logo";
+import { CookieSettingsLink, DoNotSellLink } from "@/components/consent/cookie-settings-link";
 import { COMP_INCLUDES, COMP_LANDING_PATH, COMP_OFFER, COMP_OFFER_CLOSED, COMP_OFFER_COOKIE, COMP_OFFER_COOKIE_S, COMP_PAID_ADDS, COMP_PLAN_NAME, COMP_PROPOSALS_MONTH, COMP_YEARS } from "@/lib/compPlan/shared";
 import type { InAppBrowser } from "@/lib/inAppBrowser";
 import { trackMetaLeadOnce } from "@/lib/metaLead";
@@ -279,6 +280,8 @@ export function CompLanding(props: CompLandingProps) {
                   <Link href={"/security" as Route}>Security</Link>
                   <Link href={"/privacy" as Route}>Privacy</Link>
                   <Link href={"/terms" as Route}>Terms</Link>
+                  <CookieSettingsLink />
+                  <DoNotSellLink />
                 </nav>
               </div>
               <p className={s.fine}>

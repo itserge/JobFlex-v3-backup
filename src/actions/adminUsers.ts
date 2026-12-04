@@ -465,11 +465,16 @@ export async function updateAdminUser(raw: unknown) {
       });
       if (clash) throw new Error("That email is already in use by another account.");
     }
+    // An address an admin typed is nobody's proof: a new one is unconfirmed until its owner types back the code the
+    // dashboard's window sends to it (lib/emailConfirm, owner 2026-12-02).
+    const current = email ? await db.user.findUnique({ where: { id: data.userId }, select: { email: true } }) : null;
+    const changed = !!email && !!current && current.email.toLowerCase() !== email;
     try {
       await db.user.update({
         where: { id: data.userId },
         data: {
           ...(email !== undefined ? { email } : {}),
+          ...(changed ? { emailVerified: null } : {}),
           ...(data.name !== undefined ? { name: data.name } : {}),
         },
       });

@@ -32,6 +32,7 @@ import { appBaseUrl } from "@/lib/appUrl";
 import { shopToday } from "@/lib/deskHours";
 import { recordTextConsent } from "@/lib/sms/consent";
 import { sendText } from "@/lib/sms/send";
+import { textingFrom } from "@/lib/sms/houseLine";
 import { orgMayText } from "@/lib/paidCaps";
 import { toolsTextingClosed } from "@/lib/toolPlans/allowances";
 import { addDays, askedDay, askedMinutes, askedPart, askedWords, pickAsked, type DayPart } from "./askedTime";
@@ -151,7 +152,7 @@ async function textsAfterMessage(organizationId: string): Promise<boolean> {
   try {
     const [{ readSmartBookSettings }, org] = await Promise.all([import("@/lib/smartbook/engine"), db.organization.findUnique({ where: { id: organizationId }, select: { smsFromNumber: true } })]);
     const s = await readSmartBookSettings(organizationId);
-    return s.on && s.sources.desk && s.text && !!org?.smsFromNumber;
+    return s.on && s.sources.desk && s.text && !!(await textingFrom(organizationId, org?.smsFromNumber));
   } catch {
     return false;
   }
@@ -170,7 +171,7 @@ export function deskCallTools(): unknown[] {
 export async function canTextCallers(organizationId: string): Promise<boolean> {
   try {
     const org = await db.organization.findUnique({ where: { id: organizationId }, select: { smsFromNumber: true } });
-    if (!org?.smsFromNumber) return false;
+    if (!(await textingFrom(organizationId, org?.smsFromNumber))) return false;
     return (await orgMayText(organizationId)) && !(await toolsTextingClosed(organizationId));
   } catch {
     return false;

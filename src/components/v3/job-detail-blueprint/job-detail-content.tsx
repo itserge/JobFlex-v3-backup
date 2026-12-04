@@ -69,7 +69,7 @@ import { onSiteLine } from "@/lib/jobProgressShared";
 import { ChangeOrderSheet } from "@/components/changeOrders/ChangeOrderSheet";
 import { makeProjectFromJob } from "@/actions/projectStages";
 import { useRouter } from "next/navigation";
-import { JD_ASSIGN, ST, STATUS_BUTTONS, fmt, type JobDetailRecord, KEY_TO_STATUS } from "./job-detail-data";
+import { JD_ASSIGN, ST, STATUS_BUTTONS, completeWords, fmt, type JobDetailRecord, KEY_TO_STATUS } from "./job-detail-data";
 import { Who } from "@/components/v3/who/who";
 import { CrewActions, CrewDays, CrewPendingBanner, CrewReceipts } from "@/components/v3/crew-board/crew-board";
 import { CrewField } from "@/components/v3/crew-board/crew-field";
@@ -313,6 +313,7 @@ export function JobDetailContent({ record }: { record: JobDetailRecord }) {
                   {onSiteLine(record.progress, KEY_TO_STATUS[a.status]) ? (
                     <div className={cx("jd-onsite")} data-onsite>{onSiteLine(record.progress, KEY_TO_STATUS[a.status])}</div>
                   ) : null}
+                  {a.status !== "done" ? <div className={cx("jd-onsite")} data-complete-note>{completeWords(record.contact)}</div> : null}
                 </div>
               )}
 

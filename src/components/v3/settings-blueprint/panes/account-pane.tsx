@@ -44,6 +44,7 @@ import {
 } from "../settings-data";
 import { Field, Modal, SaveBar, actionError } from "../ui";
 import { PasswordControl } from "@/components/account-password/password-control";
+import { ChangeEmailButton } from "@/components/v3/email-ribbon/email-ribbon";
 
 function Badge2({ badge }: { badge: Badge }) {
   return (
@@ -129,7 +130,11 @@ export function AccountPane({ data }: PaneProps) {
         <div className="sc-b">
           <div className="fgrid">
             <Field label={PROFILE_LABELS.name} value={name} onChange={setName} />
-            <Field label={PROFILE_LABELS.email} value={a.email} disabled />
+            {/* The address changes only through a code to the new one (owner, 2026-12-02 — actions/emailFix). */}
+            <div className="fld-email">
+              <Field label={PROFILE_LABELS.email} value={a.email} disabled />
+              <ChangeEmailButton email={a.email} className="btn btn-ghost btn-sm" />
+            </div>
             <Field label={PROFILE_LABELS.phone} value={phone} onChange={setPhone} />
           </div>
         </div>

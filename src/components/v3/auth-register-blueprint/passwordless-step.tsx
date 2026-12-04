@@ -78,6 +78,7 @@ import {
 import { PHONE_CONSENT_LINE, PHONE_INVALID, prettyUsPhone, typingUsPhone, usMobileE164 } from "@/lib/phoneLoginShared";
 import { KeyboardBridge, OtpCodeField, useKeepInView } from "@/components/auth/otp-code-field";
 import css from "./passwordless.module.css";
+import { CookieSettingsLink, DoNotSellLink } from "@/components/consent/cookie-settings-link";
 import { markQaVisitor } from "@/lib/qaEmail";
 import { trackMetaLeadOnce } from "@/lib/metaLead";
 import { autoPlanAmount, type AutoPlanOffer } from "@/lib/signupAutoPlan";
@@ -1093,6 +1094,11 @@ export function PasswordlessStep({
           <Link className="link-ink" href={"/auth/login" as Route}>
             Sign in
           </Link>
+        </div>
+        {/* The page's footer links (owner, 2026-11-30): the cookie choice can be changed or taken back from here. */}
+        <div className={css.cookieLinks} data-cookie-links>
+          <CookieSettingsLink />
+          <DoNotSellLink />
         </div>
       </div>
     );

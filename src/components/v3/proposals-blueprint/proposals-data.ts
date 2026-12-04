@@ -76,6 +76,9 @@ export type ProposalRow = {
   /** The project the proposal is filed under (2026-09-18), or null. */
   projectId?: string | null;
   projectName?: string | null;
+  /** The sold job still waiting for a day — the Calendar's "Ready to book" card (audit brief 05, 2026-11-30):
+   *  Schedule opens THAT card with its first open times, not the whole calendar. Null when there is none. */
+  placeJobId?: string | null;
   clientEmail: string | null;
   city: string;
   status: string;

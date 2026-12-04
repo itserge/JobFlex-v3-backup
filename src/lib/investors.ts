@@ -25,13 +25,15 @@ import { signupState, type SignupState } from "@/lib/traffic-live";
 import { TRAFFIC_SINCE, TRAFFIC_SINCE_MS, TRAFFIC_TZ } from "@/lib/traffic-visitor";
 import { fetchInvestorVisitors } from "@/lib/traffic-server";
 import { valueSignups } from "@/lib/trialProjectionRead";
-import { investorFigures, splitApart, launchDay, daysBetween, RETRY_DAYS, PLATFORMS, PLATFORM_LABEL, spendPeriods, addDays, type InvestorFigures, type ModelSettings, type PolicySpan, type SpendDay, type SpendPlatform, type SpendPeriod, type TrialCohort, type EndedTrial } from "@/lib/investorModel";
+import { isToolsSlug } from "@/lib/toolPlans/shared";
+import { investorFigures, splitApart, launchDay, daysBetween, RETRY_DAYS, PLATFORMS, PLATFORM_LABEL, spendPeriods, addDays, type InvestorFigures, type ModelSettings, type PolicySpan, type SpendDay, type SpendPlatform, type SpendPeriod, type TrialCohort, type EndedTrial, type SubscriptionAverage } from "@/lib/investorModel";
 import { cardlessKey } from "@/lib/trialState";
 import { readTrialPolicyHistory, signupTrialState } from "@/lib/trialPolicyServer";
 import { readSubscriptionPayments } from "@/lib/investorPayments";
 import { readSubscribersData, type SubscribersData } from "@/lib/subscribersRead";
 import { computeMetrics } from "@/components/v3/admin-subscribers/billing-metrics";
 import type { RecurringInput } from "@/lib/investorRecurring";
+import { isYearly, yearlySummary } from "@/lib/yearlyPlans";
 import { readInvestorUsage, type InvestorUsage } from "@/lib/investorUsage";
 import { oneTimeFromReports, type OneTimeSales } from "@/lib/investorOneTime";
 import { listPurchases } from "@/lib/roofReportShop/store";
@@ -336,10 +338,16 @@ export interface InvestorReport {
   /** WHAT CAME IN (2026-10-24): Stripe's paid subscription invoices since the start day from the accounts counted
    *  here — all of them, and the part from the customers the period brought (signed up since the start day).
    *  read false = Stripe not read, with why; never a guess. */
-  collected: { read: boolean; error: string | null; cents: number; invoices: number; wonCents: number; /** Of those payments, refunded or lost to a chargeback since — already out of `cents` and `wonCents` (2026-11-02). */ refundedCents: number };
+  collected: { read: boolean; error: string | null; cents: number; invoices: number; wonCents: number; /** Of those payments, refunded or lost to a chargeback since — already out of `cents` and `wonCents` (2026-11-02). */ refundedCents: number; /** When Stripe was read for them (2026-12-03: from the bills Admin → Revenue keeps each hour — lib/investorPayments); null = not known. */ readAt: string | null };
   /** RECURRING REVENUE — MRR AND ARR (2026-11-02, lib/investorRecurring): what Stripe bills today by the MRR rule,
    *  a day at a time back to the start day, and the pace ahead's inputs. null = neither Stripe nor the record read. */
   recurring: RecurringInput | null;
+  /** WHAT THE ADS' CUSTOMERS PAY A MONTH, ON AVERAGE (owner, 2026-12-03: "find out the average per subscription we
+   *  have right now, and keep updating it"): the customers the card days' ads brought and paying today — what Stripe
+   *  bills each a month (the MRR rule), worked out with every view, so a plan changed, a tool added or a customer gone
+   *  moves it at once. Stripe not read: their plan prices. null = none of them pays. The break-even on a customer
+   *  divides by it (lib/investorModel customerBreakEven). */
+  subscription: SubscriptionAverage | null;
   /** JOBS PAID WITH FINANCING (2026-10-28, lib/financing): Wisetack's payouts to JobFlex contractors — Payment rows
    *  provider WISETACK + PAID, all time, measured. The page shows the line only once there is one. */
   financed: { jobs: number; cents: number };
@@ -467,11 +475,14 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // payment kept, by customer; and the customers who paid and got every cent back.
   const firstPaid = new Map<string, string>();
   const paidOnce = new Set<string>();
+  // …and each customer's payments kept, by day: what one that left since paid before it left (the cost of a customer).
+  const keptBy = new Map<string, SpendDay[]>();
   if (paid.ok) {
     for (const p of paid.payments) {
       paidOnce.add(p.customer);
       const d = firstPaid.get(p.customer);
       if (p.cents > p.refundedCents && (!d || p.date < d)) firstPaid.set(p.customer, p.date);
+      if (p.cents > p.refundedCents) keptBy.set(p.customer, [...(keptBy.get(p.customer) ?? []), { date: p.date, cents: p.cents - p.refundedCents }]);
     }
   }
   const refundedAll = (customer: string | null) => !!customer && paidOnce.has(customer) && !firstPaid.has(customer);
@@ -505,7 +516,11 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     // start day keeps its own: its first payment read here is a renewal.
     const ends = dayIn(r.trialEndsAt && r.trialEndsAt.getTime() < Date.now() ? r.trialEndsAt : r.subCreatedAt);
     const back = !preexisting && r.customer ? firstPaid.get(r.customer) : undefined;
-    return { startedAt: back && daysBetween(ends, back) >= 2 ? back : ends, monthlyCents: values.get(r.orgId)?.monthlyCents ?? 0, signedUpAt: dayIn(r.createdAt), cohort: cohortOf(r.orgId), preexisting };
+    // WHAT IT REALLY PAID (owner, 2026-12-03: "counting per amounts, money-wise, not a prefixed formula"): Stripe's
+    // payments from it, kept, by day — what "after paying" counts in the cost of a customer. Only where Stripe's
+    // payments were read; one paying from before the start day is not in that cost.
+    const really = paid.ok && !preexisting ? ((r.customer ? keptBy.get(r.customer) : undefined) ?? []) : undefined;
+    return { startedAt: back && daysBetween(ends, back) >= 2 ? back : ends, monthlyCents: values.get(r.orgId)?.monthlyCents ?? 0, signedUpAt: dayIn(r.createdAt), cohort: cohortOf(r.orgId), preexisting, ...(really ? { paid: really } : {}) };
   };
   // The accounts paying from before the start day (owner, 2026-10-13: "add them to With a card, paying"): they
   // took a card, so they sit in that cohort — paying, never signups of the period (lib/investorModel).
@@ -578,24 +593,27 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const firstAdDay = (startVisitors ?? cardVisitors)?.firstAdDay ?? null;
 
   // HOW EACH TRIAL ENDED (owner, 2026-10-25: "only deduct who cancelled during the trial; if they converted, keep
-  // them; how many came back later"; "keep the card-failed ones as converted for 2 weeks, then deduct"). Converted =
-  // a payment went through: within a day of the trial's end ("paid"), or later ("came-back" — a retry that went
-  // through, a card put in later, a return), one that left since still converted; or a first charge still failing
-  // inside its two-week retry window ("retrying"). Not converted = canceled before the end, or no payment two weeks
-  // after the end; paid and refunded in full; a cancel booked during the trial. Stripe not read: paying today = paid,
-  // the rest by status.
+  // them; how many came back later"). Converted = a payment went through: within a day of the trial's end ("paid"),
+  // or later ("came-back" — a retry that went through, a card put in later, a return), one that left since still
+  // converted — and it carries what it paid, for the cost of a customer (2026-12-03). Not converted = canceled
+  // before the end; a first charge still failing ("retrying" inside its two-week retry window — told apart, and
+  // converted the day it pays; "unpaid" after it); paid and refunded in full; a cancel booked during the trial.
+  // Stripe not read: paying today = paid, the rest by status — so nothing tells a customer that left from a trial
+  // that never paid, and the page says Stripe was not read.
   const outcomeOf = (r: (typeof rows)[number]): EndedTrial => {
     const base = { date: dayIn(r.createdAt), cohort: cohortOf(r.orgId), payingNow: r.state === "paying" };
     const end = r.trialEndsAt ? dayIn(r.trialEndsAt) : null;
     const first = r.customer ? firstPaid.get(r.customer) : undefined;
     if (first) {
       const after = end ? daysBetween(end, first) : 0;
-      return after >= 2 ? { ...base, outcome: "came-back", afterDays: after } : { ...base, outcome: "paid" };
+      const gone = base.payingNow ? {} : { paid: (r.customer ? keptBy.get(r.customer) : undefined) ?? [] };
+      return after >= 2 ? { ...base, ...gone, outcome: "came-back", afterDays: after } : { ...base, ...gone, outcome: "paid" };
     }
     if (base.payingNow) return { ...base, outcome: "paid" };
     if (refundedAll(r.customer)) return { ...base, outcome: "refunded" };
     const status = (r.sub?.status ?? "").toUpperCase();
-    // A first charge still failing: converted inside the two-week retry window, never paid after it — until it pays.
+    // A first charge still failing: "retrying" inside the two-week retry window, "unpaid" after it — neither is
+    // converted; the day it pays it reads "came-back".
     if (status === "PAST_DUE") return r.trialEndsAt && Date.now() - r.trialEndsAt.getTime() > RETRY_DAYS * 86_400_000 ? { ...base, outcome: "unpaid" } : { ...base, outcome: "retrying" };
     if (status === "TRIALING" && r.canceledAt) return { ...base, outcome: "canceled" };
     if (status === "CANCELED" && (!r.trialEndsAt || !r.canceledAt || r.canceledAt.getTime() <= r.trialEndsAt.getTime())) return { ...base, outcome: "canceled" };
@@ -609,8 +627,8 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   const countedCustomers = new Set([...wonCustomers, ...rows.filter((r) => !onCard(r) && r.state === "paying" && r.customer).map((r) => r.customer as string), ...beforeRows.map((r) => r.customer).filter((c): c is string => !!c)]);
   const sum = (only: (customer: string) => boolean, of: (p: { cents: number; refundedCents: number }) => number = (p) => p.cents - p.refundedCents) => (paid.ok ? paid.payments.filter((p) => only(p.customer)).reduce((a, p) => a + of(p), 0) : 0);
   const collected = paid.ok
-    ? { read: true, error: null, cents: sum((c) => countedCustomers.has(c)), invoices: paid.payments.filter((p) => countedCustomers.has(p.customer)).length, wonCents: sum((c) => wonCustomers.has(c)), refundedCents: sum((c) => countedCustomers.has(c), (p) => p.refundedCents) }
-    : { read: false, error: paid.error, cents: 0, invoices: 0, wonCents: 0, refundedCents: 0 };
+    ? { read: true, error: null, cents: sum((c) => countedCustomers.has(c)), invoices: paid.payments.filter((p) => countedCustomers.has(p.customer)).length, wonCents: sum((c) => wonCustomers.has(c)), refundedCents: sum((c) => countedCustomers.has(c), (p) => p.refundedCents), readAt: paid.at ? new Date(paid.at).toISOString() : null }
+    : { read: false, error: paid.error, cents: 0, invoices: 0, wonCents: 0, refundedCents: 0, readAt: null };
 
   const wisetackPaid = await db.payment.findMany({ where: { provider: "WISETACK", status: "PAID" }, select: { proposalId: true, amount: true } }).catch(() => []);
   const financed = { jobs: new Set(wisetackPaid.map((p) => p.proposalId ?? "")).size, cents: Math.round(wisetackPaid.reduce((a, p) => a + p.amount, 0) * 100) };
@@ -640,12 +658,19 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // account from the day it started paying (payRowOf) to the end of its last paid period. Ahead: the card days' pace.
   const subs = await subsRead;
   let recurring: RecurringInput | null = null;
+  let billedByOrg: Map<string, number> | null = null;
   if (subs) {
     const countedOrgs = new Set([...listed, ...listedBefore].map((r) => r.orgId));
     const mine = subs.rows.filter((x) => x.organizationId !== null && countedOrgs.has(x.organizationId));
     const metrics = computeMetrics(mine, subs.metrics.currency);
+    // YEARLY PLANS, PAID UP FRONT (owner, 2026-12-02; lib/yearlyPlans): of these same rows — how many, what they paid,
+    // their part of the MRR (each a twelfth of its year's bill), the day each one's year ends. No name in it.
+    const yearly = yearlySummary(mine, new Date(), metrics.mrrCents, dayIn);
+    const yearEnds = new Map<string, string>();
+    for (const x of mine) if (x.countsTowardMrr && isYearly(x.term) && x.currentPeriodEnd) yearEnds.set(x.organizationId!, dayIn(x.currentPeriodEnd));
     const billedNow = new Map<string, number>();
     for (const x of mine) if (x.countsTowardMrr) billedNow.set(x.organizationId!, (billedNow.get(x.organizationId!) ?? 0) + x.amountCents);
+    if (subs.stripeLive) billedByOrg = billedNow;
     // What an account is (or was, or will be after its trial) billed a month: its own subscription's, else its newest.
     const billOf = (r: (typeof rows)[number]) => {
       const own = mine.filter((x) => x.organizationId === r.orgId);
@@ -682,8 +707,11 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
     // First-month churn: the accounts of the period whose first payment kept is over a month old, and who of them pays
     // no more; else the first renewal still to come.
     const firsts = rows.map((r) => ({ r, first: keptFirst(r) })).filter((x): x is { r: (typeof rows)[number]; first: string } => !!x.first);
-    const due = firsts.filter((x) => x.first <= addDays(today, -31));
-    const renewals = firsts.filter((x) => (billedNow.get(x.r.orgId) ?? 0) > 0).map((x) => addDays(x.first, 30)).filter((d) => d > today).sort();
+    // Whoever paid a year up front has not been up for a renewal while that year runs: no part of the monthly churn
+    // until it ends (their MRR is held till then — lib/investorRecurring), and their renewal is that day, not day 30.
+    const yearRuns = (orgId: string) => (yearEnds.get(orgId) ?? "") > today;
+    const due = firsts.filter((x) => !yearRuns(x.r.orgId) && x.first <= addDays(today, -31));
+    const renewals = firsts.filter((x) => (billedNow.get(x.r.orgId) ?? 0) > 0).map((x) => (yearRuns(x.r.orgId) ? yearEnds.get(x.r.orgId)! : addDays(x.first, 30))).filter((d) => d > today).sort();
     recurring = {
       since, today,
       basis: subs.stripeLive ? "stripe" : "record",
@@ -700,8 +728,21 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
       converted: figures.rate.paid,
       ended: figures.rate.ended,
       churn: { left: due.filter((x) => (billedNow.get(x.r.orgId) ?? 0) === 0).length, due: due.length, firstRenewal: renewals[0] ?? null },
+      yearly,
     };
   }
+  // WHAT THE ADS' CUSTOMERS PAY A MONTH, ON AVERAGE: the card days' customers paying today, each at what Stripe bills
+  // it a month now; with Stripe not read, at its plan price. One not billed yet (a first charge still on its way) waits.
+  // Of them, the ones on the plans new sign-ups get today (Base + Tools, lib/toolPlans): what a customer won now pays.
+  const adsPaying = rows.filter((r) => r.state === "paying" && onCard(r));
+  const billedEach = billedByOrg ? adsPaying.map((r) => ({ cents: billedByOrg!.get(r.orgId) ?? 0, fresh: isToolsSlug(r.sub?.plan ?? "") })).filter((x) => x.cents > 0) : [];
+  const pricedEach = adsPaying.map((r) => ({ cents: values.get(r.orgId)?.monthlyCents ?? 0, fresh: isToolsSlug(r.sub?.plan ?? "") })).filter((x) => x.cents > 0);
+  const each = billedEach.length ? billedEach : pricedEach;
+  const mean = (xs: ReadonlyArray<{ cents: number }>) => Math.round(xs.reduce((a, x) => a + x.cents, 0) / xs.length);
+  const freshEach = each.filter((x) => x.fresh);
+  const subscription: SubscriptionAverage | null = each.length
+    ? { avgMonthlyCents: mean(each), customers: each.length, basis: billedEach.length ? "stripe" : "plan", newPlans: freshEach.length ? { avgMonthlyCents: mean(freshEach), customers: freshEach.length } : null }
+    : null;
   // What is kept apart, for the admin's page: the complimentary-only companies and the giveaway's ads since the start day.
   const apartDays = (insights?.apart?.days ?? []).filter((d) => d.date >= since && d.date <= today);
   const compAccounts = await db.organization.count({ where: { deletedAt: null, ...COMP_ONLY_ORG } }).catch(() => 0);
@@ -711,5 +752,5 @@ export async function investorReport({ refreshMeta = false }: { refreshMeta?: bo
   // The sales the page's cost took off: the card days' own, from the figures' first day.
   const oneTimeSales = oneTimeRead.sales.filter((x) => x.date >= cardSince && x.date <= today && !apartSet.has(x.date)).length;
   const oneTime = figures.unit.offsetCents > 0 ? { cents: figures.unit.offsetCents, sales: oneTimeSales } : null;
-  return { figures, settings, startDay: since, keptApart, oneTime, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
+  return { figures, settings, startDay: since, keptApart, oneTime, spend: { entries, byPlatform }, visitorsKnown: visitors !== null, payingUnpriced, before, firstAdDay, meta: { configured: metaAdsConfigured(), ...metaStatus }, periods, insights, dailyRows, collected, recurring, subscription, financed, launch: launchDay(settings.launchDate ?? since, today, settings.launchDate !== null), usage: await usageRead, at: new Date().toISOString() };
 }

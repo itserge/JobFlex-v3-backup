@@ -114,7 +114,8 @@ export function answer(q: Question, about: string, pkg: DeckPackage, checks: rea
       if (!fr) return { say: "No deck frame on this one." };
       const n = fr.joists.filter((j) => !j.sister).length;
       const longest = Math.max(0, ...fr.sticks.filter((x) => x.role === "joist").map((x) => x.lengthIn));
-      const hung = d.placement === "attached" ? "hung on the ledger at the house" : "on a beam at the house end";
+      // (Along the house — a turned frame, lib/deck/frame — they rest on the beams that run out from it, nothing on the house.)
+      const hung = fr.turned ? "running along the house" : d.placement === "attached" ? "hung on the ledger at the house" : "on a beam at the house end";
       return { say: `${plural(n, "joist")}, ${fr.joistSize} at ${fr.spacingIn} in. on center, up to ${ftIn(longest)} long — ${hung} and resting on the beam${fr.beams.length > 1 ? "s" : ""}.${d.framing.joist === "auto" ? " The code tables picked the size." : ""}`, light: { label: "Joists" }, view: { xray: true } };
     }
     case "beams": {
@@ -205,8 +206,10 @@ export function answer(q: Question, about: string, pkg: DeckPackage, checks: rea
     case "frame": {
       if (!fr || !sf) return { say: s.roof ? `${ROOF_KIND_LABEL[d.roof.kind].split(" — ")[0]} roof on ${plural(s.roof.posts.length, "post")}: the headers sit on the posts, the rafters on the headers.` : "Nothing framed here." };
       const beamAt = fr.beams.length ? Math.round(Math.max(...fr.beams.map((b) => b.y)) / 12) : null;
-      const joistWords = `The joists run out from the house, ${fr.joistSize} ${fr.spacingIn} in. apart, ${d.placement === "attached" ? "hung on the ledger" : "from a beam by the house"}${beamAt ? ` and over a beam about ${beamAt} ft out` : ""} on ${plural(fr.posts.filter((p) => !p.roof).length, "post")}.`;
-      const boardWords2 = sf.pattern === "straight" ? `The boards run along the house, square across the joists — ${plural(sf.rows, "row")}.` : sf.pattern === "diagonal" ? "The boards run at 45° across the joists, so the joists are closer together." : "The boards meet in a herringbone down the middle, each at 45°.";
+      const joistWords = fr.turned
+        ? `The joists run along the house, ${fr.joistSize} ${fr.spacingIn} in. apart, over ${plural(fr.beams.length, "beam")} that ${fr.beams.length === 1 ? "runs" : "run"} out from the house on ${plural(fr.posts.filter((p) => !p.roof).length, "post")} — nothing hangs on the house.`
+        : `The joists run out from the house, ${fr.joistSize} ${fr.spacingIn} in. apart, ${d.placement === "attached" ? "hung on the ledger" : "from a beam by the house"}${beamAt ? ` and over a beam about ${beamAt} ft out` : ""} on ${plural(fr.posts.filter((p) => !p.roof).length, "post")}.`;
+      const boardWords2 = sf.pattern === "straight" ? `The boards run ${fr.turned ? "out from the house" : "along the house"}, square across the joists — ${plural(sf.rows, "row")}.` : sf.pattern === "diagonal" ? "The boards run at 45° across the joists, so the joists are closer together." : "The boards meet in a herringbone down the middle, each at 45°.";
       const border = sf.border ? ` A ${sf.border === 2 ? "double " : ""}picture-frame border closes the edge.` : "";
       return { say: `${joistWords} ${boardWords2}${border} Watch it go together.`, view: { build: "play" }, light: { label: "Joists" } };
     }

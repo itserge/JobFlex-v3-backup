@@ -839,6 +839,9 @@
   letter-spacing: -.03em; text-transform: uppercase; }
 :global(.jf-blueprint) .sub-hero-row { display: flex; align-items: baseline; gap: 14px 16px; margin-top: 16px;
   flex-wrap: wrap; }
+/* What is billed and where the access comes from, side by side (audit brief 08, MONEY-002, 2026-11-30). */
+:global(.jf-blueprint) .sub-hero-access { margin-top: 12px; max-width: 46ch; font-size: 13px; line-height: 1.45;
+  color: var(--paper); opacity: .82; }
 :global(.jf-blueprint) .sub-hero-price { font-size: 30px; font-weight: 900; letter-spacing: -.005em;
   font-variant-numeric: tabular-nums; white-space: nowrap; }
 :global(.jf-blueprint) .sub-hero-price i { font-style: normal; margin-left: 6px; font-family: var(--font-mono);

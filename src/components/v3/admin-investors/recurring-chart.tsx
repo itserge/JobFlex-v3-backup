@@ -104,6 +104,8 @@ export function RecurringChart({ input, compact: slim = false }: { input: Recurr
       {!slim && (
         <div className={s.story} data-recurring-story>
           <p className={s.storyNow}>{story.now}</p>
+          {/* Who paid a year up front (owner, 2026-12-02; lib/yearlyPlans): counted as a twelfth each month. */}
+          {story.yearly && <p data-story="yearly">{story.yearly}</p>}
           {story.moved && <p data-story="moved">{story.moved}</p>}
           {story.pace && <p data-story="pace">{story.pace}</p>}
           {story.ahead && <p className={s.storyCross} data-story="ahead">{story.ahead}</p>}

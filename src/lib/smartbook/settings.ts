@@ -106,3 +106,59 @@ export function sourceGroup(source: string | null | undefined): keyof SmartBookS
 export function sourceAllowed(settings: SmartBookSettings, group: keyof SmartBookSources | null): boolean {
   return group ? settings.sources[group] : false;
 }
+
+/**
+ * WHERE "SEND ME A TEST" REALLY GOES, AND WHY NOT THE OTHER WAY (audit brief 09, 2026-11-30). The line under the button
+ * promised "a text to … and an email to …" whenever the person had a verified mobile and an email — even with SmartBook's
+ * texts off, or no texting number, when the test (lib/smartbook/engine startSmartBookTest) sends the email only. It now
+ * names the channel the test will use and the reason a text won't go: the same three conditions the engine checks.
+ */
+export function smartBookTestWords(a: { text: boolean; email: boolean; textingNumber: boolean; phone: string | null; myEmail: string | null }): string {
+  const byText = a.text && a.textingNumber && !!a.phone;
+  const byMail = a.email && !!a.myEmail;
+  const noText = !a.text ? "texts are off above" : !a.textingNumber ? "your company has no texting number yet (Texting page)" : !a.phone ? "verify your mobile in Notifications to get the text" : null;
+  if (byText && byMail) return `The test plays you as a new lead: a text to ${a.phone} and an email to ${a.myEmail}. Nothing is booked.`;
+  if (byText) return `The test plays you as a new lead: a text to ${a.phone}${a.email ? "" : " (email is off above)"}. Nothing is booked.`;
+  if (byMail) return `The test plays you as a new lead: an email to ${a.myEmail} only — no text, because ${noText}. Nothing is booked.`;
+  return `The test can't go yet: ${noText ?? "no way to reach you"}${a.email ? (a.myEmail ? "" : ", and your account has no email") : ", and email is off above"}.`;
+}
+
+/**
+ * WHERE THIS ACCOUNT SETS THE HOURS SMARTBOOK OFFERS (audit brief 10, SET-004, 2026-12-01). The pane's two warnings —
+ * "booking is off" and "nothing is open in the next N days" — linked to Online booking, a page still in early access:
+ * every other account was sent on to Overview, twice, with nothing said. The same hours are set on the AI desk's
+ * Booking step, open to customers since 2026-11-11 (actions/aiDesk saveDeskBooking). So: Online booking for the
+ * accounts that have it, the desk's Booking step for the rest, and — when the plan has no AI desk — the reason and
+ * where plans are, instead of a link that goes nowhere. Following the link only opens a page: nothing is saved by it.
+ */
+export function smartBookHoursPlace(a: { onlineBooking: boolean; deskOpen: boolean }): { href: string | null; label: string; why: string | null } {
+  if (a.onlineBooking) return { href: "/dashboard/booking", label: "Online booking", why: null };
+  if (a.deskOpen) return { href: "/dashboard/phone?tab=settings&step=booking", label: "AI desk → Booking", why: null };
+  return { href: null, label: "AI desk → Booking", why: "The hours are set on the AI desk page, and the AI desk isn't on your plan." };
+}
+
+/**
+ * HOW SMARTBOOK CAN REACH A LEAD RIGHT NOW (audit brief 10, SET-002) — said beside "How it reaches them". The two
+ * notes there promised "SmartBook emails until…" even with Email unticked, and said nothing when neither way was
+ * ticked. Each case now says what really happens and the one next step; an email-only setup is told it needs no
+ * texting number at all. `fix: "texting"` = the note ends with the link to the Texting page.
+ */
+export function smartBookReach(a: { text: boolean; email: boolean; textingNumber: boolean; textsUsed: boolean }): Array<{ tone: "warn" | "note"; words: string; fix: "texting" | null }> {
+  if (!a.text && !a.email) return [{ tone: "warn", words: "Neither Text nor Email is ticked, so SmartBook can't reach a lead. Tick at least one.", fix: null }];
+  const out: Array<{ tone: "warn" | "note"; words: string; fix: "texting" | null }> = [];
+  if (a.text && !a.textingNumber) {
+    out.push(
+      a.email
+        ? { tone: "warn", words: "No texting number yet — until you get one, SmartBook reaches leads by email only. Nothing else is needed for email. Get a number in", fix: "texting" }
+        : { tone: "warn", words: "No texting number yet, and Email is unticked — SmartBook can't reach a lead. Tick Email, or get a number in", fix: "texting" },
+    );
+  } else if (a.text && a.textsUsed) {
+    out.push(
+      a.email
+        ? { tone: "warn", words: "This month's texts are used — SmartBook goes on by email until next month.", fix: null }
+        : { tone: "warn", words: "This month's texts are used, and Email is unticked — SmartBook can't reach a lead until next month. Tick Email to keep going.", fix: null },
+    );
+  }
+  if (!a.text && a.email) out.push({ tone: "note", words: "Email only: no texting number is needed. A lead who left only a phone number is not reached.", fix: null });
+  return out;
+}

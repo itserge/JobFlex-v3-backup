@@ -14,6 +14,8 @@ import { db } from "@/lib/db";
 import { requirePlatformAdmin, requireSalesOrManager } from "@/lib/orgContext";
 import { listMailBlocks, readMailBlock, removeMailBlock, writeMailBlock } from "@/lib/mailBlock";
 import { normalizeEmail, type MailBlock } from "@/lib/mailBlockShared";
+import { readMailBounce, removeMailBounce } from "@/lib/mailBounce";
+import type { MailBounce } from "@/lib/mailBounceShared";
 import { writeOptOut } from "@/lib/adminMail/optout";
 import { clearOfficeStop, writeStop } from "@/lib/winback/optout";
 import { toE164 } from "@/lib/phone";
@@ -23,9 +25,20 @@ type No = { ok: false; error: string };
 
 // ── the admin ────────────────────────────────────────────────────────────────
 
-export async function adminMailBlockState(email: string): Promise<{ block: MailBlock | null }> {
+/** The address on the do-not-email list, and on the undeliverable list (lib/mailBounce — a letter came back: the
+ *  address does not exist). A legacy do-not-email row of source "bounce" is the bounce, not a wish to stop. */
+export async function adminMailBlockState(email: string): Promise<{ block: MailBlock | null; bounce: MailBounce | null }> {
   await requirePlatformAdmin();
-  return { block: await readMailBlock(email) };
+  const [block, bounce] = await Promise.all([readMailBlock(email), readMailBounce(email).catch(() => null)]);
+  return { block: block?.source === "bounce" ? null : block, bounce };
+}
+
+/** "Remove" on the undeliverable list: the address gets every letter again (the owner fixed their mailbox). */
+export async function adminClearBounce(email: string): Promise<Ok | No> {
+  await requirePlatformAdmin();
+  if (!(await removeMailBounce(email))) return { ok: false, error: "That address isn't marked undeliverable." };
+  revalidatePath("/admin/mail/blocked");
+  return { ok: true };
 }
 
 /** Put an address on the list (and stop JobFlex's letters to every account it owns). */

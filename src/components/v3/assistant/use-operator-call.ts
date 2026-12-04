@@ -51,6 +51,12 @@ type Conn = {
   working: number;
   /** When anyone last made a sound — the line closes itself after a long quiet. */
   lastSound: number;
+  /** THE LINE'S OWN CLOCK (2026-12-03, lib/assistant/trace): when the line last noticed the person had stopped
+   *  speaking, when that turn's written version landed, and when JobFlex's answer was last handed to the voice to
+   *  say (0: said already, or none) — so a spoken request's wait is measured on the live line as it is the way before. */
+  stoppedAt: number;
+  writtenAt: number;
+  answerAt: number;
   timers: number[];
 };
 
@@ -147,6 +153,11 @@ export function useOperatorCall(opts: {
   onError: (message: string) => void;
   /** A conversation that was open is over — ended here, by the voice's goodbye, a long quiet or its time limit. */
   onEnd?: () => void;
+  /** The line is handing a request on to JobFlex: how long since it noticed they stopped speaking, and how long the
+   *  written version took (null: it had not landed). The same hand-on the ears before give (use-assistant noteHandOn). */
+  onHandOn?: (t: { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean }) => void;
+  /** JobFlex's answer has started to sound on the line (use-assistant noteVoiceStart). */
+  onVoiceStart?: () => void;
 }): OperatorCall {
   const [phase, setPhase] = useState<CallPhase>("off");
   const [heard, setHeard] = useState("");
@@ -193,6 +204,10 @@ export function useOperatorCall(opts: {
         // What they said, as written down, goes with it: two listeners that mishear numbers differently.
         const heard = heardForRequest(c.written);
         c.written = [];
+        // Timed for the request's trace: from the line noticing they stopped to this moment (the voice's own
+        // thinking, and any wait for the written version), and how long that version took when it came first.
+        const since = c.stoppedAt ? Date.now() - c.stoppedAt : null;
+        optsRef.current.onHandOn?.({ sinceVoiceMs: since !== null && since < 120_000 ? since : null, heardMs: c.stoppedAt && c.writtenAt >= c.stoppedAt ? c.writtenAt - c.stoppedAt : null, ears: "meter", rest: false });
         reply = await optsRef.current.ask(text, { spoken: true, heard });
       }
     } catch {
@@ -206,6 +221,7 @@ export function useOperatorCall(opts: {
     send(c, liveToolResult(callId, "error" in output ? output : { say: output.say, ...(output.then ? { then: output.then } : {}) }));
     c.expectYes = !("error" in output) && output.waits === "yes";
     // Said in JobFlex's own words, all of them (liveSay) — a read-back is never shortened to "say yes or no".
+    c.answerAt = Date.now();
     respond(c, liveSay(output), true);
   }, []);
 
@@ -235,6 +251,7 @@ export function useOperatorCall(opts: {
       } else if (ev.kind === "heard") {
         setHeard((h) => (ev.final ? ev.text : h + ev.text));
         if (!ev.final) return;
+        c.writtenAt = Date.now();
         if (ev.text) c.written = [...c.written, ev.text].slice(-6);
         if (c.turn && c.turn.itemId === ev.itemId && !c.turn.answered) answerTurn(c, ev.itemId, ev.text);
         // Written down after the voice began its answer: it still gets the note, for what it says or asks next.
@@ -250,10 +267,16 @@ export function useOperatorCall(opts: {
         }
       } else if (ev.kind === "user-speaking") {
         c.lastSound = Date.now();
+        if (!ev.on) c.stoppedAt = Date.now();
         setUserSpeaking(ev.on);
         if (ev.on) setHeard("");
       } else if (ev.kind === "voice") {
         c.lastSound = Date.now();
+        // The first sound after JobFlex's answer was handed over is that answer starting (told once).
+        if (ev.on && c.answerAt) {
+          c.answerAt = 0;
+          optsRef.current.onVoiceStart?.();
+        }
         setSpeaking(ev.on);
         if (!ev.on && c.closing) c.timers.push(window.setTimeout(() => hangUp(c), 300));
       } else if (ev.kind === "response") {
@@ -283,7 +306,7 @@ export function useOperatorCall(opts: {
     const audio = new Audio();
     audio.autoplay = true;
     audio.setAttribute("playsinline", "");
-    const c: Conn = { pc: null, dc: null, mic: null, audio, startedAt: Date.now(), live: false, ended: false, responseOpen: false, responseAt: 0, queue: [], sayingJobflex: false, turn: null, noted: new Set(), written: [], roundAsked: new Set(), listen: null, mode: "usual", expectYes: false, closing: false, working: 0, lastSound: Date.now(), timers: [] };
+    const c: Conn = { pc: null, dc: null, mic: null, audio, startedAt: Date.now(), live: false, ended: false, responseOpen: false, responseAt: 0, queue: [], sayingJobflex: false, turn: null, noted: new Set(), written: [], roundAsked: new Set(), listen: null, mode: "usual", expectYes: false, closing: false, working: 0, lastSound: Date.now(), stoppedAt: 0, writtenAt: 0, answerAt: 0, timers: [] };
     conn.current = c;
     const giveUp = (how: CallStart, message?: string): CallStart => {
       hangUp(c);

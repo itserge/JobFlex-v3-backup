@@ -154,6 +154,8 @@ export function Conversation({
   const call = useOperatorCall({
     ask,
     isBusy,
+    onHandOn: noteHandOn,
+    onVoiceStart: noteVoiceStart,
     onError: (message) => {
       setVoiceError(message);
       talkRef.current = false;

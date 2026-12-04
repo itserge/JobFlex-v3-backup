@@ -17,10 +17,19 @@
 // cards: "let's not use 25 years rule because nobody uses. Most of it they start from 30 years. To presidential. So
 // let's do 30 years and presidential and metal." So: the 30-YEAR architectural shingle, the PRESIDENTIAL (designer)
 // shingle, and standing-seam METAL. When the roof is tile, slate or shake now, that material takes the middle place
-// (like for like — owner, 2026-09-14: a tile roof is priced as tile). One is RECOMMENDED, and the report says why:
+// (like for like — owner, 2026-09-14: a tile roof is priced as tile), down to the very material: a clay roof stays
+// clay (2026-11-27). Then, owner 2026-11-27 ("check if roof reports are offering roof type materials based on what
+// uses per state most popular … make it smart"), the state moves the middle place:
+//   · where insurers discount a Class 4 roof or hail is heavy (lib/roofPackage/brands CLASS4_CREDIT_STATES,
+//     HAIL_STATES — 18 states), the CLASS 4 shingle takes it;
+//   · where tile is common (TILE_COMMON_STATES — California, Arizona, Nevada, Florida, from the sources there),
+//     CONCRETE TILE takes it on a roof that is not tile.
+// One is RECOMMENDED, and the report says why:
 //   · like for like, when the roof is tile, metal, slate or shake now;
+//   · else the Class 4 shingle in those 18 states;
 //   · else the 30-year shingle — the roof most US houses get.
-// Where insurers discount a Class 4 roof or hail is heavy, the state's own note says so under the cards (brandHint).
+// When the aerial data does not say what the roof is, the roof's own photo is read for it (./photoMaterial) and the
+// report says the material was read off the photo. The state's own note goes under the cards (brandHint).
 // The recommended one is the one itemised. Each choice carries what it is, the life the trade rates it at and the
 // line roofers in the state use most (the brand ranking, with its reasons). The life is how the TRADE speaks of each
 // roof ("a 30-year shingle") — never a maker's warranty, and the report says so. No figure under 30 years is printed
@@ -30,7 +39,7 @@
 // Pure — no database, no fetch.
 
 import { BUILTIN_LISTS, VENT_TYPES, type RoofFamily, type RoofSystem } from "@/lib/roofPackage/catalog";
-import { STATE_NAME, brandHint, rankBrandsFor, topPicks } from "@/lib/roofPackage/brands";
+import { CLASS4_CREDIT_STATES, HAIL_STATES, STATE_NAME, TILE_COMMON_STATES, brandHint, rankBrandsFor, topPicks } from "@/lib/roofPackage/brands";
 import { isFlatRoof } from "@/lib/roofPackage/flatRule";
 import { buildRoofPackage, defaultSpecWith, estimateValleys, openingSystem, type PkgLine, type RoofFacts } from "@/lib/roofPackage/takeoff";
 import { STATE_SALES_TAX } from "@/lib/pricing/salesTax";
@@ -216,7 +225,7 @@ const stateOf = (raw: string | null | undefined) => {
  * The ways to roof this house worth putting before its owner: up to three, each with why it is there, and which one
  * is recommended. No prices — reportMaterials adds them and puts the three in order of cost.
  */
-function pickSystems(facts: RoofFacts): Array<{ sys: RoofSystem; why: string; recommended: boolean }> {
+function pickSystems(facts: RoofFacts, state: string | null): Array<{ sys: RoofSystem; why: string; recommended: boolean }> {
   const byId = (id: string) => BUILTIN_LISTS.systems.find((s) => s.id === id);
   const now = openingSystem(facts);
   if (isFlatRoof(facts)) {
@@ -231,11 +240,38 @@ function pickSystems(facts: RoofFacts): Array<{ sys: RoofSystem; why: string; re
   // The owner's three: the 30-year shingle, the Presidential shingle, metal.
   const arch = byId("architectural"), presidential = byId("designer"), seam = byId("standing_seam");
   const likeForLike = now.family !== "asphalt" && now.family !== "low-slope";
-  const is = (sys: RoofSystem) => `the roof is ${(facts.existingMaterial ?? sys.label).toString().toLowerCase()} now`;
+  const stateName = state ? STATE_NAME[state] ?? state : null;
+  // Where insurers discount a Class 4 roof or hail is heavy, the Class 4 shingle takes the Presidential's place — and on
+  // a shingle roof it is the one recommended (owner, 2026-11-27: "make it smart").
+  const credit = !!state && CLASS4_CREDIT_STATES.has(state);
+  const class4 = state && (credit || HAIL_STATES.has(state)) ? byId("impact_resistant") : undefined;
+  // Where tile is common (TILE_COMMON_STATES, sourced), concrete tile takes the middle place on a roof that is not tile.
+  const tileHere = state && TILE_COMMON_STATES.has(state) && now.family !== "tile" ? byId("concrete_tile") : undefined;
+  // what is on the roof now, in words: EagleView's "roof_material_tile" reads "tile"
+  const word = (facts.existingMaterial ?? "").replace(/^(roof_)?material_?/i, "").replace(/_/g, " ").trim().toLowerCase();
+  const is = (sys: RoofSystem) => (facts.existingMaterialFrom === "photo" ? `the roof photo shows ${word || sys.label.toLowerCase()}` : `the roof is ${word || sys.label.toLowerCase()} now`);
   const out: Array<{ sys: RoofSystem; why: string; recommended: boolean }> = [];
-  if (arch) out.push({ sys: arch, recommended: !likeForLike, why: likeForLike ? "The lower-cost switch to a 30-year shingle" : "Recommended: the 30-year shingle most US houses get, and the best value" });
-  // the middle place: what is on the roof now when that is tile, slate or shake; else the Presidential shingle
+  const class4Leads = !!class4 && !likeForLike;
+  if (arch)
+    out.push({
+      sys: arch,
+      recommended: !likeForLike && !class4Leads,
+      why: likeForLike ? "The lower-cost switch to a 30-year shingle" : class4Leads ? "The lower-cost 30-year shingle" : "Recommended: the 30-year shingle most US houses get, and the best value",
+    });
+  // the middle place: what is on the roof now when that is tile, slate or shake; else the Class 4 shingle in hail
+  // country, concrete tile where tile is common, the Presidential shingle everywhere else
   if (likeForLike && now.id !== seam?.id) out.push({ sys: now, recommended: true, why: `Recommended: like for like — ${is(now)}` });
+  else if (class4)
+    out.push({
+      sys: class4,
+      recommended: class4Leads,
+      why: class4Leads
+        ? credit
+          ? `Recommended: ${stateName} offers insurance discounts or grants for it`
+          : `Recommended: ${stateName} is hail country — a Class 4 shingle stands up to hail`
+        : "The hail-rated shingle (Class 4)",
+    });
+  else if (tileHere) out.push({ sys: tileHere, recommended: false, why: `A common roof in ${stateName}: concrete tile` });
   else if (presidential) out.push({ sys: presidential, recommended: false, why: "The premium shingle, for the look of shake" });
   if (seam) out.push({ sys: seam, recommended: likeForLike && now.id === seam.id, why: likeForLike && now.id === seam.id ? `Recommended: like for like — ${is(seam)}` : "The long-life upgrade" });
   return out.slice(0, 3);
@@ -270,7 +306,7 @@ export function reportMaterials(facts: RoofFacts, stateRaw: string | null | unde
       });
   const withTax = (subtotal: number) => cents(subtotal * (1 + (taxRate ?? 0)));
 
-  const picks = pickSystems(facts);
+  const picks = pickSystems(facts, state);
   if (!picks.length) return null;
   const built = picks.map((p) => {
     const b = roofingMaterials(facts, p.sys, wastePct);
@@ -333,7 +369,12 @@ export function reportMaterials(facts: RoofFacts, stateRaw: string | null | unde
     perSquare: cents(total / facts.squares),
     options,
     brands,
-    hint: brandHint(main.sys.id, state)?.text ?? null,
+    // the Class 4 shingle recommended where insurers discount it: the note says what to ask (brandHint's "worth
+    // offering" is said already by the card)
+    hint:
+      main.sys.id === "impact_resistant" && state && CLASS4_CREDIT_STATES.has(state)
+        ? `${stateName} has insurance discounts or grants for a Class 4 roof — the homeowner's insurer can say what it takes off.`
+        : brandHint(main.sys.id, state)?.text ?? null,
     notes,
   };
 }

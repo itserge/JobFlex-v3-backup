@@ -104,12 +104,15 @@ export const Q_PAGE = 20;
 // through the follow-up server actions in src/actions/followUps.ts.
 // ─────────────────────────────────────────────
 
-/** Overview counters. Derived server-side from Lead / FollowUp / Conversation. */
+/** Overview counters. Derived server-side from Lead / FollowUp, and lib/crm/sheetServer for the last two. */
 export type CrmStats = {
   won: number;
   lost: number;
   active: number;
-  conversations: number;
+  /** Team chats this person is in — what Messages shows them. */
+  teamChats: number;
+  /** Client threads waiting for an answer (the Inbox's "Needs answer"). Null = no Inbox on this plan. */
+  needsAnswer: number | null;
 };
 
 /** The sender the preview card renders as — the org's own lockup and footer, so

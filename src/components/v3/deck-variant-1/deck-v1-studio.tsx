@@ -20,7 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
 import { createWheelMotion, wheelPixels } from "@/lib/smooth-wheel";
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ExternalLink, FileText, ListChecks, Lock, LockOpen, Maximize2, Mic, Minimize2, PencilRuler, Plus, RotateCcw, Save, Send, Warehouse, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ExternalLink, FileText, ListChecks, Lock, LockOpen, Maximize2, Mic, Minimize2, PencilRuler, Plus, RotateCcw, RotateCw, Save, Send, SlidersHorizontal, Warehouse, X, Layers } from "lucide-react";
 import { resolveMarket, parseStateZip, type MarketSnapshot } from "@/lib/fence/market";
 import { leftEndPatch } from "@/lib/deck/frontByHand";
 import { BOW_SIDE_LABEL, BOW_SIDE_WORDS, bowLimits, bowOf, bowPatch, bowRadiusWords, bowSidesFor, bowedSides, toggleBow, withBow } from "@/lib/deck/curve";
@@ -47,6 +47,8 @@ import {
   LOWER_LIMITS,
   NOTCH_CORNERS,
   PATTERN_LABEL,
+  JOISTS_RUN_LABEL,
+  joistTurn,
   PERGOLA_STYLE_LABEL,
   PLACEMENT_LABEL,
   RAIL_BALUSTER_LABEL,
@@ -109,6 +111,7 @@ import {
  FRONT_LIMITS, frontParts, shapeWithFront,
 } from "@/lib/deck/design";
 import { priceDeck, deckNotes, deckScope } from "@/lib/deck/pricing";
+import { compareJoistsRun, joistsRunWords } from "@/lib/deck/joistsRun";
 import { railWords } from "@/lib/deck/rails";
 import { electricalWords } from "@/lib/deck/electrical";
 import { siteFromAddress, SLOPE_LIMITS, TERMITE_LABEL } from "@/lib/deck/site";
@@ -158,6 +161,7 @@ import type { AddonInterval } from "@/lib/deckAddon";
 import { PHOTO_ENABLED, PhotoFileInput, PhotoSection, PhotoTools, PhotoViewBox, PhotoWhere, useDeckPhoto, type V1View } from "./deck-v1-photo";
 import { HousePhotoCard, HousePhotoReview, useHousePhoto } from "./deck-v1-house-photo";
 import { PhotoDeckButton, PhotoDeckDialog, PhotoDeckPip, PhotoDeckReview, PhotoDeckStrip, usePhotoDeck, type PhotoDeckOrder } from "./deck-v1-photo-deck";
+import { OwnFloorPlan } from "./deck-v1-own-plan";
 import { photoDeckDesign, photoDeckUnconfirmed } from "@/lib/deck/photoDeck";
 import "./deck-variant-1.css";
 import "./deck-v2.css";
@@ -963,6 +967,8 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
   const [resume, setResume] = React.useState<DeckDraftRow | null>(null);
   React.useEffect(() => {
     if (opened || preview) return;
+    // The address names the deck that was open (Back, audit EST-001): that one opens instead (below).
+    if (new URLSearchParams(window.location.search).get("draft")) return;
     try {
       if (sessionStorage.getItem("jf-deck-resume-off")) return;
     } catch {
@@ -1089,9 +1095,9 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     const res = await listDeckDrafts();
     setDrafts(res.ok ? res.drafts : []);
   };
-  const openDraft = async (id: string) => {
+  const openDraft = async (id: string): Promise<boolean> => {
     const res = await loadDeckDraft(id);
-    if (!res.ok) return;
+    if (!res.ok) return false;
     dirty.current = false;
     setBeforePhoto(null);
     setDesign(res.draft.design);
@@ -1110,6 +1116,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     if (res.client) setInbox((list) => list.filter((l) => l.token !== res.client?.token));
     setDraftsOpen(false);
     go("size");
+    return true;
   };
   const removeDraft = async (id: string) => {
     await deleteDeckDraft(id);
@@ -1119,7 +1126,35 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     }
     void refreshDrafts();
   };
+  // THE OPEN DECK SURVIVES BACK (audit EST-001, 2026-11-30). Drafts → Open swapped the design in place and left the
+  // address plain, so Video estimator → browser Back came back on the default 16 × 12 deck with an empty name. The
+  // open draft now rides in the address (`?draft=`, replaceState); a deck that comes back without it — the router can
+  // redraw this page from the copy it kept before the draft was opened — opens it again here, and a draft that is gone
+  // (deleted) is said so before the default design is read as that deck. Opening it saves, sends and changes nothing.
+  const [backState, setBackState] = React.useState<"opening" | "gone" | null>(null);
+  const cameFor = React.useRef<string | null>(null);
+  const backNote =
+    backState === "opening" ? (
+      <div className="v1-resume" role="status" data-deck-back="opening">
+        <span className="v1-resume-text">Opening the deck you had open…</span>
+      </div>
+    ) : backState === "gone" ? (
+      <div className="v1-resume v1-resume-gone" role="status" data-deck-back="gone">
+        <span className="v1-resume-text">
+          <b>The deck you had open is no longer available</b> — it may have been deleted. What you see is a new design, not that deck.
+        </span>
+        <span className="v1-resume-acts">
+          <button type="button" className="v1-btn v1-btn-primary v1-btn-sm" onClick={() => { setBackState(null); setDraftsOpen(true); void refreshDrafts(); }} data-deck-back-drafts>
+            Open Drafts
+          </button>
+          <button type="button" className="v1-btn v1-btn-sm" onClick={() => setBackState(null)} data-deck-back-ok>
+            OK
+          </button>
+        </span>
+      </div>
+    ) : null;
   const startFresh = () => {
+    setBackState(null);
     dirty.current = false;
     setBeforePhoto(null);
     setFrozen(null);
@@ -1594,6 +1629,41 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     if (key !== "checks" && key !== "package") setV2Step(key);
     requestAnimationFrame(() => requestAnimationFrame(() => goNow(to)));
   }, [newLook, goNow]);
+  // The open deck in the address, and again on Back (audit EST-001 — see backState above). After `go`: opening a draft
+  // glides to its size.
+  React.useEffect(() => {
+    const want = new URLSearchParams(window.location.search).get("draft");
+    if (!want || want === opened?.draftId || !/^[A-Za-z0-9_-]{1,64}$/.test(want)) return;
+    cameFor.current = want;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once, as the studio opens on an address that names a draft
+    setBackState("opening");
+    void openDraft(want)
+      .catch(() => false)
+      .then((ok) => {
+        cameFor.current = null;
+        setBackState(ok ? null : "gone");
+        if (!ok) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("draft");
+          window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+        }
+      });
+    // Once, when the studio opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  React.useEffect(() => {
+    if (cameFor.current) return;
+    const url = new URL(window.location.href);
+    if (url.pathname.replace(/\/+$/, "") !== "/dashboard/deck-estimator") return;
+    if (draftId) {
+      if (url.searchParams.get("draft") === draftId && !url.searchParams.has("proposal")) return;
+      url.searchParams.set("draft", draftId);
+      // The draft carries its proposal (loadDeckDraft), so `?proposal=` would only open a second way in.
+      url.searchParams.delete("proposal");
+    } else if (url.searchParams.has("draft")) url.searchParams.delete("draft");
+    else return;
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }, [draftId]);
 
   /** Send to client from anywhere in the form (owner, 2026-10-22: "I don't see the option in the Deck Studio to send the
    *  design to the client"): the panel opens at the finish, under the package, and is brought into view. */
@@ -1704,6 +1774,25 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
       return { subtotal: p.subtotal, perSqFt: p.pricePerSqFt };
     });
   }, [tierDesign, book, market, homeState, railsRequired]);
+  // WHICH WAY THE JOISTS RUN (2026-12-03; lib/deck/joistsRun): the same deck with its joists the other way, built and
+  // priced, for the line under the choice — only while the frame's settings are on screen.
+  const joistsRunSay = React.useMemo(() => (onMaterials ? compareJoistsRun(design, pkg, { rates: book, market }) : null), [onMaterials, design, pkg, book, market]);
+  // TURN THE JOISTS FROM THE DRAWING (2026-12-03 — the owner could not find the choice in the settings): one button
+  // on the framing plan, where the joists are drawn; a press and the drawing turns. Only where the deck can be
+  // turned (design joistTurn) — anywhere else the Materials step says why.
+  const joistsTurned = !!frame?.turned;
+  const turnJoists =
+    withDeck && frame && !viewOnly && joistTurn(design).can ? (
+      <button
+        type="button"
+        className="v1-btn v1-btn-sm v1-turn-joists"
+        onClick={() => patch({ framing: { joistsRun: joistsTurned ? "out" : "along" } })}
+        title={joistsTurned ? "The joists run along the house. Press to run them out from the house." : "The joists run out from the house. Press to run them along the house."}
+        data-deck-turn-joists={joistsTurned ? "along" : "out"}
+      >
+        <RotateCw size={16} aria-hidden /> Turn joists
+      </button>
+    ) : null;
   const tiers =
     onMaterials && tierPrices
       ? TIERS.map((t, i) => {
@@ -2543,6 +2632,42 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
         ) : (
           <p className="v1-hint">{frame.species.note}</p>
         )}
+        {/* WHICH WAY THE JOISTS RUN (2026-12-03 — the owner: "add an option to change the joists' direction if the user
+            needs it — make it smart"; design joistTurn, lib/deck/frame turned). Two large answers, each saying what
+            it does to the boards; under them, the OTHER way on this very deck — its joists, beams, posts and price
+            (lib/deck/joistsRun). Where the deck cannot be turned, the second answer is off and the line says why.
+            IN THE OPEN (the same day): it stood inside the frame's closed box and the owner could not find it —
+            "I don't see where to change direction". It stands under the framing lumber now, nothing to open. */}
+        {(() => {
+          const turn = joistTurn(design);
+          return (
+            <div className="v1-joists-run" data-deck-joists-run={frame.turned ? "along" : "out"}>
+              {/* (Not a <label>: a click on the name would press the first answer.) */}
+              <div className="v1-field v1-field-wide">
+                <span className="v1-lbl">
+                  <span>Joists run</span>
+                  <span className="v1-lbl-aside">{frame.turned ? "the boards run out from the house" : "the boards run along the house"}</span>
+                </span>
+                <Answers
+                  label="Joists run"
+                  cols={2}
+                  value={frame.turned ? "along" : "out"}
+                  onChange={(v) => patch({ framing: { joistsRun: v } })}
+                  options={[
+                    { value: "out" as const, label: JOISTS_RUN_LABEL.out, sub: "Boards along the house" },
+                    { value: "along" as const, label: JOISTS_RUN_LABEL.along, sub: turn.can ? "Boards out from the house" : "A plain rectangle on one level", disabled: !turn.can },
+                  ]}
+                />
+              </div>
+              {frame.turned ? (
+                <p className="v1-hint" data-deck-joists-run-now>
+                  Now: {joistsRunSay?.now ? joistsRunWords(joistsRunSay.now) : `${frame.joistSize} joists`}. The beams run out from the house on their own posts — nothing hangs on the house. The permit and build sheets are not drawn for joists along the house yet.
+                </p>
+              ) : null}
+              {joistsRunSay?.hint ? <p className="v1-hint" data-deck-joists-run-hint>{joistsRunSay.hint}</p> : !turn.can && turn.why ? <p className="v1-hint" data-deck-joists-run-hint>{`Joists along the house are for a plain rectangular deck on one level. ${turn.why}`}</p> : null}
+            </div>
+          );
+        })()}
         </Scope>
         <Scope step="Surface">
         <More title="Pattern, border, fastening, fascia, skirting" now={[PATTERN_LABEL[design.decking.pattern], design.decking.border ? `${design.decking.border}-board border` : "", pkg.takeoff.surface.fastening === "hidden" ? "hidden clips" : "screws", `${design.decking.wastePct}% waste`, design.extras.skirt ? `${design.extras.skirt === "lattice" ? "lattice" : "board"} skirting` : ""].filter(Boolean).join(" · ")} id="surface-more">
@@ -4079,20 +4204,27 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     reset: () => startFresh(),
   };
 
+  /** A gazebo or a pergola with no deck under it (2026-11-27 — owner: "the gazebo on the slab away from the house … I'm
+   *  moving toggles from the map, it doesn't react on a 3D"): the map is its own outline — the roof's plan, the size the
+   *  3D is built from (deck-v1-own-plan) — never the house-and-deck drawing, whose deck nothing was built from. */
+  const ownPlan = !withDeck && structure.roof ? (
+    <OwnFloorPlan ring={structure.roof.ring} shape={r.plan.shape} widthFt={r.plan.widthFt} depthFt={r.plan.depthFt} acrossFt={r.plan.acrossFt} limits={ROOF_LIMITS} onChange={(c) => rp({ plan: { ...r.plan, ...c } })} name={`the ${what.toLowerCase()}`} against={r.attach === "wall"} readOnly={viewOnly} />
+  ) : null;
   const viewTabs: Array<{ value: V1View; label: string }> = [
     { value: "3d", label: "3D" },
     { value: "plan", label: "Framing plan" },
-    { value: "wall", label: "House & deck" },
+    { value: "wall", label: withDeck ? "House & deck" : "From above" },
     ...(PHOTO_ENABLED ? [{ value: "photo" as const, label: "Photo" }] : []),
   ];
 
-  /* ══ THE NEW LOOK (owner, 2026-11-26: "here is new design for deck studio dont change logic but only design only for
-     admin"; his design file "Deck Studio · JobFlex"). Platform admins only while it is tried (the page: the same rule as
-     photoReader); customers keep the layout below, untouched. The same studio — every state, field, check, price and
-     part of the 3D above — laid out as his design: four sections at the top (Design · Checks · Package & price · Deck
-     inventory), numbered steps that each open their own settings over the model, the house plan beside the 3D, the
-     facts along the foot. The pieces are copies of the classic layout's own JSX (the same handlers and data-* markers):
-     while both layouts exist, a change to one is made to the other. Styles: deck-v2.css. ══ */
+  /* ══ THE NEW LOOK, IN THREE COLUMNS (owner, 2026-11-27: "here is the link with the better design, and I want you to
+     rebuild design. And make sure everything will be in that design that we have right now"; his file
+     JobFlex_Deck_Studio_Three_Columns.html — after 2026-11-26's steps over the model, PR #435). Platform admins only
+     while it is tried (the page: the same rule as photoReader); customers keep the layout below, untouched. Three
+     columns: the studio's sections down a rail (Design · Checks · Package & price · Deck inventory), the open step's
+     settings, and the deck design — the house plan beside the 3D, its tools, its facts. Every piece is a copy of the
+     classic layout's own JSX (the same handlers and data-* markers): while both layouts exist, a change to one is
+     made to the other. Styles: deck-v2.css (.v3-…). ══ */
   /** In the new look the house plan sits beside the 3D: a view asked for by name elsewhere ("wall" — the house photo,
    *  Talk) is the 3D with the house plan beside it. */
   const v2Seen: V1View = view === "wall" ? "3d" : view;
@@ -4100,23 +4232,40 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
   if (newLook) {
     const view = v2Seen;
     const total = v2Steps.length;
-    const at = v2Step ? v2Steps.findIndex((x) => x.key === v2Step) : -1;
-    const open = at >= 0 ? v2Steps[at] : null;
+    const found = v2Steps.findIndex((x) => x.key === (v2Step ?? "kind"));
+    const at = found >= 0 && v2Steps[found].key !== "checks" && v2Steps[found].key !== "package" ? found : 0;
+    const open = v2Steps[at];
     const prevStep = at > 0 ? v2Steps[at - 1] : null;
-    const nextStep = at >= 0 && at < total - 1 ? v2Steps[at + 1] : null;
-    /** A step's settings (opened, or closed when it is open already); the checks and the package are pages of their own. */
-    const showStep = (key: V2Key, toggle = false) => {
+    const nextStep = at < total - 1 ? v2Steps[at + 1] : null;
+    /** A step's settings in the middle column; the checks and the package are pages of their own. */
+    const showStep = (key: V2Key) => {
       if (key === "checks" || key === "package") return setV2Tab(key);
       setV2Tab("design");
-      setV2Step((now) => (toggle && now === key ? null : key));
+      setV2Step(key);
+    };
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stepWords: Record<V2Key, string> = {
+      kind: "Choose a structure, or start from a layout or a photo.",
+      size: "Set the outline first, then the height and the levels.",
+      house: "How it meets the house, and the ground it stands on.",
+      materials: "The surface and the frame, then how they finish.",
+      extras: "Railing, stairs, built-ins, lights and the rest.",
+      checks: "",
+      package: "",
     };
     const toFind = summary.fail + summary.warn;
     const factParts = scene.facts.split(" · ").map((x) => x.trim()).filter(Boolean);
-    const factLabel = (t: string) => (/sq ft/.test(t) ? "Area" : /\b(high|tall)\b/.test(t) ? "Height" : /×/.test(t) ? "Size" : "Built with");
+    const area = factParts.find((f) => /sq ft/.test(f));
+    const high = factParts.find((f) => /\b(high|tall)\b/.test(f));
+    const roofPart = factParts.find((f) => /\broof\b/.test(f));
+    const facts: Array<[string, string]> = [["Footprint", sizeWords(design)]];
+    if (area) facts.push(["Area", area]);
+    if (high) facts.push(["Height", high]);
+    else if (roofPart) facts.push(["Roof", roofPart]);
     const saveWords = preview ? null : saveState === "saving" ? "Saving…" : saveState === "saved" ? "Draft saved" : "Changes save as a draft";
     const v2View = view === "3d" ? (v2SplitNow ? "split" : "3d") : view;
     const v2Views = [
-      { value: "split", label: "Plan + 3D" },
+      { value: "split", label: withDeck ? "House & deck + 3D" : "From above + 3D" },
       { value: "3d", label: "3D only" },
       { value: "plan", label: "Framing plan" },
       ...(PHOTO_ENABLED ? [{ value: "photo", label: "Photo" }] : []),
@@ -4130,10 +4279,11 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
     const split = view === "3d" && v2SplitNow;
     const sectionOf = (id: StepId) => stepList.find((s) => s.id === id);
     /** One of the form's own sections, as the classic form draws it (its heading, its scope, its fields, its checks). */
-    const v2Section = (id: StepId) =>
+    const v2Section = (id: StepId, lead = "") =>
       id === "house" ? (
         <section className="v2-form-section" key="house" data-deck-section="size" aria-labelledby="v1-section-house">
           <h2 className="v1-question" id="v1-section-house" tabIndex={-1}>{withDeck ? "The house & the ground" : "The ground"}</h2>
+          {lead ? <p className="v3-settings-lead">{lead}</p> : null}
           <div className="v2-fields">
             <Scope step={scopeOf("house")}>
               <div className="v1-q-body" inert={viewOnly} data-v1-view-only={viewOnly || undefined}>{houseStep()}</div>
@@ -4144,6 +4294,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
       ) : (
         <section className="v2-form-section" key={id} data-deck-section={id} aria-labelledby={`v1-section-${id}`}>
           <h2 className="v1-question" id={`v1-section-${id}`} tabIndex={-1}>{sectionOf(id)?.question ?? id}</h2>
+          {lead ? <p className="v3-settings-lead">{lead}</p> : null}
           <div className="v2-fields">
             <Scope step={scopeOf(id)}>
               <div className="v1-q-body" inert={viewOnly} data-v1-view-only={viewOnly || undefined}>{stepBody[id]()}</div>
@@ -4174,32 +4325,42 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
       </button>
     );
     return (
-      <div className={cx("jf-deck-v1", "v2-studio", fullView && "is-full-view")} ref={studioRef} data-nest data-deck-look="new">
-        <header className="v2-head">
-          <div className="v2-name">
-            <h1 className="v2-title">Deck Studio</h1>
-            <p className="v2-sub" data-deck-v2-sub>
-              {draftTitle || structureWords(design)}
-              {saveWords ? ` · ${saveWords}` : ""}
-              {saveState === "failed" ? <span className="v1-save-error" role="alert"> · Could not save</span> : null}
-            </p>
-          </div>
-          <nav className="v2-tabs" aria-label="Deck Studio sections" data-deck-v2-tabs>
-            <button type="button" aria-current={v2Tab === "design" ? "page" : undefined} onClick={() => setV2Tab("design")} data-deck-v2-tab="design">
-              <PencilRuler size={16} aria-hidden="true" /> Design
-            </button>
-            <button type="button" aria-current={v2Tab === "checks" ? "page" : undefined} onClick={() => setV2Tab("checks")} data-deck-v2-tab="checks">
-              <ListChecks size={16} aria-hidden="true" /> Checks
+      <div className={cx("jf-deck-v1", "v2-studio", "v3-studio", fullView && "is-full-view")} ref={studioRef} data-nest data-deck-look="new">
+        <nav className="v3-rail" aria-label="Deck Studio sections" data-deck-v2-tabs>
+          <button type="button" aria-current={v2Tab === "design" ? "page" : undefined} onClick={() => setV2Tab("design")} data-deck-v2-tab="design">
+            <PencilRuler size={20} aria-hidden="true" />
+            <span>Design</span>
+          </button>
+          <button type="button" aria-current={v2Tab === "checks" ? "page" : undefined} onClick={() => setV2Tab("checks")} data-deck-v2-tab="checks">
+            <span className="v3-rail-icon">
+              <ListChecks size={20} aria-hidden="true" />
               {toFind ? <span className={cx("v2-count", summary.fail ? "is-bad" : "is-warn")} aria-label={`${toFind} to look at`}>{toFind}</span> : null}
-            </button>
-            <button type="button" aria-current={v2Tab === "package" ? "page" : undefined} onClick={() => setV2Tab("package")} data-deck-v2-tab="package">
-              <FileText size={16} aria-hidden="true" /> Package &amp; price
-            </button>
-            <Link href={"/dashboard/deck-estimator/inventory" as Route} data-deck-v2-tab="inventory">
-              <Warehouse size={16} aria-hidden="true" /> Deck inventory
-            </Link>
-          </nav>
-          <div className="v2-head-acts">
+            </span>
+            <span>Checks</span>
+          </button>
+          <button type="button" aria-current={v2Tab === "package" ? "page" : undefined} onClick={() => setV2Tab("package")} data-deck-v2-tab="package">
+            <FileText size={20} aria-hidden="true" />
+            <span>Package &amp; price</span>
+          </button>
+          <Link href={"/dashboard/deck-estimator/inventory" as Route} data-deck-v2-tab="inventory">
+            <Warehouse size={20} aria-hidden="true" />
+            <span>Deck inventory</span>
+          </Link>
+        </nav>
+        <div className="v3-main">
+          <header className="v3-head">
+            <span className="v3-mark" aria-hidden="true">
+              <Layers size={24} />
+            </span>
+            <div className="v3-name">
+              <h1 className="v3-title">Deck Studio</h1>
+              <p className="v3-sub" data-deck-v2-sub>
+                {draftTitle || structureWords(design)}
+                {saveWords ? ` · ${saveWords}` : ""}
+                {saveState === "failed" ? <span className="v1-save-error" role="alert"> · Could not save</span> : null}
+              </p>
+            </div>
+            <div className="v3-head-acts">
             <div className="v1-pop-wrap">
               <button
                 type="button"
@@ -4250,13 +4411,13 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                 </div>
               ) : null}
             </div>
-            <button type="button" className="v1-btn" onClick={() => (preview ? askAddon("Save drafts with Deck Studio") : void saveNow())} disabled={saveState === "saving"} data-deck-v2-save-draft>
-              {preview ? <Lock size={15} strokeWidth={2.5} aria-hidden="true" /> : <Save size={16} aria-hidden="true" />}
-              {saveState === "saving" ? "Saving…" : "Save draft"}
-            </button>
-            {saveButton}
-          </div>
-        </header>
+              <button type="button" className="v1-btn" onClick={() => (preview ? askAddon("Save drafts with Deck Studio") : void saveNow())} disabled={saveState === "saving"} data-deck-v2-save-draft>
+                {preview ? <Lock size={15} strokeWidth={2.5} aria-hidden="true" /> : <Save size={16} aria-hidden="true" />}
+                {saveState === "saving" ? "Saving…" : "Save draft"}
+              </button>
+              {saveButton}
+            </div>
+          </header>
         {preview ? (
           <DeckPreviewBanner mode="preview" saved={viewOnly} interval={addonInterval} onAdd={() => askAddon(viewOnly ? "Change saved decks with Deck Studio" : "Add Deck Studio to your plan")}>
             {viewOnly ? (
@@ -4372,32 +4533,31 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
           </span>
         </div>
       ) : null}
+      {backNote}
 
-        {v2Tab === "design" ? (
-          <>
-            <ol className="v2-steps" aria-label="Design it, step by step" data-deck-v2-steps>
-              {v2Steps.map((st, i) => (
-                <li key={st.key}>
-                  <button type="button" aria-current={v2Step === st.key ? "step" : undefined} aria-expanded={st.key === "checks" || st.key === "package" ? undefined : v2Step === st.key} onClick={() => showStep(st.key, true)} data-deck-v2-step={st.key}>
-                    <span className="v2-step-n" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
-                    <span className="v2-step-name">{st.label}</span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-            {open && open.key !== "checks" && open.key !== "package" ? (
-              <FieldScope.Provider value={rootScope}>
-                <section className="v2-step" aria-label={`Step ${at + 1} of ${total}: ${open.label}`} data-deck-v2-open={open.key}>
-                  <div className="v2-step-top">
-                    <span className="v2-step-count">Step {String(at + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}</span>
-                    <button type="button" className="v1-icon-btn" onClick={() => setV2Step(null)} aria-label="Close this step" data-deck-v2-close>
-                      <X size={16} strokeWidth={2.5} aria-hidden="true" />
+          {v2Tab === "design" ? (
+            <>
+              <ol className="v3-steps" aria-label="Design it, step by step" data-deck-v2-steps>
+                {v2Steps.map((st, i) => (
+                  <li key={st.key}>
+                    <button type="button" aria-current={st.key === open.key ? "step" : undefined} onClick={() => showStep(st.key)} data-deck-v2-step={st.key}>
+                      <span className="v3-step-n" aria-hidden="true">{i + 1}</span>
+                      <span className="v3-step-name">{st.label}</span>
                     </button>
-                  </div>
-                  <div className="v2-step-body">
-                    {open.key === "kind" ? (
-                      <div className="v2-address">
-                        {photoToDeck && !viewOnly ? <div className="v2-photo-deck"><PhotoDeckButton pd={pd} /></div> : null}
+                  </li>
+                ))}
+              </ol>
+              <div className="v3-work">
+                <FieldScope.Provider value={rootScope}>
+                  <aside className="v3-settings" aria-label={`Step ${at + 1} of ${total}: ${open.label}`} data-deck-v2-open={open.key}>
+                    <div className="v3-settings-top">
+                      <span className="v3-step-count">Step {pad(at + 1)} / {pad(total)}</span>
+                    </div>
+                    <div className="v3-settings-body">
+                      {open.key === "kind" && photoToDeck && !viewOnly ? <div className="v2-photo-deck"><PhotoDeckButton pd={pd} /></div> : null}
+                      {open.ids.map((id, n) => v2Section(id, n === 0 ? stepWords[open.key] : ""))}
+                      {open.key === "kind" ? (
+                        <div className="v3-address">
         <form className="v1-job-addr" aria-label="Job address" onSubmit={(event) => {
           event.preventDefault();
           if (addressDraft.trim() !== address) commitAddress(addressDraft);
@@ -4406,38 +4566,30 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
           {/* 2026-10-21: what the address drives, said where it is typed (the permit set's site plan starts from it). */}
           <p className="v1-hint" data-deck-address-hint>The address sets the state&apos;s and the county&apos;s codes, and the lot on the permit set&apos;s site plan — where you also say which side of the house the deck is on.</p>
         </form>
-                      </div>
-                    ) : null}
-                    {open.ids.map(v2Section)}
-                  </div>
-                  <footer className="v2-step-foot">
-                    {prevStep ? (
-                      <button type="button" className="v1-btn v1-btn-quiet" onClick={() => showStep(prevStep.key)} data-deck-v2-prev>
-                        <ArrowLeft size={16} aria-hidden="true" /> Back
-                      </button>
-                    ) : <span />}
-                    <span className="v2-step-foot-acts">
-                      <button type="button" className="v1-btn v1-btn-quiet" onClick={() => setV2Step(null)} data-deck-v2-done>
-                        Done
-                      </button>
+                        </div>
+                      ) : null}
+                    </div>
+                    <footer className="v3-settings-foot">
+                      {prevStep ? (
+                        <button type="button" className="v1-btn v1-btn-quiet" onClick={() => showStep(prevStep.key)} data-deck-v2-prev>
+                          <ArrowLeft size={16} aria-hidden="true" /> Back
+                        </button>
+                      ) : <span />}
                       {nextStep ? (
                         <button type="button" className="v1-btn v1-btn-primary" onClick={() => showStep(nextStep.key)} data-deck-v2-next>
                           Next · {nextStep.label} <ArrowRight size={16} aria-hidden="true" />
                         </button>
                       ) : null}
-                    </span>
-                  </footer>
-                </section>
-              </FieldScope.Provider>
-            ) : null}
+                    </footer>
+                  </aside>
+                </FieldScope.Provider>
 
-            <section className={cx("v2-design", fullView && "is-full")} ref={viewerRef} aria-label={`The ${what.toLowerCase()}`} data-deck-viewer>
-              <div className="v2-design-head">
-                <h2 className="v2-design-title">
-                  <PencilRuler size={18} aria-hidden="true" /> {what} design
-                </h2>
-                <Seg label="View" value={v2View} onChange={pickView} options={v2Views} />
-                <div className="v1-view-acts v2-design-acts">
+                <section className={cx("v3-design", fullView && "is-full")} ref={viewerRef} aria-label={`The ${what.toLowerCase()}`} data-deck-viewer>
+                  <div className="v3-design-bar">
+                    <h2 className="v3-design-title">
+                      <PencilRuler size={18} aria-hidden="true" /> {what} design
+                    </h2>
+                    <div className="v1-view-acts v3-design-acts">
                 <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-dock-btn", "v1-send-btn", sendOpen && "is-on")} onClick={openSend} aria-label={inbox.length ? `Send to client — ${inbox.length} came back` : "Send to client"} data-v1-view-send data-tour="deck:send">
                   {preview ? <Lock size={14} strokeWidth={2.5} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />}
                   <span aria-hidden="true">
@@ -4459,39 +4611,42 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                   {/* On a phone the expand arrows alone (2026-10-22): the header keeps room for Send to client and Talk. */}
                   <span className="v1-hide-s" aria-hidden="true">{fullView ? "Exit full view" : "Full view"}</span>
                 </button>
-                </div>
+                    </div>
+                  </div>
+                  <div className="v3-design-sub">
+                    <Seg label="View" value={v2View} onChange={pickView} options={v2Views} />
               <span ref={factsRef} className="v1-meta v1-view-facts" title={scene.facts} data-deck-view-facts>
                 <span className="v1-view-facts-room" aria-hidden="true">{steadyFacts(scene.facts)}</span>
                 <span className="v1-view-facts-words">{scene.facts}</span>
               </span>
-              </div>
+                  </div>
             <PhotoDeckStrip pd={pd} />
-              <div className={cx("v2-design-body", split && "is-split")}>
-                {split ? (
-                  <div className="v2-pane v2-pane-plan">
-                    <div className="v2-pane-head">
-                      <span className="v2-kicker">Plan editor</span>
-                      <h3 className="v2-pane-title">House &amp; {what.toLowerCase()}</h3>
-                    </div>
-                    <div className="v1-view-box is-wall v2-view-box">
+                  <div className={cx("v3-design-body", split && "is-split")}>
+                    {split ? (
+                      <div className="v3-pane v3-pane-plan">
+                        <div className="v3-pane-head">
+                          <span className="v3-kicker">Plan editor</span>
+                          <h3 className="v3-pane-title">{withDeck ? `House & ${what.toLowerCase()}` : `The ${what.toLowerCase()}, from above`}</h3>
+                        </div>
+                        <div className="v1-view-box is-wall v2-view-box">
+                          {ownPlan ? (
+                            <div className="v1-wall-large" onPointerDownCapture={quiet} data-deck-own-plan-view>
+                              {ownPlan}
+                            </div>
+                          ) : (
                 <div className="v1-wall-large" onPointerDownCapture={quiet} data-deck-wall-large-view>
                   {wallLevelSwitch}
                   <HouseWallPlan key={wallLevel} size="large" shape={wallShape} house={wallHouse} onChange={onWall} doorFloor={doorFloor} deckName={double ? `the ${wallLevel} deck` : undefined} />
                 </div>
-                    </div>
-                  </div>
-                ) : null}
-                <div className="v2-pane v2-pane-main">
-                  {split ? (
-                    <div className="v2-pane-head">
-                      <span className="v2-kicker">3D model</span>
-                      <h3 className="v2-pane-title">Drag to turn it · click a part</h3>
-                    </div>
-                  ) : null}
-                  <div className={cx("v1-view-box", "v2-view-box")}>
-                    {view === "3d" ? (
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                    <div className="v3-pane v3-pane-main">
+                      <div className="v1-view-box v2-view-box">
+                        {view === "3d" ? (
                 <>
-                  <Lit3D hover={hover} structure={structure} focusLit={focusLit} wallLit={wallLit} voiceLit={voiceLit ?? partLit} look={look} flyOnClick={false} viewControls="top-right" scene={scene} built={built} xray={xray} backdrop={ph.backdrop} night={night} connections={connections} placing={placing?.kind === "fixture" || placing?.kind === "stair" || placing?.kind === "opening"} hold={hold} edit={editing} onEdit={onEditStable} resetToken={resetToken} focus={focus} onPick={onPickStable} className="v1-canvas" label={`The ${what.toLowerCase()} in 3D: ${scene.facts}`} />
+                  <Lit3D hover={hover} structure={structure} focusLit={focusLit} wallLit={wallLit} voiceLit={voiceLit ?? partLit} look={look} flyOnClick={false} viewControls="bottom-left" scene={scene} built={built} xray={xray} backdrop={ph.backdrop} night={night} connections={connections} placing={placing?.kind === "fixture" || placing?.kind === "stair" || placing?.kind === "opening"} hold={hold} edit={editing} onEdit={onEditStable} resetToken={resetToken} focus={focus} onPick={onPickStable} className="v1-canvas" label={`The ${what.toLowerCase()} in 3D: ${scene.facts}`} />
                   <PhotoDeckPip pd={pd} hidden={!!placing || editing} />
                   {hoverPick?.legend && !placing ? (
                     <div className="v1-tag" data-deck-hover>
@@ -4536,11 +4691,12 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                     </div>
                   ) : null}
                 </>
-                    ) : view === "photo" ? (
+                        ) : view === "photo" ? (
                 <PhotoViewBox ph={ph} design={design} patch={patch} what={what} />
-                    ) : (
+                        ) : (
                 <div className="v1-plan-wrap">
                   {double && lowerNow.own ? wallLevelSwitch : null}
+                  {turnJoists}
                   <DeckPlan
                     structure={structure}
                     level={wallLevel}
@@ -4573,7 +4729,15 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                     </div>
                   ) : null}
                 </div>
-                    )}
+                        )}
+                        {view === "3d" ? <span className="v3-chip" aria-hidden="true">3D model</span> : null}
+                        {view === "3d" ? (
+                          <div className="v3-edit3d">
+                  <button type="button" className={cx("v1-btn", "v1-btn-primary", "v1-edit3d", editing && "is-on")} aria-pressed={editing} onClick={() => { setEditing((x) => !x); setHoverPick(null); }} data-deck-edit>
+                    {editing ? <><Check size={16} strokeWidth={2.5} aria-hidden="true" /> Done</> : "Edit in 3D"}
+                  </button>
+                          </div>
+                        ) : null}
               {voiceOpen ? (
                 <DeckVoice host={voiceHost} onClose={() => setVoiceOpen(false)} />
               ) : !editing && !placing ? (
@@ -4581,15 +4745,64 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                   <Mic size={18} aria-hidden="true" /> Talk
                 </button>
               ) : null}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
-              {view === "3d" ? (
-                <div className="v1-tools v2-toolbar">
-                <div className="v1-tools-primary">
-                  <button type="button" className={cx("v1-btn", "v1-btn-primary", "v1-edit3d", editing && "is-on")} aria-pressed={editing} onClick={() => { setEditing((x) => !x); setHoverPick(null); }} data-deck-edit>
-                    {editing ? <><Check size={16} strokeWidth={2.5} aria-hidden="true" /> Done</> : "Edit in 3D"}
+                  {view === "3d" ? (
+                    <div className="v1-tools v3-toolbar">
+                <div className="v1-playback" hidden={editing && !placing}>
+                  <button type="button" className={cx("v1-btn", "v1-btn-sm", playing && "is-on")} onClick={() => (playing ? setPlaying(false) : play())}>
+                    {playing ? "Pause" : "Build it"}
                   </button>
+                  <label className="v1-build">
+                    <span className="v1-meta">{layerNow}</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={LAYERS}
+                      step={0.01}
+                      value={sliderValue}
+                      aria-label="How much is standing"
+                      onChange={(e) => {
+                        setPlaying(false);
+                        setBuilt(Number(e.target.value));
+                      }}
+                    />
+                  </label>
+                </div>
+                      <div className="v1-tools-quiet" data-deck-view-tools>
+                  <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", xray && "is-on")} aria-pressed={xray} onClick={() => setXray((x) => !x)}>
+                    X-ray
+                  </button>
+                  {PHOTO_ENABLED && design.photo?.placed ? (
+                    <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", ph.showHouse && "is-on")} aria-pressed={ph.showHouse} onClick={() => ph.setShowHouse((v) => !v)} data-deck-house-toggle>
+                      House photo
+                    </button>
+                  ) : null}
+                  <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", connections && "is-on")} aria-pressed={connections} onClick={() => setConnections((c) => !c)} data-deck-connections>
+                    Joints
+                  </button>
+                  <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", night && "is-on")} aria-pressed={night} onClick={() => setNight((x) => !x)} data-deck-night>
+                    Night
+                  </button>
+                  <button
+                    type="button"
+                    className="v1-btn v1-btn-sm v1-btn-quiet"
+                    onClick={() => {
+                      setResetToken((t) => t + 1);
+                      setPicked(null);
+                      setZoomedAt(null);
+                    }}
+                  >
+                    Reset view
+                  </button>
+                      </div>
+                      <details className="v3-tools-menu" data-deck-v3-tools>
+                        <summary>
+                          <SlidersHorizontal size={16} aria-hidden="true" /> Tools
+                        </summary>
+                        {/* A tool picked closes the menu: it would cover the banner the tool opens over the 3D. */}
+                        <div className="v3-tools-pop" onClick={(e) => { if ((e.target as HTMLElement).closest("button")) e.currentTarget.closest("details")?.removeAttribute("open"); }}>
                   {/* THE WALL'S LOCK (2026-11-14): in sight on the 3D, beside Edit in 3D — locked, the wall has no knobs. */}
                   {structure.frame && design.placement !== "detached" && !viewOnly ? (
                     <button type="button" className={cx("v1-btn", "v1-wall-lock", wallLocked && "is-locked")} aria-pressed={wallLocked} onClick={toggleWallLock} title={wallLocked ? "The house wall is locked: only the deck moves. Tap to unlock it and move the wall." : "Lock the house wall so nothing dragged can move it."} data-deck-wall-lock={wallLocked ? "locked" : "open"}>
@@ -4613,64 +4826,16 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                       </button>
                     </>
                   ) : null}
-                </div>
-                {/* The edit hint sits in the tool row, not over the scene, so it never hides a knob. */}
+                        </div>
+                      </details>
                 {editing && !placing ? (
                   <p className="v1-edit-hint" data-deck-editing>
                     <span className="v1-edit-hint-knob" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12h16M8 7.5 3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5" /></svg></span>
                     <span>Drag a knob the way its arrow points — or take hold of a post or a beam itself and pull it, an inch at a time. The price follows.{wallLocked && design.placement !== "detached" ? " The house wall is locked, so it has no knobs: pull the deck past its corner and the deck runs on beyond it, and “Round the house” takes it back along the house’s side." : ""}</span>
                   </p>
                 ) : null}
-                <div className="v1-playback" hidden={editing && !placing}>
-                  <button type="button" className={cx("v1-btn", "v1-btn-sm", playing && "is-on")} onClick={() => (playing ? setPlaying(false) : play())}>
-                    {playing ? "Pause" : "Build it"}
-                  </button>
-                  <label className="v1-build">
-                    <span className="v1-meta">{layerNow}</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={LAYERS}
-                      step={0.01}
-                      value={sliderValue}
-                      aria-label="How much is standing"
-                      onChange={(e) => {
-                        setPlaying(false);
-                        setBuilt(Number(e.target.value));
-                      }}
-                    />
-                  </label>
-                </div>
-                {/* The view buttons, always in sight (owner, 2026-10-21: "keep all those buttons… with no foldable"). */}
-                <div className="v1-tools-quiet" data-deck-view-tools>
-                  <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", xray && "is-on")} aria-pressed={xray} onClick={() => setXray((x) => !x)}>
-                    X-ray
-                  </button>
-                  {PHOTO_ENABLED && design.photo?.placed ? (
-                    <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", ph.showHouse && "is-on")} aria-pressed={ph.showHouse} onClick={() => ph.setShowHouse((v) => !v)} data-deck-house-toggle>
-                      House photo
-                    </button>
+                    </div>
                   ) : null}
-                  <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", connections && "is-on")} aria-pressed={connections} onClick={() => setConnections((c) => !c)} data-deck-connections>
-                    Connections
-                  </button>
-                  <button type="button" className={cx("v1-btn", "v1-btn-sm", "v1-btn-quiet", night && "is-on")} aria-pressed={night} onClick={() => setNight((x) => !x)} data-deck-night>
-                    Night
-                  </button>
-                  <button
-                    type="button"
-                    className="v1-btn v1-btn-sm v1-btn-quiet"
-                    onClick={() => {
-                      setResetToken((t) => t + 1);
-                      setPicked(null);
-                      setZoomedAt(null);
-                    }}
-                  >
-                    Reset view
-                  </button>
-                </div>
-                </div>
-              ) : null}
             {autoNotes.length ? (
               <p className="v1-auto" role="status" data-deck-autofix>
                 Re-sized to the tables: {autoNotes.join(" · ")}.
@@ -4735,68 +4900,71 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
             ) : null}
             {view === "photo" ? <PhotoTools ph={ph} design={design} patch={patch} /> : null}
             <PhotoFileInput inputRef={ph.setFileInput} onFile={ph.onPhotoFile} />
-              <dl className="v2-facts" data-deck-v2-facts>
-                {factParts.slice(0, 3).map((f) => (
-                  <div key={f} className="v2-fact">
-                    <dt>{factLabel(f)}</dt>
-                    <dd>{f}</dd>
-                  </div>
-                ))}
-                <div className="v2-fact">
-                  <dt>Before tax</dt>
-                  <dd>
-                    <button type="button" className="v2-fact-price" onClick={() => setV2Tab("package")} aria-label={`Deck price before tax: ${money(pkg.subtotal)} — open Package & price`}>
-                      <span aria-live="polite" data-v1-price>{money(pkg.subtotal)}</span> <ArrowRight size={15} aria-hidden="true" />
-                    </button>
-                  </dd>
-                </div>
-              </dl>
-            </section>
-          </>
-        ) : v2Tab === "checks" ? (
-          <FieldScope.Provider value={rootScope}>
-            <div className="v2-page" data-deck-v2-page="checks">
-              {pageHead("Design review", "Checks", "Each part against the table it is sized from — follow a finding back to the setting that controls it.", (
-                <button type="button" className="v1-btn v1-btn-primary" onClick={() => setV2Tab("package")} data-deck-v2-to-package>
-                  Package &amp; price <ArrowRight size={16} aria-hidden="true" />
-                </button>
-              ))}
-              <div className="v2-cols">
-                <div className="v2-card">{v2Section("checks")}</div>
-                <aside className="v2-card v2-review" aria-label="The design under review">
-                  <h2 className="v2-card-title">Design under review</h2>
-                  <dl className="v2-kv">
-                    <div><dt>Structure</dt><dd>{what}</dd></div>
-                    {factParts.map((f) => <div key={f}><dt>{factLabel(f)}</dt><dd>{f}</dd></div>)}
-                    <div><dt>Before tax</dt><dd className="v1-nums">{money(pkg.subtotal)}</dd></div>
+                  <dl className="v3-facts" data-deck-v2-facts>
+                    {facts.map(([k, v]) => (
+                      <div key={k} className="v3-fact">
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                    <div className="v3-fact is-price">
+                      <dt>Before tax</dt>
+                      <dd>
+                        <button type="button" className="v2-fact-price" onClick={() => setV2Tab("package")} aria-label={`Deck price before tax: ${money(pkg.subtotal)} — open Package & price`}>
+                          <span aria-live="polite" data-v1-price>{money(pkg.subtotal)}</span> <ArrowRight size={15} aria-hidden="true" />
+                        </button>
+                      </dd>
+                    </div>
                   </dl>
-                  {backToDesign}
-                </aside>
+                </section>
               </div>
-            </div>
-          </FieldScope.Provider>
-        ) : (
-          <FieldScope.Provider value={rootScope}>
-            <div className="v2-page" data-deck-v2-page="package">
-              {pageHead("Estimate", "Package & price", "Review the costs, then choose what the client receives.", backToDesign)}
-              <div className="v2-cols">
-                <div className="v2-card">{v2Section("package")}</div>
-                <aside className="v2-card v2-price-card" aria-label="The price">
-                  <span className="v2-kicker">Before tax</span>
-                  <b className="v2-price v1-nums" aria-live="polite" data-v1-price>{money(pkg.subtotal)}</b>
-                  <p className="v2-page-sub">{scene.facts}</p>
-                  {saveButton}
-                  <button type="button" className={cx("v1-btn", sendOpen && "is-on")} onClick={openSend} data-deck-v2-send>
-                    {preview ? <Lock size={14} strokeWidth={2.5} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />} Send to client
+            </>
+          ) : v2Tab === "checks" ? (
+            <FieldScope.Provider value={rootScope}>
+              <div className="v2-page" data-deck-v2-page="checks">
+                {pageHead("Design review", "Checks", "Each part against the table it is sized from — follow a finding back to the setting that controls it.", (
+                  <button type="button" className="v1-btn v1-btn-primary" onClick={() => setV2Tab("package")} data-deck-v2-to-package>
+                    Package &amp; price <ArrowRight size={16} aria-hidden="true" />
                   </button>
-                  <button type="button" className="v1-btn" onClick={openPermit} data-deck-v2-permit>
-                    {preview && !viewOnly ? <Lock size={14} strokeWidth={2.5} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />} Permit plans
-                  </button>
-                </aside>
+                ))}
+                <div className="v2-cols">
+                  <div className="v2-card">{v2Section("checks")}</div>
+                  <aside className="v2-card v2-review" aria-label="The design under review">
+                    <h2 className="v2-card-title">Design under review</h2>
+                    <dl className="v2-kv">
+                      <div><dt>Structure</dt><dd>{what}</dd></div>
+                      {facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+                      {factParts.filter((f) => f !== area && f !== high && f !== roofPart && !/gazebo|pergola|deck$/.test(f)).map((f) => <div key={f}><dt>Built with</dt><dd>{f}</dd></div>)}
+                      <div><dt>Before tax</dt><dd className="v1-nums">{money(pkg.subtotal)}</dd></div>
+                    </dl>
+                    {backToDesign}
+                  </aside>
+                </div>
               </div>
-            </div>
-          </FieldScope.Provider>
-        )}
+            </FieldScope.Provider>
+          ) : (
+            <FieldScope.Provider value={rootScope}>
+              <div className="v2-page" data-deck-v2-page="package">
+                {pageHead("Estimate", "Package & price", "Review the costs, then choose what the client receives.", backToDesign)}
+                <div className="v2-cols">
+                  <div className="v2-card">{v2Section("package")}</div>
+                  <aside className="v2-card v2-price-card" aria-label="The price">
+                    <span className="v2-kicker">Before tax</span>
+                    <b className="v2-price v1-nums" aria-live="polite" data-v1-price>{money(pkg.subtotal)}</b>
+                    <p className="v2-page-sub">{scene.facts}</p>
+                    {saveButton}
+                    <button type="button" className={cx("v1-btn", sendOpen && "is-on")} onClick={openSend} data-deck-v2-send>
+                      {preview ? <Lock size={14} strokeWidth={2.5} aria-hidden="true" /> : <Send size={16} aria-hidden="true" />} Send to client
+                    </button>
+                    <button type="button" className="v1-btn" onClick={openPermit} data-deck-v2-permit>
+                      {preview && !viewOnly ? <Lock size={14} strokeWidth={2.5} aria-hidden="true" /> : <FileText size={16} aria-hidden="true" />} Permit plans
+                    </button>
+                  </aside>
+                </div>
+              </div>
+            </FieldScope.Provider>
+          )}
+        </div>
       <DeckAddonDialog open={addonAsk !== null} why={addonAsk} onClose={() => setAddonAsk(null)} />
       <PhotoDeckDialog pd={pd} />
       <PhotoDeckReview pd={pd} />
@@ -4990,6 +5158,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
           </span>
         </div>
       ) : null}
+      {backNote}
       <div className="v1-work">
         <FieldScope.Provider value={rootScope}>
           <div className="v1-q" role="region" aria-label="Design the deck">
@@ -5065,10 +5234,16 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
             <PhotoDeckStrip pd={pd} />
             <div className={cx("v1-view-box", view === "wall" && "is-wall")}>
               {view === "wall" ? (
+                ownPlan ? (
+                  <div className="v1-wall-large" onPointerDownCapture={quiet} data-deck-own-plan-view>
+                    {ownPlan}
+                  </div>
+                ) : (
                 <div className="v1-wall-large" onPointerDownCapture={quiet} data-deck-wall-large-view>
                   {wallLevelSwitch}
                   <HouseWallPlan key={wallLevel} size="large" shape={wallShape} house={wallHouse} onChange={onWall} doorFloor={doorFloor} deckName={double ? `the ${wallLevel} deck` : undefined} />
                 </div>
+                )
               ) : view === "3d" ? (
                 <>
                   <Lit3D hover={hover} structure={structure} focusLit={focusLit} wallLit={wallLit} voiceLit={voiceLit ?? partLit} look={look} flyOnClick={false} viewControls="top-right" scene={scene} built={built} xray={xray} backdrop={ph.backdrop} night={night} connections={connections} placing={placing?.kind === "fixture" || placing?.kind === "stair" || placing?.kind === "opening"} hold={hold} edit={editing} onEdit={onEditStable} resetToken={resetToken} focus={focus} onPick={onPickStable} className="v1-canvas" label={`The ${what.toLowerCase()} in 3D: ${scene.facts}`} />
@@ -5121,6 +5296,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
               ) : (
                 <div className="v1-plan-wrap">
                   {double && lowerNow.own ? wallLevelSwitch : null}
+                  {turnJoists}
                   <DeckPlan
                     structure={structure}
                     level={wallLevel}

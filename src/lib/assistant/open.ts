@@ -23,7 +23,15 @@ export async function setAssistantOpenToAll(on: boolean): Promise<void> {
 
 /** May this person use the Assistant now: everyone once it's open, platform admins before. */
 export async function assistantOpenFor(userId: string): Promise<boolean> {
-  if (await assistantOpenToAll()) return true;
+  // Asked together (2026-12-02): one round trip to the database instead of two in a row on every request.
+  const [all, u] = await Promise.all([assistantOpenToAll(), db.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } }).catch(() => null)]);
+  return all || Boolean(u?.isPlatformAdmin);
+}
+
+/** THE OPERATOR'S OWN SCREEN (/operator, components/v3/operator-app — owner, 2026-12-03: "we need to start
+ *  implementing this interface. For admin for now, for tests"): a platform admin's, whatever the switch above says,
+ *  until the owner opens it. One rule; the page asks it, and nothing else opens the screen. */
+export async function operatorAppFor(userId: string): Promise<boolean> {
   const u = await db.user.findUnique({ where: { id: userId }, select: { isPlatformAdmin: true } }).catch(() => null);
   return Boolean(u?.isPlatformAdmin);
 }

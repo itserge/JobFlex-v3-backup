@@ -22,6 +22,8 @@ import { resolvePayOptions } from "@/lib/payments/payOptions";
 import { recordInvoiceSent } from "@/lib/payments/invoiceRecord";
 import { trackActivation } from "@/lib/activation-events";
 import { trialBlocksText } from "@/lib/trialMeter";
+import { invoiceMessages, messageParagraphs, type ReadyMessage } from "@/lib/proposals/sendMessages";
+import { prettyPhone } from "@/lib/aiDesk/shared";
 
 export type InvoiceMethod = "card" | "bank" | "any";
 
@@ -77,9 +79,14 @@ function netTermsDue(netTerms: string): Date {
   return due;
 }
 
-/** `actorId`: the member who pressed Send, so the trail carries their name; null when a cron or the system sent it. */
-export async function sendInvoice(input: { proposalId: string; installmentId: string | null; method: InvoiceMethod; organizationId: string; actorId?: string | null }): Promise<InvoiceReport> {
-  const fail = (error: string): InvoiceReport => ({ ok: false, error, email: "no-email", sms: "no-phone", label: "", amount: 0, href: null });
+type InvoiceAsk = { proposalId: string; installmentId: string | null; method: InvoiceMethod; organizationId: string };
+
+/**
+ * WHAT AN INVOICE WOULD BE — the stage, the amount, the link — or why it can't go. The send and the preview read the
+ * same answer (owner, 2026-11-28: "when sending an invoice show a preview before"), so what the office looks at is
+ * what the client gets.
+ */
+async function invoicePlan(input: InvoiceAsk) {
   const proposal = await db.proposal.findFirst({
     where: { id: input.proposalId, organizationId: input.organizationId },
     include: {
@@ -89,22 +96,23 @@ export async function sendInvoice(input: { proposalId: string; installmentId: st
       changeOrders: { where: { status: "APPROVED" }, select: { status: true, total: true } },
     },
   });
-  if (!proposal) return fail("Not found");
-  if (!proposal.client?.email && !toE164(proposal.client?.phone)) return fail("The client has no email or phone on file.");
+  const no = (error: string) => ({ ok: false as const, error });
+  if (!proposal) return no("Not found");
+  if (!proposal.client?.email && !toE164(proposal.client?.phone)) return no("The client has no email or phone on file.");
   const settings = parsePaymentSettings(proposal.organization.paymentSettingsJson);
   const opts = await invoiceOptionsFor(proposal.organizationId, proposal.currency);
-  if (input.method === "card" && !opts.card) return fail("No card processor is connected (Settings → Integrations / Payments).");
-  if (input.method === "bank" && !opts.bank) return fail("Bank-transfer instructions aren't set (Settings → Integrations / Payments).");
+  if (input.method === "card" && !opts.card) return no("No card processor is connected (Settings → Integrations / Payments).");
+  if (input.method === "bank" && !opts.bank) return no("Bank-transfer instructions aren't set (Settings → Integrations / Payments).");
 
   const installments = proposal.installments.length ? proposal.installments : await ensureSchedule(proposal.id);
   const schedule = resolveSchedule({ ...contractSchedule(proposal.total, proposal.changeOrders), currency: proposal.currency, installments });
-  if (schedule.remainingMinor <= 0) return fail("Nothing is owed on this proposal.");
+  if (schedule.remainingMinor <= 0) return no("Nothing is owed on this proposal.");
   const stageRow = input.installmentId ? installments.find((i) => i.id === input.installmentId) ?? null : null;
-  if (input.installmentId && !stageRow) return fail("That stage no longer exists.");
+  if (input.installmentId && !stageRow) return no("That stage no longer exists.");
   const stage = stageRow ? schedule.stages.find((s) => s.id === stageRow.id) ?? null : null;
-  if (stageRow && (stage?.status === "PAID" || stage?.status === "WAIVED")) return fail("That stage is already paid.");
+  if (stageRow && (stage?.status === "PAID" || stage?.status === "WAIVED")) return no("That stage is already paid.");
   const amount = stage ? fromMinor(stage.amountMinor) : fromMinor(schedule.remainingMinor);
-  if (amount <= 0) return fail("That stage has nothing to collect right now.");
+  if (amount <= 0) return no("That stage has nothing to collect right now.");
   const label = stageRow?.label ?? (schedule.unpaidCount > 1 ? "Remaining balance" : "Payment");
 
   const appUrl = await appBaseUrl();
@@ -112,26 +120,92 @@ export async function sendInvoice(input: { proposalId: string; installmentId: st
   if (stageRow) params.set("pay", stageRow.id);
   params.set("method", input.method);
   const href = `${appUrl}/portal/q/${proposal.publicId}?${params.toString()}`;
+  return { ok: true as const, proposal, settings, opts, schedule, stageRow, amount, label, href, phone: toE164(proposal.client?.phone) };
+}
+
+type Plan = Extract<Awaited<ReturnType<typeof invoicePlan>>, { ok: true }>;
+
+/** The invoice email. `message`: the Send box's words (lib/proposals/sendMessages); empty = the house line. */
+function invoiceMail(plan: Plan, method: InvoiceMethod, message: string | null | undefined) {
+  const { proposal, stageRow, schedule } = plan;
+  const org = proposal.organization;
+  return renderEmail(
+    buildInvoice({
+      org: { id: proposal.organizationId, name: org.name, logoUrl: org.logoUrl, phone: org.phone },
+      clientName: proposal.client?.name ?? "there",
+      title: proposal.title,
+      label: plan.label,
+      amount: plan.amount,
+      dueDate: stageRow?.dueDate ?? null,
+      agreedTotal: contractTotal(proposal.total, proposal.changeOrders),
+      paidToDate: fromMinor(schedule.paidMinor),
+      href: plan.href,
+      method,
+      bankInstructions: method === "bank" ? plan.settings.bankTransferInstructions : null,
+      message: messageParagraphs(message),
+    }),
+  );
+}
+
+/** The text that goes with it — the company's own number, a client who said yes (lib/sms/send). */
+function invoiceText(plan: Plan, method: InvoiceMethod): string {
+  const how = method === "bank" ? "Bank-transfer details are in your email." : method === "card" ? "Pay by card here:" : "Pay here:";
+  return `${plan.proposal.organization.name}: invoice for ${plan.label.toLowerCase()} on ${plan.proposal.title} — $${plan.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}. ${how} ${plan.href}`;
+}
+
+export interface InvoicePreview {
+  ok: boolean;
+  error?: string;
+  subject: string;
+  html: string;
+  /** The client's email; null = no email goes. */
+  to: string | null;
+  /** The text and where it goes; null = no text (`textWhy` says why). */
+  text: { to: string; body: string } | null;
+  textWhy: string | null;
+  label: string;
+  amount: number;
+  dueDate: string | null;
+  messages: ReadyMessage[];
+  suggested: string;
+  /** The words the preview used — the suggested ready message when none was sent. */
+  message: string;
+}
+
+/**
+ * THE INVOICE BEFORE IT GOES (owner, 2026-11-28) — read only: the email built exactly as the send builds it, the
+ * text and where it would go, and the ready messages for this stage. Nothing is sent, stamped or booked.
+ */
+export async function previewInvoice(input: InvoiceAsk & { message?: string | null }): Promise<InvoicePreview> {
+  const plan = await invoicePlan(input);
+  if (!plan.ok) return { ok: false, error: plan.error, subject: "", html: "", to: null, text: null, textWhy: null, label: "", amount: 0, dueDate: null, messages: [], suggested: "", message: "" };
+  const { proposal, stageRow } = plan;
+  const set = invoiceMessages({ clientName: proposal.client?.name, org: proposal.organization.name, title: proposal.title, label: plan.label, amount: plan.amount, method: input.method, dueDate: stageRow?.dueDate ?? null });
+  const message = input.message ?? set.messages.find((m) => m.id === set.suggested)?.body ?? "";
+  const { subject, html } = invoiceMail(plan, input.method, message);
+  // The text, said plainly. The trial meter is NOT asked here — asking it takes a text off the trial's count.
+  let text: InvoicePreview["text"] = null;
+  let textWhy: string | null = null;
+  if (!plan.phone) textWhy = "No phone on the client's record — no text goes.";
+  else if (!(await isTwilioEnabled())) textWhy = "Texts are off here — only the email goes.";
+  else text = { to: prettyPhone(plan.phone), body: invoiceText(plan, input.method) };
+  const day = stageRow?.dueDate ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(stageRow.dueDate) : null;
+  return { ok: true, subject, html, to: proposal.client?.email ?? null, text, textWhy, label: plan.label, amount: plan.amount, dueDate: day, messages: set.messages, suggested: set.suggested, message };
+}
+
+/** `actorId`: the member who pressed Send, so the trail carries their name; null when a cron or the system sent it.
+ *  `message`: the Send box's words (2026-11-28); absent = the house line, as before. */
+export async function sendInvoice(input: InvoiceAsk & { actorId?: string | null; message?: string | null }): Promise<InvoiceReport> {
+  const fail = (error: string): InvoiceReport => ({ ok: false, error, email: "no-email", sms: "no-phone", label: "", amount: 0, href: null });
+  const plan = await invoicePlan(input);
+  if (!plan.ok) return fail(plan.error);
+  const { proposal, settings, opts, schedule, stageRow, amount, label, href } = plan;
   const org = proposal.organization;
   const report: InvoiceReport = { ok: true, email: "no-email", sms: "no-phone", label, amount, href };
 
   if (proposal.client?.email) {
     try {
-      const { subject, html } = renderEmail(
-        buildInvoice({
-          org: { id: proposal.organizationId, name: org.name, logoUrl: org.logoUrl, phone: org.phone },
-          clientName: proposal.client.name,
-          title: proposal.title,
-          label,
-          amount,
-          dueDate: stageRow?.dueDate ?? null,
-          agreedTotal: contractTotal(proposal.total, proposal.changeOrders),
-          paidToDate: fromMinor(schedule.paidMinor),
-          href,
-          method: input.method,
-          bankInstructions: input.method === "bank" ? settings.bankTransferInstructions : null,
-        }),
-      );
+      const { subject, html } = invoiceMail(plan, input.method, input.message);
       const sent = await sendOrgEmail(org, { mailClass: "transactional", to: proposal.client.email, subject, html, clientId: proposal.clientId, kind: "invoice" });
       report.email = "sent";
       await noteGmailFallback(sent, { organizationId: org.id, proposalId: proposal.id, clientId: proposal.clientId, what: "The invoice email" });
@@ -140,16 +214,15 @@ export async function sendInvoice(input: { proposalId: string; installmentId: st
       report.email = "failed";
     }
   }
-  const phone = toE164(proposal.client?.phone);
+  const phone = plan.phone;
   if (phone) {
     if (!await isTwilioEnabled()) report.sms = "disabled";
     // The card-less trial sends no texts (lib/trialMeter); the email went.
     else if (await trialBlocksText(proposal.organizationId, "invoice")) report.sms = "disabled";
     else {
       try {
-        const how = input.method === "bank" ? "Bank-transfer details are in your email." : input.method === "card" ? "Pay by card here:" : "Pay here:";
         // From the company's own number to a client who said yes (lib/sms/send, 2026-10-02).
-        const sent = await sendText({ organizationId: proposal.organizationId, to: phone, body: `${org.name}: invoice for ${label.toLowerCase()} on ${proposal.title} — $${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}. ${how} ${href}`, kind: "invoice" });
+        const sent = await sendText({ organizationId: proposal.organizationId, to: phone, body: invoiceText(plan, input.method), kind: "invoice" });
         report.sms = !sent.ok ? "failed" : sent.status === "SKIPPED" ? "disabled" : "sent";
       } catch (err) {
         console.warn("[invoices] sms failed:", err);

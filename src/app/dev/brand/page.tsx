@@ -4,7 +4,6 @@
 // tones. Dev-only, like /dev/emails: a production build 404s it.
 import { notFound } from "next/navigation";
 import { BrandMark } from "@/components/brand/BrandMark";
-import { BRAND_ICON_V } from "@/lib/brand/mark";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +15,7 @@ const VARIANTS: Array<{ file: string; label: string; square: boolean }> = [
   { file: "/brand/jf-mark-app.svg", label: "Rounded tile · app icons", square: true },
 ];
 const ICONS: Array<{ file: string; size: number; label: string }> = [
-  { file: `/favicon.ico?v=${BRAND_ICON_V}`, size: 16, label: "favicon.ico · 16" },
+  { file: "/favicon.ico", size: 16, label: "favicon.ico · 16" },
   { file: "/brand/jf-icon-32.png", size: 32, label: "jf-icon-32.png" },
   { file: "/brand/jf-mark-email.png", size: 38, label: "jf-mark-email.png at 38 (email)" },
   { file: "/brand/jf-apple-touch-180.png", size: 180, label: "jf-apple-touch-180.png" },
