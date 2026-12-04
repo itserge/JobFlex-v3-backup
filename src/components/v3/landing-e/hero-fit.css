@@ -29,9 +29,9 @@
   padding-top: 20px;
 }
 .jf-lp .lp-fold-gap { flex: none; min-height: 20px; height: calc(20px + var(--lp-fold-gap-extra, 0px)); }
-@media (max-width: 639px) and (max-height: 700px) {
-  .jf-lp .lp-fold-gap { min-height: 16px; height: calc(16px + var(--lp-fold-gap-extra, 0px)); }
-}
+/* A short phone (≤639px wide, ≤700px tall as the page arrived): html[data-lp-short], set by hero.tsx's script with
+   the height it read once — not a height media query, which flips as an in-app browser folds its bar. */
+html[data-lp-short] .jf-lp .lp-fold-gap { min-height: 16px; height: calc(16px + var(--lp-fold-gap-extra, 0px)); }
 .jf-lp .lp-fold-h1 {
   margin: 0 auto;
   max-width: 24ch;
@@ -67,18 +67,20 @@
    gap under it at its minimum, the button and the foot margin (hero.tsx
    measures both as the page loads). The frame is as wide as lets the
    picture — 4:5 on a phone, 16:9 from 640 px — and that row fit the screen,
-   and never wider than the column. svh: the screen with the browser's bars
-   showing, Safari's and Facebook's in-app alike. The fallbacks are a
-   two-line headline's, for a page whose script never ran. */
+   and never wider than the column. --lp-fit-h: the screen's height in
+   px as the page arrived, which the script leaves alone while a phone is
+   scrolled (an in-app browser folding its bar resizes the web view, and svh
+   with it — the picture grew and shrank). svh and vh are for a page whose
+   script never ran, with a two-line headline's fallbacks. */
 .jf-lp .lp-fold .lp-film-fig .lp-mock-frame {
   margin-inline: auto;
   max-width: max(240px, calc((100vh - var(--lp-fit-top, 200px) - var(--lp-fold-rest, 80px)) * 4 / 5));
-  max-width: max(240px, calc((100svh - var(--lp-fit-top, 200px) - var(--lp-fold-rest, 80px)) * 4 / 5));
+  max-width: max(240px, calc((var(--lp-fit-h, 100svh) -var(--lp-fit-top, 200px) - var(--lp-fold-rest, 80px)) * 4 / 5));
 }
 @media (min-width: 640px) {
   .jf-lp .lp-fold .lp-film-fig .lp-mock-frame {
     max-width: max(360px, calc((100vh - var(--lp-fit-top, 240px) - var(--lp-fold-rest, 92px)) * 16 / 9));
-    max-width: max(360px, calc((100svh - var(--lp-fit-top, 240px) - var(--lp-fold-rest, 92px)) * 16 / 9));
+    max-width: max(360px, calc((var(--lp-fit-h, 100svh) -var(--lp-fit-top, 240px) - var(--lp-fold-rest, 92px)) * 16 / 9));
   }
 }
 
