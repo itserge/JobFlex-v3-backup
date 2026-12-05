@@ -11,8 +11,9 @@
 .wrap.blueprint {
   margin: 14px 12px 12px;
 }
+/* The phone drawers: the links' 12px inset, so the card lines up with the rows above it (owner, 2026-12-03). */
 .wrap.drawer {
-  margin: 14px 14px 12px;
+  margin: 14px 12px 12px;
 }
 
 .wrap .card {

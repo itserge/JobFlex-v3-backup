@@ -1045,7 +1045,8 @@ export function MobileCrm() {
     if (target.kind === "customer") {
       const c = customers.find((x) => x.id === target.id);
       if (act === "open") {
-        go(`/dashboard/clients/${target.id}`);
+        // The client's record the other handheld lists open (2026-12-03) — the handheld build, not the classic page.
+        go(`/dashboard/client-detail?client=${encodeURIComponent(target.id)}`);
       } else if (act === "prop") {
         go("/dashboard/manual-blueprint");
       } else if (act === "mail" && c?.email) {

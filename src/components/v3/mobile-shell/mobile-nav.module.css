@@ -52,8 +52,9 @@
      Fixed rather than read from the page root's --pad-x / --tbar-gap: those
      are fluid and declared by 21 different page roots, and a root that missed
      one dropped the bar to `padding: 0; gap: normal` — the burger flush with
-     the edge and the controls bunched. 320px budget: 12 + 44 + 8 + lockup
-     ~125 + 8 + 44 + 8 + 44 + 12 = 305. */
+     the edge and the controls bunched. The one exception is burger → lockup:
+     12px, the edge's own number (.tbarLockup below). 320px budget: 12 + 44 +
+     12 + lockup ~125 + 8 + 44 + 8 + 44 + 12 = 309. */
   --tbar-edge: 12px;
   --tbar-space: 8px;
   gap: var(--tbar-space);
@@ -113,8 +114,12 @@
    The drawer head keeps a flat 9.5px; it has 288px to play with. */
 .tbarSub { font-weight: 800; letter-spacing: 0.24em; text-transform: uppercase; color: var(--sky); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tbarRight { margin-left: auto; display: flex; align-items: center; gap: var(--tbar-space); }
+/* The logo stands off the burger (owner, 2026-12-03): 12px, the bar's edge, not the 8px gap — at 8px the burger and
+   the mark (whose own gap to the words is ~8.2px) read as one run. Passed only from MobileNav and the Overview's bar
+   (mobile-v2.module.css), never by .tbar's gap, so the + / bell spacing and the portal bar that shares .tbar stay. */
+.tbar .tbarLockup { margin-left: calc(var(--tbar-edge) - var(--tbar-space)); }
 /* The Complimentary plan's third control, "What's included in my plan" (components/v3/comp-welcome, 2026-11-24): the
-   320px budget closes with two buttons, a third needs about 383px with the wordmark at 375px (the gaps grow with the
+   320px budget closes with two buttons, a third needs about 387px with the wordmark at 375px (the gaps grow with the
    width). Under 390px the wordmark gives way and the mark stands alone (390px phones and up keep it). Keep in step with app/(mobile)/mobile-v2/mobile-v2.module.css. */
 @media (max-width: 389px) {
   .tbar:has([data-comp-plan-cta]) .tbarTxt { display: none; }
@@ -223,6 +228,10 @@
   color: var(--muted-light);
   user-select: none;
 }
+/* The first section (Work, or a limited role's first label) sits up under SmartHelp (owner, 2026-12-03): its 20px
+   on top of the scroller's own 10px left a 43px hole; 4px brings it to about the 24px between later sections.
+   .sbIndicator is the scroller's first div, so :first-child cannot reach it. Same rule in mobile-v2.module.css. */
+.sbScroll .sbIndicator + div > .sbSecLabel { padding-top: 4px; }
 /* Every nav item carries its own square outline — a drawn box per row.
    muted-faint so the ACTIVE item's ink plate + offset shadow still wins. */
 .sbScroll .sbLink {
@@ -276,19 +285,24 @@
   opacity: 1;
   transition: top 0.34s var(--ease-soft), height 0.34s var(--ease-soft);
 }
+/* THE ACCOUNT FOOT (owner, 2026-12-03): the links' 12px inset; the plate is the avatar, the name on one line and one
+   role line — "Owner · Platform admin" for a platform admin, never "Unlimited". The avatar stands under SmartHelp's
+   white square (the row's 7px left padding). Text column at 390px: 286 − 24 − 52 (gear + gap) − 13 − 32 − 8 = 157px;
+   OWNER · PLATFORM ADMIN at 10px/800/0.06em measures 152px. Same numbers in mobile-v2.module.css. */
 .sbFoot {
   flex-shrink: 0;
   border-top: var(--border);
-  padding: 12px 14px calc(12px + var(--safe-b));
+  padding: 12px 12px calc(12px + var(--safe-b));
   display: flex; align-items: center; gap: 8px;
 }
 .sbFoot .sbFootAcc {
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; gap: 8px;
   flex: 1; min-width: 0;
-  padding: 5px 8px;
-  /* transparent, not muted-faint: the drawer's nav ITEMS carry the drawn
-     boxes; boxing the account button too put a third frame in the footer. */
-  border: 1.5px solid transparent;
+  min-height: 44px;
+  padding: 6px 6px 6px 7px;
+  /* No frame: the drawer's nav ITEMS carry the drawn boxes; boxing the
+     account button too put a third frame in the footer. */
+  border: 0;
   border-radius: var(--radius);
   text-align: left;
 }
@@ -302,15 +316,25 @@
   font-size: 12px; font-weight: 900;
   flex-shrink: 0;
 }
-.sbFootTxt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.sbFootName { font-size: 14px; font-weight: 700; line-height: 1; }
-.sbFootUnlim { margin-top: 3px; color: var(--blueprint); }
-.sbFootRole {
-  font-size: 10px; font-weight: 800;
-  letter-spacing: 0.14em; text-transform: uppercase;
-  color: var(--muted-light);
-  line-height: 1;
+/* flex: 1 so the column is the plate's own width, never the text's guess at it — the role line's fit is measured
+   against it. The name keeps one line (ellipsis); 1.2 line height so overflow: hidden keeps its descenders. */
+.sbFootTxt { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.sbFootTxt .sbFootName {
+  font-size: 14px; font-weight: 700; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* One line, always: the role, then "· Platform admin" when it fits whole. A part that does not fit wraps onto a
+   second line the fixed height cuts off, so a narrow phone (320px) or a long role shows the role alone — never a
+   word cut short. The role itself ellipses only if it alone is too long. */
+.sbFootTxt .sbFootRole {
+  display: flex; flex-wrap: wrap; column-gap: 0.28em;
+  height: 1.2em; overflow: hidden;
+  font-size: 10px; font-weight: 800;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--muted-light);
+  line-height: 1.2;
+}
+.sbFootTxt .sbFootRole > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sbFoot .sbFootIc {
   width: 44px; height: 44px;
   display: flex; align-items: center; justify-content: center;
@@ -440,6 +464,7 @@
 .sbScroll [data-tone="cedar"] { --tone: var(--tool-deck); }
 .sbScroll [data-tone="olive"] { --tone: var(--tool-design); }
 .sbScroll [data-tone="walnut"] { --tone: var(--tool-wood); }
+.sbScroll [data-tone="lawn"] { --tone: var(--tool-lawn); }
 .sbScroll [data-tone="gold"] { --tone: var(--tool-project); }
 .sbScroll .sbLink.sbTool {
   display: grid; grid-template-columns: var(--nav-tool-size) minmax(0, 1fr) auto; align-items: center;

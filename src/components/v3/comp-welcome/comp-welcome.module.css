@@ -82,12 +82,13 @@
   .layer .scrim, .layer .box { transition: none; }
 }
 
-/* THE DESK TOP BAR'S BUTTON — beside Watch tutorials (blueprint-shell/topbar), the same 40px plate on the 2px ink border
-   and hard offset shadow, white so the orange Tutorials button stays the one orange thing in the bar. "My plan" under
-   1000px, the gift alone on a phone-width bar (the bar's own steps, dashboard-blueprint/blueprint.module.css). */
+/* THE DESK TOP BAR'S BUTTON — beside Watch tutorials (blueprint-shell/topbar), the same white 40px plate on the 2px ink
+   border and hard offset shadow; its blue icon square tells the two apart (Tutorials' is ink). The bar's own gap
+   between them, no margin of its own (owner, 2026-12-03). "My plan" under 1000px, the gift alone on a phone-width bar
+   (the bar's own steps, dashboard-blueprint/blueprint.module.css). */
 .cta.ctaDesk {
   display: inline-flex; align-items: center; gap: 10px; flex: none;
-  height: 40px; margin: 0 0 0 12px; padding: 0 16px 0 5px;
+  height: 40px; margin: 0; padding: 0 16px 0 5px;
   border: 2px solid var(--ink); border-radius: var(--r-sm); background: var(--paper-deep); color: var(--ink);
   box-shadow: 3px 3px 0 var(--ink); cursor: pointer;
   font-family: var(--font-sans); font-size: 12px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap;
@@ -104,7 +105,7 @@
   .cta.ctaShort { display: inline; }
 }
 @media (max-width: 860px) {
-  .cta.ctaDesk { height: 36px; margin: 0 0 0 8px; padding: 0 12px 0 4px; gap: 8px; font-size: 11px; box-shadow: 2px 2px 0 var(--ink); }
+  .cta.ctaDesk { height: 36px; padding: 0 12px 0 4px; gap: 8px; font-size: 11px; box-shadow: 2px 2px 0 var(--ink); }
   .cta.ctaIc { width: 24px; height: 24px; }
 }
 @media (max-width: 560px) {

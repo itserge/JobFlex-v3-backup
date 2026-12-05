@@ -99,7 +99,11 @@ export function AssistantRoot() {
     setPrefill(null);
     const back = openerRef.current;
     openerRef.current = null;
-    if (back?.isConnected) back.focus();
+    // A frame later: the corner plate that may have opened it (support-widget SupportFab) is hidden while the panel
+    // is up, and only back once the panel has gone.
+    window.requestAnimationFrame(() => {
+      if (back?.isConnected) back.focus();
+    });
   };
 
   if (!showing) return null;

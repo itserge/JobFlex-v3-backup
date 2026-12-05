@@ -17,11 +17,14 @@ import { Topbar } from "@/components/layout/Topbar";
 import { CommandK } from "@/components/layout/CommandK";
 import { PlanLimitDialog } from "@/components/billing/PlanLimitDialog";
 import { LeadOfferPopup } from "@/components/leads/LeadOfferPopup";
-import { MobileTabBar } from "@/components/layout/MobileTabBar";
 import { SupportWidget } from "@/components/v3/support-widget/support-widget";
+import { ClassicDeskBar, ClassicDeskOnly, ClassicHandheldBar } from "@/components/v3/responsive-shell/classic-handheld-bar";
+import type { NavIdentity } from "@/components/v3/blueprint-shell/nav-role";
+import { hiddenPagesFor } from "@/lib/earlyAccess";
+import { navViewFor } from "@/lib/navView";
 import { SessionProvider } from "@/components/providers/SessionProvider";
 import { getBadgeCounts } from "@/lib/badgeCounts";
-import { getNavLimitCounters } from "@/lib/navLimits";
+import { getNavLimitState } from "@/lib/navLimits";
 import { getPlanDisplayName } from "@/lib/planCatalogServer";
 import { DashboardAnnouncementDismiss } from "./announcement-dismiss";
 import { trialView } from "@/lib/cardlessTrial";
@@ -128,13 +131,31 @@ export default async function DashboardLayout({ children }: { children: React.Re
     }
   }
 
-  // Workers see a read-only slice — no create surfaces, so no quota counters.
-  const [badgeCounts, navLimits] = activeOrgId
+  // The quotas are read once, as the blueprint layout reads them (getNavLimitState): the counters for both menus,
+  // and whether the caps apply here at all for the phone drawer's "Owner · Platform admin". A failed read costs
+  // the pills, never the page.
+  const [badgeCounts, limitState] = activeOrgId
     ? await Promise.all([
         getBadgeCounts(activeOrgId, session.user.id, activeRole),
-        isWorker ? Promise.resolve({}) : getNavLimitCounters(activeOrgId),
+        getNavLimitState(activeOrgId).catch(() => null),
       ])
-    : [{}, {}];
+    : [{}, null];
+  // Workers see a read-only slice — no create surfaces, so no quota counters in the desk sidebar.
+  const navLimits = isWorker ? {} : (limitState?.counters ?? {});
+  // THE BLACK BAR ON A PHONE (owner, 2026-12-03; components/v3/responsive-shell/classic-handheld-bar): the drawer is
+  // told who is looking exactly as on the blueprint pages — the same role (a platform admin's seat never narrows it),
+  // name, hidden pages, and the menu's view from the one helper the blueprint layout asks (lib/navView) — so its rows,
+  // locks and badges match every other page. A failed read draws the plain menu for the role, never an error.
+  const handheldView =
+    activeOrgId && activeRole
+      ? await navViewFor({ organizationId: activeOrgId, role: activeRole, user: { id: session.user.id, email: session.user.email } }, lockedPages).catch(() => null)
+      : null;
+  const handheldIdentity: NavIdentity = {
+    role: activeRole,
+    name: session.user.name || session.user.email || "Account",
+    hidden: hiddenPagesFor(session.user.email),
+    view: handheldView?.view,
+  };
 
   // The sidebar's limit pill names the plan by its catalog name, never the slug.
   // An ended subscription is the Free plan (lib/freePlan).
@@ -164,13 +185,23 @@ export default async function DashboardLayout({ children }: { children: React.Re
           lockedHrefs={lockedPages ?? undefined}
         />
         <main className="flex-1 min-w-0 min-h-dvh pb-24">
-          <Topbar
-            user={{ name: session.user.name, email: session.user.email ?? "" }}
-            memberships={membershipItems}
-            plan={planName}
-            isWorker={isWorker}
-            limited={isLimited}
+          {/* At ≤768px the black MobileNav, the bar every phone page wears (owner, 2026-12-03); above it nothing. */}
+          <ClassicHandheldBar
+            identity={handheldIdentity}
+            badges={badgeCounts}
+            locked={lockedPages ?? undefined}
+            limits={limitState?.counters}
+            limitsExempt={limitState?.exempt ?? false}
           />
+          <ClassicDeskBar>
+            <Topbar
+              user={{ name: session.user.name, email: session.user.email ?? "" }}
+              memberships={membershipItems}
+              plan={planName}
+              isWorker={isWorker}
+              limited={isLimited}
+            />
+          </ClassicDeskBar>
           <div className="px-6 lg:px-10 py-8 max-w-[1400px] mx-auto pb-24 md:pb-8">
             {showTrial && activeOrgId && <TrialRibbon view={showTrial} isOwner={activeRole === "OWNER"} orgId={activeOrgId} />}
             {/* A declined renewal Stripe is retrying (components/v3/payment-ribbon). */}
@@ -208,13 +239,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
             only, so ~50 routes had no Help control at all — every billing and
             settings surface among them, which is where the composer's Billing
             and Account categories point. Its launchers: the floating plate
-            above 860px, the topbar button between 768 and 860, and the tab
-            bar's More drawer below 768, where this group's bottom-right corner
-            already belongs to the create button and the tab bar. */}
-        <SupportWidget signedIn />
-        <div className="md:hidden">
-          <MobileTabBar role={activeRole} badges={badgeCounts} lockedHrefs={lockedPages ?? undefined} />
-        </div>
+            above 860px and the topbar button between 769 and 860. At ≤768px
+            the black bar's MobileNav brings its own composer, so this one is
+            the desk's only — two would both answer one Help tap. The paper
+            bottom tab bar that used to stand here on a phone is gone (owner,
+            2026-12-03): the black bar replaced it. */}
+        <ClassicDeskOnly>
+          <SupportWidget signedIn />
+        </ClassicDeskOnly>
       </div>
     </SessionProvider>
   );

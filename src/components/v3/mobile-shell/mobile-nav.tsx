@@ -90,6 +90,19 @@ function roleTitle(role: string | null): string {
   return role.charAt(0) + role.slice(1).toLowerCase();
 }
 
+/** The account plate's one role line (owner, 2026-12-03): the role, then "· Platform admin" for a platform admin in
+ *  their own organization — never "Unlimited", never "Admin" alone (ADMIN is a real seat). The CSS drops the second
+ *  part whole when the line cannot hold it. Same line in app/(mobile)/mobile-v2/mobile-dashboard.tsx. */
+function FootRole({ role, platformAdmin }: { role: string; platformAdmin: boolean }) {
+  if (!role && !platformAdmin) return null;
+  return (
+    <span className={styles.sbFootRole}>
+      {role ? <span>{role}</span> : null}
+      {platformAdmin ? <span>{role ? "· " : ""}Platform admin</span> : null}
+    </span>
+  );
+}
+
 /** The pill's spoken copy: what the number counts and when it resets — the
  *  desktop sidebar's hover tooltip, as the tap/long-press title here. */
 function quotaTip(q: NavLimit): string {
@@ -342,11 +355,14 @@ export function MobileNav() {
 
       {/* The support composer, mounted for the same reason and in the same slot
           as the picker: it is on every handheld surface, so it belongs beside
-          the nav rather than in any one page. Its LAUNCHER is the topbar
-          button below — nothing floats at this width.
+          the nav rather than in any one page. Its LAUNCHER is the plate it
+          brings to the bottom-right corner. `dial`: for those who have the AI
+          Operator that plate is the Operator's (owner, 2026-12-03), and on a
+          phone this host's dial button below is it — one Operator control in
+          the corner, not two.
           `accountName` is empty on the standalone /mobile-*-v2 review URLs,
           which have no session and no NavRoleProvider. */}
-      <SupportWidget signedIn={signedIn} />
+      <SupportWidget signedIn={signedIn} dial />
       {/* The AI Operator's dial button (components/v3/assistant/operator-fab, 2026-11-05): on every phone page. */}
       <OperatorFab />
 
@@ -363,7 +379,7 @@ export function MobileNav() {
           <Icon id="i-menu" />
         </button>
         {/* The JobFlex lockup (components/brand/BrandLockup): the mark sized from the two lines beside it. */}
-        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" className={styles.tbarLockup} markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
         <div className={styles.tbarRight}>
           {/* New Estimate — the handheld twin of the desktop topbar's button,
               and the only way onto the estimator picker from a phone. An icon
@@ -506,8 +522,7 @@ export function MobileNav() {
               <span className={styles.sbFootAv}>{monogram(accountName || "Account")}</span>
               <span className={styles.sbFootTxt}>
                 <span className={styles.sbFootName}>{accountName || "Account"}</span>
-                <span className={styles.sbFootRole}>{roleTitle(role)}</span>
-                {limitsExempt ? <span className={`${styles.sbFootRole} ${styles.sbFootUnlim}`}>Unlimited · platform admin</span> : null}
+                <FootRole role={roleTitle(role)} platformAdmin={limitsExempt} />
               </span>
             </Link>
           ) : (
@@ -515,8 +530,7 @@ export function MobileNav() {
               <span className={styles.sbFootAv}>{monogram(accountName || "Account")}</span>
               <span className={styles.sbFootTxt}>
                 <span className={styles.sbFootName}>{accountName || "Account"}</span>
-                <span className={styles.sbFootRole}>{roleTitle(role)}</span>
-                {limitsExempt ? <span className={`${styles.sbFootRole} ${styles.sbFootUnlim}`}>Unlimited · platform admin</span> : null}
+                <FootRole role={roleTitle(role)} platformAdmin={limitsExempt} />
               </span>
             </div>
           )}

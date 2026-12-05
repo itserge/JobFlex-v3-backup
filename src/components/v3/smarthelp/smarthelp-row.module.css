@@ -11,8 +11,12 @@
 .wrap.blueprint {
   margin: 4px 12px 10px;
 }
+/* The phone drawers (owner, 2026-12-03): 12px under the ink head and the links' own 12px inset, so the block is
+   exactly as wide as the rows under it. The drawer does not clip, so the right shadow room goes and the 3px accent
+   shadow falls into the margin. After .wrap.wrap on purpose: same specificity, the later padding wins. */
 .wrap.drawer {
-  margin: 4px 14px 10px;
+  margin: 12px 12px 10px;
+  padding: 0 0 3px;
 }
 .wrap.more {
   margin: 0 0 8px;

@@ -51,7 +51,7 @@ export type NavItem = {
   topbar?: boolean;
 };
 /** The tool colours (globals.css `--tool-*`, mapped by `[data-tone]`). One per tool. */
-export type ToolTone = "violet" | "blue" | "spruce" | "berry" | "teal" | "cedar" | "navy" | "olive" | "gold" | "walnut";
+export type ToolTone = "violet" | "blue" | "spruce" | "berry" | "teal" | "cedar" | "navy" | "olive" | "gold" | "walnut" | "lawn";
 /** `short`: the name the desk sidebar's tool row prints when the full one would
  *  not fit beside its "Soon" tag and subpage button (2026-10-16: "Deck"; none since 2026-10-22). */
 export type NavTool = { tone: ToolTone; short?: string };
@@ -83,12 +83,14 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     // REMODELING (owner, 2026-11-04: "get the projects in our sidebar presented and highlighted, so contractors
     // understand it's for remodelers — a separate system where you run a big project with lots of estimates").
-    // Projects leaves Work for a bay of its own, drawn like the estimating tools: one hub, its own colour.
-    // CONSTRUCTION since 2026-11-09: Projects opens three workspaces — New Home Builder, Remodeler, Job Projects
-    // (lib/projectSpaces) — so the bay is named for all three.
+    // Projects leaves Work for a section of its own. CONSTRUCTION since 2026-11-09: Projects opens three workspaces —
+    // New Home Builder, Remodeler, Job Projects (lib/projectSpaces) — so the section is named for all three.
+    // AN ORDINARY ROW since owner, 2026-12-03: the plain line folder like every other row — no `tool`, so no gold
+    // square and no bay of its own, on the desk and in both drawers; the section spaces like Work and Delivery.
+    // (`--tool-project` and the "gold" tone stay defined, unused.)
     label: "Construction",
     items: [
-      { label: "Projects", icon: "i-folder", href: "/dashboard/projects", tool: { tone: "gold" } },
+      { label: "Projects", icon: "i-folder", href: "/dashboard/projects" },
       // The subcontractors plan, part 1 (2026-11-08): the company's directory of subs and every quote across its
       // projects, beside Projects — the pages a project's Subcontractors section opens out onto.
       { label: "Subcontractors", icon: "i-users", href: "/dashboard/subcontractors" },
@@ -130,7 +132,8 @@ export const NAV_SECTIONS: NavSection[] = [
       // service priced by the crew's time — on sale since 2026-11-20 (a tool of the new plans); drawn only for the accounts lib/lawn/access opens (`preview` = "only where the layout lists it").
       // Named "Yard and Lawn Works" since 2026-11-20 (owner: "let's rename lawn estimator for Yard and Lawn Works" — it
       // prices gravel, pressure washing and roofs now, not only lawns). The address stays /dashboard/lawn-estimator.
-      { label: "Yard and Lawn Works", icon: "i-leaf", href: "/dashboard/lawn-estimator", tool: { tone: "spruce" }, preview: true },
+      // Its own green since owner, 2026-12-03 (`--tool-lawn`, tone "lawn") — it wore Fence's spruce.
+      { label: "Yard and Lawn Works", icon: "i-leaf", href: "/dashboard/lawn-estimator", tool: { tone: "lawn" }, preview: true },
       // Each estimator folds its own inventory under it (owner, 2026-10-10:
       // "a roofer doesn't have to see the other inventories"). The three
       // shared one page with a trade switch from 2026-09-29; before that they
@@ -238,8 +241,8 @@ export const NAV_SECTIONS: NavSection[] = [
     // TUTORIALS (owner, 2026-11-11: "add tutorials in a sidebar on the bottom"): the videos that walk through each
     // tool, for every role and every workspace. The page puts the viewer's own tools first (components/v3/tutorials).
     // Moved to the top bar the same day (owner: "move tutorial button … on the tab … different color, to attract, to
-    // watch"): an orange "Watch tutorials" button between the search and New Estimate. `topbar` keeps the row out of
-    // the desk sidebar only — the phone drawer and the palette still list it.
+    // watch"): a "Watch tutorials" button, since owner, 2026-12-03 a neutral white plate right beside the search.
+    // `topbar` keeps the row out of the desk sidebar only — the phone drawer and the palette still list it.
     label: "Learn",
     items: [{ label: "Tutorials", icon: "i-learn", href: "/dashboard/tutorials", topbar: true }],
   },
@@ -382,6 +385,12 @@ for (const section of NAV_SECTIONS) {
   for (const item of section.items) {
     if (item.href !== "#") ITEM_BY_HREF[item.href] = item;
   }
+}
+
+/** The master map's row for an address — its icon and tool tone. The New estimate picker draws each estimator's
+ *  card from its sidebar row (owner, 2026-12-03), so the two cannot drift apart. */
+export function navItemByHref(href: string): NavItem | undefined {
+  return ITEM_BY_HREF[href];
 }
 
 /**

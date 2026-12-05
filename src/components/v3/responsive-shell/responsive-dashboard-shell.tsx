@@ -234,6 +234,12 @@ const PAGE_OWNED_STATIC = new Set([
   // page's read of the viewer's own tickets (app/dashboard/support/support-responsive.tsx);
   // the handheld build brings BlueprintHandheldFrame as its chrome.
   "/dashboard/support",
+  // The Smart CRM's Inbox and Pipeline (2026-11-08): each page's own switch (inbox-viewport-switch,
+  // pipeline-viewport-switch) already draws MobileNav at ≤768px over a fixed shell — but until these entries
+  // (2026-12-03) the desk shell stayed mounted underneath it, its sidebar links in the tab order, a second
+  // support composer beside MobileNav's, and its paint unhidden before hydration.
+  "/dashboard/inbox",
+  "/dashboard/pipeline",
 ]);
 
 /** Mapped handheld surfaces that do NOT render <MobileNav />.
@@ -333,7 +339,40 @@ const BLUEPRINT_HANDHELD = new Set([
   "/dashboard/wood-studio",
   // Business Advisor (2026-11-23, an internal test): one responsive page, everything in one column at <=768px.
   "/dashboard/advisor",
+  // THE 2026-12-03 SWEEP (owner: every page a phone reaches wears the black bar). Each of these fell through to the
+  // desk shell at every width — its topbar with the search clipped, no drawer the thumb can reach — though each page
+  // already reads at 390px. The page is kept; the frame gives it the bar.
+  // The clients book's Import (linked from the handheld clients list): import.css has its own ≤768px layer.
+  "/dashboard/clients/import",
+  // The company's subcontractors and quotes (drawer rows, and the subs section's own links): phone-built cards.
+  "/dashboard/subcontractors",
+  "/dashboard/quotes",
+  // HVAC's equipment catalog, under its estimator — the estimator and its other two pages are framed above.
+  "/dashboard/hvac-estimator/catalog",
+  // The Deck Studio's inventory, the one trade inventory the list above missed (the frame gives it the Jobs sheet).
+  "/dashboard/deck-estimator/inventory",
+  // Yard and Lawn Works and its two pages. The desk page in the frame, not /mobile-lawn-estimator-v1: that build is
+  // an older cut of the estimator (brush labels, no drawn shapes) with no way to open a proposal again (?proposal=)
+  // or start from a client (?client=), and giving it those would mean new estimator logic, not a wiring. The desk
+  // page's lawn.module.css carries its own narrow rules (one column, the map at 62vh).
+  "/dashboard/lawn-estimator",
+  "/dashboard/lawn-estimator/clients",
+  "/dashboard/lawn-estimator/routes",
+  // The card-less trial's card step (TrialSheet): one column; the bar does not compete with its card button.
+  "/dashboard/trial",
+  // The Home Design Studio and its inventory (an admin test, lib/design/access): the 3D on top at a fixed height.
+  "/dashboard/design-studio",
+  "/dashboard/design-studio/inventory",
 ]);
+
+/** The frame for DYNAMIC routes the set above cannot list (2026-12-03): a lead's record (linked from the handheld
+ *  leads list, the calendar's event sheet and the AI desk), a visit (linked from the handheld calendar), and a
+ *  project's Subcontractors section (linked from the handheld project page). Anchored, so only these shapes match:
+ *  /dashboard/leads/<id>, /dashboard/visits/<id>, /dashboard/projects/<id>/subs. /dashboard/leads/kanban matches the
+ *  first shape but lives in the (dashboard) route group, a different layout that never mounts this shell (it wears
+ *  the classic tree's own black bar), so the match is inert — the same reasoning as PAGE_OWNED_HANDHELD's note. A
+ *  future blueprint /dashboard/leads/<static> page would be framed by it; that is the intended default. */
+const BLUEPRINT_HANDHELD_PATTERN = /^\/dashboard\/(?:leads|visits)\/[^/]+$|^\/dashboard\/projects\/[^/]+\/subs$/;
 
 export function ResponsiveDashboardShell({
   children,
@@ -464,7 +503,7 @@ export function ResponsiveDashboardShell({
       </NavRoleProvider>
     );
   }
-  if (isHandheld && BLUEPRINT_HANDHELD.has(pathname ?? "")) {
+  if (isHandheld && (BLUEPRINT_HANDHELD.has(pathname ?? "") || BLUEPRINT_HANDHELD_PATTERN.test(pathname ?? ""))) {
     return (
       <NavRoleProvider identity={identity} badges={badges} locked={locked} limits={limits} limitsExempt={limitsExempt}>
         <BlueprintHandheldFrame>
@@ -487,6 +526,7 @@ export function ResponsiveDashboardShell({
   const switchable =
     Boolean(Handheld) ||
     BLUEPRINT_HANDHELD.has(pathname ?? "") ||
+    BLUEPRINT_HANDHELD_PATTERN.test(pathname ?? "") ||
     PAGE_OWNED_STATIC.has(pathname ?? "") ||
     PAGE_OWNED_HANDHELD.test(pathname ?? "");
   const desk = (

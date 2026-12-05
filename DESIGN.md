@@ -16,7 +16,9 @@ The current Blueprint is a crisp engineering sheet: drafting-paper background,
 white surfaces, ink frames, strong uppercase headings and restrained blue
 actions. Structure comes from alignment, spacing and continuous rules.
 No soft SaaS cards, rounded pills, glass, gradients, blurred shadows, grain
-over text, ornamental drawing numbers or decorative metrics.
+over text, ornamental drawing numbers or decorative metrics. The one blurred
+backdrop is the bell's dim on a phone (owner, 2026-12-03; see the bell's
+panel below).
 
 ## Authority and working examples
 
@@ -72,14 +74,24 @@ ordinary rows): the sidebar's Estimating tools, desk and drawer, give each
 tool one colour from `--tool-smart`, `--tool-plan`, `--tool-roof`,
 `--tool-fence`, `--tool-video`, `--tool-hvac`, `--tool-deck` (globals.css);
 Wood Studio (2026-11-20, an admin test) wears `--tool-wood`, a walnut brown
-(tone `walnut`, icon `i-wood`: a board with its grain).
+(tone `walnut`, icon `i-wood`: a board with its grain). Yard and Lawn Works
+(owner, 2026-12-03) wears `--tool-lawn`, its own grass green (tone `lawn`,
+icon `i-leaf`) — it shared Fence's spruce, and the two sat side by side.
+Only tools wear the square. Projects is an ordinary row (owner, 2026-12-03,
+undoing the 2026-11-04 gold square for remodelers): the plain line folder
+`i-folder` under the Construction label beside Subcontractors and Quotes, on
+the desk and in both drawers, the section spaced like Work and Delivery;
+`--tool-project` stays defined, unused. A desk row's unread count stands at
+the row's right edge — its 11px padding, the icon's inset mirrored — with no
+empty chevron column after it (owner, 2026-12-03); the folded rail stays
+count-free, its hover label says "Leads · 3 new".
 A tool row is one line: a white icon square in an ink frame on a hard offset
 shadow in the tool's colour, the square filled with that colour while the
 tool is open; then the name (no caption under it), "Soon" beside it when it
 is coming. The tools sit in one bay with no frame and no grid. A subpage
 toggle is a small white square in a 1.5px ink frame with a down arrow (up
 when open); a subpage row (an inventory) has the same ink, size and weight
-as the rows above it, indented on a guide line. The one other reader of
+as the rows above it, indented on a guide line. One other reader of
 `--tool-*` (owner, 2026-10-18) is the cancel window "Before you go"
 ([FreeSwitch](src/components/billing/FreeSwitch.tsx)): a band of hard-edged
 tool-colour segments across the top of the box; the company's own numbers
@@ -99,10 +111,34 @@ hairline-framed list, 44px rows, the picked row on `--accent-soft`, the
 confirm button off with a one-line hint until a reason is ticked. Owner rule
 (2026-10-18): no shadow or offset behind a coloured square or dot, and none
 on number tiles — flat colour only.
+The New estimate picker is the third reader (owner, 2026-12-03, replacing the
+mockup's blueprint drawings, which read as one blue noise;
+[estimator-picker](src/components/v3/estimators-blueprint/estimator-picker.tsx)):
+each card is its tool's sidebar icon, white on a flat square of its tool
+colour, a 5px top edge in the same colour (4px on a phone), the name and its
+method line — Manual, with no sidebar row, wears `--ink`. Pointed at, the card
+lifts onto a 4px offset in its colour; the square stays flat. Two cards to a
+row on a phone. On a desk: up to four cards go two across in a 640px box
+(exactly three go three across); more go three or four across, whichever
+leaves the shorter last row, and three at most below 1101px; never a
+stretched card. Every estimator the sidebar draws for that
+person is a card, by the sidebar's own rule (Design Studio, Wood Studio, Yard
+and Lawn Works only where their rows are listed); Wood Studio files nothing, so
+it is left out when the picker is opened from a client or a project.
 The handheld drawer folds each estimator's inventory the same way (2026-10-17).
 Owner refinement (2026-10-18): Automation precedes Money. Estimator links use
 32px icon squares and 13px names, shifted slightly left; section labels retain
 their existing position and size. Drawer targets remain at least 44px.
+Owner, 2026-12-03 (both drawers, MobileNav's and the Overview's own): SmartHelp
+stands 12px under the ink head and takes the links' 12px inset, as do the AI
+Operator row, the tour chip and the Upgrade card — one width down the drawer,
+SmartHelp's accent shadow overhanging. The first section label (Work) sits 4px
+into the scroller, not 20px, so it reads close under SmartHelp. The account foot
+keeps the same inset: the two-letter avatar under SmartHelp's white square, the
+name on one line, one role line in caps. A platform admin's reads "Owner ·
+Platform admin" — never "Unlimited", never "Admin" alone (ADMIN is a seat); a
+line too narrow for it (a 320px phone, a long role) shows the role alone. The
+desk sidebar says the same words, "Platform admin" under the role.
 A third (owner, 2026-11-20: "lots of button pages … hard to find button
 because all in one color black and white, make smart"): the platform
 console's sidebar (/admin) colours every row by the KIND of page it opens,
@@ -387,6 +423,33 @@ monthly" is one 12px line (weight 600) under the price.
   stage Mark paid green, Send invoice blue, Remind amber. Sales reps and
   estimators see the stages and what is left, never the billing buttons.
   Phone: the same pieces inside the card, every action 44px.
+- The Overview's Lead Flow board folds each stage column (owner, 2026-12-03;
+  [blueprint-behavior.ts](src/components/v3/dashboard-blueprint/blueprint-behavior.ts),
+  the phone's rail in
+  [mobile-dashboard.tsx](src/app/(mobile)/mobile-v2/mobile-dashboard.tsx)).
+  A column shows its first five leads; its head still counts them all. Under
+  the last shown card sits the Overview's own foot button, full width —
+  "Load more" with a down chevron, five more a tap; once all are out it reads
+  "Show less" (the chevron turned up) and folds back to five, bringing the
+  column's head back on screen. Five or fewer: no button. The chevron never
+  flies off like the arrows. A lead dropped on the desk, moved from the
+  phone's stage sheet, or sent back by a refused move lands right after the
+  last shown card, never behind the fold. It reveals only what the page
+  holds (the newest 60); Open leads is the whole list. The Leads page board
+  is unchanged.
+- The top bars (owner, 2026-12-03;
+  [topbar](src/components/v3/blueprint-shell/topbar.tsx),
+  [mobile-nav](src/components/v3/mobile-shell/mobile-nav.module.css)).
+  Desk: "Watch tutorials" stands straight after the search, one bar gap away;
+  New Estimate and the bell keep the right. It is neutral — a white plate in
+  the 2px ink frame with its 3px ink offset, ink caps, a 26px ink square with
+  a white glyph; no orange anywhere. Hover takes the paper colour; on the
+  Tutorials page it is pressed in (the offset dropped). The Complimentary
+  plan's "What's included in my plan" stays beside it, the same white plate
+  with its blue square, one bar gap apart. Phone: in both handheld bars (the
+  shared one and the Overview's own) the JobFlex lockup stands 12px off the
+  burger — the bar's edge, not its 8px gap — so burger and logo no longer
+  read as one run; the controls keep 8px.
 - The first-estimate tour (owner's brief, 2026-10-26;
   [onboarding-tour](src/components/v3/onboarding-tour/onboarding-tour.tsx)):
   the lit element gets a 2px ink frame with a white hairline outside it and
@@ -417,13 +480,34 @@ monthly" is one 12px line (weight 600) under the price.
   shadow, nothing dimmed. Folded (Show me below the desk, Open on a phone) it
   is a 44px ink "Back to SmartHelp" bar at the top middle of the screen — the
   corners are the menu and Help, the foot is the tab bar and create button.
+- The bell's panel (owner, 2026-12-03;
+  [notification-bell](src/components/v3/blueprint-shell/notification-bell.tsx)).
+  The head reads NOTIFICATIONS in the sheets' title — 15px 900 ink caps — at
+  every width. Phone: the panel hangs under the bar, full width less 12px a
+  side, and the whole screen behind it, bar included, takes the sheets' scrim
+  (`--msheet-scrim`) blurred by `--msheet-scrim-blur` — the one blurred
+  backdrop in the Blueprint, the bell's alone. A 44px × in a 1.5px hair frame
+  stands at the head's right; ×, a tap on the dim or Escape closes it and
+  focus goes back to the bell. Desk: the same head on the anchored dropdown,
+  no dim, no ×.
 - The AI Operator — called the Assistant until the owner renamed it on 2026-11-05 (2026-11-04, shown to the owner for approval;
   [assistant](src/components/v3/assistant/assistant.module.css)). Its row sits
   right under SmartHelp in every nav, and SmartHelp stays the one filled row:
   white in a 1.5px ink frame, a blue square holding Lucide AudioLines in white,
   ink 800 "AI Operator", a square "NEW" tag framed in blue; no shadow, the hover a
   light blueprint fill; the folded rail shows the square alone; hidden for the
-  field crew. The desk panel is SmartHelp's geometry (380px beside the page at
+  field crew. The corner plate (owner, 2026-12-03;
+  [support-widget](src/components/v3/support-widget/support-widget.tsx)): for
+  those the Operator is open to, the bottom-right Support plate is the
+  Operator's — the same plate, frame, offset shadow and place, filled `--accent`
+  with AudioLines in white, widening on hover to "AI OPERATOR" on `--accent-ink`.
+  Desk: it opens the panel, as the row does, and steps out while the panel is
+  up. Phone: it goes to their Operator page; where the dial button is drawn the
+  dial is the corner's one Operator control. Their Support is SmartHelp's "Ask a
+  person". Until the answer is in it is the Support plate, shown at once, so
+  everyone without the Operator keeps the Support plate exactly as it was; only
+  an Operator person sees it turn into the Operator's plate.
+  The desk panel is SmartHelp's geometry (380px beside the page at
   ≥1024, over it at 769–1023, the two never open together) with a `--paper`
   head ruled in 2px ink. A phone has no sheet: the rows go to the page
   `/mobile-assistant-v1` — the handheld chrome, a `--paper` head (36px blue
@@ -1437,6 +1521,19 @@ and foot padding, scrim, safe area — from the `--msheet-*` table in
 `globals.css`. Its body scrolls; its foot stays on screen above the home
 indicator. Page-root resets step around nested components (`data-mnav`,
 `data-nest`). Details and the guard check: [mobile notes](docs/design/mobile.md).
+
+Every page a phone reaches wears the black bar (owner, 2026-12-03): the ink
+MobileNav top bar — burger, lockup, +, bell — and its drawer, with the same
+rows, locks and badges everywhere ([lib/navView](src/lib/navView.ts) is the one
+read of the menu's tool rows). A blueprint page with no handheld build of its
+own gets it from the frame ([BlueprintHandheldFrame](src/components/v3/responsive-shell/blueprint-handheld-frame.tsx)).
+The classic pages (settings sub-pages, the CRM / Financials / Company tabs,
+hire, a client's or worker's record, the legacy estimators) get it from one
+mount in their layout ([classic-handheld-bar](src/components/v3/responsive-shell/classic-handheld-bar.tsx)):
+the bar sticks to the top while the page scrolls, and the old paper bottom tab
+bar and its New job / Create proposal button are gone from phones — + is the
+way to a new estimate. Above 768px those pages are unchanged. Not the admin
+console, /trade-services or the design labs.
 
 Long names must wrap or have an accessible way to view the full value. Use
 `min-width: 0` on flex/grid children and `overflow-wrap: anywhere` where needed.

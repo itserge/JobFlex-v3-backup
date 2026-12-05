@@ -164,8 +164,9 @@
    TOPBAR
    ============================================================ */
 .tbar {
-  /* 12px edges, one 8px gap between neighbours — the shared bar's geometry
-     (mobile-shell/mobile-nav.module.css, THE BAR'S OWN GEOMETRY). */
+  /* 12px edges, one 8px gap between neighbours, 12px burger → lockup
+     (.tbarLockup) — the shared bar's geometry (mobile-shell/mobile-nav.module.css,
+     THE BAR'S OWN GEOMETRY). */
   --tbar-edge: 12px;
   --tbar-space: 8px;
   /* The lockup's text (components/brand/BrandLockup sizes the mark from it). */
@@ -234,8 +235,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The logo stands off the burger (owner, 2026-12-03): 12px, the bar's edge, not the 8px gap. Same rule as
+   mobile-shell/mobile-nav.module.css .tbarLockup; keep the two in step. */
+.tbar .tbarLockup {
+  margin-left: calc(var(--tbar-edge) - var(--tbar-space));
+}
 /* The Complimentary plan's third control, "What's included in my plan" (components/v3/comp-welcome, 2026-11-24): the
-   budget above closes with two buttons, a third needs about 383px with the wordmark at 375px (the gaps grow with the
+   budget above closes with two buttons, a third needs about 387px with the wordmark at 375px (the gaps grow with the
    width). Under 390px the wordmark gives way and the mark stands alone (390px phones and up keep it). Keep in step with mobile-shell/mobile-nav.module.css. */
 @media (max-width: 389px) {
   .tbar:has([data-comp-plan-cta]) .tbarTxt { display: none; }
@@ -1369,6 +1375,30 @@
   font-weight: 500;
   color: var(--muted-light);
 }
+/* The column's foot: "Load more" / "Show less" (owner, 2026-12-03) — the
+   Overview's own foot button, 44px tall, full width. A column with a foot
+   stops stretching its cards, so the button sits right under the last shown
+   card, not at the bottom of a column the rail stretched to a longer one. */
+.stageCards:has(+ .stageFoot) {
+  flex: 0 0 auto;
+}
+.stageFoot {
+  padding: 0 10px 10px;
+}
+.stageFoot .cardFootBtn {
+  margin-top: 0;
+  width: 100%;
+  padding: 0 12px;
+}
+/* A chevron says which way the column goes; it does not fly off like the
+   "go somewhere" arrows (.cardFootBtn:active .ic above). */
+.stageMore:active .ic {
+  transform: none;
+}
+.stageMore[data-fold="less"] .ic,
+.stageMore[data-fold="less"]:active .ic {
+  transform: rotate(180deg);
+}
 @keyframes leadLand {
   0% {
     opacity: 0;
@@ -1603,6 +1633,11 @@
   color: var(--muted-light);
   user-select: none;
 }
+/* The first section sits up under SmartHelp (owner, 2026-12-03): 4px, not 20px, on top of the scroller's own 10px.
+   .sbIndicator is the scroller's first div. Same rule in mobile-shell/mobile-nav.module.css. */
+.sbScroll .sbIndicator + div > .sbSecLabel {
+  padding-top: 4px;
+}
 /* Every nav item carries its own square outline — a drawn box per row, the
    way a legend is boxed on a drawing. Kept at muted-faint so the ACTIVE
    item's solid-ink plate + offset shadow still clearly wins. */
@@ -1660,22 +1695,26 @@
   opacity: 1;
   transition: top 0.34s var(--ease-soft), height 0.34s var(--ease-soft);
 }
+/* THE ACCOUNT FOOT (owner, 2026-12-03) — the MobileNav drawer's, number for number (mobile-shell/mobile-nav.module.css,
+   THE ACCOUNT FOOT): the links' 12px inset, the avatar under SmartHelp's white square, the name on one line and one
+   role line, "Owner · Platform admin" for a platform admin and never "Unlimited". */
 .sbFoot {
   flex-shrink: 0;
   border-top: var(--border);
-  padding: 12px 14px calc(12px + var(--safe-b));
+  padding: 12px 12px calc(12px + var(--safe-b));
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.sbFootAcc {
+.sbFoot .sbFootAcc {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
-  border: 1.5px solid transparent;
+  min-height: 44px;
+  padding: 6px 6px 6px 7px;
+  border: 0;
   border-radius: var(--radius);
   text-align: left;
 }
@@ -1696,23 +1735,38 @@
 .sbFootTxt {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  flex: 1;
   min-width: 0;
 }
-.sbFootName {
-  font-size: 13px;
+.sbFootTxt .sbFootName {
+  font-size: 14px;
   font-weight: 700;
   color: var(--ink);
-  line-height: 1;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.sbFootUnlim { margin-top: 3px; color: var(--blueprint); }
-.sbFootRole {
-  font-size: 9.5px;
+/* One line: the role, then "· Platform admin" when it fits whole; what does not fit wraps under the cut. */
+.sbFootTxt .sbFootRole {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.28em;
+  height: 1.2em;
+  overflow: hidden;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted-light);
-  line-height: 1;
+  line-height: 1.2;
+}
+.sbFootTxt .sbFootRole > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sbFootIc {
   width: 44px;
@@ -2067,6 +2121,7 @@
 .sbScroll [data-tone="cedar"] { --tone: var(--tool-deck); }
 .sbScroll [data-tone="olive"] { --tone: var(--tool-design); }
 .sbScroll [data-tone="walnut"] { --tone: var(--tool-wood); }
+.sbScroll [data-tone="lawn"] { --tone: var(--tool-lawn); }
 .sbScroll [data-tone="gold"] { --tone: var(--tool-project); }
 .sbScroll .sbLink.sbTool {
   display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; align-items: center;

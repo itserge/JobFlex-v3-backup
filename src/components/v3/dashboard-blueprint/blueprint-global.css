@@ -610,7 +610,6 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb-parent { position: relative; }
 /* Submenu controls are separate from navigation, with a full touch target. */
 .jf-blueprint .sb-parent .sb-link { min-height: 44px; padding-right: 48px; }
-.jf-blueprint .sb-parent .sb-slot-c { display: none; }
 .jf-blueprint .sb-parent .sb-slot-b:empty { display: none; }
 /* An empty badge slot gives its room back to the name (2026-10-16: "Blueprint estimator" was cut off). Badges
    that do draw still stand in one column: the slot holding one keeps its width. */
@@ -748,6 +747,7 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb [data-tone="cedar"] { --tone: var(--tool-deck); }
 .jf-blueprint .sb [data-tone="olive"] { --tone: var(--tool-design); }
 .jf-blueprint .sb [data-tone="walnut"] { --tone: var(--tool-wood); }
+.jf-blueprint .sb [data-tone="lawn"] { --tone: var(--tool-lawn); }
 .jf-blueprint .sb [data-tone="gold"] { --tone: var(--tool-project); }
 
 /* The bay. Not positioned on purpose: the plate sums offsets up through
@@ -775,7 +775,7 @@ body:has(.jf-blueprint) {
 .jf-blueprint .sb .sb-bay .sb-parent .sb-link.sb-tool { padding-right: 34px; }
 .jf-blueprint .sb .sb-bay .sb-parent .sb-link.sb-tool .sb-slot-b { margin-right: 11px; }
 .jf-blueprint .sb .sb-bay .sb-tool .sb-slot-b { min-width: 0; margin-left: 0; padding-left: 0; }
-.jf-blueprint .sb .sb-bay .sb-tool .sb-slot-b:empty, .jf-blueprint .sb .sb-bay .sb-tool .sb-slot-c { display: none; }
+.jf-blueprint .sb .sb-bay .sb-tool .sb-slot-b:empty { display: none; }
 
 .jf-blueprint .sb .sb-bay .sb-tile {
   width: var(--nav-tool-size); height: var(--nav-tool-size);

@@ -150,10 +150,10 @@ export function Sidebar({
   const [folds, setFolds] = useState<Record<string, boolean>>({});
   const isOpen = (item: NavItem) => folds[item.href] ?? (active === item.href || !!item.children?.some((c) => c.href === active));
   // One row grammar for every item (owner, 2026-09-21): icon · label · a
-  // badge slot · a chevron slot. Both slots are reserved whether or not they
-  // hold anything, so the badges of different rows stand in one column and
-  // the chevrons in theirs; a child row (an inventory) is indented instead and
-  // has no chevron slot of its own.
+  // badge slot, so the badges of different rows stand in one column; a child
+  // row (an inventory) is indented instead. The reserved chevron slot after
+  // the badge is gone (owner, 2026-12-03): it held nothing and kept the count
+  // 28px in from the row's right edge — a row that folds has .sb-fold-btn.
   const renderRow = (item: NavItem, child = false) => {
     const quota = limits[item.href] ? quotaPill(limits[item.href]) : null;
     // THE PLATE STAYS ON THE ESTIMATOR (owner, 2026-10-10: the inventory row
@@ -184,7 +184,6 @@ export function Sidebar({
                   </svg>
                   <span className="sb-lbl">{item.label}</span>
                   <span className="sb-slot sb-slot-b" />
-                  {!child && <span className="sb-slot sb-slot-c" />}
                 </a>
               ) : (
                 <Link
@@ -261,7 +260,8 @@ export function Sidebar({
                     </>
                   )}
                   </span>
-                  {!child && <span className="sb-slot sb-slot-c" aria-hidden="true" />}
+                  {/* No empty chevron slot after it (owner, 2026-12-03): the count stands at the row's right edge,
+                      its 11px padding mirroring the icon's. A row that folds has its own button (.sb-fold-btn). */}
                 </Link>
               );
     if (!stockTrade) return row;
@@ -288,8 +288,8 @@ export function Sidebar({
       <div key={item.label} className={`sb-tree${isOpen(item) ? " is-open" : ""}`}>
         <div className="sb-parent">
           {renderRow(item)}
-          {/* The fold (owner, 2026-09-20): a chevron in the row's
-              chevron slot. Open on its own when the estimator or its
+          {/* The fold (owner, 2026-09-20): a chevron laid over the row's
+              right padding. Open on its own when the estimator or its
               inventory is the page; the click remembers the choice. */}
           <button
             type="button"
@@ -369,12 +369,15 @@ export function Sidebar({
           page, and the name, role and monogram come from the session. */}
       <div className="sb-foot">
         {canOpenAccount ? (
-          <Link className="sb-foot-acc" href={"/dashboard/settings/account" as Route} {...tipProps(`${name}${role ? ` · ${role}` : ""}`)}>
+          <Link className="sb-foot-acc" href={"/dashboard/settings/account" as Route} {...tipProps(`${name}${role ? ` · ${role}` : ""}${limitsExempt ? " · Platform admin" : ""}`)}>
             <span className="sb-foot-av">{monogram(name)}</span>
             <span className="sb-foot-txt">
               <span className="sb-foot-name">{name}</span>
               <span className="sb-foot-role">{role}</span>
-              {limitsExempt ? <span className="sb-foot-role sb-foot-unlim">Unlimited · platform admin</span> : null}
+              {/* A platform admin in their own organization: the phone drawer's "Owner · Platform admin" (owner,
+                  2026-12-03 — one label everywhere, never "Unlimited"). The desk's ~131px column cannot hold it on
+                  one line, so "Platform admin" stands under the role in the same caps. */}
+              {limitsExempt ? <span className="sb-foot-role">Platform admin</span> : null}
             </span>
           </Link>
         ) : (
@@ -387,7 +390,7 @@ export function Sidebar({
             <span className="sb-foot-txt">
               <span className="sb-foot-name">{name}</span>
               <span className="sb-foot-role">{role}</span>
-              {limitsExempt ? <span className="sb-foot-role sb-foot-unlim">Unlimited · platform admin</span> : null}
+              {limitsExempt ? <span className="sb-foot-role">Platform admin</span> : null}
             </span>
           </div>
         )}

@@ -11,7 +11,7 @@
 // platform admins until the owner opens it, never the field crew), asked once per
 // page load and hidden until the answer is yes.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { AudioLines } from "lucide-react";
@@ -25,16 +25,22 @@ type Variant = "desk" | "blueprint" | "drawer" | "more";
 export type AssistantDoor = { visible: boolean; app: boolean };
 const SHUT: AssistantDoor = { visible: false, app: false };
 
-/** One question per page load, shared by every row and the dial button on the page. */
+/** One question per page load, shared by every row, the dial button and the corner plate on the page. */
 let asked: Promise<AssistantDoor> | null = null;
+/** That answer once it is in; null until then. */
+let known: AssistantDoor | null = null;
+
+function ask(): Promise<AssistantDoor> {
+  asked ??= assistantDoor().catch(() => SHUT).then((d) => (known = d));
+  return asked;
+}
 
 /** Do they have the Operator, and is theirs the new screen (/operator)? Shut until the answer is in. */
 export function useAssistantDoor(): AssistantDoor {
   const [door, setDoor] = useState<AssistantDoor>(SHUT);
   useEffect(() => {
     let live = true;
-    asked ??= assistantDoor().catch(() => SHUT);
-    void asked.then((d) => {
+    void ask().then((d) => {
       if (live) setDoor(d);
     });
     return () => {
@@ -42,6 +48,23 @@ export function useAssistantDoor(): AssistantDoor {
     };
   }, []);
   return door;
+}
+
+function waitForDoor(onAnswer: () => void): () => void {
+  let live = true;
+  void ask().then(() => {
+    if (live) onAnswer();
+  });
+  return () => {
+    live = false;
+  };
+}
+
+/** The same answer, or null while it is not in yet — for the bottom-right corner plate (support-widget SupportFab),
+ *  which is Support or the Operator by this answer and must not draw one and then turn into the other. Null on the
+ *  server and through hydration; a control mounted after the answer has it at once. */
+export function useAssistantDoorAnswer(): AssistantDoor | null {
+  return useSyncExternalStore(waitForDoor, () => known, () => null);
 }
 
 export function useAssistantVisible(): boolean {

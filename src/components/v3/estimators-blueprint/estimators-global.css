@@ -32,6 +32,8 @@
    same time — the 34px close button, `z-index: 90` colliding with both shells'
    nav drawers, and the undeclared `--ease-out`. Each is argued at its rule.
    Desktop above 768px is untouched by all of it.
+   Since 2026-12-03 the catalogue CARDS are not the mockup's either, at any
+   width: the drawings gave way to the sidebar's tool faces (THE CATALOGUE).
 
    A plain stylesheet, not a CSS module, and SELF-CONTAINED on purpose.
    NOT A CSS MODULE, and this must not be "tidied" into one. Modules hash CLASS
@@ -258,94 +260,90 @@
 .estp .estp-x:hover { background: rgba(10, 10, 10, .06); }
 .estp .estp-x .ic { width: 14px; height: 14px; }
 
-/* Каталожные карточки 2×2 */
+/* THE CATALOGUE (owner, 2026-12-03 — "direction B"). The mockup's blueprint
+   plates are gone: every plate wore the same blue, grid and line weights, so at
+   card size the drawings read as one blue noise. A card is now the tool's own
+   face from the sidebar — its icon, white on a FLAT square of its tool colour
+   (no shadow or offset under a coloured square, owner rule 2026-10-18), a top
+   edge in the same colour (the cancel window's tile edge, free-switch.css),
+   the name and the method line. The colours are globals.css `--tool-*` by the
+   nav row's tone (`data-tone`, set by the picker from nav-map), so a card is
+   the same object as its sidebar row; Manual, which has no row, wears ink. */
 .estp .estp-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   padding: 20px 22px 6px;
 }
-/* An ODD number of live engines leaves the last card alone in its row beside a
-   hole. Let it take the full width instead — the drawing plate scales with the
-   card, so it reads as a wider sheet, not a stretched one. Written as a
-   condition rather than a hard-coded nth-child so adding or gating an engine
-   can never leave this stale: with an even count nothing matches. Harmless in
-   the handheld one-column grid below, where every card is already full width.
-   (Fires today because Video made the roster five — 2026-08-22.) */
-.estp .estp-grid > .estp-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.estp .estp-card { --tone: var(--ink); }
+.estp .estp-card[data-tone="ink"] { --tone: var(--ink); }
+.estp .estp-card[data-tone="violet"] { --tone: var(--tool-smart); }
+.estp .estp-card[data-tone="navy"] { --tone: var(--tool-plan); }
+.estp .estp-card[data-tone="blue"] { --tone: var(--tool-roof); }
+.estp .estp-card[data-tone="spruce"] { --tone: var(--tool-fence); }
+.estp .estp-card[data-tone="berry"] { --tone: var(--tool-video); }
+.estp .estp-card[data-tone="teal"] { --tone: var(--tool-hvac); }
+.estp .estp-card[data-tone="cedar"] { --tone: var(--tool-deck); }
+.estp .estp-card[data-tone="olive"] { --tone: var(--tool-design); }
+.estp .estp-card[data-tone="walnut"] { --tone: var(--tool-wood); }
+.estp .estp-card[data-tone="lawn"] { --tone: var(--tool-lawn); }
 .estp .estp-card {
   appearance: none;
+  position: relative;
   text-align: left;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  padding: 0;
-  overflow: hidden;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 18px 18px 20px;
   border: var(--border);
+  border-top: 5px solid var(--tone);
   border-radius: var(--radius);
   background: #fff;
   font-family: var(--font);
   color: var(--ink);
   transition: transform .14s var(--ease-out), box-shadow .14s var(--ease-out);
 }
+/* Pointed at: the card lifts onto a hard offset in its tool colour — the
+   sidebar's white-square-on-colour grammar, on a white card (the square on it
+   stays flat). */
 .estp .estp-card:hover,
 .estp .estp-card:focus-visible {
   transform: translate(-2px, -2px);
-  box-shadow: 4px 4px 0 var(--shadow);
+  box-shadow: 4px 4px 0 var(--tone);
   outline: none;
 }
 
-.estp .estp-dia-cell {
-  position: relative;
-  display: block;
-  border-bottom: 1.5px solid var(--ink);
-  background-color: var(--blueprint);
-  background-image: linear-gradient(rgba(242, 240, 235, .14) 1px, transparent 1px),
-                    linear-gradient(90deg, rgba(242, 240, 235, .14) 1px, transparent 1px);
-  background-size: 16px 16px;
-  padding: 10px 14px;
+.estp .estp-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius);
+  background: var(--tone);
+  color: #fff;
 }
-.estp .estp-dia { display: block; width: 100%; height: 96px; }
-.estp .estp-dia .ln {
-  fill: none;
-  stroke: var(--paper);
-  stroke-width: 1.6;
-  stroke-linecap: square;
-  vector-effect: non-scaling-stroke;
-}
-.estp .estp-dia .bp {
-  fill: none;
-  stroke: rgba(242, 240, 235, .85);
-  stroke-width: 1.2;
-  vector-effect: non-scaling-stroke;
-}
-.estp .estp-dia .dim {
-  fill: none;
-  stroke: rgba(242, 240, 235, .75);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
-}
-.estp .estp-dia text {
-  font-family: var(--font-mono);
-  font-size: 6.5px;
-  font-weight: 600;
-  letter-spacing: .06em;
-  fill: var(--paper);
-}
+.estp .estp-mark .ic { width: 28px; height: 28px; stroke-width: 2; }
 
-.estp .estp-nameline {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 20px 16px 22px;
+.estp .estp-name {
+  margin-top: 14px;
+  max-width: 100%;
+  font-size: 16.5px;
+  font-weight: 900;
+  letter-spacing: -.01em;
+  line-height: 1.2;
+  overflow-wrap: break-word;
 }
-.estp .estp-nm { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.estp .estp-name { font-size: 16.5px; font-weight: 900; letter-spacing: -.01em; }
 .estp .estp-method {
+  margin-top: 4px;
+  max-width: 100%;
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: .1em;
+  line-height: 1.3;
   text-transform: lowercase;
   color: var(--muted);
 }
@@ -392,13 +390,13 @@
   color: rgba(10, 10, 10, .38);
 }
 
-/* THE CARD'S TAG (2026-10-15) — on the plate's corner: "Preview · admins"
+/* THE CARD'S TAG (2026-10-15) — in the card's corner: "Preview · admins"
    (Deck Studio for the admins who test it), "Coming soon" (everyone else),
-   "Add it" (once the edition is sold). Paper on the blue, like a stamp. */
+   "Add it" (once the edition is sold). A paper stamp in an ink frame. */
 .estp .estp-tag {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 12px;
+  right: 12px;
   padding: 3px 7px;
   font-family: var(--font-mono);
   font-size: 9px;
@@ -417,28 +415,25 @@
 .estp .estp-tag[data-tag="soon"] { color: var(--muted); border-style: dashed; }
 /* A link card (Add it) reads as the button cards do. */
 .estp a.estp-card { text-decoration: none; }
-/* COMING SOON: named, not offered — no lift, no pointer, the drawing faded. */
+/* COMING SOON: named, not offered — no lift, no pointer, the square faded. */
 .estp .estp-card--soon { cursor: default; }
 .estp .estp-card--soon:hover { transform: none; box-shadow: none; }
-.estp .estp-card--soon .estp-dia { opacity: .5; }
+.estp .estp-card--soon .estp-mark { opacity: .5; }
 .estp .estp-card--soon .estp-name { color: var(--muted); }
 
-/* FOUR ACROSS ON A DESK (2026-10-15). Blueprint and Deck Studio made the
-   catalogue eight; two columns of eight is taller than a laptop screen. Where
-   there is room the box widens and the cards go four across (seven or more),
-   three (five or six), two below that — `data-cols` on the box, set by the
-   picker (columnsFor). The two-column odd rule is switched off there; the
-   picker marks the last card of a short row with `data-span` instead, so a
-   row never ends in a hole. Under 1101px the two-column layout above stands. */
+/* COLUMNS ON A DESK (2026-10-15; tiles since 2026-12-03). `data-cols` on the
+   box, set by the picker (columnsFor): two across up to four cards (a narrower
+   box), three or four for more — four only where the desk is wide enough, three
+   below 1101px. The tiles are all one size; a short last row simply ends.
+   Desk only (≥769px): these outrank the handheld sheet's rules below. */
+@media (min-width: 769px) {
+  .estp .estp-box[data-cols="2"] { width: min(640px, 100%); }
+  .estp .estp-box[data-cols="3"] .estp-grid,
+  .estp .estp-box[data-cols="4"] .estp-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 @media (min-width: 1101px) {
-  .estp .estp-box[data-cols="3"] { width: min(1040px, 100%); }
-  .estp .estp-box[data-cols="4"] { width: min(1240px, 100%); }
-  .estp .estp-box[data-cols="3"] .estp-grid { grid-template-columns: repeat(3, 1fr); }
-  .estp .estp-box[data-cols="4"] .estp-grid { grid-template-columns: repeat(4, 1fr); }
-  .estp .estp-box[data-cols="3"] .estp-grid > .estp-card:last-child:nth-child(odd),
-  .estp .estp-box[data-cols="4"] .estp-grid > .estp-card:last-child:nth-child(odd) { grid-column: auto; }
-  .estp .estp-box[data-cols] .estp-grid > .estp-card[data-span="2"]:last-child { grid-column: span 2; }
-  .estp .estp-box[data-cols] .estp-grid > .estp-card[data-span="3"]:last-child { grid-column: span 3; }
+  .estp .estp-box[data-cols="4"] { width: min(1080px, 100%); }
+  .estp .estp-box[data-cols="4"] .estp-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 /* ============================================================
@@ -578,123 +573,59 @@
   }
   .estp .estp-x .ic { width: 16px; height: 16px; }
 
-  /* ── The catalogue ─────────────────────────────────────────
-     Intrinsic, not breakpointed: one column of full-width cards on a phone,
-     two the moment the container can seat 2×300px, which lands around 640px and
-     puts a portrait tablet back into the 2×2 the desktop sheet uses.
-     `min(300px, 100%)` rather than a bare `300px` — with `auto-fit`, a track
-     minimum WIDER than the container still produces a 300px track and overflows
-     it, which at 320px is a horizontal scrollbar on the whole document. */
+  /* ── The catalogue (owner, 2026-12-03) ──────────────────────
+     TWO TILES TO A ROW at every handheld width, so the sheet stays short: with
+     every tool the sidebar draws (up to eleven) the one-column rows of the old
+     drawing cards ran past a phone's height. A tile is the icon square with the
+     name beside it and the method line across the tile's full width under both
+     — the line gets the whole tile, so it stays on one line at 390px. Rows are
+     as tall as their taller tile, not all as tall as the tallest one. Every
+     tile is well over the 44px touch minimum (≈80×175px at 390). */
   .estp .estp-grid {
-    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-    /* Every card the same height, whichever column count is live. Only one of
-       the four names wraps — "Smart Proposal" is 14 characters and does not fit
-       one line beside a drawing plate at any handheld width — and a catalogue
-       where one entry is 7px taller than its neighbours reads as a mistake.
-       `1fr` rows in an auto-height grid all take the tallest row's size, which
-       is the equalisation the desktop 2×2 gets for free from having two cards
-       per row. */
-    grid-auto-rows: 1fr;
-    /* Fluid, like every other measure here. 12px is the gap the sheet wants;
-       at 320×568 the three of them are the last 7px between "all four cards and
-       the queue strip are on screen" and "the strip is behind a scroll", and a
-       gap is the cheapest thing in the composition to spend. */
-    gap: clamp(9px, 3vw, 12px);
-    padding: 12px var(--estp-pad) 6px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(8px, 2.6vw, 10px);
+    padding: 12px var(--estp-pad) 8px;
   }
-
-  /* Cards go HORIZONTAL: drawing plate on the left, nameline on the right.
-     Stacked, a card is ~176px tall and four of them plus the masthead and the
-     queue strip do not fit any phone without scrolling — and this dialog is a
-     comparison sheet, so making the user scroll to see the fourth option is the
-     one thing it must not do. Laid on their side the four fit at every tested
-     height down to 320×568. */
   .estp .estp-card {
     flex-direction: row;
-    align-items: stretch;
-    /* Elevation at rest, which desktop gets only on hover — and hover does not
-       exist on a touch screen, so on a phone the source's cards had no
-       elevation in the only state a phone user ever sees them in. 3px 3px 0 is
-       the house rest depth; no blur, ink at 6%. */
-    box-shadow: 3px 3px 0 var(--shadow);
-    min-height: 72px;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: flex-start;
+    column-gap: clamp(8px, 2.6vw, 10px);
+    row-gap: 6px;
+    min-height: 64px;
+    padding: 10px clamp(9px, 2.8vw, 11px) 11px;
+    border-top-width: 4px;
   }
   /* Press reads as a stamp being pushed into the sheet: the card moves INTO its
-     own shadow and the shadow goes. `:active` is declared after the base's
+     shadow and the shadow goes. `:active` is declared after the base's
      `:hover, :focus-visible` at equal specificity, so a tap that leaves a stuck
      hover behind still shows the press. */
   .estp .estp-card:active {
     transform: translate(1px, 1px);
     box-shadow: none;
   }
-
-  .estp .estp-dia-cell {
-    /* Sized against the CARD, not the viewport. A `vw` clamp is wrong the
-       moment the grid goes to two columns — at 740px it handed a 342px card a
-       170px plate, half the card, and squeezed both names onto two lines. 40%
-       holds the same proportion in either column count. Floored at 112px,
-       below which the drawing stops reading as a drawing; capped at 176px for
-       the one-column band just under the two-column threshold, where a card can
-       be 590px wide and 40% would be a plate with a postage stamp on it. */
-    flex: 0 0 clamp(112px, 40%, 176px);
-    /* The rule moves from the bottom edge to the right edge with the layout. */
-    border-bottom: none;
-    border-right: 1.5px solid var(--ink);
-    display: grid;
-    place-items: center;
-    padding: 10px 12px;
+  .estp .estp-mark {
+    width: clamp(32px, 9.6vw, 38px);
+    height: clamp(32px, 9.6vw, 38px);
   }
-  /* All four drawings keep their exact viewBox and path data; only the box they
-     are fitted into shrinks, and `preserveAspectRatio` (default xMidYMid meet)
-     scales them uniformly inside it. `vector-effect: non-scaling-stroke` on
-     .ln/.bp/.dim means the 1.6 / 1.2 / 1px line weights render unchanged at any
-     scale, so the drawings stay crisp rather than turning to grey wash.
-
-     `height: auto` rather than a fixed 96px or a clamp: the plate is always
-     WIDER-bound than tall here (the viewBox is 164×72, so it needs 2.28× more
-     width than height and never gets it), which means a height is only ever
-     deciding how much empty blue sits above and below the drawing. Auto lets
-     the SVG take its intrinsic ratio off the viewBox, so the drawing fits the
-     plate's width exactly and the plate then stretches to whatever the nameline
-     beside it needs — no letterboxing, no number to keep in step with the
-     nameline's type scale. */
-  .estp .estp-dia { height: auto; }
-  /* The one compensation the downscale needs. At handheld the plate fits the
-     164-unit viewBox into ~87–143 CSS px, a 0.53–0.87 scale, and 6.5 user units
-     of annotation would render at 3.4–5.7px. Raised to 8.5 units it renders at
-     4.5–7.4px. The drawings are aria-hidden and this layer is texture by
-     design — DESIGN.md's "drawing annotation" — so this buys back proportion,
-     not legibility; a dimension string on a thumbnail is meant to read as a
-     dimension string, not to be measured off. */
-  .estp .estp-dia text { font-size: 8.5px; }
-
-  .estp .estp-nameline {
-    /* GROW, and shrink. Both halves matter and each was a bug on its own.
-       Grow: turning the card to `row` made the nameline a flex ITEM, and a flex
-       item does not grow by default — it sized to its own content and stopped
-       35px short of the card's right edge, which took the free space away from
-       the figure's `margin-left: auto` and left "~9 min" adrift in the middle
-       of the card instead of ranged right like an estimate line.
-       Shrink with `min-width: 0`: otherwise the nameline cannot go below its
-       content width, and a long name pushes the card wider than its grid track
-       — the overflow route that matters most at 320px. */
-    flex: 1 1 auto;
+  .estp .estp-mark .ic {
+    width: clamp(18px, 5.4vw, 21px);
+    height: clamp(18px, 5.4vw, 21px);
+  }
+  /* Beside the square: grows into the tile, shrinks first at 320px. */
+  .estp .estp-name {
+    flex: 1 1 0;
     min-width: 0;
-    gap: 10px;
-    padding: 12px clamp(10px, 3.2vw, 16px);
+    margin-top: 0;
+    font-size: clamp(13px, 3.7vw, 14.5px);
+    line-height: 1.15;
   }
-  /* Shrink, never grow. `flex: 1 1 auto` here let the name column absorb the
-     card's free space, which swallowed the `margin-left: auto` on the figure
-     and left "~9 min" floating in the middle of the card instead of flush with
-     its right edge — the estimate-sheet rule DESIGN.md sets for numerals.
-     Shrinking stays on, so this is still the item that gives way at 320px. */
-  .estp .estp-nm { flex: 0 1 auto; }
-  .estp .estp-name { font-size: clamp(14px, 4.3vw, 16.5px); }
   .estp .estp-method {
-    font-size: clamp(9.5px, 2.9vw, 10.5px);
-    /* .1em → .05em. "satellite trace" is the longest method string and at 320px
-       the tracking alone was the difference between one line and two. */
-    letter-spacing: .05em;
+    flex: 0 0 100%;
+    margin-top: 0;
+    font-size: clamp(9px, 2.6vw, 10px);
+    letter-spacing: .04em;
   }
   /* ── Queue strip ───────────────────────────────────────────
      The label takes its own row (`flex-basis: 100%`) so the three stubs sit on
@@ -706,9 +637,10 @@
   }
   .estp .estp-queue-label { flex: 0 0 100%; }
   .estp .estp-stub { padding: 6px 11px; }
-  /* The tag shrinks into the narrow plate; a Coming soon card does not press. */
-  .estp .estp-tag { top: 5px; right: 5px; padding: 2px 5px; font-size: 7.5px; letter-spacing: .1em; }
-  .estp .estp-card--soon:active { transform: none; box-shadow: 3px 3px 0 var(--shadow); }
+  /* The tag leaves the corner (it would sit on the name) and takes its own line
+     under the method; a Coming soon card does not press. */
+  .estp .estp-tag { position: static; padding: 2px 5px; font-size: 7.5px; letter-spacing: .1em; }
+  .estp .estp-card--soon:active { transform: none; box-shadow: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

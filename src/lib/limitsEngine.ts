@@ -44,8 +44,9 @@
 // PLATFORM ADMINS IN THEIR ORGANIZATION (owner, 2026-09-22; any seat since
 // 2026-10-17). When the current user carries isPlatformAdmin and holds a seat
 // in the organization being checked, the plan's caps do not apply: every key
-// resolves unlimited, enforcePlanLimit passes, and the sidebar and the plans
-// page say "Unlimited · platform admin" instead of counting. The rule is
+// resolves unlimited, enforcePlanLimit passes, and the plans page says
+// "Unlimited · platform admin" instead of counting (the menus' account plates
+// say "Owner · Platform admin", owner 2026-12-03). The rule is
 // lib/fullAccess hasFullAccess — the one every access check asks — and the
 // engine reads the session itself (no caller passes a user), so no action
 // needs a check of its own. Where there is no session — a cron, an inbound

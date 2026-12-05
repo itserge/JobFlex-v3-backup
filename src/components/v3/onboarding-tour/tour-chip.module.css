@@ -14,8 +14,9 @@
 .wrap.blueprint {
   margin: 0 12px 10px;
 }
+/* The phone drawers: the links' 12px inset, as wide as SmartHelp above and the rows below (owner, 2026-12-03). */
 .wrap.drawer {
-  margin: 0 14px 10px;
+  margin: 0 12px 10px;
 }
 
 .wrap .chip {

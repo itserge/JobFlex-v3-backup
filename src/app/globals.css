@@ -34,12 +34,13 @@
   --rose: #a83232;
   --amber: #b88420;
 
-  /* ─── estimating tools (sidebar only) ─────────────
+  /* ─── estimating tools ─────────────
      One colour per tool for the sidebar's Estimating tools rows, desk and
      drawer: the offset shadow under each icon square and its fill when the
      tool is open. Values are the tile colours the bay has worn since
-     2026-10-12. The one other reader (owner, 2026-10-18): the cancel
-     window "Before you go" (billing/free-switch.css). */
+     2026-10-12. Two other readers: the cancel window "Before you go"
+     (owner, 2026-10-18; billing/free-switch.css) and the New estimate
+     picker's cards (owner, 2026-12-03; estimators-global.css). */
   --tool-smart: #6a4bd1;
   --tool-plan: #2f4a7a;
   --tool-roof: #1854a0;
@@ -49,7 +50,11 @@
   --tool-deck: #a0582a;
   --tool-design: #66702a;
   --tool-wood: #6b4430;
-  /* The Remodeling bay's Projects hub (2026-11-04) — a colour no tool wears. */
+  /* Yard and Lawn Works (owner, 2026-12-03) — it wore Fence's spruce. The lawn page's green (#187a34) nudged toward
+     grass so it stands apart from --tool-fence beside it (ΔE 30, was 23); a white glyph on it reads 5:1. */
+  --tool-lawn: #24802a;
+  /* The Remodeling bay's Projects hub (2026-11-04) — a colour no tool wears. Unread since owner, 2026-12-03:
+     Projects is an ordinary nav row again; kept, not deleted. */
   --tool-project: #c9961a;
   /* The three Projects workspaces (lib/projectSpaces SPACES[id].color / .wash read these by var()): the chooser
      cards on /dashboard/projects — chip frames, the Open button, the offset plate — and each workspace's head.
@@ -285,6 +290,10 @@ body {
   --msheet-z: 81;
   --msheet-scrim-z: 80;
   --msheet-scrim: rgba(10, 10, 10, 0.35);
+  /* The bell panel's phone scrim, and only it, also blurs the page behind
+     (owner, 2026-12-03; blueprint-shell/notification-bell.css). The one
+     blurred backdrop in the Blueprint — no other scrim reads this. */
+  --msheet-scrim-blur: 4px;
   --msheet-safe-b: env(safe-area-inset-bottom, 0px);
   --msheet-pad-x: clamp(12px, 3.8vw, 22px);
   --msheet-grab-w: 44px;

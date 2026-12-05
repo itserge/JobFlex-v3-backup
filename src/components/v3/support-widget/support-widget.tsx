@@ -35,10 +35,10 @@
 //   · (dashboard) layout    <SupportWidget> for the ~50 classic routes — every
 //                           billing and settings surface, which is exactly
 //                           where the Billing and Account categories point.
-//                           Its launcher is in the classic topbar, which is
-//                           `hidden md:flex`; below 768 that group draws NO top
-//                           bar at all, so the tab bar's More drawer carries
-//                           the same control as a row. Still exactly one.
+//                           Its launcher is in the classic topbar. Above 768px
+//                           only (2026-12-03): at ≤768 that group wears the
+//                           black bar, whose MobileNav mounts its own. Still
+//                           exactly one.
 // THE ANSWER, RIGHT HERE (owner, 2026-10-15): once a ticket is filed the
 // window says "Looking into it…" and asks for the support AI's answer
 // (actions/supportLive) every two seconds for up to 90; the answer the
@@ -61,6 +61,8 @@
 // mounted in four shells cannot depend on any one of their stylesheets.
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import type { Route } from "next";
 import { submitSupportTicket } from "@/actions/support";
 import { answerSupportVerdict, liveSupportAnswer } from "@/actions/supportLive";
 import { answerBlocks, type AnswerPiece, type LiveState } from "@/lib/support/aiState";
@@ -69,6 +71,9 @@ import { lockScroll } from "@/lib/scrollLock";
 import { BODY_MAX, CATEGORIES, composerOpening, composerTicket, type HandoffMark, type SupportPrefill } from "./composer";
 import { SmartHelpRoot } from "@/components/v3/smarthelp/smarthelp";
 import { AssistantRoot } from "@/components/v3/assistant/assistant-panel";
+import { useAssistantDoorAnswer } from "@/components/v3/assistant/assistant-row";
+import { APP_HREF, MOBILE_HREF, openAssistant, operatorHref } from "@/components/v3/assistant/events";
+import { useNavRole } from "@/components/v3/blueprint-shell/nav-role";
 import "./support-widget.css";
 
 export type { SupportPrefill } from "./composer";
@@ -167,6 +172,9 @@ const SUPPORT_PATHS = [
   "M3 11h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5a9 9 0 1 1 18 0v5a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3",
   "M21 16v2a4 4 0 0 1-4 4h-5",
 ];
+/** lucide `audio-lines`, unmodified — the AI Operator's own mark (its sidebar row, its panel's head), on the same
+ *  grid, for the corner plate of those who have the Operator (owner, 2026-12-03). */
+const OPERATOR_PATHS = ["M2 10v3", "M6 6v11", "M10 3v18", "M14 8v7", "M18 5v13", "M22 10v3"];
 const X_PATHS = ["M18 6 6 18", "m6 6 12 12"];
 
 /** Always decorative: every control that carries one has its own aria-label.
@@ -266,6 +274,25 @@ export function SupportLauncher({
  * a host top bar and its rules (trebled selectors, 34px box, relative
  * position) would overrule everything below. The composer's focus-return knows
  * about both classes instead.
+ *
+ * THE OPERATOR'S PLATE (owner, 2026-12-03). For those the AI Operator is open
+ * to — the rows' own answer (assistant-row useAssistantDoorAnswer → actions/
+ * assistant assistantDoor: platform admins until Settings → AI Operator opens
+ * it to all; never the field crew) — the same plate is the Operator's: blue,
+ * AudioLines, "AI Operator" on hover. On the desk it opens the Operator's
+ * panel, as the sidebar row does; on a phone it goes to their Operator page
+ * (operatorHref). A host that also mounts the phone's dial button (MobileNav,
+ * `dial`) gives the phone corner to the dial. Support stays one tap from
+ * SmartHelp, first in every nav: its "Ask a person" opens this composer.
+ * Everyone else keeps the Support plate exactly as it was.
+ *
+ * ONE BUTTON, ALWAYS RENDERED. Until the answer is in it is the Support plate,
+ * exactly as everyone without the Operator has always had it — at once, never
+ * hidden while a server action is queued; only an Operator person sees it turn
+ * into the Operator's plate when the answer arrives. On the Operator's own
+ * page, or where the dial or the open panel stands for it, it is hidden by
+ * class. Never by returning null: the measurement below attaches to this node
+ * once, and the Advisor's button measures `.jfsup-fab` to stand above it.
  */
 /** Clearance between the plate and whatever it is standing on. */
 const FAB_GAP = 14;
@@ -361,8 +388,14 @@ function bottomObstruction(fab: HTMLElement): { px: number; bar: HTMLElement | n
   return { px: Math.max(0, Math.round(vh - top)), bar };
 }
 
-export function SupportFab() {
+export function SupportFab({ dial = false }: { dial?: boolean }) {
   const ref = useRef<HTMLButtonElement>(null);
+  const router = useRouter();
+  const pathname = usePathname();
+  const role = useNavRole();
+  // Support or the Operator: the AI Operator rows' own answer, asked once per page load (null until it is in).
+  const door = useAssistantDoorAnswer();
+  const operator = door !== null && door.visible && role !== "INSTALLER" ? door : null;
 
   // Re-measured on every input that can move a bottom bar: the viewport
   // resizing (including the mobile URL bar collapsing), the page scrolling a
@@ -454,25 +487,43 @@ export function SupportFab() {
     };
   }, []);
 
+  // The Operator's own pages are the Operator: no plate for it there.
+  const own = pathname === MOBILE_HREF || pathname === APP_HREF;
+  const cls = ["jfsup-fab", operator && "jfsup-fab--op", operator && own && "jfsup-fab--aside"]
+    .filter(Boolean)
+    .join(" ");
+
   return (
     <button
       ref={ref}
-      className="jfsup-fab"
+      className={cls}
       type="button"
-      aria-haspopup="dialog"
-      onClick={(e) => openSupportComposer(e.currentTarget)}
+      data-dial={dial ? "" : undefined}
+      aria-haspopup={operator ? undefined : "dialog"}
+      aria-label={operator ? "AI Operator — ask or tell JobFlex what to do" : undefined}
+      onClick={(e) => {
+        if (!operator) openSupportComposer(e.currentTarget);
+        // A phone has no panel: their Operator page, as the drawer's row goes (the new screen for those who have it).
+        else if (window.matchMedia("(max-width: 768px)").matches) router.push(operatorHref(operator.app) as Route);
+        // The desk: the Operator's panel, as the sidebar row opens it.
+        else openAssistant(e.currentTarget);
+      }}
     >
-      <Icon d={SUPPORT_PATHS} className="jfsup-fab-ic" />
-      <span className="jfsup-fab-lbl">Support</span>
+      <Icon d={operator ? OPERATOR_PATHS : SUPPORT_PATHS} className="jfsup-fab-ic" />
+      <span className="jfsup-fab-lbl">{operator ? "AI Operator" : "Support"}</span>
     </button>
   );
 }
 
 export function SupportWidget({
   signedIn,
+  dial = false,
 }: {
   /** False on the review URLs that render a page shell with no session. */
   signedIn: boolean;
+  /** The host also mounts the AI Operator's phone dial button (MobileNav): on a phone, for those who have the
+   *  Operator, the corner is the dial's and the plate stands aside. */
+  dial?: boolean;
 }) {
   // Two flags because there are two things to say. `open` decides whether the
   // panel is in the frame at all (`hidden` → display: none); `on` is added one
@@ -791,8 +842,9 @@ export function SupportWidget({
     <div className={cls} data-nest="">
       {/* The launcher travels WITH the widget now: one mount is one button, so
           no host can end up with two or none. Hidden while the composer is up —
-          the panel stands in that corner. */}
-      {!open ? <SupportFab /> : null}
+          the panel stands in that corner. For those who have the AI Operator
+          it is the Operator's plate (SupportFab, owner 2026-12-03). */}
+      {!open ? <SupportFab dial={dial} /> : null}
       <div className="jfsup-scrim" hidden={!open} onClick={close} aria-hidden="true" />
 
       <div

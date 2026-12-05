@@ -287,26 +287,33 @@ export function DashboardContent({ data }: { data: DashboardData }) {
         </Link>
       </div>
 
+      {/* `.stage-foot` holds the column's Load more / Show less, written by
+          blueprint-behavior (like `.stage-cards`) — keep it childless here. */}
       <div className="stage-board">
         <div className="stage-col" data-stage="new">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">New</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="routed">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Routed</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="claimed">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Claimed</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="contacted">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Contacted</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
         <div className="stage-col" data-stage="quoted">
           <div className="stage-col-head"><span className="stage-dot"></span><span className="stage-lbl">Quoted</span><span className="stage-count">0</span></div>
           <div className="stage-cards"></div>
+          <div className="stage-foot"></div>
         </div>
       </div>
 

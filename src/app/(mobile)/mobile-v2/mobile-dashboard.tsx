@@ -74,11 +74,17 @@ import { lockScroll } from "@/lib/scrollLock";
 import { getDashboardData } from "@/app/dashboard/dashboard-actions";
 import { updateLeadStatus } from "@/actions/leads";
 import {
+  LEAD_FLOW_FIRST,
+  LEAD_FLOW_STEP,
+  landAtFold,
+  leadFoldFoot,
+  leadFoldStart,
   leadProfileMissing,
   leadProfileNameOnly,
   leadProfileHref,
   type BoardLead,
   type DashboardData,
+  type LeadFold,
 } from "@/components/v3/dashboard-blueprint/blueprint-data";
 import { NotificationBell } from "@/components/v3/blueprint-shell/notification-bell";
 import { CompPlanButton } from "@/components/v3/comp-welcome/comp-welcome";
@@ -244,6 +250,26 @@ function quotaTip(q: NavLimit): string {
   return `${q.remaining} of ${q.limit} ${q.label} left${cycle}.`;
 }
 
+/** The drawer foot's initials — MobileNav's rule (owner, 2026-12-03: the two drawers show one foot): "Marcus Bell"
+ *  → MB, a single word → its first two letters. */
+function monogram(name: string): string {
+  const p = name.replace(/[^A-Za-z. ]/g, "").split(" ").filter(Boolean);
+  if (!p.length) return "?";
+  return p.length === 1 ? p[0].slice(0, 2).toUpperCase() : (p[0][0] + p[p.length - 1][0]).toUpperCase();
+}
+
+/** The drawer foot's one role line — MobileNav's FootRole (owner, 2026-12-03): the role, then "· Platform admin"
+ *  for a platform admin in their own organization; never "Unlimited", never "Admin" alone. */
+function FootRole({ role, platformAdmin }: { role: string; platformAdmin: boolean }) {
+  if (!role && !platformAdmin) return null;
+  return (
+    <span className={styles.sbFootRole}>
+      {role ? <span>{role}</span> : null}
+      {platformAdmin ? <span>{role ? "· " : ""}Platform admin</span> : null}
+    </span>
+  );
+}
+
 /** `sample`: the Overview drawn as a picture with made-up rows behind the phone sign-up
  *  (components/v3/auth-register-mobile) — no session, so the bell is drawn still (its feed is a signed-in
  *  action) and the estimator picker is not mounted. */
@@ -346,7 +372,12 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
   const selectedIso = pickedIso ?? defaultIso;
 
   const [range, setRange] = useState<RangeKey>("7d");
-  const [leads, setLeads] = useState<BoardLead[]>(() => data.leads.map((l) => ({ ...l })));
+  /* The Lead Flow rows and how many each column shows — one state, so a move
+     lands the lead and opens the fold for it in the same update (landAtFold). */
+  const [board, setBoard] = useState<{ leads: BoardLead[]; shown: LeadFold }>(() => ({
+    leads: data.leads.map((l) => ({ ...l })),
+    shown: leadFoldStart(),
+  }));
   const [navOpen, setNavOpen] = useState(false);
   /* The lit nav item is DERIVED from the URL, not held in state. It used to be
      a label string the drawer set on click, which is why clicking a link only
@@ -755,15 +786,33 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
     [],
   );
 
-  /** Lands at the END of the target column — exactly where the desktop
-   *  drop-slot preview sits. */
-  const placeLead = useCallback((lead: BoardLead, stage: string) => {
-    setLeads((prev) => {
-      const next = prev.filter((l) => l.id !== lead.id);
-      next.push({ ...lead, stage });
-      return next;
-    });
+  /** Lands just after the target column's last SHOWN card — where the desktop
+   *  drop-slot preview sits — never behind its "Load more" (`landAtFold`). The
+   *  rollback of a refused move lands the same way. */
+  const placeLead = useCallback((id: string, stage: string) => {
+    setBoard((prev) => landAtFold(prev.leads, id, stage, prev.shown));
   }, []);
+
+  /** "Load more" shows five more of a column; "Show less" folds it back to the
+   *  first five (owner, 2026-12-03). The new cards are simply there — no
+   *  entrance. Folding a long column can leave its head above the scroller's
+   *  top: bring it back so the five it kept are what the eye lands on. */
+  const foldStage = (stage: StageKey, less: boolean, col: HTMLElement | null) => {
+    setBoard((prev) => ({
+      ...prev,
+      shown: {
+        ...prev.shown,
+        [stage]: less ? LEAD_FLOW_FIRST : (prev.shown[stage] ?? LEAD_FLOW_FIRST) + LEAD_FLOW_STEP,
+      },
+    }));
+    if (!less || !col) return;
+    requestAnimationFrame(() => {
+      const host = scrollRef.current;
+      if (!host) return;
+      const over = col.getBoundingClientRect().top - host.getBoundingClientRect().top - 12;
+      if (over < 0) host.scrollBy({ top: over, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    });
+  };
 
   /**
    * OPTIMISTIC, then PERSISTED with `updateLeadStatus` — the same action the
@@ -779,7 +828,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
     const from = lead.stage;
     busyLeads.current.add(lead.id);
 
-    placeLead(lead, to);
+    placeLead(lead.id, to);
     setLandedId(lead.id);
     if (landTimer.current) clearTimeout(landTimer.current);
     landTimer.current = window.setTimeout(() => setLandedId(null), 500);
@@ -794,7 +843,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
     try {
       await updateLeadStatus(lead.id, to.toUpperCase());
     } catch (err) {
-      placeLead(lead, from);
+      placeLead(lead.id, from);
       showToast(actionError(err));
     } finally {
       busyLeads.current.delete(lead.id);
@@ -816,7 +865,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
 
   const rowDelay = (i: number) => ({ animationDelay: `${i * 45}ms` });
   const rangeLabel = RANGES.find((r) => r.key === range)?.label ?? "";
-  const avatar = (data.viewer.name.trim().charAt(0) || "A").toUpperCase();
+  const avatar = monogram(data.viewer.name.trim() || "Account");
   // This surface owns a THIRD copy of the drawer (the desktop sidebar and
   // components/v3/mobile-shell/mobile-nav are the other two), so it takes the
   // same role filter rather than drawing the map whole. The RAW role comes from
@@ -871,7 +920,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
         >
           <Icon id="i-menu" />
         </button>
-        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
+        <BrandLockup tone="paper" name="JOBFLEX" sub="Contractor OS" className={styles.tbarLockup} markClassName={styles.tbarMarkBox} textClassName={styles.tbarTxt} nameClassName={styles.tbarName} subClassName={styles.tbarSub} />
         {/* This bar carried a burger and a wordmark and nothing else, so the
             one surface an owner opens first on a phone had no notification
             surface at all — while the handheld shell used by every OTHER
@@ -1330,17 +1379,21 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
           <div className={styles.railWrap}>
             <div className={styles.stageRail} ref={railRef} onScroll={onRailScroll}>
               {LEAD_STAGES.map((s) => {
-                const items = leads.filter((l) => l.stage === s.key);
+                const items = board.leads.filter((l) => l.stage === s.key);
+                const shown = board.shown[s.key] ?? LEAD_FLOW_FIRST;
+                const foot = leadFoldFoot(items.length, shown);
+                const footWord = foot === "less" ? "Show less" : "Load more";
                 return (
                   <div key={s.key} className={styles.stageCol} data-stage={s.key}>
                     <div className={styles.stageColHead}>
                       <span className={styles.stageDot} />
                       <span className={styles.stageLbl}>{s.label}</span>
+                      {/* The column's whole, not what the fold shows. */}
                       <span className={styles.stageCount}>{items.length}</span>
                     </div>
                     <div className={styles.stageCards}>
                       {items.length ? (
-                        items.map((l) => (
+                        items.slice(0, shown).map((l) => (
                           <button
                             key={l.id}
                             className={`${styles.leadCard} ${landedId === l.id ? styles.landed : ""}`}
@@ -1367,6 +1420,24 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
                         <div className={styles.leadEmpty}>No leads</div>
                       )}
                     </div>
+                    {/* One class list for both words, so the delegated press
+                        stamp survives the switch; data-fold turns the chevron. */}
+                    {foot ? (
+                      <div className={styles.stageFoot}>
+                        <button
+                          type="button"
+                          className={`${styles.cardFootBtn} ${styles.stageMore}`}
+                          data-fold={foot}
+                          aria-label={`${footWord} leads in ${s.label}`}
+                          onClick={(e) =>
+                            foldStage(s.key, foot === "less", e.currentTarget.closest<HTMLElement>("[data-stage]"))
+                          }
+                        >
+                          <span>{footWord}</span>
+                          <Icon id="i-chev" />
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -1552,8 +1623,7 @@ function DashboardView({ data, notice, sample }: { data: DashboardData; notice?:
             <span className={styles.sbFootAv}>{avatar}</span>
             <span className={styles.sbFootTxt}>
               <span className={styles.sbFootName}>{data.viewer.name}</span>
-              <span className={styles.sbFootRole}>{data.viewer.role}</span>
-              {navLimitsExempt ? <span className={`${styles.sbFootRole} ${styles.sbFootUnlim}`}>Unlimited · platform admin</span> : null}
+              <FootRole role={data.viewer.role} platformAdmin={navLimitsExempt} />
             </span>
           </Link>
           <Link
@@ -1736,6 +1806,11 @@ function Sprite() {
           <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
           <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
         </symbol>
+        {/* Lead Flow's Load more (down) / Show less (turned up in CSS). Same
+            path as the desk sprite's i-chev. */}
+        <symbol id="i-chev" viewBox="0 0 24 24">
+          <path d="m6 9 6 6 6-6" />
+        </symbol>
         <symbol id="i-pin" viewBox="0 0 24 24">
           <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
           <circle cx="12" cy="10" r="3" />
@@ -1793,6 +1868,23 @@ function Sprite() {
           <path d="M20 13v8" />
           <path d="M12 13v8" />
           <path d="M5 10V5h14v5" />
+        </symbol>
+        {/* …and these three (owner, 2026-12-03): Design Studio, Wood Studio and Yard and Lawn Works drew an empty
+            square in this page's drawer and on their New estimate cards. Same paths as mobile-shell/sprite.tsx. */}
+        <symbol id="i-sofa" viewBox="0 0 24 24">
+          <path d="M5 10V7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3" />
+          <path d="M3 11a2 2 0 0 1 2 2v2h14v-2a2 2 0 1 1 4 0v4a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1v-4a2 2 0 0 1 2-2Z" />
+          <path d="M5 18v2" />
+          <path d="M19 18v2" />
+        </symbol>
+        <symbol id="i-leaf" viewBox="0 0 24 24">
+          <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+          <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+        </symbol>
+        <symbol id="i-wood" viewBox="0 0 24 24">
+          <rect x="3" y="6" width="18" height="12" rx="1.5" />
+          <path d="M3 10.5c3.2 0 4.6-1.6 7.6-1.6S16 11.6 21 10.8" />
+          <path d="M3 14.6c2.6 0 5-1 8-1s5.2 1.6 10 1" />
         </symbol>
         <symbol id="i-pen" viewBox="0 0 24 24">
           <path d="M12 20h9" />

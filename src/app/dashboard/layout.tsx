@@ -41,15 +41,10 @@ import { db } from "@/lib/db";
 import { SETUP_PATH, needsCompanySetup } from "@/lib/orgSetup";
 import { ROLE_ROUTE_GATES, isPathAllowed } from "@/lib/roleRoutes";
 import { getBlockedCustomPages } from "@/lib/customPageAccess";
-import { workspaceOf } from "@/lib/editionAccess";
-import { unlockedByEdition } from "@/lib/editions";
-import { canUseDesignStudio } from "@/lib/design/access";
-import { canUseWoodStudio, WOOD_HREF } from "@/lib/wood/access";
-import { canUseAdvisor } from "@/lib/advisor/access";
-import { ADVISOR_HREF } from "@/lib/advisor/gate";
+import { navViewFor } from "@/lib/navView";
 import type { NavView } from "@/components/v3/blueprint-shell/nav-role";
 import { UpgradeGate } from "@/components/v3/upgrade-gate/upgrade-gate";
-import { isCustomBlockedPath, PLAN_ENDED_MARK, TOOLS_MARK } from "@/lib/customPlan";
+import { isCustomBlockedPath } from "@/lib/customPlan";
 import { COMP_MARK } from "@/lib/compPlan/shared";
 import { getBadgeCounts } from "@/lib/badgeCounts";
 import { getNavLimitState, type NavLimitInfo } from "@/lib/navLimits";
@@ -89,9 +84,6 @@ import { EmailConfirmWindow, EmailRibbon } from "@/components/v3/email-ribbon/em
 function humanRole(role: string): string {
   return role.charAt(0) + role.slice(1).toLowerCase();
 }
-
-/** Yard and Lawn Works' own address: its menu row is listed for whoever holds it (lib/lawn/access). */
-const LAWN_HREF = "/dashboard/lawn-estimator";
 
 export default async function DashboardBlueprintLayout({
   children,
@@ -212,34 +204,14 @@ export default async function DashboardBlueprintLayout({
     lockedPages = await getBlockedCustomPages(ctx.organizationId).catch(() =>
       getBlockedCustomPages(ctx.organizationId),
     );
-    // The Home Design Studio (lib/design/access): its sidebar row is drawn only for the accounts it opens to.
-    // Yard and Lawn Works (lib/lawn/access — on sale since 2026-11-20): its row is drawn for whoever holds it — the
-    // tool on a new plan, a preview account — and for nobody else (the menu shows only what the shop has).
-    const [ws, designPreview, woodPreview, advisorOpen] = await Promise.all([
-      workspaceOf(ctx.organizationId).catch(() => null),
-      isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseDesignStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
-      // Wood Studio (lib/wood/access, an admin test since 2026-11-20): its row is drawn only for the accounts it opens to.
-      isLimitedRole(ctx.role) ? Promise.resolve(false) : canUseWoodStudio({ id: ctx.user.id, email: ctx.user.email }).catch(() => false),
-      // Business Advisor (lib/advisor/access, an internal test since 2026-11-23): its row is drawn only for a tester named
-      // in Admin → Business Advisor, in the company they were added in, while the switch there is on.
-      canUseAdvisor(ctx.user, ctx.organizationId).catch(() => false),
-    ]);
-    // Read off the blocked list already in hand (no second trip to the database): a live new-plan shop's list carries
-    // the new plans' mark and every address it does not hold — the lawn's is open when it is not among them. A
-    // Classic shop on a paid plan (no mark of the new plans, of an ended plan, or of the complimentary plan) sees the
-    // row whether it holds the add-on or not: a Classic menu shows every tool, and the page offers the add-on. The
-    // preview accounts hold it whatever the plan. The pages and the actions ask lib/lawn/access themselves.
-    const marks = lockedPages ?? [];
-    const onNewPlans = marks.includes(TOOLS_MARK);
-    const classicLive = !onNewPlans && !marks.includes(PLAN_ENDED_MARK) && !marks.includes(COMP_MARK);
+    // The menu's rows beyond the role's map — the edition's view and the preview tools (Home Design Studio, Wood
+    // Studio, Yard and Lawn Works, the Advisor) — read in one place (lib/navView), which the classic tree's handheld
+    // bar asks too, so the drawer on every page draws the same menu (2026-12-03).
+    const nav = await navViewFor(ctx, lockedPages);
+    navView = nav.view;
+    const advisorOpen = nav.advisorOpen;
     // One thing at a time: the company screen first, then the film (the first-estimate tour waits for both, below).
-    if (marks.includes(COMP_MARK)) compWelcome = { auto: !phoneSetup && !emailFix?.mandatory && !(await compWelcomeSeen(ctx.organizationId, ctx.user.id)) };
-    const lawnOpen = !isLimitedRole(ctx.role) && (designPreview || (onNewPlans ? !isCustomBlockedPath(lockedPages, LAWN_HREF) : classicLive));
-    // The studio opens to its preview too (owner, 2026-10-19): the row and the New estimate card open for every
-    // account; the studio itself says what the add-on opens. A platform admin holds it (lib/editions, hasFullAccess).
-    if (ws) navView = { workspace: ws.workspace, unlocked: ws.deckLevel !== "none" ? [...unlockedByEdition("deck")] : [], switchable: ws.switchable };
-    const listed = [...(designPreview ? ["/dashboard/design-studio"] : []), ...(woodPreview ? [WOOD_HREF] : []), ...(lawnOpen ? [LAWN_HREF] : []), ...(advisorOpen ? [ADVISOR_HREF] : [])];
-    if (listed.length) navView = { ...navView, tools: listed };
+    if ((lockedPages ?? []).includes(COMP_MARK)) compWelcome = { auto: !phoneSetup && !emailFix?.mandatory && !(await compWelcomeSeen(ctx.organizationId, ctx.user.id)) };
     advisorButton = advisorOpen && !isLimitedRole(ctx.role);
     announcements = await db.announcement
       .findMany({

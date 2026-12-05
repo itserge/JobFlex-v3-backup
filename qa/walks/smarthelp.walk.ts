@@ -295,7 +295,7 @@ async function admin(browser: Browser) {
   await s.ctx.close();
 }
 
-// ── The phone: the drawer, the mobile-v2 drawer, More; the sheet steps aside to the bar ──
+// ── The phone: the drawer, the mobile-v2 drawer, the classic pages' black bar (it replaced More, 2026-12-03); the sheet steps aside to the bar ──
 
 async function phone(browser: Browser) {
   const s = await signedIn(browser, "owner", true);
@@ -303,18 +303,21 @@ async function phone(browser: Browser) {
   const { page } = s;
   const sheet = panelOf(page);
   const seen = new Set<string>();
+  // The classic (dashboard) group's pages wear the black bar on a phone now (ClassicHandheldBar), not the paper tab
+  // bar's More: the same drawer, mounted by another layout, so it is its own launcher here.
+  const classic = new Set(["/dashboard/financials/invoices", "/dashboard/crm/customers"]);
   for (const path of ["/dashboard", "/dashboard/clients", "/dashboard/financials/invoices", "/dashboard/crm/customers"]) {
     await goto(page, path);
     await page.waitForTimeout(1500);
     const menu = page.getByRole("button", { name: "Open navigation" }).first();
-    const more = page.getByRole("button", { name: /^More$/ }).first();
+    if (classic.has(path)) {
+      const more = page.getByRole("button", { name: /^More$/ }).first();
+      check(`no paper tab bar's More on ${path}`, !(await more.isVisible().catch(() => false)));
+    }
     let how = "";
     if (await menu.isVisible().catch(() => false)) {
       await menu.click();
-      how = path === "/dashboard" ? "the mobile-v2 drawer" : "the phone drawer";
-    } else if (await more.isVisible().catch(() => false)) {
-      await more.click();
-      how = "More";
+      how = path === "/dashboard" ? "the mobile-v2 drawer" : classic.has(path) ? "the classic black bar" : "the phone drawer";
     } else continue;
     if (seen.has(how)) continue;
     seen.add(how);

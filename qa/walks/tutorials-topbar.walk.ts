@@ -1,7 +1,10 @@
 // WALK — Tutorials in the top bar (owner, 2026-11-11: "move tutorial button … on the tab when I marked with the
 // pencil … different color, to attract, to watch").
 //
-// The desk: an orange "Watch tutorials" button between the search and New Estimate; the sidebar's Learn row gone; a dot
+// Neutral and beside the search since owner, 2026-12-03: a white plate in the ink frame, an ink icon square with a
+// white glyph, no orange; straight after the search, New Estimate and the bell still at the right.
+//
+// The desk: a "Watch tutorials" button right after the search; the sidebar's Learn row gone; a dot
 // on the button until this browser has played a tutorial; pressed in on the Tutorials page. Narrower bars: "Tutorials",
 // then the glyph alone. The phone's own nav keeps Tutorials in its drawer; the ⌘K palette still finds it.
 //
@@ -65,15 +68,41 @@ async function main() {
     check("desk: the top bar has the tutorials button", (await cta.count()) === 1);
     check("desk: it says Watch tutorials", (await cta.innerText()).trim().toLowerCase() === "watch tutorials", await cta.innerText());
     check("desk: it is named for a screen reader", (await cta.getAttribute("aria-label")) === "Watch tutorials");
-    const bg = await cta.evaluate((el) => getComputedStyle(el).backgroundColor);
-    check("desk: it is orange", bg === "rgb(242, 107, 29)", bg);
+    const look = await cta.evaluate((el) => {
+      const ic = el.querySelector(".tut-cta-ic");
+      const cs = getComputedStyle(el);
+      return {
+        bg: cs.backgroundColor,
+        color: cs.color,
+        border: cs.borderTopColor,
+        shadow: cs.boxShadow,
+        icBg: ic ? getComputedStyle(ic).backgroundColor : "",
+        icColor: ic ? getComputedStyle(ic).color : "",
+      };
+    });
+    check("desk: it is a white plate with ink words in an ink frame", look.bg === "rgb(255, 255, 255)" && look.color === "rgb(10, 10, 10)" && look.border === "rgb(10, 10, 10)", look);
+    check("desk: it keeps its 3px ink offset at rest", /rgb\(10, 10, 10\) 3px 3px 0px/.test(look.shadow), look.shadow);
+    check("desk: an ink icon square with a white glyph", look.icBg === "rgb(10, 10, 10)" && look.icColor === "rgb(255, 255, 255)", look);
+    check("desk: no orange anywhere on it", !Object.values(look).some((v) => /242, 107, 29|219, 90, 16/.test(String(v))), look);
     const box = await cta.boundingBox();
     const search = await page.locator("header.topbar .search").boundingBox();
     const right = await page.locator("header.topbar .topbar-right").boundingBox();
-    const mid = box && search && right ? box.x + box.width / 2 : 0;
-    const gapMid = search && right ? (search.x + search.width + right.x) / 2 : 0;
     check("desk: it sits between the search and New Estimate", !!(box && search && right && box.x > search.x + search.width && box.x + box.width < right.x), { box, search, right });
-    check("desk: roughly in the middle of that room", Math.abs(mid - gapMid) < 40, { mid, gapMid });
+    // Straight after the search: the next thing in the bar, one bar gap away (the shell's FLUID SCALE zooms the boxes).
+    const beside = await page.evaluate(() => {
+      const s = document.querySelector("header.topbar .search");
+      const t = document.querySelector("header.topbar [data-tut-cta]");
+      if (!s || !t || !s.parentElement) return null;
+      const host = s.closest<HTMLElement>(".jf-blueprint") ?? document.documentElement;
+      const z = parseFloat(getComputedStyle(host).zoom);
+      const zoom = isFinite(z) && z > 0 ? z : 1;
+      return {
+        next: s.nextElementSibling === t,
+        room: t.getBoundingClientRect().left - s.getBoundingClientRect().right,
+        gap: (parseFloat(getComputedStyle(s.parentElement).columnGap) || 0) * zoom,
+      };
+    });
+    check("desk: straight after the search, one bar gap away", !!beside && beside.next && Math.abs(beside.room - beside.gap) <= 2, beside);
     check("desk: the sidebar has no Tutorials row", (await page.locator(".sb a[href='/dashboard/tutorials']").count()) === 0);
     check("desk: the sidebar has no Learn heading", (await page.locator(".sb").getByText(/^Learn$/).count()) === 0);
     // The dot comes after hydration (the server draws none, so it never flashes on someone who has watched).
@@ -85,7 +114,7 @@ async function main() {
     await cta.hover();
     await page.waitForTimeout(250);
     const hoverBg = await cta.evaluate((el) => getComputedStyle(el).backgroundColor);
-    check("desk: darker orange on hover", hoverBg === "rgb(219, 90, 16)", hoverBg);
+    check("desk: the paper colour on hover", hoverBg === "rgb(242, 240, 235)", hoverBg);
     await shot(page, "2-desk-hover", { x: 0, y: 0, width: 1440, height: 100 });
 
     // Clicking opens the Tutorials page; the button shows pressed in and its dot goes.
@@ -96,6 +125,8 @@ async function main() {
     check("click: the button is marked as the page you're on", (await page.locator(CTA).getAttribute("aria-current")) === "page");
     check("click: no dot on the Tutorials page", (await page.locator(`${CTA} [data-tut-new]`).count()) === 0);
     await page.waitForTimeout(800);
+    const pressed = await page.locator(CTA).evaluate((el) => getComputedStyle(el).boxShadow);
+    check("click: it shows pressed in (its offset dropped)", pressed === "none", pressed);
     check("click: no sidebar row lit", (await page.locator(".sb .sb-link.active").count()) === 0);
     const plate = await page.locator("#sbIndicator").evaluate((el) => getComputedStyle(el).visibility);
     check("click: the sidebar's highlight is not left on Overview", plate === "hidden", plate);

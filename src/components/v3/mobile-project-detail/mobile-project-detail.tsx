@@ -662,7 +662,7 @@ export function MobileProjectDetail({
           ) : null}
           {overview && !toolsLocked ? (
             <div className="mpd-budget">
-              <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} clientId={project.client?.id ?? null} subsHref={`/mobile-project-subs-v1/${project.id}`} />
+              <ProjectOverviewCard projectId={project.id} projectName={project.name} overview={overview} space={space} snoozes={snoozes} canManage={canManage} clientId={project.client?.id ?? null} subsHref={`/dashboard/projects/${project.id}/subs`} />
             </div>
           ) : null}
 
@@ -810,9 +810,11 @@ export function MobileProjectDetail({
               <ProjectBuyingCard projectId={project.id} buying={buying} stages={stages.stages} canManage={canManage} />
             </div>
           ) : null}
+          {/* The Subcontractors section opens at its dashboard address (2026-12-03), which a phone gets in the black
+              bar's frame — not the bare /mobile-project-subs-v1 review twin, which has no bar and no way back. */}
           {subs ? (
             <div className="mpd-budget">
-              <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/mobile-project-subs-v1/${project.id}`} />
+              <ProjectSubsCard flow projectId={project.id} projectName={project.name} siteAddress={siteAddress} askSub={search.get("askSub")} subs={subs} stages={stages.stages} canManage={canManage} sectionHref={`/dashboard/projects/${project.id}/subs`} />
             </div>
           ) : null}
 

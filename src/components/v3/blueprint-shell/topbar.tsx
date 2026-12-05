@@ -23,9 +23,10 @@ import { NotificationBell } from "./notification-bell";
 import { CompPlanButton } from "@/components/v3/comp-welcome/comp-welcome";
 
 // TUTORIALS IN THE TOP BAR (owner, 2026-11-11: "move tutorial button … on the tab when I marked … different color, to
-// attract, to watch"). The sidebar's Learn row moved here (nav-map `topbar`), as an orange button in the bar's middle.
-// Until this browser has played any tutorial (the page's localStorage `jf_tutorials`, components/v3/tutorials) a small
-// dot pulses on it; the page's "jf-tutorials-changed" event takes the dot away the moment a film starts.
+// attract, to watch"). The sidebar's Learn row moved here (nav-map `topbar`); since owner, 2026-12-03 a neutral white
+// plate straight after the search (dashboard-blueprint/blueprint.module.css). Until this browser has played any
+// tutorial (the page's localStorage `jf_tutorials`, components/v3/tutorials) a small dot pulses on it; the page's
+// "jf-tutorials-changed" event takes the dot away the moment a film starts.
 const TUTORIALS = "/dashboard/tutorials";
 const SEEN_KEY = "jf_tutorials";
 function subscribeSeen(onChange: () => void) {
@@ -91,8 +92,8 @@ export function Topbar() {
         <span className="search-ph">{role && !isLimitedRole(role) ? "Search clients, proposals, leads…" : "Search pages and tools…"}</span>
       </button>
 
-      {/* Watch tutorials — in the middle of the bar's free room (its auto margin and the right group's split it), in
-          safety orange so it reads apart from the blue New Estimate. "Tutorials" under 1000px, the play glyph alone
+      {/* Watch tutorials — straight after the search (owner, 2026-12-03), a white plate in the ink frame with an ink
+          icon square; the right group's auto margin takes the free room. "Tutorials" under 1000px, the glyph alone
           on a phone-width bar; the aria-label keeps the name. Pressed in while the Tutorials page is open. */}
       {canLearn && (
         <Link
