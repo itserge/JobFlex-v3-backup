@@ -235,6 +235,22 @@
     bottom: calc(6px - var(--msheet-foot-pad-y) - var(--msheet-safe-b));
     z-index: 1;
   }
+  /* AN IPHONE'S KEYBOARD (register-sheet.tsx fitLayer): the layer is the box that can be seen above the keyboard —
+     its top and height from visualViewport — wherever the phone has slid the page, and the sheet fills it. */
+  .root[data-live] .layer[data-kb] {
+    top: var(--vv-top, 0px);
+    bottom: auto;
+    height: var(--vv-h, 100%);
+  }
+  .root[data-live] .layer[data-kb] .sheet {
+    height: 100%;
+  }
+  /* A box typed into is 16px at least: under that an iPhone zooms the page into it and the sheet leaves the screen. */
+  .root .layer .sheet .body :global(input.fld-in),
+  .root .layer .sheet .body :global(select.fld-in),
+  .root .layer .sheet .body :global(textarea.fld-in) {
+    font-size: 16px;
+  }
   /* Riding, it carries a band of the sheet's paper over it, so the box it passes over does not show a sliver of
      itself between Start and the keyboard's line. */
   .root[data-live][data-sheet="open"] .sheet[data-riding] .body :global(#step1Form > #nextBtn) {

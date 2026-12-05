@@ -32,6 +32,20 @@
 // the form's check is brought to the middle by components/auth/reveal-field, which keeps Start in sight with it
 // (the body's data-reveal-keep).
 //
+// AN IPHONE'S KEYBOARD (2026-12-04; Instagram's and Facebook's browsers, Safari). It does not shrink the page: it
+// covers its foot and, to show the field that was tapped, the phone slides the whole page up under the glass — the
+// fixed layer with it. A field tapped in the resting sheet stands low on the screen, so the page was slid up by most
+// of the keyboard's height, and the opened sheet's top — the heading and the fields — went off the screen's top while
+// the body, already at its start, had nothing to scroll back: the person saw the foot of the sheet and no form. So
+// while the keyboard is up the layer is not the page's box but the box that can be SEEN (visualViewport: its top and
+// its height, written as --vv-top / --vv-h, the layer marked data-kb), and the sheet fills it. Wherever the phone
+// slides the page, the sheet, the field and Start are in the glass above the keyboard. Nothing but the person closes
+// the sheet: not a resize, a scroll or a field losing the focus. When the keyboard goes, the page is put back where
+// it stood (the phone sometimes leaves it slid).
+// And the phone is given no reason to slide the page in the first place: a finger lifted from a field of the RESTING
+// sheet does not focus it where it stands, low on the screen (onTouchEndCapture) — the sheet is opened at once, and
+// only then the field takes the caret, inside the same touch so the keyboard still comes, already above its line.
+//
 // MOTION. The sheet moves by transform only (300ms); `prefers-reduced-motion` snaps it.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -65,11 +79,38 @@ function startedBeforeLive(): boolean {
   return Boolean(pre?.typedAt) || Boolean(active instanceof HTMLElement && active.closest("#step1Form"));
 }
 
-/** How much of the sheet the keyboard covers: the layout's bottom less the bottom of what can be seen. 0 where the
- *  browser shrinks the page for the keyboard instead (Android's in-app web views). */
-function keyboardOver(): number {
+/** Inputs a tap does not put a caret in. */
+const NOT_TYPED = new Set(["checkbox", "radio", "hidden", "button", "submit", "reset", "file", "range", "color", "image"]);
+
+/** A keyboard, not a browser's bar: the page's height less what can be seen of it, past this. */
+const KB_MIN = 120;
+
+/** The layer is the box that can be seen while a keyboard covers the page's foot (see AN IPHONE'S KEYBOARD above);
+ *  the page's own box again once it has gone. Says whether a keyboard is up. */
+function fitLayer(layer: HTMLElement | null): boolean {
   const vv = window.visualViewport;
-  return vv ? Math.max(0, Math.round(window.innerHeight - vv.offsetTop - vv.height)) : 0;
+  if (!layer || !vv) return false;
+  const up = window.innerHeight - vv.height > KB_MIN;
+  if (up) {
+    layer.style.setProperty("--vv-top", `${Math.max(0, Math.round(vv.offsetTop))}px`);
+    layer.style.setProperty("--vv-h", `${Math.round(vv.height)}px`);
+    layer.dataset.kb = "";
+  } else if (layer.dataset.kb !== undefined) {
+    delete layer.dataset.kb;
+    layer.style.removeProperty("--vv-top");
+    layer.style.removeProperty("--vv-h");
+  }
+  return up;
+}
+
+/** How much of the sheet the keyboard still covers: the layer's bottom less the bottom of what can be seen. 0 once the
+ *  layer is fitted to what can be seen, and where the browser shrinks the page for the keyboard instead (Android's
+ *  in-app web views). */
+function keyboardOver(layer: HTMLElement | null): number {
+  const vv = window.visualViewport;
+  if (!vv) return 0;
+  const bottom = layer ? layer.getBoundingClientRect().bottom : window.innerHeight;
+  return Math.max(0, Math.round(bottom - vv.offsetTop - vv.height));
 }
 
 /** Where Start stands in the form's flow, not where the sticky rule may be holding it (read with that rule off). */
@@ -116,6 +157,8 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
   const drag = useRef<Drag | null>(null);
   const dragged = useRef(false);
   const settle = useRef<number | null>(null);
+  /* Where the page stood when the sheet was last touched: put back when the keyboard goes. */
+  const pageY = useRef(0);
   const [state, setState] = useState<"peek" | "open">(() => (startedBeforeLive() ? "open" : "peek"));
   /* Whether the sheet may rest: step 1's form on screen, no refusal showing, not the plan step. */
   const [canPeek, setCanPeek] = useState(true);
@@ -175,14 +218,20 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
     const sheet = sheetRef.current;
     if (!live || shown !== "open" || !body || !sheet) return;
     const vv = window.visualViewport;
+    const layer = sheet.parentElement;
     let t: number | null = null;
+    let wasUp = false;
     const run = () => {
       t = null;
       keepInSight(body, !reducedMotion());
     };
     // The keyboard's height for the sticky rule, and whether Start is riding on it now (the stylesheet backs it then).
     const ride = () => {
-      sheet.style.setProperty("--kb", `${keyboardOver()}px`);
+      const up = fitLayer(layer);
+      // The keyboard has gone: the page back where it stood, if the phone left it slid.
+      if (wasUp && !up && Math.abs(window.scrollY - pageY.current) > 1) window.scrollTo(window.scrollX, pageY.current);
+      wasUp = up;
+      sheet.style.setProperty("--kb", `${keyboardOver(layer)}px`);
       const start = body.querySelector<HTMLElement>(START);
       const riding = Boolean(start) && Math.abs(start!.getBoundingClientRect().top - inFlow(start!).top) > 1;
       if (riding) sheet.dataset.riding = "";
@@ -216,6 +265,18 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
       vv?.removeEventListener("scroll", later);
       sheet.style.removeProperty("--kb");
       delete sheet.dataset.riding;
+      // Sent to rest with the keyboard up: it goes after this, and the page is put back then.
+      if (wasUp) {
+        const y = pageY.current;
+        window.setTimeout(() => {
+          if (Math.abs(window.scrollY - y) > 1) window.scrollTo(window.scrollX, y);
+        }, 400);
+      }
+      if (layer) {
+        delete layer.dataset.kb;
+        layer.style.removeProperty("--vv-top");
+        layer.style.removeProperty("--vv-h");
+      }
     };
   }, [live, shown]);
 
@@ -235,6 +296,29 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) open();
     },
     [live, shown, open],
+  );
+
+  /* A finger lifted from a field of the resting sheet (see AN IPHONE'S KEYBOARD above): open first, the caret after. */
+  const onTouchEndCapture = useCallback(
+    (e: React.TouchEvent) => {
+      if (!live || shown !== "peek" || drag.current?.active) return;
+      const t = e.target;
+      const sheet = sheetRef.current;
+      if (!sheet || !(t instanceof HTMLInputElement) || t.disabled || NOT_TYPED.has(t.type)) return;
+      e.preventDefault();
+      sheet.style.transition = "none";
+      sheet.style.transform = "translateY(0px)";
+      void sheet.offsetHeight;
+      t.focus({ preventScroll: true });
+      setState("open");
+      if (settle.current !== null) window.clearTimeout(settle.current);
+      settle.current = window.setTimeout(() => {
+        settle.current = null;
+        sheet.style.transform = "";
+        sheet.style.transition = "";
+      }, 60);
+    },
+    [live, shown],
   );
 
   const onClickCapture = useCallback(
@@ -266,6 +350,9 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
       dragged.current = false;
+      // No keyboard yet (a tap comes before the focus): where the page stands now is where it is put back.
+      const vv = window.visualViewport;
+      if (!vv || window.innerHeight - vv.height <= KB_MIN) pageY.current = window.scrollY;
       if (!live || !canPeek) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       const fromHandle = e.target instanceof Element && Boolean(e.target.closest("[data-sheet-handle]"));
@@ -356,6 +443,7 @@ export function RegisterSheet({ live, backdrop, children }: { live: boolean; bac
           aria-label="Create your JobFlex account"
           onFocusCapture={onFocusCapture}
           onClickCapture={onClickCapture}
+          onTouchEndCapture={onTouchEndCapture}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={(e) => finish(e, false)}
