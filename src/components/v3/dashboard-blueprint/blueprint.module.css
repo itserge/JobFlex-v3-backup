@@ -371,11 +371,12 @@
 
 .bp :global(.topbar-right) { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 
-/* WATCH TUTORIALS (owner, 2026-11-11: moved from the sidebar to the top bar). Neutral since owner, 2026-12-03: a white
-   plate on the blueprint's 2px ink border and 3px hard offset, ink caps, an ink icon square with a white glyph — no
-   orange — the same family as the Complimentary plan's "What's included in my plan" beside it. It stands straight
-   after the search, the bar's own gap between them; .topbar-right's auto margin takes the free room. The resting
-   offset stays: the pressed-in .on state (the Tutorials page is open) is drawn by dropping it. */
+/* WATCH TUTORIALS (owner, 2026-11-11: moved from the sidebar to the top bar). Quiet like the search beside it (owner,
+   2026-12-05: "not have a shadow … less contrasting like the search bar is"): the search's own paper fill and 2px ink
+   frame, no offset shadow, the glyph and the caps in the search icon's --muted, no filled square, no orange. Hover
+   takes the white the search takes on focus and lifts the words to ink; on the Tutorials page (.on) it stays white
+   and ink. It stands straight after the search, the bar's own gap between them; .topbar-right's auto margin takes
+   the free room. */
 .bp :global(.tut-cta) {
   position: relative;
   margin-left: 0;
@@ -384,24 +385,24 @@
   padding: 0 16px 0 5px;
   border: var(--border);
   border-radius: var(--radius);
-  background: var(--paper-deep);
-  color: var(--ink);
-  box-shadow: 3px 3px 0 var(--ink);
-  font-size: 12px; font-weight: 800;
+  background: var(--paper);
+  color: var(--muted);
+  box-shadow: none;
+  font-size: 12px; font-weight: 700;
   letter-spacing: 0.12em; text-transform: uppercase;
   white-space: nowrap;
   text-decoration: none;
-  transition: transform 0.12s var(--ease), box-shadow 0.12s var(--ease), background 0.12s;
+  transition: background 0.12s, color 0.12s;
 }
-.bp :global(.tut-cta:hover) { background: var(--paper); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
+.bp :global(.tut-cta:hover),
 .bp :global(.tut-cta:active),
-.bp :global(.tut-cta.on) { transform: translate(3px, 3px); box-shadow: none; }
+.bp :global(.tut-cta.on) { background: var(--paper-deep); color: var(--ink); }
 .bp :global(.tut-cta:focus-visible) { outline: 2px solid var(--blueprint); outline-offset: 3px; }
 .bp :global(.tut-cta-ic) {
   display: grid; place-items: center;
   width: 26px; height: 26px;
-  background: var(--ink);
-  color: var(--paper-deep);
+  background: transparent;
+  color: inherit;
   flex: none;
 }
 .bp :global(.tut-cta-ic .ic) { width: 17px; height: 17px; }
@@ -1147,7 +1148,7 @@
   .bp :global(.topbar) { padding: 0 12px; gap: 10px; }
   .bp :global(.search) { max-width: none; flex: 1; }
   /* Still straight after the search; 36px tall like the New Estimate here (.btn below). */
-  .bp :global(.tut-cta) { height: 36px; padding: 0 12px 0 4px; gap: 8px; font-size: 11px; box-shadow: 2px 2px 0 var(--ink); }
+  .bp :global(.tut-cta) { height: 36px; padding: 0 12px 0 4px; gap: 8px; font-size: 11px; }
   .bp :global(.tut-cta-ic) { width: 24px; height: 24px; }
   .bp :global(.page-head) { flex-wrap: wrap; gap: 14px; }
   .bp :global(.page-title) { font-size: 30px; }
@@ -1225,10 +1226,9 @@
      padding alone left it a few px shorter than the 40px burger/bell row. */
   .bp :global(.topbar-right .btn-primary .cta-label) { display: none; }
   .bp :global(.topbar-right .btn-primary) { width: 40px; height: 40px; padding: 0; justify-content: center; }
-  /* Tutorials sheds its word too: the glyph alone, ink on the white plate, the size of the plus beside it. */
+  /* Tutorials sheds its word too: the glyph alone on the search's paper, the size of the plus beside it. */
   .bp :global(.tut-cta) { width: 40px; height: 40px; padding: 0; justify-content: center; }
   .bp :global(.tut-cta-short) { display: none; }
-  .bp :global(.tut-cta-ic) { background: transparent; color: var(--ink); }
   .bp :global(.tut-cta-ic .ic) { width: 19px; height: 19px; }
   /* The same 10px the topbar puts between burger, search and this group —
      one gap between every neighbour on the phone bar (owner, 2026-10-03). */

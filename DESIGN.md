@@ -441,12 +441,14 @@ monthly" is one 12px line (weight 600) under the price.
   [topbar](src/components/v3/blueprint-shell/topbar.tsx),
   [mobile-nav](src/components/v3/mobile-shell/mobile-nav.module.css)).
   Desk: "Watch tutorials" stands straight after the search, one bar gap away;
-  New Estimate and the bell keep the right. It is neutral — a white plate in
-  the 2px ink frame with its 3px ink offset, ink caps, a 26px ink square with
-  a white glyph; no orange anywhere. Hover takes the paper colour; on the
-  Tutorials page it is pressed in (the offset dropped). The Complimentary
-  plan's "What's included in my plan" stays beside it, the same white plate
-  with its blue square, one bar gap apart. Phone: in both handheld bars (the
+  New Estimate and the bell keep the right. It is quiet like the search
+  beside it (owner, 2026-12-05: no shadow, less contrast): the search's paper
+  fill and 2px ink frame, no offset shadow, the glyph and the caps in
+  `--muted` with no filled square; no orange anywhere. Hover takes the white
+  the search takes on focus and lifts the words to ink; on the Tutorials page
+  it stays white and ink. The Complimentary plan's "What's included in my
+  plan" stays beside it, one bar gap apart, as its own white plate with its
+  blue square. Phone: in both handheld bars (the
   shared one and the Overview's own) the JobFlex lockup stands 12px off the
   burger — the bar's edge, not its 8px gap — so burger and logo no longer
   read as one run; the controls keep 8px.

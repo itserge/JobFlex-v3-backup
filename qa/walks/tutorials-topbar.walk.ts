@@ -1,11 +1,11 @@
 // WALK — Tutorials in the top bar (owner, 2026-11-11: "move tutorial button … on the tab when I marked with the
 // pencil … different color, to attract, to watch").
 //
-// Neutral and beside the search since owner, 2026-12-03: a white plate in the ink frame, an ink icon square with a
-// white glyph, no orange; straight after the search, New Estimate and the bell still at the right.
+// Beside the search since owner, 2026-12-03, and quiet like it since 2026-12-05: the search's paper and ink frame,
+// muted words and glyph, no shadow, no orange; straight after the search, New Estimate and the bell still at the right.
 //
 // The desk: a "Watch tutorials" button right after the search; the sidebar's Learn row gone; a dot
-// on the button until this browser has played a tutorial; pressed in on the Tutorials page. Narrower bars: "Tutorials",
+// on the button until this browser has played a tutorial; lit on the Tutorials page. Narrower bars: "Tutorials",
 // then the glyph alone. The phone's own nav keeps Tutorials in its drawer; the ⌘K palette still finds it.
 //
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER. QA_WALK_SHOTS = a folder for the pictures.
@@ -80,9 +80,10 @@ async function main() {
         icColor: ic ? getComputedStyle(ic).color : "",
       };
     });
-    check("desk: it is a white plate with ink words in an ink frame", look.bg === "rgb(255, 255, 255)" && look.color === "rgb(10, 10, 10)" && look.border === "rgb(10, 10, 10)", look);
-    check("desk: it keeps its 3px ink offset at rest", /rgb\(10, 10, 10\) 3px 3px 0px/.test(look.shadow), look.shadow);
-    check("desk: an ink icon square with a white glyph", look.icBg === "rgb(10, 10, 10)" && look.icColor === "rgb(255, 255, 255)", look);
+    // Quiet like the search (owner, 2026-12-05): its paper fill and ink frame, muted words, no shadow, no filled square.
+    check("desk: the search's paper in an ink frame, muted words", look.bg === "rgb(242, 240, 235)" && look.color === "rgb(85, 85, 85)" && look.border === "rgb(10, 10, 10)", look);
+    check("desk: no shadow", look.shadow === "none", look.shadow);
+    check("desk: a muted glyph with no filled square", look.icBg === "rgba(0, 0, 0, 0)" && look.icColor === "rgb(85, 85, 85)", look);
     check("desk: no orange anywhere on it", !Object.values(look).some((v) => /242, 107, 29|219, 90, 16/.test(String(v))), look);
     const box = await cta.boundingBox();
     const search = await page.locator("header.topbar .search").boundingBox();
@@ -114,10 +115,10 @@ async function main() {
     await cta.hover();
     await page.waitForTimeout(250);
     const hoverBg = await cta.evaluate((el) => getComputedStyle(el).backgroundColor);
-    check("desk: the paper colour on hover", hoverBg === "rgb(242, 240, 235)", hoverBg);
+    check("desk: white on hover, as the search on focus", hoverBg === "rgb(255, 255, 255)", hoverBg);
     await shot(page, "2-desk-hover", { x: 0, y: 0, width: 1440, height: 100 });
 
-    // Clicking opens the Tutorials page; the button shows pressed in and its dot goes.
+    // Clicking opens the Tutorials page; the button stays lit (white, ink words) and its dot goes.
     await cta.click();
     await page.waitForURL(/\/dashboard\/tutorials/, { timeout: 90_000 });
     await page.locator(CTA).waitFor();
@@ -125,8 +126,9 @@ async function main() {
     check("click: the button is marked as the page you're on", (await page.locator(CTA).getAttribute("aria-current")) === "page");
     check("click: no dot on the Tutorials page", (await page.locator(`${CTA} [data-tut-new]`).count()) === 0);
     await page.waitForTimeout(800);
-    const pressed = await page.locator(CTA).evaluate((el) => getComputedStyle(el).boxShadow);
-    check("click: it shows pressed in (its offset dropped)", pressed === "none", pressed);
+    await page.mouse.move(0, 400);
+    const lit = await page.locator(CTA).evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, color: getComputedStyle(el).color }));
+    check("click: it stays lit on the Tutorials page (white, ink words)", lit.bg === "rgb(255, 255, 255)" && lit.color === "rgb(10, 10, 10)", lit);
     check("click: no sidebar row lit", (await page.locator(".sb .sb-link.active").count()) === 0);
     const plate = await page.locator("#sbIndicator").evaluate((el) => getComputedStyle(el).visibility);
     check("click: the sidebar's highlight is not left on Overview", plate === "hidden", plate);

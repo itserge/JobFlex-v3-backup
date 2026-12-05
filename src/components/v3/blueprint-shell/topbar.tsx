@@ -92,9 +92,10 @@ export function Topbar() {
         <span className="search-ph">{role && !isLimitedRole(role) ? "Search clients, proposals, leads…" : "Search pages and tools…"}</span>
       </button>
 
-      {/* Watch tutorials — straight after the search (owner, 2026-12-03), a white plate in the ink frame with an ink
-          icon square; the right group's auto margin takes the free room. "Tutorials" under 1000px, the glyph alone
-          on a phone-width bar; the aria-label keeps the name. Pressed in while the Tutorials page is open. */}
+      {/* Watch tutorials — straight after the search (owner, 2026-12-03), quiet like it (owner, 2026-12-05): the
+          search's paper and frame, muted words, no shadow; the right group's auto margin takes the free room.
+          "Tutorials" under 1000px, the glyph alone on a phone-width bar; the aria-label keeps the name. Lit (white,
+          ink) while the Tutorials page is open. */}
       {canLearn && (
         <Link
           href={TUTORIALS}
