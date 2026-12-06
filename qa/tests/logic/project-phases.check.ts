@@ -6,7 +6,7 @@
 import "../_lib/_server-only";
 import { isInspectionKind } from "../../../src/lib/projectGates";
 import { BUILD_DEFAULTS, BUILD_QUESTIONS, PHASE_KEYS, answersWords, gateLineOf, parseBuildAnswers, phaseLine, phaseStatus, phasesFor, readPhases, withDefaults } from "../../../src/lib/projectPhases/shared";
-import { dependentsOf, layoutPlan, shiftPlan } from "../../../src/lib/projectTimeline/shared";
+import { dependentsOf, layoutPlan, shiftPlan, offWindowWords, timelineWindow } from "../../../src/lib/projectTimeline/shared";
 import { buildFactsFrom, finishSteps } from "../../../src/lib/projectFinish/shared";
 
 let bad = 0;
@@ -76,6 +76,17 @@ const remodelSteps = finishSteps({ ...base, kind: "REMODEL" }).map((x) => x.key)
 const buildSteps = finishSteps({ ...base, kind: "NEW_BUILD", build: buildFactsFrom([{ id: "t1", title: "Utility releases and the certificate of occupancy", done: true }, { id: "t2", title: "As-builts, manuals and warranties handed over", done: false }, { id: "t3", title: "Walkthrough with the client", done: false }]) });
 check("finish: a remodel keeps its seven steps; a new build adds the CO, the handover and the walkthrough before the sign-off, read off the Final stage's tasks", remodelSteps === "punch,inspection,signoff,payment,review,warranty,finish" && buildSteps.map((x) => x.key).join(",") === "punch,inspection,co,handover,walkthrough,signoff,payment,review,warranty,finish" && buildSteps.find((x) => x.key === "co")!.state === "done" && buildSteps.find((x) => x.key === "handover")!.state === "next" && buildSteps.find((x) => x.key === "walkthrough")!.state === "todo", buildSteps.map((x) => `${x.key}:${x.state}`));
 check("finish: the facts read the tasks by their words; a task missing is null", buildFactsFrom([{ id: "a", title: "Get the C.O.", done: false }]).co?.taskId === "a" && buildFactsFrom([]).walkthrough === null);
+
+// A STAGE THE CHART HAS NO ROOM FOR (2026-12-05): a new home runs thirty weeks, the chart draws eighteen; the row of
+// a dated stage outside them said "no days yet".
+{
+  const win = timelineWindow(["2027-01-04", "2027-08-11"], "2027-01-11");
+  check(
+    "timeline: a dated stage after the chart's weeks says its days, one before them too; a stage inside the weeks or with no days says nothing",
+    offWindowWords("2027-07-23", "2027-08-11", win) === "Jul 23 – Aug 11 · after these weeks" && offWindowWords("2026-10-05", "2026-10-09", win) === "Oct 5 – Oct 9 · before these weeks" && offWindowWords("2027-01-18", "2027-02-04", win) === null && offWindowWords(null, null, win) === null,
+    { win: [win.from, win.to], after: offWindowWords("2027-07-23", "2027-08-11", win), before: offWindowWords("2026-10-05", "2026-10-09", win) },
+  );
+}
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");
 process.exit(bad ? 1 : 0);

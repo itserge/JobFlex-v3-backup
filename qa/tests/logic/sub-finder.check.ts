@@ -22,6 +22,7 @@ import {
   networkSettingsOf,
   normalizeName,
   parseRegisterNote,
+  principalAsName,
   pickInsurance,
   registerNoteOf,
   registerRowOf,
@@ -89,11 +90,19 @@ check("a listed company matches its trade in its area, not another trade, not an
 // ── words and the saved sub ──
 check("the license line under a result", licenseWords(xyz.license, "2026-11-08") === "Active license XYZ1 · GENERAL · expires Jul 13, 2028 · insured to Jan 1, 2027 (Travelers Cas Insurance Co of) · bond $30,000" && licenseWords(null, "2026-11-08") === "No license on record here" && /insurance cancelled Jun 1, 2025/.test(licenseWords({ ...xyz.license!, insurance: { ...ins, cancelled: "2025-06-01" } }, "2026-11-08")), licenseWords(xyz.license, "2026-11-08"));
 const saved = contractorFromResult(xyz, "Electrical");
-check("a result saved as a contractor carries the trade, the license and its state, the insurance and the bond, the principal, source SEARCH", saved.trade === "Electrical" && saved.trades.join() === "Electrical" && saved.license === "XYZ1" && saved.licenseStatus === "ACTIVE" && saved.insuranceUntil === "2027-01-01" && saved.insuranceCarrier === "Travelers Cas Insurance Co of" && saved.bondAmount === 30_000 && saved.bondUntil === null && saved.contactName === "HOLLAND, HUBIE FRANKLIN" && saved.source === "SEARCH" && saved.phone === "(206) 555-0144");
+check("a result saved as a contractor carries the trade, the license and its state, the insurance and the bond, the principal as a name (first name first), source SEARCH", saved.trade === "Electrical" && saved.trades.join() === "Electrical" && saved.license === "XYZ1" && saved.licenseStatus === "ACTIVE" && saved.insuranceUntil === "2027-01-01" && saved.insuranceCarrier === "Travelers Cas Insurance Co of" && saved.bondAmount === 30_000 && saved.bondUntil === null && saved.contactName === "Hubie Franklin Holland" && saved.source === "SEARCH" && saved.phone === "(206) 555-0144");
 check("a JobFlex-only result is source NETWORK with its contact", contractorFromResult({ ...bright, placeId: null, sources: ["network"] }, null).source === "NETWORK" && contractorFromResult(bright, null).source === "SEARCH");
 const note = registerNoteOf(reg("XYZ ELECTRIC LLC", "XYZ1", "ACTIVE"), { ...ins, license: "XYZ1" }, { ...bond, license: "XYZ1" }, "2026-11-08T05:00:00.000Z");
 check("the register's note on a row round-trips; a broken one is null", parseRegisterNote(JSON.stringify(note))?.license === "XYZ1" && parseRegisterNote(JSON.stringify(note))?.insurance?.policy === "6809M273603" && parseRegisterNote(JSON.stringify(note))?.kind === "ACTIVE" && parseRegisterNote("{}") === null && parseRegisterNote(null) === null);
 check("the office's line when a sub's standing changes — and silence when nothing did", standingChangeWords("ABC Electrical", "ACTIVE", "SUSPENDED", false) === "ABC Electrical: license was suspended (the state register)." && standingChangeWords("XYZ", "EXPIRED", "ACTIVE", true) === "XYZ: license is active again and insurance lapsed (the state register)." && standingChangeWords("XYZ", "ACTIVE", "ACTIVE", false) === null && standingChangeWords("XYZ", "ACTIVE", "UNKNOWN", false) === null);
+
+// THE PRINCIPAL AS A NAME (2026-12-05): the register writes "LAST, FIRST" in capitals; the request's letter greets a sub
+// by the first word of the contact's name, and "Hi HALVORSEN,," greeted nobody.
+check(
+  'the register\'s principal as a contact\'s name: "LAST, FIRST" in capitals reads "First Last"; a name with no comma keeps its order; nothing stays nothing',
+  principalAsName("HALVORSEN, ERIK") === "Erik Halvorsen" && principalAsName("O'BRIEN, MARY ANN") === "Mary Ann O'Brien" && principalAsName("SMITH-JONES, LEE") === "Lee Smith-Jones" && principalAsName("Mike Chen") === "Mike Chen" && principalAsName("  ") === null && principalAsName(null) === null,
+  [principalAsName("HALVORSEN, ERIK"), principalAsName("O'BRIEN, MARY ANN"), principalAsName("SMITH-JONES, LEE"), principalAsName("Mike Chen")],
+);
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");
 process.exit(bad ? 1 : 0);

@@ -335,6 +335,19 @@ export function timelineWindow(days: Array<string | null | undefined>, today: st
   return { from, to, days: total, weeks, todayLeft };
 }
 
+/** A stage that has its days but stands outside the weeks the chart draws (a new home runs longer than the chart's
+ *  eighteen weeks): its days in words, so the row never says "no days yet" about a stage that has them. Null = the
+ *  stage is inside the window, or has no days. */
+export function offWindowWords(startsAt: string | null, endsAt: string | null, win: TimelineWindow): string | null {
+  const a = startsAt ?? endsAt;
+  const b = endsAt ?? startsAt;
+  if (!a || !b) return null;
+  const days = a === b ? dayLabel(a) : `${dayLabel(a)} – ${dayLabel(b)}`;
+  if (a > win.to) return `${days} · after these weeks`;
+  if (b < win.from) return `${days} · before these weeks`;
+  return null;
+}
+
 /** A bar's place in the window, in percent: a stage from its first day to its last (one day wide at least). */
 export function barOf(startsAt: string | null, endsAt: string | null, win: TimelineWindow): { left: number; width: number; clippedLeft: boolean; clippedRight: boolean } | null {
   const a = startsAt ?? endsAt;

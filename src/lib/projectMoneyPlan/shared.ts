@@ -120,12 +120,17 @@ export type PhaseMoney = PhaseMoneyIn & {
  * Where a phase is heading: done → what it cost; not started → the budget, or more when something is already spent
  * or committed on it; under way → the spend so far scaled by how far along it is (60% done and 80% spent heads for
  * 133% of the budget), never less than what is already spent and committed, and never less than the budget when it is
- * barely started (under 10%, the scaling would say more than anyone knows).
+ * barely started (under 10%, the scaling would say more than anyone knows) or has nothing booked on it yet.
  */
 export function phaseHeading(p: Pick<PhaseMoneyIn, "status" | "budget" | "spent" | "committed" | "done">): number {
   const so = p.spent + p.committed;
   if (p.status === "DONE") return r2(so);
   if (p.status === "PLANNED" || p.done < 0.1) return r2(Math.max(p.budget, so));
+  // UNDER WAY WITH NOTHING BOOKED YET (2026-12-05): $0 scaled by any pace is $0, so a phase that had started (framing,
+  // two days in, 15% of its tasks ticked) with no cost on it yet read "heading for $0" — and the build read that
+  // phase's whole budget "under", a margin nobody has. With nothing booked there is nothing to scale: the budget
+  // stands until a cost or a commitment says otherwise.
+  if (so <= 0) return r2(p.budget);
   return r2(Math.max(so, Math.max(p.budget, so) > 0 ? so / Math.min(1, p.done) : 0));
 }
 
