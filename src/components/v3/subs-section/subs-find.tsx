@@ -203,14 +203,14 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
       ) : null}
 
       {read && read.results.length ? (
-        <div className={s.table} data-subs-find-results>
+        <div className={`${s.table} ${s.findList}`} data-subs-find-results>
           {read.results.map((r) => {
             const savedId = savedIdOf(r);
             const kind = r.license?.kind ?? null;
             const tone = kind === "ACTIVE" ? s.pillIn : kind === "EXPIRED" || kind === "SUSPENDED" ? s.pillLate : s.pillWait;
             const ticks = canManage && !!onRequestMany;
             return (
-              <div key={r.key} className={`${s.row} ${picked.has(r.key) ? s.rowOn : ""}`} style={{ gridTemplateColumns: ticks ? "28px minmax(0,1.6fr) minmax(0,1.2fr) auto" : "minmax(0,1.6fr) minmax(0,1.2fr) auto" }} data-subs-find-result data-subs-find-key={r.key} data-subs-find-saved={savedId ? "1" : undefined}>
+              <div key={r.key} className={`${s.row} ${s.findRow} ${ticks ? s.findTicks : ""} ${picked.has(r.key) ? s.rowOn : ""}`} data-subs-find-result data-subs-find-key={r.key} data-subs-find-saved={savedId ? "1" : undefined}>
                 {ticks ? (
                   <input
                     type="checkbox"
@@ -278,7 +278,7 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
                     </dl>
                   ) : null}
                 </div>
-                <div className={s.mono} style={{ alignSelf: "start" }}>
+                <div className={`${s.mono} ${s.findReach}`}>
                   {r.phone ? <div>{r.phone}</div> : null}
                   {emailOf(r) ? <div data-subs-find-email>{emailOf(r)}</div> : null}
                   {r.website ? <div style={{ overflowWrap: "anywhere" }}>{r.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</div> : null}
@@ -299,7 +299,7 @@ export function SubsFind({ projectId, stages, siteAddress, canManage, onSaved, o
                     )}
                   </div>
                 </div>
-                <div className={h.stageActs} style={{ justifyContent: "flex-end", flexWrap: "wrap", alignSelf: "start" }}>
+                <div className={`${h.stageActs} ${s.findActs}`}>
                   {r.phone ? (
                     <a className={h.btnSm} href={`tel:${r.phone.replace(/[^\d+]/g, "")}`} style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }} data-subs-find-call>
                       Call

@@ -303,7 +303,7 @@ export function ProjectBuyingCard({ projectId, buying, stages, canManage }: { pr
                       <span className={s.qty}>{qtyWords(m.quantity, m.unit)}</span>
                       <span className={`${s.tag} ${state === "to-buy" ? s.tagBuy : state === "in" ? s.tagIn : s.tagOrdered}`}>{state === "part" ? `${qtyWords(m.receivedQty, m.unit)} in` : STATE_LABEL[state]}</span>
                       <span className={s.lineSub}>
-                        {[m.store, m.unitCost != null ? `${exact(m.unitCost)} each` : null, left > 0 && left < m.quantity ? `${qtyWords(left, m.unit)} still to buy` : null, m.source === "CHANGE_ORDER" ? "change order" : m.source === "TAKEOFF" ? "deck takeoff" : null].filter(Boolean).join(" · ")}
+                        {[m.store, m.unitCost != null ? `${exact(m.unitCost)} each` : null, left > 0 && left < m.quantity ? `${qtyWords(left, m.unit)} still to buy` : null, m.source === "CHANGE_ORDER" ? "change order" : m.source === "TAKEOFF" ? "takeoff" : null].filter(Boolean).join(" · ")}
                         {canManage ? (
                           <>
                             {" "}

@@ -382,6 +382,18 @@ export function licenseWords(l: FinderResult["license"], todayIso: string): stri
   return bits.join(" · ");
 }
 
+/** The register writes a license's principal as "LAST, FIRST MIDDLE", in capitals. A contact's name is "First Last":
+ *  the request's letter greets a sub by the first word of it, and "Hi HALVORSEN,," greeted nobody. A name with no
+ *  comma keeps its order; a word in capitals is put in title case, a word already in mixed case is left alone. */
+export function principalAsName(raw: string | null | undefined): string | null {
+  const s = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  const word = (w: string) => (w === w.toUpperCase() ? w.toLowerCase().replace(/(^|[-'])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase()) : w);
+  const words = (x: string) => x.split(" ").filter(Boolean).map(word).join(" ");
+  const m = /^([^,]+),\s*(.+)$/.exec(s);
+  return (m ? `${words(m[2])} ${words(m[1])}` : words(s)).trim() || null;
+}
+
 /** The directory's fields for a found result the office saves. */
 export function contractorFromResult(r: FinderResult, trade: string | null): {
   name: string;
@@ -414,7 +426,7 @@ export function contractorFromResult(r: FinderResult, trade: string | null): {
     email: r.email,
     website: r.website,
     address: r.address,
-    contactName: r.network?.contact.name ?? l?.principal ?? null,
+    contactName: r.network?.contact.name ?? principalAsName(l?.principal),
     license: l?.number ?? null,
     licenseStatus: l ? l.kind : "UNKNOWN",
     insuranceUntil: l?.insurance ? (l.insurance.cancelled ?? l.insurance.expires) : null,

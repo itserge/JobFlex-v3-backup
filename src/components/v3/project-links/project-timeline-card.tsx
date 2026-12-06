@@ -13,7 +13,7 @@ import { layOutStages, previewShift, shiftTheRest } from "@/actions/projectTimel
 import { addProjectInspection, deleteProjectInspection, recordProjectInspection, updateProjectInspection } from "@/actions/projectFinish";
 import { BlueprintSheet } from "@/components/ui/BlueprintSheet";
 import type { PdTimeline } from "@/components/v3/project-detail-blueprint/project-detail-data";
-import { RESULT_LABEL, addWorkDays, barOf, dayLabel, dayLabelLong, inspectionResultOf, markOf, timelineWindow, workDaysLate, workDaysWords, type ShiftPlan } from "@/lib/projectTimeline/shared";
+import { RESULT_LABEL, addWorkDays, barOf, dayLabel, dayLabelLong, inspectionResultOf, markOf, timelineWindow, workDaysLate, workDaysWords, type ShiftPlan, offWindowWords } from "@/lib/projectTimeline/shared";
 import { GATE_PRESETS, INSPECTION_NAME } from "@/lib/projectGates";
 import s from "./project-hub.module.css";
 
@@ -193,7 +193,7 @@ export function ProjectTimelineCard({ projectId, timeline, canManage }: { projec
                           title={`${st.name}: ${dayLabel(iso(st.startsAt) ?? iso(st.endsAt))} – ${dayLabel(iso(st.endsAt) ?? iso(st.startsAt))}${late ? ` · ${workDaysWords(late)} late` : ""}`}
                         />
                       ) : (
-                        <i className={s.tlNoBar}>no days yet</i>
+                        <i className={s.tlNoBar}>{offWindowWords(iso(st.startsAt), iso(st.endsAt), win) ?? "no days yet"}</i>
                       )}
                       {marks.map((m) =>
                         m.left == null ? null : (
