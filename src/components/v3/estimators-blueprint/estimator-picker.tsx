@@ -27,13 +27,18 @@
 // while an /dashboard/estimators* route is on screen. A dialog reachable from
 // every page cannot depend on one page's stylesheet being active.
 //
-// THE CARDS ARE THE SIDEBAR'S TOOLS (owner, 2026-12-03 — "direction B"). The
-// mockup's blueprint drawings read as the same blue line-noise at thumbnail
-// size and are gone. A card is the tool's own sidebar icon, white on a flat
-// square of its tool colour (`--tool-*`, no shadow under the square — owner
-// rule 2026-10-18), a top edge in the same colour, the name and its method
-// line; two to a row on a phone so the sheet stays short. Every estimator the
-// sidebar draws for this person is a card, by the sidebar's own rule.
+// THE CARDS ARE THE SIDEBAR'S TOOLS (owner, 2026-12-03): every estimator the
+// sidebar draws for this person is a card, by the sidebar's own rule; two to a
+// row on a phone so the sheet stays short.
+//
+// A CARD WEARS A PICTURE, NOT AN ICON (owner, 2026-12-05 — "image specifically
+// aren't supposed to be icons … more specific, realistic, so it wouldn't look
+// like scribbles"). A plate is back on top of each card, as it was before
+// 2026-12-03, but the drawing on it is new: a solid picture of the thing the
+// estimator works on (estimator-art.tsx), not the thin annotated line-work that
+// read as the same blue noise. The sidebar icon on a colour square, which stood
+// there for two days, is gone. The tool's colour (`data-tone`) is the plate's
+// colour; the offset a card lifts onto is ink (owner, 2026-12-05).
 
 import { isEditionOpen } from "@/lib/editions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -42,6 +47,7 @@ import type { Route } from "next";
 import { canOpen, flattenNavItems, navItemByHref, navSectionsFor } from "@/components/v3/blueprint-shell/nav-map";
 import { useNavHidden, useNavLocked, useNavRole, useNavView } from "@/components/v3/blueprint-shell/nav-role";
 import { clearFiling, writeFiling, type Filing } from "@/lib/filingCookie";
+import { EstimatorArt } from "./estimator-art";
 import { ENGINES, type Engine } from "./estimators-data";
 
 // Split once at module scope — the roster is a constant, so there is nothing
@@ -73,9 +79,9 @@ function columnsFor(count: number): number {
   return gap(3) < gap(4) ? 3 : 4;
 }
 
-/** The card's face: its sidebar row's icon and tool colour (nav-map), or the
- *  engine's own `mark` where it has no row (Manual). Read once — the roster and
- *  the map are both constants. */
+/** The card's tool colour: its sidebar row's (nav-map), or the engine's own
+ *  `mark` where it has no row (Manual). The icon beside it is no longer drawn on
+ *  the card (2026-12-05). Read once — the roster and the map are both constants. */
 function markOf(engine: Engine): { icon: string; tone: string } {
   if (engine.mark) return engine.mark;
   const row = engine.href ? navItemByHref(engine.href) : undefined;
@@ -294,25 +300,23 @@ export function EstimatorPicker() {
         <div className="estp-grid" data-cols={cols}>
           {cards.map(({ engine, mode }) => {
             const mark = MARK.get(engine.id) ?? { icon: "i-file", tone: "ink" };
-            // The tool's face (2026-12-03): its sidebar icon, white on a flat
-            // square of its colour; the name; the method line; the tag last, so
-            // it reads after the name and sits in the corner on a desk.
+            // The card (2026-12-05): its picture on a plate in the tool's
+            // colour, the tag in the plate's corner, then the name and the
+            // method line.
             const body = (
               <>
-                <span className="estp-mark" aria-hidden="true">
-                  <svg className="ic">
-                    <use href={`#${mark.icon}`} />
-                  </svg>
+                <span className="estp-dia-cell">
+                  <EstimatorArt id={engine.id} />
+                  {mode === "preview" ? (
+                    <span className="estp-tag" data-tag="preview">Preview · admins</span>
+                  ) : mode === "soon" ? (
+                    <span className="estp-tag" data-tag="soon">Coming soon</span>
+                  ) : mode === "add" ? (
+                    <span className="estp-tag" data-tag="add">Add it</span>
+                  ) : null}
                 </span>
                 <span className="estp-name">{engine.title}</span>
                 <span className="estp-method">{engine.method}</span>
-                {mode === "preview" ? (
-                  <span className="estp-tag" data-tag="preview">Preview · admins</span>
-                ) : mode === "soon" ? (
-                  <span className="estp-tag" data-tag="soon">Coming soon</span>
-                ) : mode === "add" ? (
-                  <span className="estp-tag" data-tag="add">Add it</span>
-                ) : null}
               </>
             );
             if (mode === "soon") {

@@ -260,15 +260,18 @@
 .estp .estp-x:hover { background: rgba(10, 10, 10, .06); }
 .estp .estp-x .ic { width: 14px; height: 14px; }
 
-/* THE CATALOGUE (owner, 2026-12-03 — "direction B"). The mockup's blueprint
-   plates are gone: every plate wore the same blue, grid and line weights, so at
-   card size the drawings read as one blue noise. A card is now the tool's own
-   face from the sidebar — its icon, white on a FLAT square of its tool colour
-   (no shadow or offset under a coloured square, owner rule 2026-10-18), a top
-   edge in the same colour (the cancel window's tile edge, free-switch.css),
-   the name and the method line. The colours are globals.css `--tool-*` by the
-   nav row's tone (`data-tone`, set by the picker from nav-map), so a card is
-   the same object as its sidebar row; Manual, which has no row, wears ink. */
+/* THE CATALOGUE (owner, 2026-12-05 — "image specifically aren't supposed to be
+   icons … more specific, realistic, so it wouldn't look like scribbles"). A
+   card is a PICTURE on a colour plate, then the name and the method line —
+   the card the picker had before 2026-12-03, with new drawings. What was wrong
+   with the old plates was the drawing, not the plate: thin annotated line-work
+   that read as one blue noise at card size. The new ones are solid shapes of
+   the thing itself (estimator-art.tsx), on a plate whose grid is kept faint so
+   the picture leads. The sidebar icon on a colour square (2026-12-03) is gone.
+   The tool's colour — globals.css `--tool-*` by the nav row's tone (`data-tone`,
+   set by the picker from nav-map); Manual, which has no row, wears ink — is the
+   colour of the card's plate (owner, 2026-12-05), and nothing else: the offset
+   a card lifts onto is ink. */
 .estp .estp-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -294,41 +297,68 @@
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   min-width: 0;
-  padding: 18px 18px 20px;
+  padding: 0;
+  overflow: hidden;
   border: var(--border);
-  border-top: 5px solid var(--tone);
   border-radius: var(--radius);
   background: #fff;
   font-family: var(--font);
   color: var(--ink);
   transition: transform .14s var(--ease-out), box-shadow .14s var(--ease-out);
 }
-/* Pointed at: the card lifts onto a hard offset in its tool colour — the
-   sidebar's white-square-on-colour grammar, on a white card (the square on it
-   stays flat). */
+/* Pointed at: the card lifts onto a hard ink offset — black, like every other
+   offset in the app (owner, 2026-12-05); the tool's colour is in the picture. */
 .estp .estp-card:hover,
 .estp .estp-card:focus-visible {
   transform: translate(-2px, -2px);
-  box-shadow: 4px 4px 0 var(--tone);
+  box-shadow: 4px 4px 0 var(--ink);
   outline: none;
 }
 
-.estp .estp-mark {
+/* THE PLATE (owner, 2026-12-05: "the blue background of the picture is
+   supposed to be changed, and choose better looking colors"). Not one blueprint
+   blue for every card any more: each plate is its tool's own colour — the
+   sidebar's (`--tone`), so a tool looks the same in the menu and here; Manual,
+   which has no row, is ink. A paper grid so faint it is texture (5%), a rule
+   under it, the drawing centred on it. */
+.estp .estp-dia-cell {
+  position: relative;
   flex: none;
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius);
-  background: var(--tone);
-  color: #fff;
+  display: block;
+  padding: 10px 14px;
+  border-bottom: 1.5px solid var(--ink);
+  background-color: var(--tone);
+  background-image: linear-gradient(color-mix(in srgb, var(--paper) 5%, transparent) 1px, transparent 1px),
+                    linear-gradient(90deg, color-mix(in srgb, var(--paper) 5%, transparent) 1px, transparent 1px);
+  background-size: 16px 16px;
 }
-.estp .estp-mark .ic { width: 28px; height: 28px; stroke-width: 2; }
+.estp .estp-dia { display: block; width: 100%; height: 96px; }
+/* The drawing's palette (estimator-art.tsx): three paper faces — lit, half
+   light, shade — an opening cut back to the plate, and four line kinds. Faces
+   carry the picture; a line only finishes one. */
+.estp .estp-dia .a { fill: var(--paper); }
+.estp .estp-dia .b { fill: color-mix(in srgb, var(--paper) 62%, transparent); }
+.estp .estp-dia .c { fill: color-mix(in srgb, var(--paper) 26%, transparent); }
+.estp .estp-dia .k { fill: var(--tone); }
+.estp .estp-dia .ln,
+.estp .estp-dia .th,
+.estp .estp-dia .ik,
+.estp .estp-dia .ikb,
+.estp .estp-dia .ms {
+  fill: none;
+  stroke-linecap: square;
+  vector-effect: non-scaling-stroke;
+}
+.estp .estp-dia .ln { stroke: var(--paper); stroke-width: 1.6; }
+.estp .estp-dia .th { stroke: color-mix(in srgb, var(--paper) 80%, transparent); stroke-width: 1.1; }
+.estp .estp-dia .ik { stroke: var(--tone); stroke-width: 1.2; }
+.estp .estp-dia .ikb { stroke: var(--tone); stroke-width: 2.2; }
+.estp .estp-dia .ms { stroke: var(--paper); stroke-width: 1.4; stroke-dasharray: 4 3; }
 
 .estp .estp-name {
-  margin-top: 14px;
+  margin: 14px 16px 0;
   max-width: 100%;
   font-size: 16.5px;
   font-weight: 900;
@@ -337,7 +367,7 @@
   overflow-wrap: break-word;
 }
 .estp .estp-method {
-  margin-top: 4px;
+  margin: 4px 16px 16px;
   max-width: 100%;
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -390,13 +420,13 @@
   color: rgba(10, 10, 10, .38);
 }
 
-/* THE CARD'S TAG (2026-10-15) — in the card's corner: "Preview · admins"
+/* THE CARD'S TAG (2026-10-15) — in the plate's corner: "Preview · admins"
    (Deck Studio for the admins who test it), "Coming soon" (everyone else),
    "Add it" (once the edition is sold). A paper stamp in an ink frame. */
 .estp .estp-tag {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: 8px;
+  right: 8px;
   padding: 3px 7px;
   font-family: var(--font-mono);
   font-size: 9px;
@@ -415,16 +445,16 @@
 .estp .estp-tag[data-tag="soon"] { color: var(--muted); border-style: dashed; }
 /* A link card (Add it) reads as the button cards do. */
 .estp a.estp-card { text-decoration: none; }
-/* COMING SOON: named, not offered — no lift, no pointer, the square faded. */
+/* COMING SOON: named, not offered — no lift, no pointer, the drawing faded. */
 .estp .estp-card--soon { cursor: default; }
 .estp .estp-card--soon:hover { transform: none; box-shadow: none; }
-.estp .estp-card--soon .estp-mark { opacity: .5; }
+.estp .estp-card--soon .estp-dia { opacity: .5; }
 .estp .estp-card--soon .estp-name { color: var(--muted); }
 
-/* COLUMNS ON A DESK (2026-10-15; tiles since 2026-12-03). `data-cols` on the
+/* COLUMNS ON A DESK (2026-10-15; one size since 2026-12-03). `data-cols` on the
    box, set by the picker (columnsFor): two across up to four cards (a narrower
    box), three or four for more — four only where the desk is wide enough, three
-   below 1101px. The tiles are all one size; a short last row simply ends.
+   below 1101px. The cards are all one size; a short last row simply ends.
    Desk only (≥769px): these outrank the handheld sheet's rules below. */
 @media (min-width: 769px) {
   .estp .estp-box[data-cols="2"] { width: min(640px, 100%); }
@@ -573,29 +603,21 @@
   }
   .estp .estp-x .ic { width: 16px; height: 16px; }
 
-  /* ── The catalogue (owner, 2026-12-03) ──────────────────────
-     TWO TILES TO A ROW at every handheld width, so the sheet stays short: with
-     every tool the sidebar draws (up to eleven) the one-column rows of the old
-     drawing cards ran past a phone's height. A tile is the icon square with the
-     name beside it and the method line across the tile's full width under both
-     — the line gets the whole tile, so it stays on one line at 390px. Rows are
-     as tall as their taller tile, not all as tall as the tallest one. Every
-     tile is well over the 44px touch minimum (≈80×175px at 390). */
+  /* ── The catalogue (owner, 2026-12-03; pictures 2026-12-05) ──
+     TWO CARDS TO A ROW at every handheld width. A card is its picture on the
+     plate, across the card's full width, with the name and the method line
+     under it — the plate takes the drawing's own proportion, so nothing is
+     letterboxed, and the method line gets the whole card, so it stays on one
+     line at 390px. Rows are as tall as their taller card. Eleven cards run past
+     a phone's height and the sheet scrolls, as it did before the tiles. Every
+     card is well over the 44px touch minimum (≈135×175px at 390). */
   .estp .estp-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: clamp(8px, 2.6vw, 10px);
     padding: 12px var(--estp-pad) 8px;
   }
   .estp .estp-card {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    align-content: flex-start;
-    column-gap: clamp(8px, 2.6vw, 10px);
-    row-gap: 6px;
     min-height: 64px;
-    padding: 10px clamp(9px, 2.8vw, 11px) 11px;
-    border-top-width: 4px;
   }
   /* Press reads as a stamp being pushed into the sheet: the card moves INTO its
      shadow and the shadow goes. `:active` is declared after the base's
@@ -605,25 +627,17 @@
     transform: translate(1px, 1px);
     box-shadow: none;
   }
-  .estp .estp-mark {
-    width: clamp(32px, 9.6vw, 38px);
-    height: clamp(32px, 9.6vw, 38px);
-  }
-  .estp .estp-mark .ic {
-    width: clamp(18px, 5.4vw, 21px);
-    height: clamp(18px, 5.4vw, 21px);
-  }
-  /* Beside the square: grows into the tile, shrinks first at 320px. */
+  .estp .estp-dia-cell { padding: 6px 8px; }
+  /* `height: auto` — the drawing takes its ratio off the viewBox (164×72), so
+     it fits the plate's width exactly at any card width. */
+  .estp .estp-dia { height: auto; }
   .estp .estp-name {
-    flex: 1 1 0;
-    min-width: 0;
-    margin-top: 0;
+    margin: 9px clamp(9px, 2.8vw, 11px) 0;
     font-size: clamp(13px, 3.7vw, 14.5px);
     line-height: 1.15;
   }
   .estp .estp-method {
-    flex: 0 0 100%;
-    margin-top: 0;
+    margin: 3px clamp(9px, 2.8vw, 11px) 10px;
     font-size: clamp(9px, 2.6vw, 10px);
     letter-spacing: .04em;
   }
@@ -637,9 +651,8 @@
   }
   .estp .estp-queue-label { flex: 0 0 100%; }
   .estp .estp-stub { padding: 6px 11px; }
-  /* The tag leaves the corner (it would sit on the name) and takes its own line
-     under the method; a Coming soon card does not press. */
-  .estp .estp-tag { position: static; padding: 2px 5px; font-size: 7.5px; letter-spacing: .1em; }
+  /* The tag stays in the plate's corner, smaller; a Coming soon card does not press. */
+  .estp .estp-tag { top: 5px; right: 5px; padding: 2px 5px; font-size: 7.5px; letter-spacing: .1em; }
   .estp .estp-card--soon:active { transform: none; box-shadow: none; }
 }
 

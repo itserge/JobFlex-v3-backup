@@ -12,11 +12,11 @@
 // stays on the record as `no`; only the queued stubs print it, which is also
 // what the source does (`<i>05</i>Deck`).
 //
-// THE CARD'S FACE IS THE SIDEBAR'S (owner, 2026-12-03): the blueprint drawings
-// are gone. A card wears its tool's own sidebar icon on a flat square of its
-// tool colour, read from its nav-map row by address (navItemByHref) — so an
-// engine here carries no icon or tone of its own, except Manual, which has no
-// sidebar row (`mark`).
+// THE CARD'S COLOUR IS THE SIDEBAR'S (owner, 2026-12-03): read from the tool's
+// nav-map row by address (navItemByHref) — so an engine here carries no tone of
+// its own, except Manual, which has no sidebar row (`mark`). The card's PICTURE
+// is drawn per engine id in estimator-art.tsx (owner, 2026-12-05: a picture, not
+// the sidebar icon) — a new engine gets its drawing there.
 
 import type { ToolTone } from "@/components/v3/blueprint-shell/nav-map";
 

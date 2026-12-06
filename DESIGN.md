@@ -111,13 +111,28 @@ hairline-framed list, 44px rows, the picked row on `--accent-soft`, the
 confirm button off with a one-line hint until a reason is ticked. Owner rule
 (2026-10-18): no shadow or offset behind a coloured square or dot, and none
 on number tiles — flat colour only.
-The New estimate picker is the third reader (owner, 2026-12-03, replacing the
-mockup's blueprint drawings, which read as one blue noise;
-[estimator-picker](src/components/v3/estimators-blueprint/estimator-picker.tsx)):
-each card is its tool's sidebar icon, white on a flat square of its tool
-colour, a 5px top edge in the same colour (4px on a phone), the name and its
-method line — Manual, with no sidebar row, wears `--ink`. Pointed at, the card
-lifts onto a 4px offset in its colour; the square stays flat. Two cards to a
+The New estimate picker is the third reader
+([estimator-picker](src/components/v3/estimators-blueprint/estimator-picker.tsx)):
+the plate across the top of a card is its tool's colour — Manual, with no
+sidebar row, wears `--ink` (owner, 2026-12-05: "the blue background of the
+picture is supposed to be changed, and choose better looking colors" — the one
+`--blueprint` plate for every card is gone). The offset a card lifts onto when
+it is pointed at is 4px of `--ink`, never the tool's colour (owner, the same
+day: "the background shadows suppose to be black"). A card is a picture, not
+an icon (owner, 2026-12-05 — "image specifically aren't supposed to be icons …
+something a bit more specific, realistic, so it wouldn't look like scribbles",
+undoing the 2026-12-03 sidebar icon on a colour square with its 5px colour
+edge): the plate — the tool's colour with a 5% paper grid, a 1.5px ink rule
+under it — then the name and its method line; a tag ("Preview · admins",
+"Coming soon") sits in the plate's corner. The drawing on the plate
+([estimator-art](src/components/v3/estimators-blueprint/estimator-art.tsx)) is
+the thing the estimator works on, built from solid paper shapes in three
+lights with openings cut back to the plate's colour — a shingled roof on its
+house, a fence with its gate, a deck on its posts, a condenser on its pad, the
+lot from the air. No annotation text, dimension strings, hatching or sheet
+numbers on a plate: that thin line-work is what read as one blue noise and was
+taken off on 2026-12-03. A new estimator gets its own drawing there, in the
+same 164×72 box and the same palette. Two cards to a
 row on a phone. On a desk: up to four cards go two across in a 640px box
 (exactly three go three across); more go three or four across, whichever
 leaves the shorter last row, and three at most below 1101px; never a
