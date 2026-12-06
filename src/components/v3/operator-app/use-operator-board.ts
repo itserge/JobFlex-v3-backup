@@ -9,7 +9,7 @@
 //  · THE BOARD. The conversation, the request that is out and the ones in line, read as cards (lib/assistant/board).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { boardFrom, type Board } from "@/lib/assistant/board";
+import { boardFrom, isAnswerLine, type Board } from "@/lib/assistant/board";
 import type { TurnEvent } from "@/lib/assistant/stream";
 import type { AssistantState } from "@/components/v3/assistant/use-assistant";
 
@@ -26,8 +26,6 @@ export interface OperatorBoard {
   request: (text: string, opts?: AskOpts) => Promise<string | null>;
   /** Take a request out of the line before its turn. */
   drop: (id: string) => void;
-  /** How many wait their turn — read at the moment, not as of the last render. */
-  inLine: () => number;
   /** Do it / Cancel on a read-back; the reply's words, or null. */
   answer: (actionId: string, yes: boolean, pin?: string) => Promise<string | null>;
   /** The change a yes or a no is on its way for. */
@@ -104,8 +102,6 @@ export function useOperatorBoard(state: AssistantState): OperatorBoard {
     [show],
   );
 
-  const inLine = useCallback(() => line.current.length, []);
-
   const answer = useCallback(async (actionId: string, yes: boolean, pin?: string) => {
     setAnswering(actionId);
     try {
@@ -118,7 +114,9 @@ export function useOperatorBoard(state: AssistantState): OperatorBoard {
   }, []);
 
   const { feed, pending, turn, busy, building } = state;
-  const board = useMemo(() => boardFrom({ feed, pending, turn, queue, answering, busy: busy || building }), [feed, pending, turn, queue, answering, busy, building]);
+  // A yes or a no said or typed is on its way like one that was tapped: the change's card says so.
+  const onWay = answering ?? (pending && feed?.awaiting && isAnswerLine(pending) ? feed.awaiting.id : null);
+  const board = useMemo(() => boardFrom({ feed, pending, turn, queue, answering: onWay, busy: busy || building }), [feed, pending, turn, queue, onWay, busy, building]);
 
-  return { board, request, drop, inLine, answer, answering };
+  return { board, request, drop, answer, answering: onWay };
 }

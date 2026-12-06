@@ -8,8 +8,8 @@
 // only for those who have the Operator (./assistant-row useAssistantDoor).
 // Those whose Operator is the new screen (/operator — platform admins while it is
 // tested; owner, 2026-12-03: "mobile still same interface on ai operator") go to
-// it, listening, on a tap and on a hold alike: the sheet over the page is the
-// Operator before it, and they are not shown two.
+// it on a tap and on a hold alike (at rest: that screen is hold-to-talk only for
+// now): the sheet over the page is the Operator before it, and they are not shown two.
 
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { usePathname, useRouter } from "next/navigation";

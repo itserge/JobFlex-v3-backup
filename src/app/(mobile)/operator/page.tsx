@@ -1,15 +1,16 @@
 // THE OPERATOR'S OWN SCREEN — /operator (2026-12-03)
 //
 // The AI Operator as an app of its own: the screen that is to go to the App Store (owner, 2026-12-02/03;
-// components/v3/operator-app). Its look is the Stage, in Blueprint (owner, 2026-12-06 — it replaced the night-glass
-// screen of his two demos). The same conversation, engine, ears and voice as the Operator everyone has (the panel,
-// /mobile-assistant-v1) — shown one request at a time, each a card that opens the real record.
+// components/v3/operator-app). It is a conversation, in Blueprint (owner, 2026-12-06): empty when it opens, the button
+// held to talk, and for each request their words, the card of what is being done and the answer. The same conversation,
+// engine, ears and voice as the Operator everyone has (the panel, /mobile-assistant-v1).
 //
 // WHO: platform admins only, "for admin for now, for tests" (lib/assistant/open operatorAppFor) — one rule, and
 // only the owner opens it. Anyone else who has the Operator lands on the Operator they have.
 // On a phone it IS their Operator (owner, 2026-12-03: "mobile still same interface on ai operator"): the AI Operator
 // row and the dial button come here for them (components/v3/assistant/events operatorHref), and so does the
-// handheld page itself. `?talk=1` — the dial button on another page, tapped — opens it listening.
+// handheld page itself. (`?talk=1`, the dial button's own link, asks the handheld page to listen; this screen has only
+// hold-to-talk for now, so it opens at rest all the same.)
 //
 // Gates: the (mobile) group layout maps this URL to /dashboard/proposals (the page every office and pipeline role
 // holds and the field crew does not) and applies the dashboard's role gate. Middleware only matches /dashboard and
@@ -40,8 +41,7 @@ export const viewport: Viewport = {
   interactiveWidget: "resizes-content",
 };
 
-export default async function OperatorAppPage({ searchParams }: { searchParams: Promise<{ talk?: string | string[] }> }) {
-  const sp = await searchParams;
+export default async function OperatorAppPage() {
   let userId: string;
   try {
     userId = (await requireOrg()).user.id;
@@ -51,5 +51,5 @@ export default async function OperatorAppPage({ searchParams }: { searchParams: 
     throw err;
   }
   if (!(await operatorAppFor(userId))) redirect("/mobile-assistant-v1");
-  return <OperatorApp talk={sp.talk === "1"} />;
+  return <OperatorApp />;
 }

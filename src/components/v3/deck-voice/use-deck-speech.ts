@@ -70,6 +70,7 @@
 import * as React from "react";
 import { holdMic } from "@/lib/micOwner";
 import { cleanHeard } from "@/lib/assistant/heard";
+import { startHoldCaptions } from "./hold-captions";
 import { openStreamEars, type StreamEars } from "./stream-ears";
 
 /** What another voice tool is told when this one is listening (lib/micOwner). */
@@ -359,6 +360,9 @@ export interface SpeechHandlers {
    *  listening streams the microphone to them when the route says they're on (stream-ears): the words come back
    *  while they're said and the speech model says when a sentence is finished. Off, or failing, the server's ears. */
   streamEarsUrl?: string;
+  /** Held, where the server writes it down: what is being said comes to onInterim while it is said (hold-captions).
+   *  The Operator's own screen asks for it; without it a hold shows nothing until the finger lifts. */
+  holdWords?: boolean;
   /** Server's ears: a request is being handed on — how long since their voice was last heard (null where no level
    *  could be read: the takes were timed), how long the last piece took to be written down, and whether the words
    *  sounded unfinished and were waited on (the admin's speed readout). */
@@ -406,7 +410,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   /** Live: a sentence was handed on — the ears rest until the reply has been said (or resume()). */
   const thinking = React.useRef(false);
   /** Record mode: the microphone, the take on it, the meter's nodes and its timer; and a microphone being opened. */
-  const media = React.useRef<{ stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number } | null>(null);
+  const media = React.useRef<{ stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; captions?: () => void } | null>(null);
   const opening = React.useRef(false);
   /** Live: words heard and written down, not handed on yet; pieces still being written down; when the last piece
    *  came back; since when the words have stopped mid-sentence (0: they haven't); the wait before they go. */
@@ -777,6 +781,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     if (!m) return;
     media.current = null;
     window.clearInterval(m.watch);
+    m.captions?.();
     setVoiced(false);
     for (const n of m.nodes) {
       try {
@@ -858,7 +863,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       return;
     }
     const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((x) => MediaRecorder.isTypeSupported?.(x)) ?? "";
-    const m: { stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number } = { stream, take: null, nodes, watch: 0 };
+    const m: { stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; captions?: () => void } = { stream, take: null, nodes, watch: 0 };
     media.current = m;
 
     // The meter's state: the last three seconds of levels, and whether a level can be read right now (`blind`: not
@@ -922,6 +927,17 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     };
 
     begin();
+    if (how === "hold" && h.current.holdWords) {
+      m.captions = startHoldCaptions(stream, {
+        url: h.current.transcribeUrl ?? "/api/deck/voice/transcribe",
+        language: (h.current.lang ?? "en-US").slice(0, 2).toLowerCase(),
+        type,
+        spoke: () => media.current === m && !!m.take && (m.take.spoke || m.take.timed),
+        onWords: (words) => {
+          if (media.current === m) h.current.onInterim(words);
+        },
+      });
+    }
     setMic("recording");
     m.watch = window.setInterval(() => {
       if (media.current !== m || !m.take) return;
