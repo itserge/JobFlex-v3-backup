@@ -82,11 +82,14 @@
   border-bottom: 1.5px solid var(--ink);
   background: var(--ink);
 }
+/* The title frames are light paper with a blue headline, so the picture is let down onto the
+   frame's ink ground: darker behind the play button, which then stands out (owner, 2026-12-03). */
 .jf-tutorials .tut-shot img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0.72;
 }
 .jf-tutorials .tut-play {
   position: absolute;
