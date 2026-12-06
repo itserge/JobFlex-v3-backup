@@ -1,9 +1,12 @@
 "use client";
-// THE OPERATOR'S OWN SCREEN · ITS VOICE (2026-12-03). The same ears and the same voice as the Operator sheet
-// (../assistant/operator-sheet — the dial there, a tap on the orb here): nothing about hearing or speaking is new.
-//  · A tap opens a conversation: on the live voice line for whoever has it on (../assistant/use-operator-call — the
-//    voice hears the person itself and can be talked over), otherwise the ears of before (deck-voice, "live": it
-//    listens, answers in a sentence, listens again). A tap again, "stop", or End closes it.
+// THE OPERATOR'S OWN SCREEN · ITS VOICE (2026-12-03; the button held, 2026-12-06). The same ears and the same voice
+// as the Operator sheet (../assistant/operator-sheet): nothing about hearing or speaking is new.
+//  · The button held (the Stage screen, owner 2026-12-06): the ears are on for as long as it is held — let go to
+//    send, slide off or Cancel to drop it. The sheet's own way ("hold").
+//  · A tap, or Live voice, opens a conversation: on the live voice line for whoever has it on
+//    (../assistant/use-operator-call — the voice hears the person itself and can be talked over), otherwise the ears
+//    of before (deck-voice, "live": it listens, answers in a sentence, listens again). A tap again, "stop", or End
+//    closes it.
 //  · What is heard is a request like a typed one: it goes through the board's line (./use-operator-board), so a
 //    sentence said while another is being answered waits its turn and is never dropped.
 //  · "One sec." the moment a look-up starts, the answer said the moment its words exist, a build's result said when
@@ -34,8 +37,17 @@ export interface OperatorVoice {
   seconds: number;
   error: string | null;
   clearError: () => void;
-  /** The orb or the dock's microphone, tapped: a conversation on, or off. */
+  /** The button or Live voice, tapped: a conversation on, or off. */
   toggle: () => void;
+  /** The button is held: the ears are on until it is let go. */
+  holding: boolean;
+  /** The button, pressed: listening for as long as it is held. False when there is nothing to hold — a conversation
+   *  is on, or this browser has no ears of its own (the voice line only): the touch is then a tap. */
+  holdStart: () => boolean;
+  /** Let go: what was heard goes as a request. */
+  holdSend: () => void;
+  /** Slid off the button, or Cancel: nothing is sent. */
+  holdCancel: () => void;
   /** A conversation on, if none is: the screen opened by the dial button of another page comes up listening. */
   open: () => void;
   end: () => void;
@@ -58,6 +70,8 @@ export function useOperatorVoice({
   const { muted, lang, fast, liveVoice, busy, landed, warm, isBusy, noteHandOn, noteVoiceStart } = state;
   const [heard, setHeard] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [holding, setHolding] = useState(false);
+  const holdingRef = useRef(false);
   const mutedRef = useRef(muted);
   const langRef = useRef(lang);
   const speakRef = useRef<(t: string, opts?: { more?: boolean; clip?: string | null }) => void>(() => {});
@@ -130,7 +144,7 @@ export function useOperatorVoice({
       setHeard(words);
       if (speakingRef.current && /\b(stop|wait)\b/i.test(words)) hushRef.current();
     },
-    onNothing: () => setError("Didn't catch that. Tap the microphone and say it again."),
+    onNothing: () => setError("Didn't catch that. Hold the button while you talk, then let go."),
     onError: (message) => setError(message),
     speakUrl: "/api/assistant/speak",
     transcribeUrl: "/api/assistant/transcribe",
@@ -177,10 +191,36 @@ export function useOperatorVoice({
   };
   // Ended: the ears off first, then the voice (so cutting the reply short doesn't start them again).
   const end = () => {
+    holdingRef.current = false;
+    setHolding(false);
     call.end();
     speech.cancel();
     speech.hush();
     setHeard("");
+  };
+  // The button held (the sheet's own way): a touch cuts a reply short, then the ears are on until it is let go.
+  const holdStart = () => {
+    setError(null);
+    if (speech.speaking) speech.hush();
+    if (live || listening || speech.mode === "none") return false;
+    getReady();
+    holdingRef.current = true;
+    setHolding(true);
+    speech.start("hold");
+    return true;
+  };
+  const holdSend = () => {
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    setHolding(false);
+    speech.stop();
+  };
+  const holdCancel = () => {
+    if (!holdingRef.current) return;
+    holdingRef.current = false;
+    setHolding(false);
+    setHeard("");
+    speech.cancel();
   };
   const toggle = () => {
     if (!canTalk) {
@@ -254,5 +294,5 @@ export function useOperatorVoice({
                 : "off";
   const words = onLine ? (call.userSpeaking || (call.heard && !call.speaking) ? call.heard : call.speaking ? call.said : "") : heard;
 
-  return { canTalk, live, phase, words, onLine, seconds: call.seconds, error, clearError: () => setError(null), toggle, open, end, sayReply };
+  return { canTalk, live, phase, words, onLine, seconds: call.seconds, error, clearError: () => setError(null), toggle, holding, holdStart, holdSend, holdCancel, open, end, sayReply };
 }

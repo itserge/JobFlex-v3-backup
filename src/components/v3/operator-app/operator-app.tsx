@@ -1,61 +1,65 @@
 "use client";
-// THE OPERATOR'S OWN SCREEN (2026-12-03) — /operator, platform admins only until the owner opens it. The owner, with
-// two demos (a picture of a task board in neon, and a calm glass voice screen): "here is the demo version of AI
-// operator that is going to be API connected with JobFlex, and later on this interface we're gonna be uploading in
-// App Store … when the results coming back it should show as well, and offer to open it, actual proposal or deck or
-// anything … see which one is better and maybe combine, get the best out of two."
+// THE OPERATOR'S OWN SCREEN — /operator, platform admins only until the owner opens it.
 //
-// What was taken from each. From the glass one: the layout — a voice-first home with the orb, three pages (Voice,
-// Results, Needs you), the bell for the activity, a dock with the microphone and the keyboard, result cards that
-// offer the next step, a note when a result arrives. From the task board: every request as a card with its state in
-// its own colour (working, next, needs you, done, didn't go), a build's real progress, and the count line.
+// STAGE (owner, 2026-12-06 — the Blueprint redesign he picked out of five formats, after the night-glass screen of
+// 2026-12-03): one thing at a time, the button in the middle. He kept the Stage and asked for the request cards in
+// its messages ("it has the status on it, it has the icon on it, and it shows if it's been done or not"), no mark in
+// the icon's corner, no step count, the prompts gone the moment the button is held, and labels that explain
+// themselves ("Live voice", "Done today · 1 of 3").
+//
+// What is on it:
+//  · the head: back, the status in words, Messages (every request, oldest first) and the menu;
+//  · three counts — Needs you · Working · Done today — each opening its own requests, one at a time;
+//  · the stage: after a request is sent the screen follows it — working (its steps), then the read-back that waits
+//    for a yes, or the answer with what to open and what usually follows;
+//  · the deck: Type · the button (hold it and talk, let go to send; a tap is Live voice) · Live voice.
 //
 // Nothing here is a second Operator: the same conversation, engine, ears and voice as the sheet (../assistant) —
-// read as a board (lib/assistant/board). No pause button: a request cannot be paused, so none pretends to; one still
-// waiting its turn can be taken out of the line.
+// read as a board (lib/assistant/board). No button stops a request half way: a request cannot be stopped, so none
+// pretends to; one still waiting its turn can be taken out of the line.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   AlarmClock,
+  ArrowLeft,
+  ArrowUp,
   ArrowUpRight,
   AudioLines,
-  Bell,
   CalendarDays,
-  Check,
-  CircleAlert,
-  CircleCheck,
+  ChevronLeft,
+  ChevronRight,
   DollarSign,
   FileText,
   FolderKanban,
   Hammer,
   HardHat,
   Keyboard,
-  Loader2,
+  List,
   MessageSquareText,
   Mic,
-  MoreHorizontal,
-  Send,
-  Sparkles,
+  SlidersHorizontal,
   Square,
   Users,
-  Volume2,
-  VolumeX,
   X,
 } from "lucide-react";
 import { useAssistant } from "@/components/v3/assistant/use-assistant";
 import { APP_HREF, CLASSIC_HREF } from "@/components/v3/assistant/events";
-import { PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL } from "@/lib/assistant/shared";
-import { TRY_SAYING, countLine, tookWords, type BoardKind, type BoardState, type BoardTask } from "@/lib/assistant/board";
-import { useOperatorBoard } from "./use-operator-board";
+import { BUILD_STEPS, PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL, andList, isBuild, type FeedAction } from "@/lib/assistant/shared";
+import { CATALOG } from "@/lib/assistant/catalog.generated";
+import { TRY_SAYING, cardText, firstLine, tookWords, type BoardKind, type BoardState, type BoardTask } from "@/lib/assistant/board";
+import { useOperatorBoard, type AskOpts } from "./use-operator-board";
 import { useOperatorVoice, type VoicePhase } from "./use-operator-voice";
 import "./operator-app.css";
 
-type Tab = "voice" | "results" | "needs";
-type Sheet = null | "type" | "activity" | "menu";
-
-const KIND_WORD: Record<BoardKind, string> = { proposal: "Proposals", schedule: "Schedule", money: "Money", people: "People", project: "Projects", crew: "Crew", build: "Estimates", reminder: "Reminders", answer: "Answers" };
+/** Where the stage is. `id` names the request shown; none = the first of its list. */
+type View = { at: "home" } | { at: "thread" } | { at: "needs" | "working" | "done" | "one"; id: string | null };
+type Sheet = null | "type" | "change" | "menu";
+type Tone = "info" | "warn" | "ok" | "bad" | "rec" | "live" | "";
 
 const PHASE_WORD: Record<VoicePhase, string> = { off: "Ready", connecting: "Connecting", listening: "Listening", hearing: "Hearing you", writing: "Writing it down", working: "Working", speaking: "Speaking" };
+/** The bars beside what is heard: a drawing of "it listens", not a level meter (the browser gives no level). */
+const BARS = [8, 14, 22, 30, 18, 26, 34, 20, 12, 24, 32, 16, 28, 36, 22, 14, 26, 18, 30, 12, 20, 28, 16, 24, 10, 18, 26, 14, 22, 8];
+const THREAD_PAGE = 30;
 
 function KindIcon({ kind }: { kind: BoardKind }) {
   if (kind === "proposal") return <FileText aria-hidden />;
@@ -69,18 +73,142 @@ function KindIcon({ kind }: { kind: BoardKind }) {
   return <MessageSquareText aria-hidden />;
 }
 
-function when(iso: string): string {
+const clockOf = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+const sameDay = (iso: string, d: Date) => new Date(iso).toDateString() === d.toDateString();
+
+function dayWord(iso: string): string {
   const d = new Date(iso);
-  const t = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${t}`;
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return "Today";
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
 }
 
-/** What a working card says it is doing right now. */
+/** A look-up's own name inside a sentence ("Unsigned proposals" → "unsigned proposals"; "HVAC" stays). */
+const inSentence = (label: string) => (/^[A-Z][a-z']/.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label);
+
+/** Nothing to listen to: the answer only differs between the server's page and the browser's. */
+const noSubscribe = () => () => {};
+
+/** The names of the tools that change something (lib/assistant catalog): a step with one of them is a change being
+ *  got ready, not something "checked". A name a look-up also carries ("Schedule" is both the calendar read and the
+ *  booking) counts as the look-up: a step is known here only by its name. */
+const LOOK_LABELS: ReadonlySet<string> = new Set(
+  Object.values(CATALOG)
+    .filter((c) => c.kind === "read")
+    .map((c) => c.label.toLowerCase()),
+);
+const CHANGE_LABELS: ReadonlySet<string> = new Set(
+  Object.values(CATALOG)
+    .filter((c) => c.kind === "write" && !LOOK_LABELS.has(c.label.toLowerCase()))
+    .map((c) => c.label.toLowerCase()),
+);
+const isChange = (label: string) => CHANGE_LABELS.has(label.toLowerCase());
+/** The search most requests begin with: plumbing, never named on a card. */
+const isFind = (label: string) => label.toLowerCase() === "find";
+/** One step in the card's words. */
+function stepWords(label: string, done: boolean): string {
+  if (isFind(label)) return done ? "Found it" : "Finding it";
+  if (isChange(label)) return done ? "Got it ready" : "Getting it ready";
+  return `${done ? "Checked" : "Checking"} ${inSentence(label)}`;
+}
+
+/** A card's title: what the Operator understood. A change says it in its own read-back (a question while it waits
+ *  for the yes); a look-up, in what it checked; before either exists, their own words. */
+function jobTitle(t: BoardTask): string {
+  const a = t.action;
+  if (a) {
+    const read = firstLine(cardText(a.readback), 120);
+    if (t.state === "needs") return read || TOOL_LABEL[a.tool] || t.title;
+    const said = read.replace(/^On it\s*[—–-]\s*/i, "").replace(/[.?!…]+$/, "");
+    return said ? said.charAt(0).toUpperCase() + said.slice(1) : (TOOL_LABEL[a.tool] ?? t.title);
+  }
+  if (!t.steps.length) return t.title;
+  const live = t.state === "working";
+  const labels = t.steps.map((s) => s.label);
+  // A change with no read-back yet (or one that was turned down): the change's own name, never "Checked send a proposal".
+  const change = labels.find(isChange);
+  if (change) return change.charAt(0).toUpperCase() + change.slice(1);
+  const looked = [...new Set(labels.filter((l) => !isFind(l)))];
+  if (!looked.length) return live ? "Looking it up" : "Looked it up";
+  return `${live ? "Checking" : "Checked"} ${andList(looked.map(inSentence))}`;
+}
+
+/** The stamp on a card: where it stands, in the board's own word. */
+function toneOf(state: BoardState): Tone {
+  return state === "working" ? "info" : state === "needs" ? "warn" : state === "done" ? "ok" : state === "failed" ? "bad" : "";
+}
+function stampWord(t: BoardTask): string {
+  if (t.state === "needs") return t.action && PIN_TOOLS.includes(t.action.tool) ? "Needs your PIN" : "Needs your OK";
+  return t.chip;
+}
+
+type Step = { label: string; st: "done" | "now" | "todo" };
+
+/** A build as its own steps (lib/assistant BUILD_STEPS): the one it is on from its progress while it runs, all of
+ *  them ticked once it is back. Nothing else gets a list: what a look-up checked is already its card's title. */
+function buildSteps(t: BoardTask): Step[] {
+  const a = t.action;
+  if (!a || !isBuild(a.tool)) return [];
+  const names = BUILD_STEPS[a.tool] ?? [];
+  if (t.state === "done") return names.map((label) => ({ label, st: "done" }));
+  if (!t.progress) return [];
+  const at = t.progress.at;
+  const rows: Step[] = names.map((label, i) => ({ label, st: i < at - 1 ? "done" : i === at - 1 ? "now" : "todo" }));
+  // Only begun: its first step has not been named yet.
+  return at === 0 ? [{ label: t.progress.label, st: "now" }, ...rows] : rows;
+}
+/** What a working card says it is doing right now, under its title. */
 function workingLine(t: BoardTask): string {
+  if (t.state === "next") return "Goes as soon as the one before is answered.";
   if (t.progress) return t.progress.label;
   const now = t.steps.find((s) => !s.done) ?? t.steps[t.steps.length - 1];
-  if (now) return `${now.done ? "Checked" : "Checking"} · ${now.label}`;
-  return t.line ?? (t.state === "next" ? "Goes as soon as the one before is answered." : "Starting…");
+  if (now) return stepWords(now.label, now.done);
+  return t.chip === "Going out soon" ? "It goes out in a moment." : "Starting";
+}
+
+/** The request the stage follows after it was sent or answered: by its id once the conversation has it, by its
+ *  words before that (it is "live", then a line of the feed). */
+type Follow = { id?: string; text?: string } | null;
+function followed(tasks: readonly BoardTask[], f: Follow): BoardTask | null {
+  if (!f) return null;
+  if (f.id) return tasks.find((t) => t.id === f.id) ?? null;
+  const text = f.text?.trim();
+  if (!text) return null;
+  // (the conversation may keep their words a little differently from how they were sent: then, the newest thing asked)
+  return tasks.find((t) => t.asked?.trim() === text) ?? tasks.find((t) => t.asked !== null) ?? null;
+}
+
+/** A value shown a moment late, so what it replaces can leave first (at once under reduced motion). */
+function useSwap(value: boolean, ms = 160): { shown: boolean; leaving: boolean } {
+  const [shown, setShown] = useState(value);
+  useEffect(() => {
+    if (shown === value) return;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const t = setTimeout(() => setShown(value), calm ? 0 : ms);
+    return () => clearTimeout(t);
+  }, [value, shown, ms]);
+  return { shown, leaving: shown !== value };
+}
+
+/** Seconds since it started running. */
+function useClock(running: boolean): number {
+  const [secs, setSecs] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const t0 = Date.now();
+    const tick = () => setSecs(Math.floor((Date.now() - t0) / 1000));
+    const first = setTimeout(tick, 0);
+    const t = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [running]);
+  return running ? secs : 0;
 }
 
 export function OperatorApp({ talk = false }: { talk?: boolean }) {
@@ -89,21 +217,40 @@ export function OperatorApp({ talk = false }: { talk?: boolean }) {
   const { feed, error, muted, setMuted, lang, load, warm } = state;
   const waiting = feed?.awaiting ?? null;
   const waitingRef = useRef(waiting);
+  const [view, setView] = useState<View>({ at: "home" });
+  const [follow, setFollow] = useState<Follow>(null);
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [shownEarlier, setShownEarlier] = useState(THREAD_PAGE);
+  const [toast, setToast] = useState<{ id: string; title: string; state: BoardState } | null>(null);
+  const scroller = useRef<HTMLElement>(null);
+
+  // What is said is a request like a typed one — and the stage follows it.
+  const said = useCallback(
+    (text: string, opts?: AskOpts) => {
+      setFollow({ text });
+      return request(text, opts);
+    },
+    [request],
+  );
   const voice = useOperatorVoice({
     state,
-    request,
+    request: said,
     inLine,
     cancelWaiting: () => {
       const w = waitingRef.current;
       if (w) void answer(w.id, false);
     },
   });
-  const [tab, setTab] = useState<Tab>("voice");
-  const [sheet, setSheet] = useState<Sheet>(null);
-  const [detail, setDetail] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"all" | BoardKind>("all");
-  const [toast, setToast] = useState<{ id: string; title: string; chip: string; state: BoardState } | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
+
+  // Whether this browser can hear is known only once the page is awake in it: until then the button is drawn as it
+  // will be for nearly everyone, so the page as the server sends it never says "No microphone here" and then takes
+  // it back.
+  const awake = useSyncExternalStore(
+    noSubscribe,
+    () => true,
+    () => false,
+  );
+  const canTalk = !awake || voice.canTalk;
 
   useEffect(() => {
     waitingRef.current = waiting;
@@ -131,21 +278,36 @@ export function OperatorApp({ talk = false }: { talk?: boolean }) {
     return () => clearTimeout(t);
   }, [voice.canTalk]);
 
-  const working = useMemo(() => board.tasks.filter((t) => t.state === "working" || t.state === "next"), [board]);
+  // The three lists the counts stand for. Working: the one that is out first, then the line in the order it goes.
   const needs = useMemo(() => board.tasks.filter((t) => t.state === "needs"), [board]);
-  const results = useMemo(() => board.tasks.filter((t) => t.state === "done" || t.state === "failed" || t.state === "off"), [board]);
-  const back = useMemo(() => results.filter((t) => t.state !== "off").slice(0, 3), [results]);
-  const kinds = useMemo(() => [...new Set(results.map((t) => t.kind))], [results]);
-  const shown = filter === "all" ? results : results.filter((t) => t.kind === filter);
-  const doneToday = useMemo(() => {
-    const today = new Date().toDateString();
-    return results.filter((t) => t.state === "done" && new Date(t.at).toDateString() === today).slice(0, 8);
-  }, [results]);
-  const open = detail ? (board.tasks.find((t) => t.id === detail) ?? null) : null;
+  const working = useMemo(() => board.tasks.filter((t) => t.state === "working" || t.state === "next").reverse(), [board]);
+  const done = useMemo(() => {
+    const now = new Date();
+    return board.tasks.filter((t) => t.state === "done" && sameDay(t.at, now));
+  }, [board]);
+  const lists = { needs, working, done };
 
-  // A result that arrives while they look elsewhere says so (the glass demo's note): on another page, or behind a sheet.
+  // Where the stage is: on the request it follows, wherever that now stands; else where they went themselves.
+  const lead = followed(board.tasks, follow);
+  const eff: View = lead ? { at: lead.state === "working" || lead.state === "next" ? "working" : lead.state === "needs" ? "needs" : done.some((t) => t.id === lead.id) ? "done" : "one", id: lead.id } : view;
+  const list = eff.at === "needs" || eff.at === "working" || eff.at === "done" ? lists[eff.at] : [];
+  const at = eff.at === "home" || eff.at === "thread" ? -1 : Math.max(0, list.findIndex((t) => t.id === eff.id));
+  const one = eff.at === "one" ? (board.tasks.find((t) => t.id === eff.id) ?? null) : (list[at] ?? null);
+  // What stands on home: the one being worked on, else the one that waits for them, else the newest.
+  const front = working[0] ?? needs[0] ?? board.tasks[0] ?? null;
+
+  const go = (v: View) => {
+    setFollow(null);
+    setView(v);
+    scroller.current?.scrollTo({ top: 0 });
+  };
+  /** A card's own page of the stage. */
+  const openTask = (t: BoardTask) => go({ at: t.state === "working" || t.state === "next" ? "working" : t.state === "needs" ? "needs" : done.some((d) => d.id === t.id) ? "done" : "one", id: t.id });
+
+  // A result that arrives while they look elsewhere says so: another request is on the stage, or a sheet is over it.
   const seen = useRef<Set<string> | null>(null);
-  const lookingAway = tab !== "voice" || sheet !== null || detail !== null;
+  const inFront = eff.at === "home" ? (front?.id ?? null) : eff.at === "thread" ? null : (one?.id ?? null);
+  const covered = sheet !== null;
   useEffect(() => {
     const landed = board.tasks.filter((t) => t.state === "done" || t.state === "failed" || t.state === "needs");
     const key = (t: BoardTask) => `${t.id}:${t.state}`;
@@ -156,391 +318,589 @@ export function OperatorApp({ talk = false }: { talk?: boolean }) {
     }
     const fresh = landed.find((t) => !seen.current?.has(key(t)));
     for (const t of landed) seen.current.add(key(t));
-    if (!fresh || !lookingAway || fresh.id === detail) return;
-    const on = setTimeout(() => setToast({ id: fresh.id, title: fresh.title, chip: fresh.chip, state: fresh.state }), 0);
+    if (!fresh || eff.at === "thread" || (fresh.id === inFront && !covered)) return;
+    const on = setTimeout(() => setToast({ id: fresh.id, title: jobTitle(fresh), state: fresh.state }), 0);
     return () => clearTimeout(on);
-  }, [board, feed, lookingAway, detail]);
+  }, [board, feed, covered, inFront, eff.at]);
   useEffect(() => {
     if (!toast) return;
-    // Back on the board the card itself is in front of them: the note is over, and never comes back for that result.
-    const off = setTimeout(() => setToast(null), lookingAway ? 7000 : 0);
+    // Once it is the one in front of them the note is over, and never comes back for that result.
+    const off = setTimeout(() => setToast(null), toast.id === inFront && !covered ? 0 : 7000);
     return () => clearTimeout(off);
-  }, [toast, lookingAway]);
+  }, [toast, inFront, covered]);
 
-  const send = async (text: string) => {
-    const reply = await request(text);
-    voice.sayReply(reply);
+  // Messages open at the newest, which is at the bottom.
+  useEffect(() => {
+    const el = scroller.current;
+    if (eff.at === "thread" && el) el.scrollTop = el.scrollHeight;
+  }, [eff.at]);
+
+  const say = (text: string) => {
+    setSheet(null);
+    setFollow({ text });
+    scroller.current?.scrollTo({ top: 0 });
+    void request(text).then((reply) => voice.sayReply(reply));
   };
   const onAnswer = async (id: string, yes: boolean, pin?: string) => {
+    const t = board.tasks.find((x) => x.action?.id === id);
+    if (t) setFollow({ id: t.id });
     const reply = await answer(id, yes, pin);
     voice.sayReply(reply, yes ? "Do it" : "Cancel");
   };
-  const say = (text: string) => {
-    setSheet(null);
-    setDetail(null);
-    setTab("voice");
-    scroller.current?.scrollTo({ top: 0 });
-    void send(text);
+
+  // ── the button: hold it and talk, let go to send, slide off to cancel; a tap is Live voice ──
+  const dial = useRef<HTMLButtonElement>(null);
+  const downAt = useRef<{ x: number; y: number; t: number; held: boolean } | null>(null);
+  const onDialDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    try {
+      dial.current?.setPointerCapture(e.pointerId);
+    } catch {
+      /* fine */
+    }
+    if (!voice.canTalk) return;
+    downAt.current = { x: e.clientX, y: e.clientY, t: Date.now(), held: voice.live ? false : voice.holdStart() };
   };
-  const go = (t: Tab) => {
-    setTab(t);
-    scroller.current?.scrollTo({ top: 0 });
+  const onDialMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const d = downAt.current;
+    if (!d?.held || Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 60) return;
+    downAt.current = null;
+    voice.holdCancel();
+  };
+  const onDialUp = () => {
+    const d = downAt.current;
+    downAt.current = null;
+    if (!d) return;
+    if (!d.held) {
+      // A conversation is on (the touch ends it), or there is nothing to hold here (the touch opens the voice line).
+      voice.toggle();
+    } else if (Date.now() - d.t < 350) {
+      // A tap, not a hold: Live voice.
+      voice.holdCancel();
+      voice.toggle();
+    } else voice.holdSend();
+  };
+  // The keyboard and a screen reader have no "hold": a click no pointer made (Enter, Space, a reader's tap) is the tap.
+  const onDialClick = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (e.detail === 0) voice.toggle();
   };
 
-  const talking = voice.phase !== "off";
-  const pill = talking ? PHASE_WORD[voice.phase] : board.counts.working ? "Working" : board.counts.needs ? "Needs you" : "Ready";
-  const pillTone = talking ? "live" : board.counts.working ? "work" : board.counts.needs ? "need" : "ok";
-  // (While a conversation is on, the dock says so: "ready, tap the mic" beside a microphone that is open read as two answers.)
-  const dockTitle = board.counts.working ? `${board.counts.working} ${board.counts.working === 1 ? "request" : "requests"} in progress` : board.counts.needs ? "Needs your OK" : voice.live ? "Conversation on" : "Operator ready";
-  const dockSub = board.counts.working ? "Ask for another" : board.counts.needs ? "Review it, then say yes" : voice.live ? "Talk, or tap to end" : voice.canTalk ? "Tap the mic, or type" : "Type what you need";
+  const talking = voice.holding || voice.phase !== "off";
+  const swap = useSwap(talking);
+  const [moved, setMoved] = useState(false);
+  if (talking && !moved) setMoved(true);
+  const secs = useClock(talking);
+  const hears = voice.phase === "listening" || voice.phase === "hearing" || voice.holding;
   const caption =
-    voice.phase === "off"
-      ? "Just say the word."
-      : voice.phase === "connecting"
-        ? "Connecting…"
-        : voice.phase === "listening"
-          ? "Listening. Just talk."
-          : voice.phase === "hearing"
-            ? voice.words || "Hearing you…"
-            : voice.phase === "writing"
-              ? "Writing that down…"
-              : voice.phase === "working"
-                ? "On it…"
-                : voice.words || "…";
+    voice.phase === "connecting"
+      ? "Connecting the live voice…"
+      : voice.phase === "writing"
+        ? "Writing that down…"
+        : voice.phase === "working"
+          ? "On it…"
+          : voice.words || (voice.phase === "speaking" ? "…" : voice.holding ? "Listening. Say what you need, then let go." : voice.onLine ? "Live voice. Just talk. You can talk over it." : "Listening. Just talk.");
+  const recStamp = voice.live ? `Live voice${voice.onLine ? ` · ${mmss(voice.seconds)}` : ""}` : `Rec · ${mmss(secs)}`;
+
+  const status: { tone: Tone; words: string } = talking
+    ? { tone: voice.live ? "live" : "rec", words: voice.holding ? "Listening" : PHASE_WORD[voice.phase] }
+    : working.length
+      ? { tone: "info", words: `Working on ${working.length} ${working.length === 1 ? "request" : "requests"}` }
+      : needs.length
+        ? { tone: "warn", words: `${needs.length} ${needs.length === 1 ? "needs" : "need"} your OK` }
+        : { tone: "ok", words: feed ? "Ready" : "Reading your day…" };
   const problem = voice.error ?? error;
-  const head = tab === "voice" ? { title: "Your business, in motion.", sub: "Speak. Tap. Keep moving." } : tab === "results" ? { title: "Fresh from your operator.", sub: "Your answers, ready when you are." } : { title: needs.length ? "One decision away." : "Nothing waits for you.", sub: needs.length ? "Review it. Say the word. Move on." : "A change always stops here for your OK first." };
+  const root = eff.at === "home";
+  const usage = feed?.usage ?? null;
+
+  // ── a request on the stage: their words, the card opened, the answer and what follows ──
+  const stage = (t: BoardTask) => {
+    const a = t.action;
+    const first = t.opens[0] ?? null;
+    const rest = t.opens.slice(1);
+    const busy = t.state === "working" || t.state === "next";
+    const steps = buildSteps(t);
+    return (
+      <>
+        <div className="opx-xc">
+          <Ask t={t} />
+        </div>
+        <Job t={t} lead={t.state === "needs"} live={busy && !steps.length}>
+          {t.state === "needs" && a ? (
+            <NeedBody t={t} a={a} busy={answering !== null} onAnswer={onAnswer} onChange={() => setSheet("change")} />
+          ) : t.state === "next" ? (
+            <div className="opx-cb">
+              <div className="opx-nx">
+                <button type="button" className="opx-btn sm" onClick={() => drop(t.id)} data-opx-drop>
+                  Take it out of the line
+                </button>
+              </div>
+            </div>
+          ) : steps.length ? (
+            <>
+              <ol className="opx-steps" data-opx-steps>
+                {steps.map((s, i) => (
+                  <li key={`${s.label}:${i}`} className={s.st}>
+                    <Mark st={s.st} />
+                    <span>{s.label}</span>
+                    {s.st === "now" ? <span className="opx-meta">now</span> : null}
+                    {s.st === "now" && t.progress ? <Meter at={t.progress.at} of={t.progress.of} /> : null}
+                  </li>
+                ))}
+              </ol>
+              {busy && a && isBuild(a.tool) ? <p className="opx-note wf">You can close JobFlex. It keeps going, and your linked phone gets a text when it&apos;s ready.</p> : null}
+            </>
+          ) : null}
+        </Job>
+        {t.state !== "needs" && t.text ? (
+          <div className="opx-xc">
+            <p className="opx-bub theirs" data-opx-answer>
+              {t.text}
+            </p>
+            {t.next.length || first ? (
+              <div className="opx-after">
+                {t.next.map((n) => (
+                  <button key={n.label} type="button" className="opx-btn sm" onClick={() => say(n.say)} data-opx-next>
+                    {n.label}
+                  </button>
+                ))}
+                {first ? (
+                  <a className="opx-tbtn" href={first.href} target="_blank" rel="noopener noreferrer" data-opx-open-record={first.kind}>
+                    {first.label}
+                    <ArrowUpRight aria-hidden />
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {rest.length ? (
+          <section data-opx-section="opens">
+            <div className="opx-sh">
+              <h2>Also in this answer</h2>
+            </div>
+            <div className="opx-frame">
+              {rest.map((o) => (
+                <a key={o.href} className="opx-set tap" href={o.href} target="_blank" rel="noopener noreferrer" data-opx-open-record={o.kind}>
+                  <span className="opx-g">
+                    <span className="opx-st">{o.name || o.label}</span>
+                    {o.name ? <span className="opx-ss">{o.label}</span> : null}
+                  </span>
+                  <ArrowUpRight aria-hidden />
+                </a>
+              ))}
+            </div>
+          </section>
+        ) : null}
+      </>
+    );
+  };
+
+  const pager = (what: string, key: "needs" | "working" | "done") =>
+    list.length > 1 ? (
+      <div className="opx-pager" data-opx-pager>
+        <p>
+          {what} · {at + 1} of {list.length}
+        </p>
+        <div>
+          <button type="button" className="opx-ib" aria-label="The one before" disabled={at === 0} onClick={() => go({ at: key, id: list[at - 1].id })}>
+            <ChevronLeft aria-hidden />
+          </button>
+          <button type="button" className="opx-ib" aria-label="The next one" disabled={at === list.length - 1} onClick={() => go({ at: key, id: list[at + 1].id })}>
+            <ChevronRight aria-hidden />
+          </button>
+        </div>
+      </div>
+    ) : null;
+
+  // The live words, wherever the stage is while they talk.
+  const hearing = (
+    <div className="opx-say live" data-opx-hearing>
+      <div>
+        <span className="opx-stamp" data-tone={voice.live ? "live" : "rec"}>
+          {recStamp}
+        </span>
+      </div>
+      <p className="opx-heard" data-opx-caption aria-live="polite">
+        {caption}
+        {hears ? <i className="opx-caret" aria-hidden /> : null}
+      </p>
+    </div>
+  );
+
+  const thread = board.tasks.slice(0, shownEarlier).reverse();
 
   return (
-    <div className="jf-opx" data-opx-phase={voice.phase} data-opx-tab={tab}>
-      <div className="opx-phone">
-        <header className="opx-top">
-          <div className="opx-brand" aria-label="JobFlex AI Operator">
-            <span className="opx-mark" aria-hidden>
-              <i />
-              <i />
-              <i />
-            </span>
-            <span className="opx-brand-words">
-              <b>JOBFLEX</b>
-              <small>AI OPERATOR</small>
-            </span>
+    <div className="jf-opx" data-opx-phase={voice.phase} data-opx-view={eff.at} data-opx-held={voice.holding ? "" : undefined}>
+      <div className={`opx-phone${moved ? " is-moved" : ""}${swap.leaving ? " is-leaving" : ""}`}>
+        <header className="opx-hd">
+          {root ? (
+            <a className="opx-ib" href="/dashboard" aria-label="Back to JobFlex">
+              <X aria-hidden />
+            </a>
+          ) : (
+            <button type="button" className="opx-ib" aria-label="Back to the Operator" onClick={() => go({ at: "home" })} data-opx-home>
+              <ArrowLeft aria-hidden />
+            </button>
+          )}
+          <div className="opx-g">
+            <p className="opx-ttl">AI Operator</p>
+            <p className="opx-sub" data-opx-status>
+              <i className="opx-sq" data-tone={status.tone} aria-hidden />
+              {status.words}
+            </p>
           </div>
-          <span className="opx-pill" data-tone={pillTone} data-opx-status>
-            <i aria-hidden />
-            {pill}
-          </span>
-          <button type="button" className="opx-round" aria-label="Activity" onClick={() => setSheet("activity")} data-opx-open="activity">
-            <Bell aria-hidden />
-            {board.counts.working || board.counts.needs ? <i className="opx-dot" aria-hidden /> : null}
+          <button type="button" className="opx-ib" aria-label="Messages" aria-pressed={eff.at === "thread"} onClick={() => go(eff.at === "thread" ? { at: "home" } : { at: "thread" })} data-opx-open="thread">
+            <List aria-hidden />
           </button>
-          <button type="button" className="opx-round" aria-label="More" onClick={() => setSheet("menu")} data-opx-open="menu">
-            <MoreHorizontal aria-hidden />
+          <button type="button" className="opx-ib" aria-label="Menu" onClick={() => setSheet("menu")} data-opx-open="menu">
+            <SlidersHorizontal aria-hidden />
           </button>
         </header>
 
-        <div className="opx-scroll" ref={scroller}>
-          <div className="opx-head">
-            <p className="opx-kicker">YOUR AI OPERATOR</p>
-            <h1>{head.title}</h1>
-            <p className="opx-sub">{head.sub}</p>
-            {tab === "voice" ? (
-              <button type="button" className="opx-count" onClick={() => go(board.counts.needs ? "needs" : "results")} data-opx-count>
-                <Sparkles aria-hidden />
-                {feed ? countLine(board.counts) : "Reading your day…"}
-              </button>
-            ) : null}
-          </div>
+        <div className="opx-fbar" role="group" aria-label="What is waiting">
+          {(
+            [
+              ["needs", "Needs you", needs.length],
+              ["working", "Working", working.length],
+              ["done", "Done today", done.length],
+            ] as const
+          ).map(([key, label, n]) => (
+            <button key={key} type="button" aria-pressed={eff.at === key} onClick={() => go(eff.at === key ? { at: "home" } : { at: key, id: null })} data-opx-seg={key}>
+              {label} <b data-hot={key === "needs" && n > 0 ? "" : undefined}>{n}</b>
+            </button>
+          ))}
+        </div>
 
+        <main className="opx-body" data-view={eff.at} ref={scroller}>
           {problem ? (
             <p className="opx-problem" role="alert" data-opx-problem>
-              <CircleAlert aria-hidden />
               <span>{problem}</span>
               {voice.error ? (
-                <button type="button" aria-label="Dismiss" onClick={voice.clearError}>
+                <button type="button" className="opx-ib plain" aria-label="Dismiss" onClick={voice.clearError}>
                   <X aria-hidden />
                 </button>
               ) : null}
             </p>
           ) : null}
 
-          {tab === "voice" ? (
+          {eff.at === "home" ? (
             <>
-              <section className="opx-orb-wrap">
-                <button type="button" className="opx-orb" aria-label={voice.live ? "End the conversation" : "Speak to your AI Operator"} aria-pressed={voice.live} onClick={voice.toggle} data-opx-orb>
-                  <span className="opx-orb-ring a" aria-hidden />
-                  <span className="opx-orb-ring b" aria-hidden />
-                  <span className="opx-orb-core" aria-hidden>
-                    <svg className="opx-wave" viewBox="0 0 120 40" preserveAspectRatio="none">
-                      <path d="M0 20 C 15 2, 25 38, 40 20 S 65 2, 80 20 S 105 38, 120 20" />
-                      <path d="M0 20 C 12 32, 28 8, 40 20 S 68 32, 80 20 S 108 8, 120 20" />
-                    </svg>
-                    {voice.live ? <Square className="opx-orb-ico fill" /> : <Mic className="opx-orb-ico" />}
-                  </span>
-                </button>
-                <p className="opx-caption" data-opx-caption aria-live="polite">
-                  {caption}
-                </p>
-                <p className="opx-hint">{voice.live ? (voice.onLine ? `Live · ${String(Math.floor(voice.seconds / 60)).padStart(2, "0")}:${String(voice.seconds % 60).padStart(2, "0")} · tap to end` : "Tap to end") : voice.canTalk ? "Tap to talk" : "Type your request below"}</p>
-              </section>
-
-              {working.length ? (
-                <section className="opx-sec" data-opx-section="working">
-                  <h2>Working now</h2>
-                  {working.map((t) => (
-                    <TaskCard key={t.id} t={t} onOpen={setDetail} onSay={say} onDrop={drop} />
-                  ))}
-                </section>
-              ) : null}
-
-              {needs.length ? (
-                <section className="opx-sec" data-opx-section="needs">
-                  <h2>Needs your OK</h2>
-                  {needs.map((t) => (
-                    <NeedCard key={t.id} t={t} busy={answering !== null} onAnswer={onAnswer} />
-                  ))}
-                </section>
-              ) : null}
-
-              <section className="opx-sec" data-opx-section="back">
-                <div className="opx-sec-head">
-                  <h2>Coming back to you</h2>
-                  {results.length > back.length ? (
-                    <button type="button" className="opx-link" onClick={() => go("results")}>
-                      View all
+              {swap.shown ? (
+                hearing
+              ) : (
+                <div className="opx-say rest">
+                  <h1 className="opx-big">Just say the word.</h1>
+                  <p className="opx-a">{canTalk ? "Hold the button and talk. A look-up is answered at once. A change is read back first and waits for your OK." : "Type what you need. A look-up is answered at once. A change is read back first and waits for your OK."}</p>
+                </div>
+              )}
+              <section data-opx-section="today">
+                <div className="opx-sh">
+                  <h2>{!front || sameDay(front.at, new Date()) ? "Today" : "Last time"}</h2>
+                  {board.tasks.length ? (
+                    <button type="button" className="opx-tbtn" onClick={() => go({ at: "thread" })} data-opx-all>
+                      {board.tasks.length === 1 ? "1 message" : `All ${board.tasks.length} messages`}
+                      <ChevronRight aria-hidden />
                     </button>
                   ) : null}
                 </div>
-                {back.length ? (
-                  back.map((t) => <TaskCard key={t.id} t={t} onOpen={setDetail} onSay={say} onDrop={drop} />)
+                {front ? (
+                  <Job t={front} onOpen={openTask} onSay={say} onDrop={drop} />
                 ) : (
-                  <p className="opx-empty">{feed ? "Nothing yet. Ask for something and it lands here, ready to open." : "Reading your conversation…"}</p>
+                  <p className="opx-frame opx-empty" data-opx-empty>
+                    {feed ? "Nothing yet. Ask for something and it shows here: what it is, where it stands, and when it is done." : "Reading your conversation…"}
+                  </p>
                 )}
               </section>
-
-              <section className="opx-sec" data-opx-section="try">
-                <h2 className="quiet">Try saying</h2>
-                <div className="opx-chips">
-                  {TRY_SAYING.map((s) => (
-                    <button key={s} type="button" className="opx-chipbtn" onClick={() => say(s)}>
-                      {s}
-                    </button>
+              {swap.shown ? (
+                <div className="opx-lvl" data-on={hears ? "" : undefined} aria-hidden>
+                  {BARS.map((h, i) => (
+                    <i key={i} style={{ height: h }} />
                   ))}
                 </div>
-              </section>
-            </>
-          ) : null}
-
-          {tab === "results" ? (
-            <section className="opx-sec" data-opx-section="results">
-              {kinds.length > 1 ? (
-                <div className="opx-filters" role="tablist" aria-label="Filter results">
-                  <button type="button" role="tab" aria-selected={filter === "all"} className={filter === "all" ? "on" : ""} onClick={() => setFilter("all")}>
-                    All results
-                  </button>
-                  {kinds.map((k) => (
-                    <button key={k} type="button" role="tab" aria-selected={filter === k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>
-                      {KIND_WORD[k]}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              {shown.length ? shown.map((t) => <TaskCard key={t.id} t={t} onOpen={setDetail} onSay={say} onDrop={drop} full />) : <p className="opx-empty">{feed ? "No results yet. Everything the Operator brings back is kept here." : "Reading your conversation…"}</p>}
-            </section>
-          ) : null}
-
-          {tab === "needs" ? (
-            <>
-              <section className="opx-sec" data-opx-section="needs">
-                {needs.length ? needs.map((t) => <NeedCard key={t.id} t={t} busy={answering !== null} onAnswer={onAnswer} />) : <p className="opx-empty">Nothing waits for your OK. When you ask for a change — a send, a booking, a text — it stops here first.</p>}
-              </section>
-              {doneToday.length ? (
-                <section className="opx-sec" data-opx-section="taken">
-                  <h2>Already taken care of</h2>
-                  <ul className="opx-taken">
-                    {doneToday.map((t) => (
-                      <li key={t.id}>
-                        <button type="button" onClick={() => setDetail(t.id)}>
-                          <CircleCheck aria-hidden />
-                          <span>
-                            <b>{t.title}</b>
-                            <small>
-                              {t.chip} · {when(t.at)}
-                            </small>
-                          </span>
-                        </button>
-                      </li>
+              ) : (
+                <section className="opx-try" data-opx-section="try">
+                  <div className="opx-sh">
+                    <h2>Things to say</h2>
+                  </div>
+                  <div className="opx-frame">
+                    {TRY_SAYING.slice(0, 3).map((s) => (
+                      <button key={s} type="button" className="opx-set tap" onClick={() => say(s)}>
+                        <span className="opx-g opx-st">{s}</span>
+                        <ChevronRight aria-hidden />
+                      </button>
                     ))}
-                  </ul>
+                  </div>
                 </section>
-              ) : null}
+              )}
             </>
           ) : null}
-        </div>
 
-        {/* Only while they look elsewhere: back on the board, the card itself is in front of them. */}
-        {toast && lookingAway ? (
+          {eff.at !== "home" && eff.at !== "thread" && talking ? hearing : null}
+
+          {eff.at === "needs" ? (
+            one ? (
+              <>
+                {pager("Needs you", "needs")}
+                {stage(one)}
+              </>
+            ) : (
+              <p className="opx-frame opx-empty" data-opx-empty>
+                Nothing waits for your OK. When you ask for a change (a send, a booking, a text), it stops here first.
+              </p>
+            )
+          ) : null}
+
+          {eff.at === "working" ? (
+            one ? (
+              <>
+                {pager("Working", "working")}
+                {stage(one)}
+              </>
+            ) : (
+              <p className="opx-frame opx-empty" data-opx-empty>
+                Nothing is being worked on. Ask for something and you can follow it here, step by step.
+              </p>
+            )
+          ) : null}
+
+          {eff.at === "done" ? (
+            one ? (
+              <>
+                {pager("Done today", "done")}
+                {stage(one)}
+              </>
+            ) : (
+              <p className="opx-frame opx-empty" data-opx-empty>
+                Nothing has come back today yet. Every answer is kept here, with what to open.
+              </p>
+            )
+          ) : null}
+
+          {eff.at === "one" ? (
+            one ? (
+              stage(one)
+            ) : (
+              <p className="opx-frame opx-empty" data-opx-empty>
+                That request is no longer in the conversation.
+              </p>
+            )
+          ) : null}
+
+          {eff.at === "thread" ? (
+            board.tasks.length ? (
+              <div className="opx-thread" data-opx-thread>
+                {board.tasks.length > shownEarlier ? (
+                  <button type="button" className="opx-tbtn opx-earlier" onClick={() => setShownEarlier((n) => n + THREAD_PAGE)}>
+                    Earlier messages
+                  </button>
+                ) : null}
+                {thread.map((t, i) => (
+                  <div className="opx-msg" key={t.id}>
+                    {i === 0 || dayWord(thread[i - 1].at) !== dayWord(t.at) ? <p className="opx-day">{dayWord(t.at)}</p> : null}
+                    <Ask t={t} />
+                    <Job t={t} onOpen={openTask} onSay={say} onDrop={drop} />
+                    {t.state !== "needs" && t.state !== "working" && t.line ? <p className="opx-bub theirs">{t.line}</p> : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="opx-frame opx-empty" data-opx-empty>
+                {feed ? "No messages yet. Everything you ask, and what came of it, is kept here." : "Reading your conversation…"}
+              </p>
+            )
+          ) : null}
+        </main>
+
+        {toast && (covered || toast.id !== inFront) ? (
           <button
             type="button"
-            className="opx-toast"
-            data-tone={toast.state}
+            className="opx-notice"
+            data-tone={toneOf(toast.state)}
             data-opx-toast
             onClick={() => {
+              const t = board.tasks.find((x) => x.id === toast.id);
               setSheet(null);
-              setDetail(toast.id);
               setToast(null);
+              if (t) openTask(t);
             }}
           >
-            {toast.state === "needs" ? <CircleAlert aria-hidden /> : toast.state === "failed" ? <CircleAlert aria-hidden /> : <CircleCheck aria-hidden />}
             <span>
-              <b>{toast.title}</b>
-              <small>{toast.state === "needs" ? "Needs your OK" : toast.state === "failed" ? "Didn't go" : "New result from your operator"}</small>
+              <b>{toast.state === "needs" ? "Needs your OK" : toast.state === "failed" ? "Didn't go" : "New result from your operator"}</b>
+              <small>{toast.title}</small>
             </span>
-            <em>Open</em>
+            <em>
+              Open
+              <ChevronRight aria-hidden />
+            </em>
           </button>
         ) : null}
 
-        <div className="opx-dock" data-opx-dock>
-          <div className="opx-dock-words">
-            <b>{dockTitle}</b>
-            <small>{dockSub}</small>
+        <footer className="opx-deck" data-opx-deck>
+          {voice.holding ? (
+            <Hint label="Cancel" onClick={voice.holdCancel} name="cancel">
+              <X aria-hidden />
+            </Hint>
+          ) : voice.live ? (
+            <Hint label="End" onClick={voice.end} name="end">
+              <X aria-hidden />
+            </Hint>
+          ) : (
+            <Hint label="Type" onClick={() => setSheet("type")} name="type">
+              <Keyboard aria-hidden />
+            </Hint>
+          )}
+          <div className="opx-mid">
+            <button
+              ref={dial}
+              type="button"
+              className="opx-dial"
+              data-mode={voice.holding ? "held" : voice.live ? "live" : "rest"}
+              aria-label={voice.holding ? "Let go to send" : voice.live ? "End the live conversation" : "Hold to talk. A tap starts live voice."}
+              aria-pressed={voice.live}
+              disabled={!canTalk}
+              onPointerDown={onDialDown}
+              onPointerMove={onDialMove}
+              onPointerUp={onDialUp}
+              onPointerCancel={onDialUp}
+              onClick={onDialClick}
+              onContextMenu={(e) => e.preventDefault()}
+              data-opx-mic
+            >
+              {voice.live ? <Square className="fill" aria-hidden /> : <Mic aria-hidden />}
+            </button>
+            <span>{!canTalk ? "No microphone here" : voice.holding ? "Let go to send" : voice.live ? "Tap to end" : "Hold to talk"}</span>
           </div>
-          <button type="button" className="opx-mic" aria-label={voice.live ? "End the conversation" : "Start voice command"} aria-pressed={voice.live} onClick={voice.toggle} data-opx-mic>
-            {voice.live ? <Square className="fill" aria-hidden /> : <Mic aria-hidden />}
-          </button>
-          <button type="button" className="opx-key" aria-label="Type a command" onClick={() => setSheet("type")} data-opx-open="type">
-            <Keyboard aria-hidden />
-          </button>
-        </div>
+          {voice.holding ? (
+            <Hint label="Send" onClick={voice.holdSend} name="send" tone="rec">
+              <ArrowUp aria-hidden />
+            </Hint>
+          ) : (
+            <Hint label="Live voice" onClick={voice.toggle} pressed={voice.live} disabled={!canTalk} name="live">
+              <AudioLines aria-hidden />
+            </Hint>
+          )}
+        </footer>
 
-        <nav className="opx-tabs" aria-label="Pages">
-          <button type="button" className={tab === "voice" ? "on" : ""} aria-current={tab === "voice" ? "page" : undefined} onClick={() => go("voice")} data-opx-tabbtn="voice">
-            <Mic aria-hidden />
-            Voice
-          </button>
-          <button type="button" className={tab === "results" ? "on" : ""} aria-current={tab === "results" ? "page" : undefined} onClick={() => go("results")} data-opx-tabbtn="results">
-            <FileText aria-hidden />
-            Results
-            {results.length ? <i>{results.length}</i> : null}
-          </button>
-          <button type="button" className={tab === "needs" ? "on" : ""} aria-current={tab === "needs" ? "page" : undefined} onClick={() => go("needs")} data-opx-tabbtn="needs">
-            <Check aria-hidden />
-            Needs you
-            {needs.length ? <i className="hot">{needs.length}</i> : null}
-          </button>
-        </nav>
-
-        {open ? <DetailSheet t={open} busy={answering !== null} onClose={() => setDetail(null)} onSay={say} onAnswer={onAnswer} /> : null}
-        {sheet === "type" ? <TypeSheet lang={lang} onClose={() => setSheet(null)} onSend={say} /> : null}
-        {sheet === "activity" ? (
-          <ActivitySheet
-            tasks={board.tasks}
-            onClose={() => setSheet(null)}
-            onOpen={(id) => {
-              setSheet(null);
-              setDetail(id);
-            }}
-          />
-        ) : null}
-        {sheet === "menu" ? <MenuSheet muted={muted} setMuted={setMuted} lang={lang} usage={feed?.usage ?? null} onClose={() => setSheet(null)} /> : null}
+        {sheet === "type" || sheet === "change" ? <TypeSheet change={sheet === "change"} lang={lang} onClose={() => setSheet(null)} onSend={say} /> : null}
+        {sheet === "menu" ? <MenuSheet muted={muted} setMuted={setMuted} lang={lang} usage={usage} onClose={() => setSheet(null)} /> : null}
       </div>
     </div>
   );
 }
 
-// ── a card ───────────────────────────────────────────────────────────────────
+// ── atoms ────────────────────────────────────────────────────────────────────
 
-function TaskCard({ t, onOpen, onSay, onDrop, full = false }: { t: BoardTask; onOpen: (id: string) => void; onSay: (text: string) => void; onDrop: (id: string) => void; full?: boolean }) {
-  const busy = t.state === "working" || t.state === "next";
-  const first = t.opens[0] ?? null;
+/** Done or not, at a glance: a tick, the live square, or still empty. */
+function Mark({ st }: { st: "done" | "now" | "todo" }) {
   return (
-    <article className="opx-card" data-state={t.state} data-kind={t.kind} data-opx-task={t.id}>
-      <div className="opx-card-top">
-        <span className="opx-ico">
+    <i className={`opx-mk ${st}`} aria-hidden>
+      {st === "done" ? (
+        <svg viewBox="0 0 12 12">
+          <path d="M2.5 6.3 5 8.8l4.5-5.3" />
+        </svg>
+      ) : null}
+    </i>
+  );
+}
+
+function Meter({ at, of }: { at: number; of: number }) {
+  return (
+    <div className="opx-meter" role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={of} aria-valuenow={at}>
+      <i style={{ width: `${Math.round((at / of) * 100)}%` }} />
+    </div>
+  );
+}
+
+function Hint({ label, onClick, children, pressed, disabled, tone, name }: { label: string; onClick: () => void; children: ReactNode; pressed?: boolean; disabled?: boolean; tone?: "rec"; name: string }) {
+  return (
+    <button type="button" className="opx-hint" aria-pressed={pressed} disabled={disabled} onClick={onClick} data-opx-hint={name}>
+      <span className="opx-ib" data-tone={tone}>
+        {children}
+      </span>
+      {label}
+    </button>
+  );
+}
+
+/** Their own words, with the time above them (what the Operator said unasked has none). */
+function Ask({ t }: { t: BoardTask }) {
+  return (
+    <>
+      <p className="opx-who">{clockOf(t.at)}</p>
+      {t.asked ? <p className="opx-bub mine">{t.asked}</p> : null}
+    </>
+  );
+}
+
+// ── a request as a card: what it is, where it stands, done or not ───────────────
+
+function Job({ t, lead = false, live, children, onOpen, onSay, onDrop }: { t: BoardTask; lead?: boolean; live?: boolean; children?: ReactNode; onOpen?: (t: BoardTask) => void; onSay?: (text: string) => void; onDrop?: (id: string) => void }) {
+  // Opened on the stage it carries its own body; closed (home, Messages) it offers the way in.
+  const closed = onOpen !== undefined;
+  const retry = t.state === "failed" ? (t.next[0] ?? null) : null;
+  const title = jobTitle(t);
+  // How it is going, under the title: on a closed card, and on an open one that has no steps of its own to show.
+  const running = (live ?? closed) && (t.state === "working" || t.state === "next");
+  const line = running ? workingLine(t) : "";
+  return (
+    <article className={`opx-frame opx-job${lead ? " key" : ""}`} data-state={t.state} data-kind={t.kind} data-opx-task={t.id}>
+      <div className="opx-jh">
+        <span className="opx-jk">
           <KindIcon kind={t.kind} />
         </span>
-        <span className="opx-chip" data-state={t.state}>
-          {t.state === "working" ? <Loader2 className="opx-spin" aria-hidden /> : null}
-          {t.chip}
-        </span>
-        {t.state === "next" ? (
-          <button type="button" className="opx-x" aria-label={`Take "${t.title}" out of the line`} onClick={() => onDrop(t.id)}>
-            <X aria-hidden />
-          </button>
-        ) : null}
-      </div>
-      <h3>
-        {busy ? (
-          t.title
-        ) : (
-          <button type="button" onClick={() => onOpen(t.id)}>
-            {t.title}
-          </button>
-        )}
-      </h3>
-      {busy ? (
-        <>
-          <p className="opx-line live">{workingLine(t)}</p>
-          {t.state === "working" ? (
-            <div className={`opx-bar ${t.progress ? "" : "run"}`} role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={t.progress?.of ?? 100} aria-valuenow={t.progress ? t.progress.at : undefined}>
-              <i style={t.progress ? { width: `${Math.round((t.progress.at / t.progress.of) * 100)}%` } : undefined} />
-            </div>
-          ) : null}
-        </>
-      ) : (
-        <>
-          {t.line ? <p className="opx-line">{full && t.text && t.text.length < 260 ? t.text : t.line}</p> : null}
-          <p className="opx-meta">
-            {when(t.at)}
-            {t.ms !== null ? ` · took ${tookWords(t.ms)}` : ""}
-            {first?.name ? ` · ${first.name}` : ""}
-          </p>
-          <div className="opx-acts">
-            {first ? (
-              <a className="opx-btn primary" href={first.href} target="_blank" rel="noopener noreferrer" data-opx-open-record={first.kind}>
-                {first.label}
-                <ArrowUpRight aria-hidden />
-              </a>
+        <div className="opx-g">
+          <h3 className="opx-jt">{title}</h3>
+          <div className="opx-jr">
+            <span className="opx-jl">
+              <span className="opx-stamp" data-tone={toneOf(t.state)}>
+                {stampWord(t)}
+              </span>
+              {t.ms !== null && t.state !== "working" ? <span className="opx-meta">Took {tookWords(t.ms)}</span> : null}
+            </span>
+            {!closed ? null : t.state === "next" && onDrop ? (
+              <button type="button" className="opx-ib plain" aria-label={`Take "${t.title}" out of the line`} onClick={() => onDrop(t.id)} data-opx-drop>
+                <X aria-hidden />
+              </button>
+            ) : retry && onSay ? (
+              <button type="button" className="opx-tbtn" onClick={() => onSay(retry.say)} data-opx-next>
+                {retry.label}
+              </button>
             ) : (
-              <button type="button" className="opx-btn primary" onClick={() => onOpen(t.id)}>
-                View result
+              <button type="button" className="opx-tbtn" onClick={() => onOpen?.(t)} data-opx-go>
+                {t.state === "working" ? "See it" : t.state === "needs" ? "Review" : "Open it"}
+                <ChevronRight aria-hidden />
               </button>
             )}
-            {t.next.map((n) => (
-              <button key={n.label} type="button" className="opx-btn" onClick={() => onSay(n.say)} data-opx-next>
-                {n.label}
-              </button>
-            ))}
-            {first && (t.opens.length > 1 || (t.text && t.text !== t.line)) ? (
-              <button type="button" className="opx-btn quiet" onClick={() => onOpen(t.id)}>
-                Details
-              </button>
-            ) : null}
           </div>
-        </>
-      )}
+          {running ? (
+            <>
+              {t.state === "working" ? (
+                <div className={`opx-meter${t.progress ? "" : " run"}`} role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={t.progress?.of ?? 100} aria-valuenow={t.progress ? t.progress.at : undefined}>
+                  <i style={t.progress ? { width: `${Math.round((t.progress.at / t.progress.of) * 100)}%` } : undefined} />
+                </div>
+              ) : null}
+              {line !== title ? (
+                <p className="opx-js" data-opx-line>
+                  {line}
+                </p>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+      {children}
     </article>
   );
 }
 
-/** A change read back and waiting for a yes: what it will do, in full, and the two buttons (and the PIN for money). */
-function NeedCard({ t, busy, onAnswer }: { t: BoardTask; busy: boolean; onAnswer: (id: string, yes: boolean, pin?: string) => Promise<void> }) {
+/** A change read back and waiting for a yes: what it will do, in full, the PIN for money, and its three buttons. */
+function NeedBody({ t, a, busy, onAnswer, onChange }: { t: BoardTask; a: FeedAction; busy: boolean; onAnswer: (id: string, yes: boolean, pin?: string) => Promise<void>; onChange: () => void }) {
   const [pin, setPin] = useState("");
-  const a = t.action;
-  if (!a) return null;
   const needPin = PIN_TOOLS.includes(a.tool);
+  const more = t.text && t.line && t.text !== t.line ? t.text.slice(t.line.length).trim() : "";
   return (
-    <article className="opx-card need" data-state="needs" data-kind={t.kind} data-opx-task={t.id} data-opx-need={a.id}>
-      <div className="opx-card-top">
-        <span className="opx-ico">
-          <KindIcon kind={t.kind} />
-        </span>
-        <span className="opx-chip" data-state="needs">
-          Needs your decision
-        </span>
-      </div>
-      <h3>{TOOL_LABEL[a.tool] ?? t.title}</h3>
-      {t.asked ? <p className="opx-asked">“{t.asked}”</p> : null}
-      {t.text ? <p className="opx-readback">{t.text}</p> : null}
+    <div className="opx-cb" data-opx-need={a.id}>
+      {more ? <p className="opx-a">{more}</p> : null}
       {a.facts.length ? (
         <dl className="opx-facts">
           {a.facts.slice(0, 6).map((f) => (
@@ -551,128 +911,85 @@ function NeedCard({ t, busy, onAnswer }: { t: BoardTask; busy: boolean; onAnswer
           ))}
         </dl>
       ) : null}
+      {needPin ? (
+        <label className="opx-pin">
+          <span className="opx-pin-b">
+            <input type="password" inputMode="numeric" pattern="[0-9]*" maxLength={4} autoComplete="off" aria-label="Your 4-digit PIN" value={pin} disabled={busy} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))} data-opx-pin />
+            {[0, 1, 2, 3].map((i) => (
+              <i key={i} className={i < pin.length ? "on" : i === pin.length ? "at" : ""} aria-hidden />
+            ))}
+          </span>
+          <span className="opx-note">Your 4-digit PIN</span>
+        </label>
+      ) : null}
       <div className="opx-acts">
-        {needPin ? (
-          <input className="opx-pin" type="password" inputMode="numeric" pattern="[0-9]*" maxLength={4} autoComplete="off" placeholder="PIN" aria-label="Your 4-digit PIN" value={pin} disabled={busy} onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))} />
-        ) : null}
-        <button type="button" className="opx-btn go" disabled={busy || (needPin && pin.length !== 4)} onClick={() => void onAnswer(a.id, true, needPin ? pin : undefined)} data-opx-do>
-          {busy ? <Loader2 className="opx-spin" aria-hidden /> : <Check aria-hidden />}
+        <button type="button" className="opx-btn pri sm" disabled={busy || (needPin && pin.length !== 4)} onClick={() => void onAnswer(a.id, true, needPin ? pin : undefined)} data-opx-do>
           Do it
         </button>
-        <button type="button" className="opx-btn" disabled={busy} onClick={() => void onAnswer(a.id, false)} data-opx-cancel>
+        <button type="button" className="opx-btn sm" disabled={busy} onClick={onChange} data-opx-change>
+          Change
+        </button>
+        <button type="button" className="opx-btn sm" disabled={busy} onClick={() => void onAnswer(a.id, false)} data-opx-cancel>
           Cancel
         </button>
       </div>
       <p className="opx-note">Nothing happens until you say so. It waits here for 30 minutes.</p>
-    </article>
-  );
-}
-
-// ── sheets ───────────────────────────────────────────────────────────────────
-
-function SheetFrame({ title, sub, onClose, children, name }: { title: string; sub?: string; onClose: () => void; children: React.ReactNode; name: string }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div
-      className="opx-shade"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <section className="opx-sheet" role="dialog" aria-modal="true" aria-label={title} data-opx-sheet={name}>
-        <i className="opx-grab" aria-hidden />
-        <header>
-          <div>
-            <h2>{title}</h2>
-            {sub ? <p>{sub}</p> : null}
-          </div>
-          <button type="button" className="opx-round" aria-label="Close" onClick={onClose} data-opx-close>
-            <X aria-hidden />
-          </button>
-        </header>
-        <div className="opx-sheet-body">{children}</div>
-      </section>
     </div>
   );
 }
 
-function DetailSheet({ t, busy, onClose, onSay, onAnswer }: { t: BoardTask; busy: boolean; onClose: () => void; onSay: (text: string) => void; onAnswer: (id: string, yes: boolean, pin?: string) => Promise<void> }) {
+// ── sheets (hand-rolled, as everywhere in JobFlex) ───────────────────────────
+
+function SheetFrame({ title, onClose, children, name }: { title: string; onClose: () => void; children: ReactNode; name: string }) {
+  const box = useRef<HTMLElement>(null);
+  // Once, when the sheet opens: the screen behind it redraws as a request moves on, and that must never take the
+  // caret out of the box being typed in (so the newest onClose is read from a ref, not listed below).
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close.current();
+      if (e.key !== "Tab" || !box.current) return;
+      // The sheet keeps the focus while it is open.
+      const stops = [...box.current.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], textarea, input")];
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    if (box.current && !box.current.contains(document.activeElement)) box.current.focus();
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      before?.focus();
+    };
+  }, []);
   return (
-    <SheetFrame name="detail" title={t.title} sub={`${t.chip} · ${when(t.at)}${t.ms !== null ? ` · took ${tookWords(t.ms)}` : ""}`} onClose={onClose}>
-      {t.state === "needs" ? (
-        <NeedCard t={t} busy={busy} onAnswer={onAnswer} />
-      ) : (
-        <>
-          {t.asked ? (
-            <div className="opx-block">
-              <h3>You asked</h3>
-              <p className="opx-asked">“{t.asked}”</p>
-            </div>
-          ) : null}
-          {t.text ? (
-            <div className="opx-block">
-              <h3>{t.state === "failed" ? "What happened" : "The answer"}</h3>
-              <p className="opx-answer" data-opx-answer>
-                {t.text}
-              </p>
-            </div>
-          ) : null}
-          {t.opens.length ? (
-            <div className="opx-block">
-              <h3>Open</h3>
-              <ul className="opx-opens">
-                {t.opens.map((o) => (
-                  <li key={o.href}>
-                    <a href={o.href} target="_blank" rel="noopener noreferrer" data-opx-open-record={o.kind}>
-                      <span>
-                        <b>{o.name || o.label}</b>
-                        {o.name ? <small>{o.label}</small> : null}
-                      </span>
-                      <ArrowUpRight aria-hidden />
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-          {t.next.length ? (
-            <div className="opx-block">
-              <h3>Next step</h3>
-              <div className="opx-chips">
-                {t.next.map((n) => (
-                  <button key={n.label} type="button" className="opx-chipbtn" onClick={() => onSay(n.say)}>
-                    {n.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-          {t.steps.length ? (
-            <div className="opx-block">
-              <h3>What I did</h3>
-              <ul className="opx-steps">
-                {t.steps.map((s, i) => (
-                  <li key={`${s.label}:${i}`}>
-                    <Check aria-hidden />
-                    {s.label}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-        </>
-      )}
-    </SheetFrame>
+    <>
+      <div className="opx-scrim" onClick={onClose} aria-hidden />
+      <section ref={box} className="opx-bs" role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} data-opx-sheet={name}>
+        <div className="opx-bs-h">
+          <h2>{title}</h2>
+          <button type="button" className="opx-ib hair" aria-label="Close" onClick={onClose} data-opx-close>
+            <X aria-hidden />
+          </button>
+        </div>
+        <div className="opx-bs-b">{children}</div>
+      </section>
+    </>
   );
 }
 
-function TypeSheet({ lang, onClose, onSend }: { lang: string; onClose: () => void; onSend: (text: string) => void }) {
+function TypeSheet({ change, lang, onClose, onSend }: { change: boolean; lang: string; onClose: () => void; onSend: (text: string) => void }) {
   const [text, setText] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -683,15 +1000,16 @@ function TypeSheet({ lang, onClose, onSend }: { lang: string; onClose: () => voi
     if (t) onSend(t);
   };
   return (
-    <SheetFrame name="type" title="Tell JobFlex what you need." sub={`Type it here, or close this and talk. You speak ${SPEECH_LANGS.find((l) => l.code === lang)?.label ?? "English"} to it.`} onClose={onClose}>
+    <SheetFrame name="type" title={change ? "What should change?" : "Type a request"} onClose={onClose}>
       <label className="opx-field">
-        <span>Your request</span>
+        <span>{change ? "Say what should be different" : "Your request"}</span>
         <textarea
           ref={box}
           rows={3}
           value={text}
           maxLength={1200}
-          placeholder="Send the Smith proposal…"
+          enterKeyHint="send"
+          placeholder={change ? "Send it by email only…" : "Send the Smith proposal…"}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
@@ -702,100 +1020,65 @@ function TypeSheet({ lang, onClose, onSend }: { lang: string; onClose: () => voi
           data-opx-box
         />
       </label>
-      <div className="opx-chips">
-        {TRY_SAYING.map((s) => (
-          <button key={s} type="button" className="opx-chipbtn" onClick={() => onSend(s)}>
-            {s}
-          </button>
-        ))}
-      </div>
-      <div className="opx-acts end">
+      <p className="opx-note">
+        A look-up is answered at once. A change is read back first and waits for your OK.
+        {lang !== "en-US" ? ` You speak ${SPEECH_LANGS.find((l) => l.code === lang)?.label ?? "English"} to it.` : ""}
+      </p>
+      <div className="opx-acts two">
         <button type="button" className="opx-btn" onClick={onClose}>
           Cancel
         </button>
-        <button type="button" className="opx-btn go" disabled={!text.trim()} onClick={go} data-opx-send>
-          <Send aria-hidden />
+        <button type="button" className="opx-btn pri" disabled={!text.trim()} onClick={go} data-opx-send>
           Send
         </button>
       </div>
-      <p className="opx-note">A look-up is answered at once. A change is read back first and waits for your OK.</p>
-    </SheetFrame>
-  );
-}
-
-function ActivitySheet({ tasks, onClose, onOpen }: { tasks: BoardTask[]; onClose: () => void; onOpen: (id: string) => void }) {
-  return (
-    <SheetFrame name="activity" title="Activity" sub="Everything asked and done, newest first." onClose={onClose}>
-      {tasks.length ? (
-        <ul className="opx-activity">
-          {tasks.map((t) => {
-            const busy = t.state === "working" || t.state === "next";
-            return (
-              <li key={t.id} data-state={t.state}>
-                <button type="button" disabled={busy} onClick={() => onOpen(t.id)}>
-                  <i aria-hidden />
-                  <span>
-                    <b>{t.title}</b>
-                    <small>
-                      {t.chip} · {when(t.at)}
-                      {t.steps.length ? ` · ${t.steps.map((s) => s.label).join(", ")}` : ""}
-                    </small>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="opx-empty">Nothing yet.</p>
-      )}
     </SheetFrame>
   );
 }
 
 function MenuSheet({ muted, setMuted, lang, usage, onClose }: { muted: boolean; setMuted: (m: boolean) => void; lang: string; usage: { used: number; limit: number | null } | null; onClose: () => void }) {
   return (
-    <SheetFrame name="menu" title="AI Operator" sub="This screen is being tested by JobFlex admins." onClose={onClose}>
-      <ul className="opx-menu">
-        <li>
-          <button type="button" onClick={() => setMuted(!muted)} aria-pressed={!muted} data-opx-mute>
-            {muted ? <VolumeX aria-hidden /> : <Volume2 aria-hidden />}
-            <span>
-              <b>Spoken answers</b>
-              <small>{muted ? "Off: answers show on the screen only" : "On: answers are read out while you talk"}</small>
-            </span>
+    <SheetFrame name="menu" title="AI Operator" onClose={onClose}>
+      <div className="opx-frame">
+        <div className="opx-set">
+          <div className="opx-g">
+            <p className="opx-st">Spoken answers</p>
+            <p className="opx-ss">{muted ? "Off: answers show on the screen only." : "On: answers are read out while you talk."}</p>
+          </div>
+          <button type="button" className="opx-sw" role="switch" aria-checked={!muted} aria-label="Spoken answers" onClick={() => setMuted(!muted)} data-opx-mute>
+            <i />
           </button>
-        </li>
-        <li>
-          <a href="/dashboard/settings" target="_blank" rel="noopener noreferrer">
-            <MessageSquareText aria-hidden />
-            <span>
-              <b>You speak {SPEECH_LANGS.find((l) => l.code === lang)?.label ?? "English"}</b>
-              <small>Language, voice, PIN and alerts: Settings → AI Operator</small>
-            </span>
-            <ArrowUpRight aria-hidden />
-          </a>
-        </li>
-        <li>
-          <a href={CLASSIC_HREF} data-opx-classic>
-            <AudioLines aria-hidden />
-            <span>
-              <b>The Operator before</b>
-              <small>The screen everyone else still has, while this one is tested</small>
-            </span>
-          </a>
-        </li>
-        <li>
-          <a href="/dashboard">
-            <FolderKanban aria-hidden />
-            <span>
-              <b>Back to JobFlex</b>
-              <small>The dashboard, as before</small>
-            </span>
-          </a>
-        </li>
-      </ul>
-      {usage ? <p className="opx-note">{usage.limit === null ? `${usage.used} requests this cycle.` : `${usage.used} of ${usage.limit} requests used this cycle.`}</p> : null}
+        </div>
+        <a className="opx-set tap" href="/dashboard/settings" target="_blank" rel="noopener noreferrer">
+          <span className="opx-g">
+            <span className="opx-st">You speak {SPEECH_LANGS.find((l) => l.code === lang)?.label ?? "English"}</span>
+            <span className="opx-ss">Language, voice, PIN and alerts: Settings → AI Operator</span>
+          </span>
+          <ArrowUpRight aria-hidden />
+        </a>
+        <a className="opx-set tap" href={CLASSIC_HREF} data-opx-classic>
+          <span className="opx-g">
+            <span className="opx-st">The Operator before</span>
+            <span className="opx-ss">The screen everyone else still has, while this one is tested.</span>
+          </span>
+          <ChevronRight aria-hidden />
+        </a>
+        <a className="opx-set tap" href="/dashboard">
+          <span className="opx-g opx-st">Back to JobFlex</span>
+          <ChevronRight aria-hidden />
+        </a>
+      </div>
+      {usage ? (
+        <div className="opx-frame">
+          <div className="opx-set">
+            <div className="opx-g">
+              <p className="opx-st">{usage.limit === null ? `${usage.used} requests this cycle.` : `${usage.used} of ${usage.limit} requests used this cycle.`}</p>
+              {usage.limit ? <Meter at={Math.min(usage.used, usage.limit)} of={usage.limit} /> : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+      <p className="opx-note">This screen is being tested by JobFlex admins.</p>
     </SheetFrame>
   );
 }
