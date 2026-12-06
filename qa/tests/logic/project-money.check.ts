@@ -28,6 +28,11 @@ check("layout: a phase with a budget of its own keeps it; the rest shares what i
 
 // ── a phase's money ──
 const pm = (status: PhaseMoney["status"], budget: number, spent: number, committed: number, done: number) => phaseMoney({ id: "x", name: "Framing", status, budget, spent, committed, done });
+check(
+  "heading: under way with nothing booked yet = the budget, never $0 (framing two days in, no cost on it yet); a commitment on it is scaled as before",
+  phaseHeading({ status: "ACTIVE", budget: 130000, spent: 0, committed: 0, done: 0.15 }) === 130000 && phaseHeading({ status: "ACTIVE", budget: 100, spent: 0, committed: 20, done: 0.5 }) === 40,
+  { nothing: phaseHeading({ status: "ACTIVE", budget: 130000, spent: 0, committed: 0, done: 0.15 }), committed: phaseHeading({ status: "ACTIVE", budget: 100, spent: 0, committed: 20, done: 0.5 }) },
+);
 check("heading: done = what it cost; planned = the budget (or more once something is on it); 60% done and 80% spent heads for 133%", phaseHeading({ status: "DONE", budget: 100, spent: 90, committed: 0, done: 1 }) === 90 && phaseHeading({ status: "PLANNED", budget: 100, spent: 0, committed: 0, done: 0 }) === 100 && phaseHeading({ status: "PLANNED", budget: 100, spent: 40, committed: 70, done: 0 }) === 110 && phaseHeading({ status: "ACTIVE", budget: 100, spent: 80, committed: 0, done: 0.6 }) === 133.33 && phaseHeading({ status: "ACTIVE", budget: 100, spent: 5, committed: 0, done: 0.05 }) === 100 && phaseHeading({ status: "ACTIVE", budget: 100, spent: 30, committed: 0, done: 0.5 }) === 60, {
   a: phaseHeading({ status: "ACTIVE", budget: 100, spent: 80, committed: 0, done: 0.6 }),
 });

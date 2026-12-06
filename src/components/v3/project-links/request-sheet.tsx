@@ -289,7 +289,13 @@ export function RequestSheet({ projectId, draft, setDraft, stages, contractors, 
     setDraft((cur) => {
       if (!cur) return cur;
       const st = stages.find((x) => x.id === stageId);
-      return { ...cur, stageId, trade: "", title: st?.name ?? cur.title, scope: st ? scopeFor(st.name, st.tasks.map((t) => t.title)) : cur.scope, startsAt: ahead(st?.startsAt), picked: new Set() };
+      // THE TICKS STAY WITH THE TRADE (2026-12-05). Three concrete subs ticked in Find lost their ticks when the work
+      // was changed from "Site work" to "Foundation" — both concrete work — and the button went back to "Tick who to
+      // ask first". A ticked sub who does the new work's trade keeps the tick; anyone else is unticked as before, so
+      // a request never goes to the wrong trade unseen.
+      const t = st ? tradeForStage(st.name) : null;
+      const keep = t ? [...cur.picked].filter((id) => contractors.some((c) => c.id === id && (c.trade === t || c.trades.includes(t)))) : [];
+      return { ...cur, stageId, trade: "", title: st?.name ?? cur.title, scope: st ? scopeFor(st.name, st.tasks.map((t) => t.title)) : cur.scope, startsAt: ahead(st?.startsAt), picked: new Set(keep) };
     });
   }
 

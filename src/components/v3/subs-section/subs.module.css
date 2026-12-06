@@ -313,6 +313,26 @@
 .rowOn.rowOn.rowOn { background: rgba(24, 84, 160, 0.06); }
 .tick.tick.tick { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent, #1854a0); align-self: start; }
 
+/* THE FIND LIST IN A NARROW PLACE (2026-12-05). The project page opens Find in its right-side panel, about 600px of
+   room: the row's four columns (the tick, the sub, how to reach them, the buttons) left the sub's name some 90px —
+   one word a line, the license line a word a line, the phone under the buttons. With less than 760px of room the row
+   stacks: the sub, then how to reach them, then the buttons, each on its own line. The wide list (the company's own Subcontractors page) is
+   drawn as it was. */
+.findList.findList.findList { container-type: inline-size; }
+.findRow.findRow.findRow { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) auto; }
+.findRow.findRow.findRow.findTicks { grid-template-columns: 28px minmax(0, 1.6fr) minmax(0, 1.2fr) auto; }
+.findActs.findActs.findActs { justify-content: flex-end; flex-wrap: wrap; align-self: start; }
+.findReach.findReach.findReach { align-self: start; min-width: 0; overflow-wrap: anywhere; }
+@container (max-width: 760px) {
+  .findRow.findRow.findRow { grid-template-columns: minmax(0, 1fr); }
+  .findRow.findRow.findRow.findTicks { grid-template-columns: 28px minmax(0, 1fr); }
+  .findRow.findRow.findRow > .findReach { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
+  .findRow.findRow.findRow > .findReach .pill { white-space: normal; }
+  .findRow.findRow.findRow > .findActs { justify-content: flex-start; }
+  .findRow.findRow.findRow.findTicks > .findReach,
+  .findRow.findRow.findRow.findTicks > .findActs { grid-column: 2; }
+}
+
 /* THE TAB STRIP AS A PATH (2026-11-18): the steps of getting a sub are numbered, the lists beside them are not; a
    tab with something in it carries its count. */
 .tabNo.tabNo.tabNo { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 6px; border: 1.5px solid currentColor; border-radius: 50%; font: 700 10px/1 var(--font-mono); }
