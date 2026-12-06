@@ -178,7 +178,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("a request asked while another is out waits its turn and is never refused", /while \(alive\.current && line\.current\.length\)/.test(boardHook) && /if \(stateRef\.current\.isBusy\(\)\) \{\s+await sleep\(120\);\s+continue;/.test(boardHook) && /next\.resolve\(reply\)/.test(boardHook));
   check("a yes waits for a request that is out, never lost to a refusal", /for \(let i = 0; i < 400 && stateRef\.current\.isBusy\(\); i\+\+\) await sleep\(120\);/.test(boardHook));
   check("the screen never pretends to pause a request", !/pause/i.test(app.replace(/\/\/.*$/gm, "")) && !/pause/i.test(boardHook.replace(/\/\/.*$/gm, "")));
-  check("a record opens on its real page, in a new tab", /href=\{first\.href\} target="_blank" rel="noopener noreferrer"/.test(app) && /href=\{o\.href\} target="_blank" rel="noopener noreferrer"/.test(app));
+  check("a record opens on its real page, in a new tab", /href=\{o\.href\} target="_blank" rel="noopener noreferrer"/.test(app));
   check("a change's two buttons, and the PIN when it is money", /data-opx-do/.test(app) && /data-opx-cancel/.test(app) && /PIN_TOOLS\.includes\(a\.tool\)/.test(app) && /disabled=\{busy \|\| \(needPin && pin\.length !== 4\)\}/.test(app));
   // Every colour, radius and shadow is a token of the first rule: no rule after it names one.
   const afterTokens = css.slice(css.indexOf("position: fixed;"));
@@ -204,12 +204,19 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("the dial is not drawn on either Operator's own page", /pathname === MOBILE_HREF \|\| pathname === APP_HREF/.test(fab));
   check("the new screen's people are not shown the sheet before it on a hold", /const timer = app\s+\? 0\s+: window\.setTimeout/.test(fab));
   check("the handheld page sends them on, unless they asked for it by name — after its own gates", /if \(sp\.classic !== "1" && \(await operatorAppFor\(userId\)\)\) redirect\(sp\.talk === "1" \? "\/operator\?talk=1" : "\/operator"\);/.test(old) && old.indexOf("assistantOpenFor(userId)") < old.indexOf("operatorAppFor(userId)") && old.indexOf("operatorAppFor(userId)") < old.indexOf("customPageGate("));
-  check("the new screen comes up listening from the dial, once, and its address is its own again", /<OperatorApp talk=\{sp\.talk === "1"\} \/>/.test(page) && /if \(!wantTalk\.current \|\| !voice\.canTalk\) return;/.test(app) && /wantTalk\.current = false;\s+openVoice\.current\(\);\s+window\.history\.replaceState\(null, "", APP_HREF\);/.test(app));
   check("…and its menu leads back to the Operator before", /href=\{CLASSIC_HREF\} data-opx-classic/.test(app));
   const voice = src("src/components/v3/operator-app/use-operator-voice.ts");
-  check("the voice line's messages name this screen's microphone, never the sheet's dial", /onError: \(m\) => setError\(m\.replace\(\/\\bthe dial\\b\/g, "the microphone"\)\)/.test(voice) && "Allow it in the browser's settings, then tap the dial again.".replace(/\bthe dial\b/g, "the microphone") === "Allow it in the browser's settings, then tap the microphone again.");
-  check("while a conversation is on, the button says so — and how to end it", /voice\.holding \? "Let go to send" : voice\.live \? "Tap to end" : "Hold to talk"/.test(app) && /voice\.live \? "End the live conversation"/.test(app));
-  check("the button held is the sheet's own way: the ears on until it is let go, a tap is the conversation", /speech\.start\("hold"\);/.test(voice) && /const holdSend = \(\) => \{\s+if \(!holdingRef\.current\) return;[\s\S]{0,120}speech\.stop\(\);/.test(voice) && /if \(Date\.now\(\) - d\.t < 350\) \{[\s\S]{0,120}voice\.holdCancel\(\);\s+voice\.toggle\(\);/.test(app));
+  const ears = src("src/components/v3/deck-voice/use-deck-speech.ts");
+  const captions = src("src/components/v3/deck-voice/hold-captions.ts");
+  // (owner, 2026-12-06: "for now remove the live voice feature" — this screen only; the sheet and the panel keep theirs)
+  check("the new screen has no live conversation: the button is held to talk, and nothing starts the microphone by itself", /speech\.start\("hold"\);/.test(voice) && !/start\("live"\)|useOperatorCall\(/.test(voice) && !/live voice/i.test(app.replace(/\/\/.*$/gm, "")) && /<OperatorApp \/>/.test(page));
+  check("held, the button says how to send; let go, what was said goes — a tap sends nothing", /voice\.holding \? "Let go to send" : "Hold to talk"/.test(app) && /const holdSend = \(\) => \{\s+if \(!holdingRef\.current\) return;[\s\S]{0,160}speech\.stop\(\);/.test(voice) && /if \(Date\.now\(\) - d\.t < 350\) \{[\s\S]{0,200}voice\.holdCancel\(\);\s+voice\.tapped\(d\.hushed\);/.test(app));
+  check("an answer is never read out over a button that is held again (it would throw that recording away)", /const quiet = \(\) => mutedRef\.current \|\| holdingRef\.current;/.test(voice) && /if \(!quiet\(\)\) speakRef\.current/.test(voice));
+  // (owner, 2026-12-06: "when you come in, there's gonna be empty screen … remove need you working done today … things to say")
+  check("the screen opens empty: no counts, no headline, no prompts — only what waits for their OK or is still being worked on", !/opx-fbar|opx-big|opx-try|TRY_SAYING|Just say the word|Things to say/.test(app) && /t\.state === "needs" \|\| t\.state === "working" \|\| t\.state === "next"\) keep\.add\(t\.id\)/.test(app));
+  const turn = app.slice(app.indexOf("function Turn("), app.indexOf("function Job("));
+  check("a request reads: their words, the card of what is being done, then the Operator's words", turn.indexOf('opx-bub mine') > 0 && turn.indexOf('opx-bub mine') < turn.indexOf("<Job ") && turn.indexOf("<Job ") < turn.indexOf("data-opx-answer"));
+  check("the words fill in while they are said, and can never cost the request: a recorder of its own, shown and not sent", /holdWords: true/.test(voice) && /if \(how === "hold" && h\.current\.holdWords\)/.test(ears) && /if \(media\.current === m\) h\.current\.onInterim\(words\);/.test(ears) && /new MediaRecorder\(stream/.test(captions) && !/onFinal|onError/.test(captions));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");
