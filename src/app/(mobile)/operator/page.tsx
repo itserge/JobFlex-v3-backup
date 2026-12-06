@@ -1,8 +1,9 @@
 // THE OPERATOR'S OWN SCREEN — /operator (2026-12-03)
 //
-// The AI Operator as an app of its own: the screen that is to go to the App Store (owner, 2026-12-02/03 — his two
-// demos, combined; components/v3/operator-app). The same conversation, engine, ears and voice as the Operator
-// everyone has (the panel, /mobile-assistant-v1) — shown as a board of requests, each opening the real record.
+// The AI Operator as an app of its own: the screen that is to go to the App Store (owner, 2026-12-02/03;
+// components/v3/operator-app). Its look is the Stage, in Blueprint (owner, 2026-12-06 — it replaced the night-glass
+// screen of his two demos). The same conversation, engine, ears and voice as the Operator everyone has (the panel,
+// /mobile-assistant-v1) — shown one request at a time, each a card that opens the real record.
 //
 // WHO: platform admins only, "for admin for now, for tests" (lib/assistant/open operatorAppFor) — one rule, and
 // only the owner opens it. Anyone else who has the Operator lands on the Operator they have.
@@ -33,7 +34,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   viewportFit: "cover",
-  themeColor: "#040d16",
+  // (the paper — src/app/globals.css --paper; a viewport cannot read a token)
+  themeColor: "#f2f0eb",
   // The typing sheet stays above the on-screen keyboard where the browser supports it.
   interactiveWidget: "resizes-content",
 };

@@ -208,7 +208,8 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("…and its menu leads back to the Operator before", /href=\{CLASSIC_HREF\} data-opx-classic/.test(app));
   const voice = src("src/components/v3/operator-app/use-operator-voice.ts");
   check("the voice line's messages name this screen's microphone, never the sheet's dial", /onError: \(m\) => setError\(m\.replace\(\/\\bthe dial\\b\/g, "the microphone"\)\)/.test(voice) && "Allow it in the browser's settings, then tap the dial again.".replace(/\bthe dial\b/g, "the microphone") === "Allow it in the browser's settings, then tap the microphone again.");
-  check("while a conversation is on, the dock says so", /voice\.live \? "Conversation on" : "Operator ready"/.test(app) && /voice\.live \? "Talk, or tap to end"/.test(app));
+  check("while a conversation is on, the button says so — and how to end it", /voice\.holding \? "Let go to send" : voice\.live \? "Tap to end" : "Hold to talk"/.test(app) && /voice\.live \? "End the live conversation"/.test(app));
+  check("the button held is the sheet's own way: the ears on until it is let go, a tap is the conversation", /speech\.start\("hold"\);/.test(voice) && /const holdSend = \(\) => \{\s+if \(!holdingRef\.current\) return;[\s\S]{0,120}speech\.stop\(\);/.test(voice) && /if \(Date\.now\(\) - d\.t < 350\) \{[\s\S]{0,120}voice\.holdCancel\(\);\s+voice\.toggle\(\);/.test(app));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

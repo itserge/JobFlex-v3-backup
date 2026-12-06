@@ -505,7 +505,9 @@ export function SupportFab({ dial = false }: { dial?: boolean }) {
         if (!operator) openSupportComposer(e.currentTarget);
         // A phone has no panel: their Operator page, as the drawer's row goes (the new screen for those who have it).
         else if (window.matchMedia("(max-width: 768px)").matches) router.push(operatorHref(operator.app) as Route);
-        // The desk: the Operator's panel, as the sidebar row opens it.
+        // The desk: the new screen in a new tab for those who have it (owner, 2026-12-06), else the Operator's panel,
+        // as the sidebar row opens it.
+        else if (operator.app) window.open(APP_HREF, "_blank", "noopener,noreferrer");
         else openAssistant(e.currentTarget);
       }}
     >

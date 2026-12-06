@@ -629,32 +629,62 @@ monthly" is one 12px line (weight 600) under the price.
   rules list. The lead's Visits & calls card says the promise in the line where
   the desk's blocker stands — ink while it waits, amber when the desk could not
   place it — with "Don't call" as an underlined blue link.
-- The Operator's own screen, `/operator` (owner, 2026-12-03 — A SECOND WRITTEN
-  EXCEPTION to Blueprint, for the one screen that is to become the App Store app;
-  [operator-app.css](src/components/v3/operator-app/operator-app.css)). He brought
-  two demos — a neon task board (one flat picture with buttons over it) and a calm
-  glass voice screen — and asked for the best of both. From the glass one: the
-  structure (a voice-first home with the orb, three pages Voice · Results · Needs
-  you, the bell for the activity, a dock with the microphone and the keyboard,
-  result cards that offer the next step, a note when a result arrives). From the
-  board: every request as a card with its state in its own colour, a build's real
-  progress, and the count line under the title. The look: deep night glass
-  (#040d16 to #071a28, a #0b2a3c glow at the top), rounded — cards 22px, buttons
-  13px, pills, the sheet 28px — hairlines in a pale cyan at 24% and 42%, Inter as
-  everywhere (display 800 for the title and the caption under the orb), JetBrains
-  Mono only in the PIN box. The colours of a request, and nothing else is
-  coloured: working cyan #5fdcec (the bar runs cyan to violet #9a86ff), next in
-  line muted, needs you amber #ffc861, done green #62e3a4, didn't go coral
-  #ff8573. One filled button per card at most — "Do it" in cyan with night type;
-  everything else is glass. The orb: a 136px glass sphere with two slow rings
-  and two wave lines, a soft round halo behind it (a gradient, not a shadow); it
-  breathes while it listens, its rings quicken while it works. No pause button
-  anywhere: a request cannot be paused, so none pretends to — one still waiting
-  its turn has a cross that takes it out of the line. A phone-sized column at any
-  width: full-bleed on a phone, a 440px framed column (38px corners) on a desk.
-  EVERY colour, radius and shadow is a token of the stylesheet's first rule and no
-  rule after it names one (qa/tests/logic/assistant-board.check.ts holds that), so
-  the look changes in one place. A platform admin's while it is tested (CLAUDE.md).
+- The Operator's own screen, `/operator` — the Stage (owner, 2026-12-06;
+  [operator-app.css](src/components/v3/operator-app/operator-app.css),
+  [operator-app.tsx](src/components/v3/operator-app/operator-app.tsx)). It is
+  Blueprint, like the rest of the app: the night-glass look of 2026-12-03 — then a
+  second written exception — is gone, and the phone sheet below is again the only
+  one. He chose it from five formats drawn in Blueprint: the two-stage messages,
+  with the request cards of another format put into them ("it has the status on
+  it, it has the icon on it, and it shows if it's been done or not"), then took
+  off the mark on the icon's corner and the count of steps, and asked that the
+  prompts leave the moment the button is held.
+  The frame, top to bottom: a head with 44px ink-framed squares (close, or back;
+  Messages; the menu) around "AI OPERATOR" in caps over ONE status line, led by a
+  small square in the state's colour ("Ready", "Working on 2 requests", "1 needs
+  your OK", "Listening"); three counts in one framed row — Needs you · Working ·
+  Done today — each opens its list, tapped again it goes home; the stage; the
+  deck. Home says "JUST SAY THE WORD." (34px, weight 900, caps) with one line
+  that explains the two kinds of request, then Today — the newest request as a
+  card, and "All N messages" — and Things to say, three rows in one frame.
+  The deck holds the one filled thing on the screen: the button, a 76px accent
+  square on the 4px ink offset shadow, "HOLD TO TALK" under it in caps; Type to
+  its left and Live voice to its right are 44px ink-framed squares with caps
+  labels.
+  A request is a card: the white sheet in a 1.5px ink frame, 2px corners; a tile
+  with the icon of its kind and nothing on its corner; a title that says what it
+  does — a change by its read-back ("Send "Patel Residence — Roof Replacement"
+  ($18,444) to Rohan Patel…"), a look-up by what it checked ("Checked today and
+  money"), never their own words again, which stand in the bubble above it; a
+  stamp in outlined caps in the state's colour; "Took 0.3 s". Never "step 3 of
+  4": a build lists its own steps with ticks, a look-up shows a running bar and
+  the step in words. Their words are a white ink-framed bubble on the right
+  with the time over it in mono; the answer is a bubble on the left on the
+  accent's 8% tint in an accent frame. On the stage one request stands whole:
+  the bubble, the card opened (a change: what it will do, then Do it · Change ·
+  Cancel, and four boxes for the PIN when it is money), the answer, the steps
+  that usually follow as outlined buttons, the page to open as a blue text link
+  with ↗, and "Also in this answer". "Done today · 1 of 3" with two arrows shows
+  only when a list has more than one; the label names the list, so the count
+  needs no explaining.
+  Held, the button changes the screen (the only thing here that moves: 160ms
+  out, 240ms in, nothing under Reduce Motion): the headline, its line and Things
+  to say leave; a rose "REC · 00:02" stamp and what is being heard, in display
+  type with a caret, come in over 198px of level bars; the button is rose and
+  says "LET GO TO SEND", with Cancel and Send beside it. A tap, or Live voice, is
+  a conversation: the same in green — "LIVE VOICE · 00:12", a stop square on the
+  button, "TAP TO END", End beside it.
+  Colour is state and nothing else: the accent for the button, the one primary
+  action of a card, working, and the Operator's own words; amber for what needs
+  you; green for done and for a live conversation; rose for recording and for
+  what didn't go. Everything else is ink on paper. No pause button anywhere: a
+  request cannot be paused, so none pretends to — one still waiting its turn can
+  be taken out of the line. Sheets (type a request, the menu) are the in-house
+  bottom sheet. A phone-sized column at any width: full-bleed on a phone, from
+  560px a 440px column in a 2px ink frame. EVERY colour, radius and shadow is an
+  `--opx-*` token set from the app's own tokens in the stylesheet's first rule,
+  and no rule after it names a literal (qa/tests/logic/assistant-board.check.ts
+  holds that). A platform admin's while it is tested (CLAUDE.md).
 - The AI Operator on a phone, Rev 2 (owner, 2026-11-05 — THE ONE WRITTEN
   EXCEPTION to the handheld's light paper;
   [operator.css](src/components/v3/assistant/operator.css)). While the Operator
