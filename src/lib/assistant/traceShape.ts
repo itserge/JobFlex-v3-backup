@@ -124,6 +124,12 @@ export interface ClientTimes {
   heardMs: number | null;
   answeredMs: number | null;
   voiceMs: number | null;
+  /** Where the time went on the phone itself (2026-12-07, the Operator's board; absent on what was kept before):
+   *  the recorder handing over the last piece once told to stop, how many pieces the request was written down in,
+   *  and — where the answer's sound is asked for in parts — how long its first part took to be made and fetched. */
+  cutMs?: number | null;
+  pieces?: number | null;
+  madeMs?: number | null;
 }
 
 /** The page's times as it may send them: whole milliseconds between 0 and ten minutes, anything else dropped. */
@@ -132,7 +138,12 @@ export function cleanClientTimes(raw: unknown): ClientTimes | null {
   const v = raw as Record<string, unknown>;
   const ms = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) && x >= 0 && x <= 600_000 ? Math.round(x) : null);
   const out: ClientTimes = { sentMs: ms(v.sentMs), heardMs: ms(v.heardMs), answeredMs: ms(v.answeredMs), voiceMs: ms(v.voiceMs) };
-  return Object.values(out).some((x) => x !== null) ? out : null;
+  if (!Object.values(out).some((x) => x !== null)) return null;
+  // (the phone's own extra marks ride along only when they were told)
+  const cutMs = ms(v.cutMs);
+  const pieces = ms(v.pieces);
+  const madeMs = ms(v.madeMs);
+  return { ...out, ...(cutMs !== null ? { cutMs } : {}), ...(pieces !== null ? { pieces } : {}), ...(madeMs !== null ? { madeMs } : {}) };
 }
 
 export function parseClientTimes(json: string | null | undefined): ClientTimes | null {

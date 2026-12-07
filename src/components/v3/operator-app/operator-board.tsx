@@ -46,6 +46,7 @@ import {
   RotateCw,
   Send,
   Store,
+  Undo2,
   Users,
   X,
 } from "lucide-react";
@@ -55,6 +56,7 @@ import { APPROVAL_TTL_MS, BUILD_STEPS, PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL, isBu
 import { TRY_SAYING, cardText, firstLine, isAnswerLine, tookWords, type BoardKind, type BoardTask } from "@/lib/assistant/board";
 import { useOperatorMany } from "./use-operator-many";
 import { useBoardVoice } from "./use-board-voice";
+import { BuildShow } from "./build-show";
 import "./operator-board.css";
 
 const PAGES = ["voice", "tasks", "results", "activity"] as const;
@@ -124,6 +126,34 @@ function buzz(ms: number) {
   }
 }
 
+// ── cards put away (2026-12-07; owner: "make slide cards to move away, make smart agentic wow") ──
+// A finished card slid off the Tasks page is only put away, on this device: its answer stays on Results and its change
+// on Activity, and nothing is deleted or undone. Kept by the request's own id for two days (only today's finished
+// cards are on the page at all).
+const AWAY_KEY = "jf-opb-away";
+const AWAY_KEEP_MS = 2 * 24 * 3_600_000;
+function readAway(): Map<string, number> {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(AWAY_KEY) ?? "[]") as unknown;
+    const now = Date.now();
+    const out = new Map<string, number>();
+    if (Array.isArray(raw)) for (const r of raw) if (Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "number" && now - r[1] < AWAY_KEEP_MS) out.set(r[0], r[1]);
+    return out;
+  } catch {
+    return new Map();
+  }
+}
+function writeAway(m: ReadonlyMap<string, number>) {
+  try {
+    window.localStorage.setItem(AWAY_KEY, JSON.stringify([...m].slice(-300)));
+  } catch {
+    /* private mode: put away for this visit only */
+  }
+}
+/** A card that may leave the Tasks page on a slide: one that is over. (One still working, or waiting for a yes,
+ *  moves with the finger and comes back — a request cannot be paused or lost by a gesture.) */
+const canPutAway = (t: BoardTask) => t.state === "done" || t.state === "failed" || t.state === "next";
+
 export function OperatorBoard() {
   const state = useAssistant();
   const many = useOperatorMany(state);
@@ -131,7 +161,13 @@ export function OperatorBoard() {
   const { feed, error, muted, setMuted, lang, load, warm, tasks: changes, loadTasks } = state;
   const [page, setPage] = useState<Page>("tasks");
   const [sheet, setSheet] = useState<Sheet>(null);
-  const [toast, setToast] = useState<{ uid: string | null; text: string; bad: boolean } | null>(null);
+  const [toast, setToast] = useState<{ uid: string | null; text: string; bad: boolean; undo?: string[] } | null>(null);
+  // Cards put away on this device (read once the page is awake in the browser; the server's page has none).
+  const [away, setAway] = useState<ReadonlyMap<string, number>>(() => new Map());
+  useEffect(() => {
+    const id = setTimeout(() => setAway(readAway()), 0);
+    return () => clearTimeout(id);
+  }, []);
 
   useEffect(() => {
     load();
@@ -186,13 +222,64 @@ export function OperatorBoard() {
   const cards = useMemo(() => {
     const live = board.tasks.filter((t) => {
       if (t.state === "off") return false;
+      // (put away by a slide: only what is over — a card that needs them or is working again is back on the page)
+      if (away.has(t.id) && (t.state === "done" || t.state === "failed")) return false;
       if (t.state === "done" || t.state === "failed") return new Date(t.at).toDateString() === today;
       return true;
     });
     // (a stable sort: the newest first within each group, as the board gives them)
     return live.map((t, i) => ({ t, i })).sort((a, b) => ORDER[toneOf(a.t)] - ORDER[toneOf(b.t)] || a.i - b.i).map((x) => x.t);
-  }, [board.tasks, today]);
+  }, [board.tasks, today, away]);
+  const finished = cards.filter((t) => t.state === "done" || t.state === "failed");
+  /** Put cards away (a slide, or "Clear finished"): one in line leaves the line, as its own button does; one that
+   *  is over leaves the page — and can be brought back from the toast. */
+  const putAway = (list: readonly BoardTask[]) => {
+    const ids: string[] = [];
+    for (const t of list) {
+      if (t.state === "next") drop(t.id);
+      else if (t.state === "done" || t.state === "failed") {
+        // (a request that never left this page has no line in the conversation: it is simply let go)
+        if (t.state === "failed") drop(t.id);
+        ids.push(t.id);
+      }
+    }
+    if (!ids.length) return;
+    buzz(10);
+    setAway((m) => {
+      const next = new Map(m);
+      const now = Date.now();
+      for (const id of ids) next.set(id, now);
+      writeAway(next);
+      return next;
+    });
+    setToast({ uid: null, text: ids.length === 1 ? "Cleared from the board. It is still on Results." : `Cleared ${ids.length} from the board. They are still on Results.`, bad: false, undo: ids });
+  };
+  const bringBack = (ids: readonly string[]) =>
+    setAway((m) => {
+      const next = new Map(m);
+      for (const id of ids) next.delete(id);
+      writeAway(next);
+      return next;
+    });
+  const [sweep, setSweep] = useState(false);
+  const finishedRef = useRef(finished);
+  const putAwayRef = useRef(putAway);
+  useEffect(() => {
+    finishedRef.current = finished;
+    putAwayRef.current = putAway;
+  });
+  useEffect(() => {
+    if (!sweep) return;
+    // (the cards slide off in turn — ./operator-board.css [data-sweep] — and are put away when the last has gone)
+    const n = finishedRef.current.length;
+    const id = setTimeout(() => {
+      putAwayRef.current(finishedRef.current);
+      setSweep(false);
+    }, Math.min(900, 260 + n * 70));
+    return () => clearTimeout(id);
+  }, [sweep]);
   const results = useMemo(() => board.tasks.filter((t) => t.state === "done"), [board.tasks]);
+  // (what is on Results and not on this page: yesterday's, and what was put away)
   const earlier = results.length - cards.filter((t) => t.state === "done").length;
   const running = board.counts.working;
 
@@ -419,15 +506,24 @@ export function OperatorBoard() {
                 Your business, <em>in motion.</em>
               </h1>
               <CountPill counts={board.counts} loaded={feed !== null} />
-              <div className="opb-cards" role="list" aria-busy={running > 0} data-opb-cards>
+              <div className="opb-cards" role="list" aria-busy={running > 0} data-sweep={sweep ? "" : undefined} data-opb-cards>
                 {cards.map((t) => (
-                  <Card key={t.uid} t={t} onOpen={() => open(t)} onDrop={() => drop(t.id)} onRetry={() => {
-                    if (!t.asked) return;
-                    drop(t.id);
-                    void ask(t.asked);
-                  }} />
+                  <Slide key={t.uid} can={canPutAway(t)} word={t.state === "next" ? "Take out" : "Clear"} stay={t.state === "needs" ? "Needs your OK" : "Still working"} onAway={() => putAway([t])}>
+                    <Card t={t} onOpen={() => open(t)} onDrop={() => drop(t.id)} onRetry={() => {
+                      if (!t.asked) return;
+                      drop(t.id);
+                      void ask(t.asked);
+                    }} />
+                  </Slide>
                 ))}
               </div>
+              {finished.length >= 2 ? (
+                // The board tidies itself on one touch: everything that is over slides off, one after the other.
+                <button type="button" className="opb-tidy" onClick={() => setSweep(true)} disabled={sweep} data-opb-tidy>
+                  <CheckCheck aria-hidden />
+                  Clear {finished.length} finished
+                </button>
+              ) : null}
               {feed && !cards.length ? (
                 <div className="opb-empty" data-opb-empty>
                   <p>Nothing running. Tap the microphone and say what you need — or start with one of these:</p>
@@ -565,15 +661,19 @@ export function OperatorBoard() {
             data-bad={toast.bad ? "" : undefined}
             onClick={() => {
               const t = board.tasks.find((x) => x.uid === toast.uid);
+              const undo = toast.undo;
               setToast(null);
               setPage("tasks");
-              if (t) open(t);
+              // (cards just put away: the touch brings them back)
+              if (undo) bringBack(undo);
+              else if (t) open(t);
             }}
             data-opb-toast
+            data-opb-undo={toast.undo ? "" : undefined}
           >
-            {toast.bad ? <CircleAlert aria-hidden /> : <CircleCheck aria-hidden />}
+            {toast.bad ? <CircleAlert aria-hidden /> : toast.undo ? <Undo2 aria-hidden /> : <CircleCheck aria-hidden />}
             <span>{toast.text}</span>
-            <b>View</b>
+            <b>{toast.undo ? "Undo" : "View"}</b>
           </button>
         ) : null}
 
@@ -585,6 +685,14 @@ export function OperatorBoard() {
             onClose={() => setSheet(null)}
             onSay={say}
             onReview={() => setSheet({ kind: "review", uid: shownTask.uid })}
+            onAway={
+              (shownTask.state === "done" || shownTask.state === "failed") && cards.some((c) => c.uid === shownTask.uid)
+                ? () => {
+                    setSheet(null);
+                    putAway([shownTask]);
+                  }
+                : undefined
+            }
             onDrop={() => {
               drop(shownTask.id);
               setSheet(null);
@@ -635,6 +743,128 @@ function CountPill({ counts, loaded }: { counts: { working: number; needs: numbe
   );
 }
 
+// ── a card that follows the finger sideways ──────────────────────────────────
+// (2026-12-07; owner: "make slide cards to move away".) A sideways slide that starts on a card is the card's — the
+// pages do not turn under it; up and down is the page's own scroll, as everywhere. A card that is over goes off the
+// side it was sent to once it has gone far enough (or was flicked), and the cards under it close the gap; one still
+// working, or waiting for a yes, gives a little and comes back, with why. What "away" means is the screen's (putAway).
+const SLIDE_START = 12;
+const SLIDE_FLICK = 0.55; // px a millisecond
+
+function Slide({ can, word, stay, onAway, children }: { can: boolean; word: string; stay: string; onAway: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const d = useRef<{ x: number; y: number; on: boolean; id: number; w: number; at: number; lastX: number; lastT: number; v: number } | null>(null);
+  const dragged = useRef(false);
+  const [dx, setDx] = useState(0);
+  const [w, setW] = useState(320);
+  const [held, setHeld] = useState(false);
+  const [gone, setGone] = useState<"" | "l" | "r">("");
+  const awayRef = useRef(onAway);
+  useEffect(() => {
+    awayRef.current = onAway;
+  });
+  useEffect(() => {
+    if (!gone) return;
+    // (it flies off and the gap closes — the stylesheet's [data-gone] — then it is put away)
+    const id = setTimeout(() => awayRef.current(), 300);
+    return () => clearTimeout(id);
+  }, [gone]);
+
+  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (gone || (e.pointerType === "mouse" && e.button !== 0)) return;
+    // A slide that starts on a card is never the pages': they turn from anywhere else, and from the tabs.
+    e.stopPropagation();
+    dragged.current = false;
+    d.current = { x: e.clientX, y: e.clientY, on: false, id: e.pointerId, w: box.current?.clientWidth ?? 320, at: e.timeStamp, lastX: e.clientX, lastT: e.timeStamp, v: 0 };
+  };
+  const move = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = d.current;
+    if (!g || g.id !== e.pointerId) return;
+    const mx = e.clientX - g.x;
+    const my = e.clientY - g.y;
+    if (!g.on) {
+      if (Math.abs(my) > SLIDE_START && Math.abs(my) >= Math.abs(mx)) {
+        d.current = null;
+        return;
+      }
+      if (Math.abs(mx) < SLIDE_START || Math.abs(mx) < Math.abs(my) * 1.4) return;
+      g.on = true;
+      dragged.current = true;
+      setHeld(true);
+      setW(g.w);
+      try {
+        box.current?.setPointerCapture(e.pointerId);
+      } catch {
+        /* fine */
+      }
+    }
+    const dt = e.timeStamp - g.lastT;
+    if (dt > 0) g.v = (e.clientX - g.lastX) / dt;
+    g.lastX = e.clientX;
+    g.lastT = e.timeStamp;
+    // What cannot leave gives a little, and no more.
+    setDx(can ? mx : Math.sign(mx) * Math.min(64, Math.abs(mx) * 0.22));
+  };
+  const up = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const g = d.current;
+    d.current = null;
+    if (!g || !g.on) return;
+    setHeld(false);
+    const mx = e.clientX - g.x;
+    const far = Math.abs(mx) > Math.min(140, g.w * 0.36);
+    const flick = Math.abs(g.v) > SLIDE_FLICK && Math.abs(mx) > 36 && Math.sign(g.v) === Math.sign(mx);
+    if (can && (far || flick)) {
+      buzz(12);
+      setGone(mx < 0 ? "l" : "r");
+      return;
+    }
+    setDx(0);
+  };
+  const lost = () => {
+    if (!d.current) return;
+    d.current = null;
+    setHeld(false);
+    setDx(0);
+  };
+  const side = dx < 0 ? "l" : "r";
+  const ready = can && Math.abs(dx) > Math.min(140, w * 0.36);
+  return (
+    <div
+      ref={box}
+      className="opb-slide"
+      role="listitem"
+      data-held={held ? "" : undefined}
+      data-gone={gone || undefined}
+      data-can={can ? "" : undefined}
+      data-opb-slide
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={lost}
+      onLostPointerCapture={lost}
+      // (a slide is not a tap: what is under the finger when it lifts is not pressed)
+      onClickCapture={(e) => {
+        if (!dragged.current) return;
+        dragged.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      <div className="opb-slide-in">
+        {dx || gone ? (
+          <span className="opb-slide-b" data-side={gone || side} data-ready={ready || gone ? "" : undefined} data-can={can ? "" : undefined} aria-hidden>
+            {can ? <CheckCheck /> : <Clock />}
+            {can ? word : stay}
+          </span>
+        ) : null}
+        <div className="opb-slide-c" style={gone ? undefined : dx ? { transform: `translate3d(${dx}px, 0, 0) rotate(${(dx / w) * 2.2}deg)`, opacity: can ? Math.max(0.35, 1 - (Math.abs(dx) / w) * 0.75) : 1 } : undefined}>
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── one request, as a card ───────────────────────────────────────────────────
 
 function Card({ t, onOpen, onDrop, onRetry }: { t: BoardTask; onOpen: () => void; onDrop: () => void; onRetry: () => void }) {
@@ -645,7 +875,7 @@ function Card({ t, onOpen, onDrop, onRetry }: { t: BoardTask; onOpen: () => void
   const going = t.state === "needs" && !t.waiting;
   const run = going || tone === "run";
   return (
-    <article className="opb-card" role="listitem" data-tone={going ? "run" : tone} data-kind={t.kind} data-state={t.state} data-opb-task={t.uid}>
+    <article className="opb-card" data-tone={going ? "run" : tone} data-kind={t.kind} data-state={t.state} data-show={t.show ? "" : undefined} data-opb-task={t.uid}>
       {/* (a new element when the state changes: the sweep of light plays once) */}
       <i className="opb-flash" key={t.state} aria-hidden />
       <button type="button" className="opb-card-m" onClick={onOpen} data-opb-card-open>
@@ -679,6 +909,9 @@ function Card({ t, onOpen, onDrop, onRetry }: { t: BoardTask; onOpen: () => void
           <X aria-hidden />
         </button>
       ) : null}
+      {/* What it built or found, shown: the drawing, the roof from the air. A touch opens the whole of it. (Its own
+          button, under the card's — never inside it; nothing at all when there is no picture.) */}
+      {t.show ? <BuildShow show={t.show} size="card" onOpen={onOpen} /> : null}
       {run ? null : (
         // The foot of the card: its state at the left, what it offers at the right — and under the state, never over
         // it, where the two do not fit side by side.
@@ -854,10 +1087,13 @@ function StepList({ t }: { t: BoardTask }) {
   );
 }
 
-function TaskSheet({ t, onClose, onSay, onReview, onDrop }: { t: BoardTask; onClose: () => void; onSay: (text: string) => void; onReview: () => void; onDrop: () => void }) {
+function TaskSheet({ t, onClose, onSay, onReview, onDrop, onAway }: { t: BoardTask; onClose: () => void; onSay: (text: string) => void; onReview: () => void; onDrop: () => void; onAway?: () => void }) {
   const tone = toneOf(t);
   const took = tookWords(t.ms);
   const building = Boolean(t.action && isBuild(t.action.tool) && t.state === "working");
+  // What was built, at a glance: its price large (the answer's own figure), and what it was asked to be.
+  const price = t.show && t.action && t.state === "done" ? (/\$\d[\d,]*(?:\.\d{2})?/.exec(t.text ?? "")?.[0] ?? null) : null;
+  const facts = t.show && t.action ? t.action.facts : [];
   return (
     <SheetFrame
       name="task"
@@ -871,6 +1107,13 @@ function TaskSheet({ t, onClose, onSay, onReview, onDrop }: { t: BoardTask; onCl
       }
     >
       {t.asked && t.asked !== t.title ? <p className="opb-quote">“{t.asked}”</p> : null}
+      {t.show ? <BuildShow show={t.show} size="sheet" /> : null}
+      {price ? (
+        <p className="opb-price" data-opb-price>
+          {price}
+          <small>Draft · nothing has gone to the client</small>
+        </p>
+      ) : null}
       {t.text ? (
         <p className="opb-answer" data-opb-answer>
           {t.text}
@@ -879,6 +1122,16 @@ function TaskSheet({ t, onClose, onSay, onReview, onDrop }: { t: BoardTask; onCl
         <p className="opb-answer dim">{doingWords(t)}…</p>
       ) : tone === "next" ? (
         <p className="opb-answer dim">It leans on a request that is still being answered, so it goes right after it.</p>
+      ) : null}
+      {facts.length ? (
+        <dl className="opb-facts" data-opb-built-facts>
+          {facts.slice(0, 8).map((f) => (
+            <div key={f.k}>
+              <dt>{f.k}</dt>
+              <dd>{f.v}</dd>
+            </div>
+          ))}
+        </dl>
       ) : null}
       <StepList t={t} />
       {building ? <p className="opb-fine">You can close JobFlex. It keeps going, and your linked phone gets a text when it&apos;s ready.</p> : null}
@@ -912,6 +1165,12 @@ function TaskSheet({ t, onClose, onSay, onReview, onDrop }: { t: BoardTask; onCl
       {t.state === "next" ? (
         <button type="button" className="opb-btn" onClick={onDrop}>
           Take it out of the line
+        </button>
+      ) : null}
+      {onAway ? (
+        // (the slide's own doing, for a hand that does not slide: off the Tasks page, still on Results)
+        <button type="button" className="opb-btn" onClick={onAway} data-opb-away>
+          Clear from the board
         </button>
       ) : null}
       <p className="opb-fine">

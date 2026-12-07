@@ -97,8 +97,8 @@ export function useBoardVoice({
    *  it the moment those words end. */
   const bridgeOn = useRef(false);
   /** The ears' own times for the request they are handing on, and the reply whose voice has not started yet. */
-  const handOn = useRef<{ sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; at: number } | null>(null);
-  const voiceMark = useRef<{ repliedAt: number; voiceAt: number } | null>(null);
+  const handOn = useRef<{ sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; at: number; cutMs: number | null; pieces: number | null } | null>(null);
+  const voiceMark = useRef<{ repliedAt: number; voiceAt: number; madeMs: number | null } | null>(null);
 
   /** Said now, or after what is being said; never while they talk or with the voice off. */
   const tell = useCallback((words: string) => {
@@ -127,11 +127,13 @@ export function useBoardVoice({
       // The ears handed this on a moment ago: their times are this request's.
       const ears = handOn.current && Date.now() - handOn.current.at < 1500 ? handOn.current : null;
       handOn.current = null;
-      const mark = { repliedAt: 0, voiceAt: 0 };
+      const mark: { repliedAt: number; voiceAt: number; madeMs: number | null } = { repliedAt: 0, voiceAt: 0, madeMs: null };
       const reply = await requestRef.current(said, {
         spoken: true,
         // (a timed piece has no last word to count from: its wait is not told)
-        times: () => ({ sentMs: ears && ears.ears !== "timed" ? ears.sinceVoiceMs : null, heardMs: ears?.heardMs ?? null, voiceMs: mark.voiceAt && mark.repliedAt ? Math.max(0, mark.voiceAt - mark.repliedAt) : null }),
+        // (and where the time went on the phone itself: the recorder handing its last piece over, the pieces this
+        // request was written down in, the first part of the answer's sound being made)
+        times: () => ({ sentMs: ears && ears.ears !== "timed" ? ears.sinceVoiceMs : null, heardMs: ears?.heardMs ?? null, voiceMs: mark.voiceAt && mark.repliedAt ? Math.max(0, mark.voiceAt - mark.repliedAt) : null, cutMs: ears?.cutMs ?? null, pieces: ears?.pieces ?? null, madeMs: mark.madeMs }),
         onEvent: (ev) => {
           // Only into silence: another answer may be being said.
           if (acked || mutedRef.current || busyRef.current || speakingRef.current || line.current.length || !wantsAck(ev, langRef.current)) return;
@@ -191,13 +193,19 @@ export function useBoardVoice({
     speakUrl: "/api/assistant/speak",
     transcribeUrl: "/api/assistant/transcribe",
     streamSpeech: true,
+    // An iPhone holds a streamed answer back about two seconds before it sounds: there it is asked for in parts.
+    partSpeech: true,
     appleServerEars: true,
     serverEarsAlways: earsFast,
     quick: earsFast,
     snap: true,
     holdWords: true,
     onHandOn: (t) => {
-      handOn.current = { sinceVoiceMs: t.sinceVoiceMs, heardMs: t.heardMs, ears: t.ears, at: Date.now() };
+      handOn.current = { sinceVoiceMs: t.sinceVoiceMs, heardMs: t.heardMs, ears: t.ears, at: Date.now(), cutMs: t.cutMs ?? null, pieces: t.pieces ?? null };
+    },
+    onVoiceMade: (ms) => {
+      const m = voiceMark.current;
+      if (m && m.madeMs === null) m.madeMs = ms;
     },
     onVoiceStart: () => {
       const m = voiceMark.current;
