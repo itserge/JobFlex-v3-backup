@@ -19,6 +19,7 @@
 import { CATALOG } from "@/lib/assistant/catalog.generated";
 import { BUILD_STEPS, SCHEDULED_TOOLS, TOOL_LABEL, isBuild, quickReply, stepIndex, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem, type WorkKind } from "@/lib/assistant/shared";
 import type { LiveTurn } from "@/lib/assistant/stream";
+import { OUT_FOR_MS } from "@/lib/assistant/many";
 
 export type BoardState = "next" | "working" | "needs" | "done" | "failed" | "off";
 export type BoardKind = "proposal" | "schedule" | "money" | "people" | "project" | "crew" | "build" | "reminder" | "answer";
@@ -43,6 +44,9 @@ export interface BoardNext {
 
 export interface BoardTask {
   id: string;
+  /** Its name on the screen for as long as the page is open: a request asked here keeps the one it was given when
+   *  it went out (`BoardLive.key`), so its card stays the same card once the conversation has it. */
+  uid: string;
   /** Their own words; null for what the Operator said on its own (the morning summary, an alert). */
   asked: string | null;
   title: string;
@@ -284,10 +288,10 @@ interface Draft {
   action: FeedAction | null;
 }
 
-function stateOf(d: Draft, waitingId: string | null, stale: boolean): BoardState {
+function stateOf(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardState {
   const a = d.action;
   if (a) {
-    if (a.status === "AWAITING") return a.id === waitingId ? "needs" : "off";
+    if (a.status === "AWAITING") return waiting.has(a.id) ? "needs" : "off";
     if (a.status === "QUEUED") return SCHEDULED_TOOLS.includes(a.tool) ? "done" : "working";
     if (a.status === "RUNNING") return "working";
     if (a.status === "DONE") return "done";
@@ -317,7 +321,7 @@ function progressOf(a: FeedAction | null): BoardTask["progress"] {
   return { label: i >= 0 ? steps[i] : a.status === "QUEUED" ? "Starting" : (a.progress ?? "Working"), at: i + 1, of: steps.length + 1 };
 }
 
-function finish(d: Draft, waitingId: string | null, stale: boolean): BoardTask {
+function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTask {
   const a = d.action;
   const tools = [...new Set(d.outs.flatMap((m) => m.tools ?? []))];
   // Each record once — and by its name wherever one of them knows it (a change is given an id; the look-up before
@@ -335,7 +339,7 @@ function finish(d: Draft, waitingId: string | null, stale: boolean): BoardTask {
   // The newest reply is the card's answer (a build says "On it…" first and its result later); a change's own words
   // when it has run.
   const last = d.outs[d.outs.length - 1] ?? null;
-  const state = stateOf(d, waitingId, stale);
+  const state = stateOf(d, waiting, stale);
   const said = state === "needs" ? (a?.readback ?? last?.body ?? null) : a && (a.status === "DONE" || a.status === "FAILED") && a.result ? a.result : (last?.body ?? a?.readback ?? null);
   const text = state === "failed" && !said ? "No answer came back. Ask again." : said ? cardText(said) : null;
   const kind = kindOf(a, tools, records);
@@ -344,6 +348,7 @@ function finish(d: Draft, waitingId: string | null, stale: boolean): BoardTask {
   const base = { state, kind, asked: d.asked, action: a, opens };
   return {
     id: d.id,
+    uid: d.id,
     asked: d.asked,
     title: d.asked ? titleOf(d.asked) : a ? (TOOL_LABEL[a.tool] ?? "Change") : "From your operator",
     state,
@@ -373,16 +378,43 @@ export interface BoardInput {
   answering?: string | null;
   /** The newest request in the conversation is still being answered elsewhere (a build's "On it…" is in already). */
   busy?: boolean;
+  /** THE BOARD (2026-12-07, lib/assistant/many): every request asked on this page that is not over — out now (each
+   *  with how it is going), waiting its turn, or one that didn't go. With it, `pending` / `turn` / `queue` are not
+   *  read, and a message with no answer is taken to be still out for a while (it may have been asked elsewhere). */
+  lives?: readonly BoardLive[];
+  /** Yes or no on its way for these changes (several may be answered at once on the board). */
+  answeringAll?: ReadonlySet<string>;
+  /** The names this page gave to requests the conversation now has: message id → `BoardLive.key`. */
+  alias?: ReadonlyMap<string, string>;
   now?: Date;
+}
+
+/** A request asked on the board, for as long as the page knows more about it than the conversation does. */
+export interface BoardLive {
+  /** Its name on this page, kept for the whole visit. */
+  key: string;
+  text: string;
+  /** How it is going (null while it waits its turn). */
+  turn: LiveTurn | null;
+  /** Its message in the conversation, once the server said it kept it. */
+  inId: string | null;
+  state: "line" | "out" | "failed";
+  /** Why it didn't go. */
+  error?: string | null;
 }
 
 /** The conversation, the request that is out and the ones in line — as the board's cards, newest first. */
 export function boardFrom(input: BoardInput): Board {
   const { feed, pending = null, turn = null, queue = [], answering = null, busy = false } = input;
   const now = input.now ?? new Date();
-  const waitingId = feed?.awaiting?.id ?? null;
+  // Every read-back still waiting (one, unless requests were asked side by side); a conversation read before the
+  // list existed names only the newest.
+  const waitingIds: ReadonlySet<string> = new Set(feed?.waiting ? feed.waiting.map((a) => a.id) : feed?.awaiting ? [feed.awaiting.id] : []);
   const drafts: Draft[] = [];
   const byAction = new Map<string, Draft>();
+  /** A request's card by its own message (2026-12-07): a reply names the message it answers, so answers that come
+   *  back in another order than they were asked still land on their own card. */
+  const byMessage = new Map<string, Draft>();
   let current: Draft | null = null;
   for (const m of feed?.messages ?? []) {
     if (m.direction === "IN") {
@@ -393,10 +425,12 @@ export function boardFrom(input: BoardInput): Board {
       }
       current = { id: m.id, asked: m.body, at: m.createdAt, outs: [], action: null };
       drafts.push(current);
+      byMessage.set(m.id, current);
       continue;
     }
-    // A reply about a change belongs to the card that change is on, wherever it lands (a build reports minutes later).
-    let target: Draft | null = (m.action ? byAction.get(m.action.id) : null) ?? current;
+    // A reply about a change belongs to the card that change is on, wherever it lands (a build reports minutes later;
+    // the answer to a tap names the read-back that was tapped); then the card of the message it answers.
+    let target: Draft | null = (m.action ? byAction.get(m.action.id) : null) ?? (m.about ? byAction.get(m.about) : null) ?? (m.re ? byMessage.get(m.re) : null) ?? current;
     if (!target) {
       // Said by the Operator on its own: the morning summary, an alert, a reminder that came due.
       target = { id: m.id, asked: null, at: m.createdAt, outs: [], action: null };
@@ -411,38 +445,90 @@ export function boardFrom(input: BoardInput): Board {
     if (target.asked === null && !m.action) current = null;
   }
 
-  const lastId = drafts[drafts.length - 1]?.id ?? null;
-  const tasks: BoardTask[] = drafts.map((d) => {
-    const t = finish(d, waitingId, !(busy && d.id === lastId));
-    // A yes or a no on its way: the card stays where it is, its buttons at rest, until the answer is back.
-    if (answering && d.action?.id === answering) return { ...t, chip: "On it", waiting: false, next: [] };
-    return t;
-  });
-
-  // The request that is out now — unless it is a yes or a no (that one shows on its own card, above).
-  if (pending && !answering && !isAnswerLine(pending, waitingId !== null)) {
-    const card = turn?.cards[turn.cards.length - 1] ?? null;
-    tasks.push({
-      id: "live",
-      asked: pending,
-      title: titleOf(pending),
+  const lives = input.lives ?? null;
+  const alias = input.alias ?? null;
+  const answeringAll = input.answeringAll ?? null;
+  const onWay = (id: string | undefined) => Boolean(id && (id === answering || answeringAll?.has(id)));
+  /** A request of this page that the conversation already has a line for. */
+  const liveOf = new Map<string, BoardLive>();
+  for (const l of lives ?? []) if (l.inId && l.state === "out") liveOf.set(l.inId, l);
+  const shown = new Set<string>();
+  /** A request that is out, drawn from what the page is being told: its look-ups, its words so far, a read-back
+   *  just planned. */
+  const liveTask = (base: { id: string; uid: string; asked: string; at: string }, t: LiveTurn | null): BoardTask => {
+    const card = t?.cards[t.cards.length - 1] ?? null;
+    return {
+      ...base,
+      title: titleOf(base.asked),
       state: "working",
-      kind: card ? kindOf(card, [], []) : kindOf(null, (turn?.steps ?? []).flatMap((s) => (s.tool ? [s.tool] : [])), []),
+      kind: card ? kindOf(card, [], []) : kindOf(null, (t?.steps ?? []).flatMap((x) => (x.tool ? [x.tool] : [])), []),
       chip: "Working",
-      text: turn?.words ? cardText(turn.words) : null,
-      line: turn?.words ? firstLine(cardText(turn.words)) : null,
+      text: t?.words ? cardText(t.words) : null,
+      line: t?.words ? firstLine(cardText(t.words)) : null,
       action: card,
       waiting: false,
       progress: null,
-      steps: (turn?.steps ?? []).map((s) => ({ label: s.label, done: s.done })),
+      steps: (t?.steps ?? []).map((x) => ({ label: x.label, done: x.done })),
       opens: [],
       next: [],
-      at: now.toISOString(),
       ms: null,
-    });
-  }
-  for (const q of queue) {
-    tasks.push({ id: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], at: now.toISOString(), ms: null });
+    };
+  };
+
+  const lastId = drafts[drafts.length - 1]?.id ?? null;
+  const tasks: BoardTask[] = drafts.map((d) => {
+    const uid = alias?.get(d.id) ?? d.id;
+    const live = liveOf.get(d.id);
+    // Still being answered on this page, and nothing of it is in the conversation yet but their own words.
+    if (live && !d.outs.length && !d.action) {
+      shown.add(live.key);
+      return liveTask({ id: d.id, uid: live.key, asked: d.asked ?? live.text, at: d.at }, live.turn);
+    }
+    if (live) shown.add(live.key);
+    // On the board a message with no answer may be out elsewhere (another device, a page since reloaded): it is
+    // "working" for a while, then it didn't go. Before the board: only the newest, while a request is out.
+    const stale = lives ? now.getTime() - new Date(d.at).getTime() >= OUT_FOR_MS : !(busy && d.id === lastId);
+    const t = { ...finish(d, waitingIds, stale), uid };
+    // A yes or a no on its way: the card stays where it is, its buttons at rest, until the answer is back.
+    if (onWay(d.action?.id)) return { ...t, chip: "On it", waiting: false, next: [] };
+    return t;
+  });
+
+  if (lives) {
+    for (const l of lives) {
+      if (shown.has(l.key)) continue;
+      const at = now.toISOString();
+      if (l.state === "out") tasks.push(liveTask({ id: l.key, uid: l.key, asked: l.text, at }, l.turn));
+      else {
+        const failed = l.state === "failed";
+        const text = failed ? (l.error ?? "That didn't go through. Check your connection and try again.") : null;
+        tasks.push({
+          id: l.key,
+          uid: l.key,
+          asked: l.text,
+          title: titleOf(l.text),
+          state: failed ? "failed" : "next",
+          kind: "answer",
+          chip: failed ? "Didn't go" : "Next",
+          text,
+          line: text,
+          action: null,
+          waiting: false,
+          progress: null,
+          steps: [],
+          opens: [],
+          next: failed ? [{ label: "Try again", say: l.text }] : [],
+          at,
+          ms: null,
+        });
+      }
+    }
+  } else {
+    // The request that is out now — unless it is a yes or a no (that one shows on its own card, above).
+    if (pending && !answering && !isAnswerLine(pending, waitingIds.size > 0)) tasks.push(liveTask({ id: "live", uid: "live", asked: pending, at: now.toISOString() }, turn));
+    for (const q of queue) {
+      tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], at: now.toISOString(), ms: null });
+    }
   }
 
   tasks.reverse();

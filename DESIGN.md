@@ -629,11 +629,13 @@ monthly" is one 12px line (weight 600) under the price.
   rules list. The lead's Visits & calls card says the promise in the line where
   the desk's blocker stands — ink while it waits, amber when the desk could not
   place it — with "Don't call" as an underlined blue link.
-- The Operator's own screen, `/operator` — a conversation (owner, 2026-12-06;
+- The Operator's own screen, `/operator`, ON A DESK — a conversation (owner,
+  2026-12-06;
   [operator-app.css](src/components/v3/operator-app/operator-app.css),
-  [operator-app.tsx](src/components/v3/operator-app/operator-app.tsx)). It is
-  Blueprint, like the rest of the app; the phone sheet below is the only written
-  exception. After a day with the Stage he took nearly everything off it: "remove
+  [operator-app.tsx](src/components/v3/operator-app/operator-app.tsx)). On a phone
+  the same address is the board (the next entry; owner, 2026-12-07: "only for the
+  mobile version"). The conversation is Blueprint, like the rest of the app; the
+  board and the phone sheet below are the two written exceptions. After a day with the Stage he took nearly everything off it: "remove
   need you working done today and remove anything like just say the word, things
   to say … when you come in, there's gonna be empty screen, and like hold to
   talk". Do not bring those back: no counts, no headline, no prompts, no status
@@ -674,11 +676,80 @@ monthly" is one 12px line (weight 600) under the price.
   Reduce Motion. No pause button anywhere: a request cannot be paused, so none
   pretends to — one still waiting its turn can be taken out of the line. Sheets
   (type a request, the menu) are the in-house bottom sheet. A phone-sized column at
-  any width: full-bleed on a phone, from 560px a 440px column in a 2px ink frame.
+  any width: from 560px a 440px column in a 2px ink frame (and full-bleed when it
+  is opened by name on something narrower: `/operator?look=talk`).
   EVERY colour, radius and shadow is an `--opx-*` token set from the app's own
   tokens in the stylesheet's first rule, and no rule after it names a literal
   (qa/tests/logic/assistant-board.check.ts holds that). A platform admin's while it
   is tested (CLAUDE.md).
+- The Operator on a phone: THE BOARD (owner, 2026-12-07, with his own design
+  "Your business, in motion." — "here is the design how it's supposed to look
+  like. Only for the mobile version, and this is the design that will go later
+  into the App Store. And this is multifunction at the same time … make sure it
+  works super fast. And wow effect." — THE SECOND WRITTEN EXCEPTION to the paper;
+  [operator-board.css](src/components/v3/operator-app/operator-board.css),
+  [operator-board.tsx](src/components/v3/operator-app/operator-board.tsx)). Of
+  his two designs of that day he chose "best of both": the purple task board as
+  the screen, with the dark-blue one's review sheet and swipe between pages. It
+  REPLACES the conversation on a phone only — the counts, the headline and the
+  things to say that he took off the desk's screen on 2026-12-06 are his own
+  design here; do not carry them back to the desk, and do not strip them here.
+  NIGHT, NOT PAPER: a near-black violet ground (`--opb-night`), an aurora of
+  three soft lights and one ribbon that drift slowly, glass cards. COLOUR IS A
+  REQUEST'S STATE and nothing else: running = violet into magenta (a schedule or
+  a crew: cyan into blue), complete = emerald, needs him = amber into coral,
+  didn't go = rose, next in line = slate. The brand mark and the words in italics
+  ("in motion.") carry the cyan → blue → magenta sweep.
+  THE SCREEN, top to bottom: the head (mark, "JOBFLEX / AI OPERATOR", a pill with
+  a light — Ready, n working, Listening, Speaking — and the round My business
+  button, its words only from 440px); the page; the microphone's dock; four tabs
+  in one glass bar (Voice · Tasks · Results · Activity), the page in view a filled
+  violet pill, a small amber count on Tasks when something waits for him. It
+  opens on TASKS: "Your business, *in motion.*" (800, about 30px), the count line
+  in a pill ("2 running · 2 complete · 1 needs you" — each number in its state's
+  colour, "All quiet. Ask for anything." when there is nothing), then the cards:
+  what needs him first, then what didn't go, running, next in line, complete.
+  A CARD: a 46px tile in its state's gradient with the icon of its kind (a paper
+  plane for anything waiting to go out), the request's own words as the title
+  (16px 700, two lines at most), one line under it — what it is checking while it
+  runs, what came back when it is complete, what is about to happen when it needs
+  him — and a foot: the state at the left ("Completed", "Needs approval", "Didn't
+  go"), ONE pill at the right (Open proposal / View schedule / View result;
+  Review & confirm in coral; Try again). The pill goes under the state, never
+  over it, where the two do not fit. A running card has a bar instead of a foot:
+  A REAL PERCENTAGE ONLY FOR WORK THAT COUNTS ITS STEPS (a build: "62% Calculating
+  materials"); anything else is a light that runs along the bar — never a made-up
+  number. NO PAUSE BUTTON (his picture had one; a request cannot be paused): the
+  small control at a running card's right is "…" and opens its details; one
+  waiting its turn has "×" and can be taken out of the line. A sweep of light
+  crosses a card once when it arrives and each time its state changes.
+  THE DOCK: one 84px glowing orb — "Tap to speak" (800, 20px), "Add another task
+  anytime" under it — with nine sound bars each side that breathe at rest, move
+  while it listens (faster once a voice is heard) and turn magenta while it
+  speaks; a tap listens until the voice stops ("Listening… · Tap again to send"),
+  a hold listens for as long as it is held ("Let go to send", slide off to
+  cancel). The keyboard button at its right types a request; while it listens
+  that button is Cancel. What it hears is written under the orb.
+  SHEETS rise from the foot over a blurred, darkened screen (28px top corners, a
+  grab line): a card's whole answer with what was checked and what to open; the
+  REVIEW sheet — the change in full, its facts as a ruled list, a wide gradient
+  Confirm, Change and Later side by side, "Don't do it" as a quiet rose line, the
+  PIN as four boxes when it is money, and "Nothing happens until you confirm. It
+  waits here until 1:14 PM."; type a request; My business. A card that lands out
+  of sight is said on a toast under the head.
+  The pages follow the finger and settle on one (never between two); Voice is the
+  last thing asked and what came back, and what to try saying; Results is every
+  answer by day; Activity is the line of every change it made or offered.
+  Reading sizes: 16px a title and an answer, 13–15px a line, 12–13px only a
+  label; every control a finger taps is 44px at least. FAST ON A PHONE: what
+  moves is a transform or an opacity; the sky is plain gradients; glass that
+  blurs what is behind it is kept to the dock, the tabs and the sheets — never
+  the cards, which scroll. Everything stops under Reduce Motion. From 560px the
+  same screen is a 430px column with 36px corners in the middle of the night.
+  EVERY colour is an `--opb-*` token of the stylesheet's first rule, every rule
+  starts with `.jf-opb`, and no rule after the first names a literal
+  (qa/tests/logic/assistant-many.check.ts holds that). A platform admin's while
+  it is tested (CLAUDE.md).
 - The AI Operator on a phone, Rev 2 (owner, 2026-11-05 — THE ONE WRITTEN
   EXCEPTION to the handheld's light paper;
   [operator.css](src/components/v3/assistant/operator.css)). While the Operator

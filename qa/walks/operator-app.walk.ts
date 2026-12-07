@@ -5,14 +5,16 @@
 // it will fill out the words that I'm saying … we should place the card above the message, so it looks like it's
 // working on something. for now remove the live voice feature".
 //
+// (2026-12-07: on a phone /operator is the BOARD now — qa/walks/operator-board.walk.ts; this is the conversation a desk
+// keeps, opened by name with ?look=talk so it can still be walked at a phone's width.)
+//
 // On a phone-sized screen, signed in as a platform admin: the screen opens empty, with the button; a look-up typed in
 // is their words, a working card that says what it is checking, then the answer UNDER the card and what to open; a
 // change is read back and waits with Do it, Change and Cancel — Do it sends it, and it opens the proposal; a request
 // asked while another is out waits its turn (and can be taken out of the line, never asked); Messages keeps every
 // request; opened again, the screen is empty again; the menu turns the voice off and on. The button held shows a small
 // message that fills with the words, and what was said is a request like a typed one; a tap sends nothing. Signed out,
-// the page is the sign-in; the crew never sees it. On a phone it is their AI Operator: the handheld page sends them on,
-// the phone menu's row and the dial button come here, and the menu leads back to the one before.
+// the page is the sign-in; the crew never sees it. Its menu leads back to the Operator before.
 //
 // Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test a platform admin), QA Co with a "Smith roof
 // replacement" proposal, the fake model (qa/fixtures/assistant-fake-openai.ts) behind OPENAI_BASE_URL — its address
@@ -105,7 +107,7 @@ async function main() {
   if (!r.ok) throw new Error(`sign in: ${r.note}`);
   const ctx = await browser.newContext({ storageState: authFile("owner"), viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, permissions: ["microphone"] });
   const page = watch(await ctx.newPage());
-  await page.goto(`${BASE}/operator`, NAV);
+  await page.goto(`${BASE}/operator?look=talk`, NAV);
   await page.locator(`${ROOT} [data-opx-mic]`).waitFor({ timeout: 120_000 });
   await page.waitForLoadState("networkidle", { timeout: 60_000 }).catch(() => {});
 
@@ -163,7 +165,8 @@ async function main() {
 
   // ── asked while another is out: it waits its turn, and can be taken out of the line ──
   await fake({ reset: true, pieceMs: 320 });
-  await type(page, "How much did we make last month?");
+  // (more than the plain question, so the model answers it: the plain one is answered at once, with nothing to wait behind)
+  await type(page, "How much did we make last month, roughly?");
   await page.locator(`${ROOT} [data-opx-turn][data-state='working']`).first().waitFor({ timeout: 30_000 });
   await type(page, "What's on tomorrow?");
   await type(page, "Do we have a client named Smith?");
@@ -236,11 +239,8 @@ async function main() {
     await shot(page, "10-spoken");
   } else console.log("skip talk (no QA_VOICE_WAV)");
 
-  // ── on a phone the AI Operator IS this screen, for those who have it (owner, 2026-12-03: "mobile still same
-  //    interface on ai operator") ──
-  await page.goto(`${BASE}/mobile-assistant-v1`, NAV);
-  await page.locator(`${ROOT} [data-opx-mic]`).waitFor({ timeout: 120_000 });
-  check("the handheld page sends them on to the new screen", new URL(page.url()).pathname === "/operator" && (await page.locator(".jf-operator").count()) === 0, page.url());
+  // (On a phone the AI Operator is the board now — the handheld page, the phone menu's row and the dial button are
+  // walked in qa/walks/operator-board.walk.ts. From this screen's menu, the Operator before is still a tap away.)
   await page.locator(`${ROOT} [data-opx-open='menu']`).click();
   const classic = page.locator(`${ROOT} [data-opx-classic]`);
   await classic.waitFor({ timeout: 15_000 });
@@ -249,28 +249,6 @@ async function main() {
   await classic.click();
   await page.locator(".jf-operator.is-page").waitFor({ timeout: 120_000 });
   check("…which opens as it was, and stays", new URL(page.url()).pathname === "/mobile-assistant-v1" && (await page.locator(ROOT).count()) === 0, page.url());
-
-  await page.goto(`${BASE}/mobile-proposals-v2`, NAV);
-  const dial = page.locator(".jf-opfab");
-  await dial.waitFor({ timeout: 120_000 });
-  await page.locator("button[aria-label='Open navigation']").click();
-  const row = page.locator("a[aria-label^='AI Operator']").first();
-  await row.waitFor({ timeout: 15_000 });
-  check("the phone menu's AI Operator row goes to the new screen", (await row.getAttribute("href")) === "/operator", await row.getAttribute("href"));
-  await shot(page, "12-phone-menu");
-  await page.locator("button[aria-label='Close navigation']").first().click();
-  await page.waitForTimeout(500);
-  // Held, as for the sheet before it: for them there is no sheet, the finger up goes to the new screen — at rest.
-  const dialAt = await dial.boundingBox();
-  if (!dialAt) throw new Error("the dial button has no place on the page");
-  await page.mouse.move(dialAt.x + dialAt.width / 2, dialAt.y + dialAt.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(650);
-  const sheetOver = await page.locator(".jf-operator.is-overlay").count();
-  await page.mouse.up();
-  await mic.waitFor({ timeout: 120_000 });
-  const phase = (await page.locator(ROOT).getAttribute("data-opx-phase")) ?? "";
-  check("the dial button, tapped or held: the new screen, at rest — never the sheet before it", new URL(page.url()).pathname === "/operator" && sheetOver === 0 && phase === "off", { url: page.url(), sheetOver, phase });
 
   // ── on a desk: the same phone-sized column, framed ──
   const desk = await browser.newContext({ storageState: authFile("owner"), viewport: { width: 1440, height: 900 } });

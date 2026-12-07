@@ -28,7 +28,10 @@ export type TurnEvent =
   /** Those words were not the answer after all (the model went on to a tool): they go. */
   | { t: "clear" }
   /** A change read back and waiting for a yes, or a build's card — on the screen as soon as it exists. */
-  | { t: "card"; action: FeedAction };
+  | { t: "card"; action: FeedAction }
+  /** The request's own message was kept, and this is its id (2026-12-07, the Operator's board: several requests are
+   *  out at once, and the page ties each to its line of the conversation). Nothing to show. */
+  | { t: "kept"; id: string };
 
 /** A step as the page shows it. */
 export interface LiveStep {
@@ -64,6 +67,8 @@ export function takeEvent(turn: LiveTurn, ev: TurnEvent): LiveTurn {
       return turn.words ? { ...turn, words: "" } : turn;
     case "card":
       return turn.cards.some((c) => c.id === ev.action.id) ? turn : { ...turn, cards: [...turn.cards, ev.action] };
+    case "kept":
+      return turn;
   }
 }
 

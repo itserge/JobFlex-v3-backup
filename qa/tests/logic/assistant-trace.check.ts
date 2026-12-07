@@ -168,7 +168,7 @@ const row = (over: Partial<TraceRow>): TraceRow => ({
   const cols = [...model.matchAll(/^\s{2}(\w+)\s+(String|Int|Boolean|DateTime)/gm)].map((x) => x[1]);
   check("every column of the model is in the SQL, by the same name", cols.length >= 30 && cols.every((c) => sql.includes(`"${c}"`)), cols.filter((c) => !sql.includes(`"${c}"`)));
   // The cuts: fewer round trips, the same answers.
-  check("the open read-back and its two tidy-ups are asked together, and its age is still checked", /const \[a\] = await Promise\.all\(\[\s+db\.assistantAction\.findFirst\(/.test(engine) && /return a && stillAwaiting\(a, now\.getTime\(\)\) \? a : null;/.test(engine));
+  check("the open read-back and its two tidy-ups are asked together, and its age is still checked", /const \[rows\] = await Promise\.all\(\[\s+db\.assistantAction\.findMany\(/.test(engine) && /return rows\.filter\(\(a\) => stillAwaiting\(a, now\.getTime\(\)\)\);/.test(engine));
   const actor = src("src/lib/assistant/actor.ts");
   check("the plan's answer for a person is read once per request, keyed by the actor resolved for it", /const closedFor = new WeakMap<AssistantActor, Promise<string \| null>>\(\);/.test(actor) && /const pageLockedFor = new WeakMap<AssistantActor, Map<string, Promise<boolean>>>\(\);/.test(actor));
   check("getting ready is not a request: it is answered before any trace is opened", route.indexOf("warm === true") > 0 && route.indexOf("warm === true") < route.indexOf('beginTrace("turn")'));

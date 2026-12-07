@@ -456,6 +456,12 @@ export interface FeedMessage {
   records?: WorkItem[];
   tools?: string[];
   ms?: number | null;
+  /** The request this reply answers — its message's id (2026-12-07: several requests may be out at once, and their
+   *  answers come back in any order). Absent on what was kept before, and on what the Operator said on its own. */
+  re?: string;
+  /** The change this reply is about, when the reply does not carry it as its card: the answer to a tap on Do it or
+   *  Cancel (2026-12-07 — several read-backs may wait at once, and the tap was on one of them). */
+  about?: string;
 }
 
 // ── a reply's notes (2026-12-03) ─────────────────────────────────────────────
@@ -468,24 +474,41 @@ export interface MessageMeta {
   records: WorkItem[];
   tools: string[];
   ms: number | null;
+  /** The message this one answers (2026-12-07), when it is known. */
+  re: string | null;
+  /** The change it is about, where that is not its card (the answer to a tap on one read-back of several). */
+  about: string | null;
 }
 
 const WORK_KINDS: readonly WorkKind[] = ["client", "lead", "proposal", "job", "visit", "worker", "project"];
 
 /** A reply's notes as they are kept: null when there is nothing to keep. */
-export function packMeta(meta: { records?: readonly WorkItem[]; tools?: readonly string[]; ms?: number | null }): string | null {
+export function packMeta(meta: { records?: readonly WorkItem[]; tools?: readonly string[]; ms?: number | null; re?: string | null; about?: string | null }): string | null {
   const records = (meta.records ?? []).slice(0, 8).map((r) => ({ kind: r.kind, id: r.id, label: r.label.slice(0, 80) }));
   const tools = [...new Set(meta.tools ?? [])].slice(0, 12);
   const ms = typeof meta.ms === "number" && Number.isFinite(meta.ms) && meta.ms >= 0 ? Math.round(meta.ms) : null;
-  if (!records.length && !tools.length && ms === null) return null;
-  return JSON.stringify({ records, tools, ms });
+  const re = typeof meta.re === "string" && meta.re && meta.re.length <= 64 ? meta.re : null;
+  const about = typeof meta.about === "string" && meta.about && meta.about.length <= 64 ? meta.about : null;
+  if (!records.length && !tools.length && ms === null && !re && !about) return null;
+  return JSON.stringify({ records, tools, ms, ...(re ? { re } : {}), ...(about ? { about } : {}) });
+}
+
+/** The message a kept reply answers, read off its notes without the rest (the engine's own history, 2026-12-07). */
+export function reOf(raw: string | null | undefined): string | null {
+  if (!raw || !raw.includes('"re"')) return null;
+  try {
+    const v = (JSON.parse(raw) as { re?: unknown }).re;
+    return typeof v === "string" && v && v.length <= 64 ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The notes kept with a reply, read back; anything not of the shape is left out (never thrown on). */
 export function metaOf(raw: string | null | undefined, at: string): MessageMeta | null {
   if (!raw) return null;
   try {
-    const v = JSON.parse(raw) as { records?: unknown; tools?: unknown; ms?: unknown };
+    const v = JSON.parse(raw) as { records?: unknown; tools?: unknown; ms?: unknown; re?: unknown; about?: unknown };
     const records: WorkItem[] = [];
     if (Array.isArray(v.records)) {
       for (const r of v.records.slice(0, 8)) {
@@ -497,7 +520,9 @@ export function metaOf(raw: string | null | undefined, at: string): MessageMeta 
     }
     const tools = Array.isArray(v.tools) ? v.tools.filter((t): t is string => typeof t === "string" && t.length <= 40).slice(0, 12) : [];
     const ms = typeof v.ms === "number" && Number.isFinite(v.ms) && v.ms >= 0 ? Math.round(v.ms) : null;
-    return { records, tools, ms };
+    const re = typeof v.re === "string" && v.re && v.re.length <= 64 ? v.re : null;
+    const about = typeof v.about === "string" && v.about && v.about.length <= 64 ? v.about : null;
+    return { records, tools, ms, re, about };
   } catch {
     return null;
   }
@@ -525,6 +550,11 @@ export interface AssistantFeed {
   messages: FeedMessage[];
   /** The read-back waiting for an answer, if any (also inside `messages`). */
   awaiting: FeedAction | null;
+  /** EVERY read-back still waiting, the newest first (2026-12-07). One, as ever — unless requests were asked side by
+   *  side on the Operator's board (lib/assistant/many), where each keeps its own until it is answered. */
+  waiting?: FeedAction[];
+  /** When the server read this (ms): of two conversations that arrive out of order, the later read is the one kept. */
+  at?: number;
   /** This cycle's commands: used / the plan's number (null = unlimited). */
   usage: { used: number; limit: number | null };
   /** The language the person speaks to it in (Settings → AI Operator): what the ears listen for. */
