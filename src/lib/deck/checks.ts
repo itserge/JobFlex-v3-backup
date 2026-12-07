@@ -40,7 +40,7 @@ import {
 } from "./codeTables";
 import { OC_BLOCKING_MAX_FT, OC_GUIDE_MAX_POSTS, OC_POST_MAX_HEIGHT_IN, OC_RULE, OC_SOURCES, ocPostCapacityLb } from "./ocLumber";
 import { GROUND_CONTACT_WITHIN_IN, MIN_FRAME_CLEAR_IN, PIER_BLOCK, footingDepthIn, type DeckFrame } from "./frame";
-import { DOUBLE_DECK_HEADROOM_IN, DOUBLE_DECK_STOREY_IN, FIXTURE_LABEL, GUTTER_LABEL, LOWER_LIMITS, ROOFING_LABEL, STAIR_LIMITS, WALL_FILL_LABEL, defaultStair, bowSideRadiusFt, normalizeDeckDesign, joistTurn, type DeckDesign, spaRectIn } from "./design";
+import { DOUBLE_DECK_HEADROOM_IN, DOUBLE_DECK_STOREY_IN, FIXTURE_LABEL, GUTTER_LABEL, LOWER_LIMITS, ROOFING_LABEL, STAIR_LIMITS, WALL_FILL_LABEL, defaultStair, bowSideRadiusFt, normalizeDeckDesign, joistTurn, type BowSide, type DeckDesign, spaRectIn } from "./design";
 import { STAIR_POST_CLEAR_IN, type RoofFrame } from "./roof";
 import { RULE_HIP, RULE_RAFTER, RULE_RIDGE, RULE_ROOF_LOAD, RULE_TIES } from "./roofTables";
 import { BETWEEN_LEVELS_STAIR_ID, betweenLevelsStair, type DeckStructure } from "./structure";
@@ -147,7 +147,20 @@ function doubleDeckChecks(s: DeckStructure, add: (c: DeckCheck) => void): void {
   const own = !!design.lower.shape;
   const ownPosts = lower.frame.posts.filter((p) => !p.roof).length;
   const seats = lower.frame.seats.length;
-  add({
+  // THE TWO FLOORS' JOISTS RUN DIFFERENT WAYS (2026-12-07 — design.lower.joistsRun): the lower floor's beams cross the
+  // upper deck's, so it hangs on none of its lines — said as it is, with the way to share the posts again.
+  const crossed = !!lower.frame.turned !== !!frame.turned;
+  const way = (turned: boolean | undefined) => (turned ? "along the house" : "out from the house");
+  if (crossed)
+    add({
+      id: "double-deck",
+      level: "info",
+      part: PART,
+      text: `Two decks, their joists running different ways — the upper deck's ${way(frame.turned)}, the lower deck's ${way(lower.frame.turned)}: the lower one ${ftIn(design.lower.heightIn)} above the ground, the upper one ${ftIn(apart)} above it. The lower deck's beams cross the upper deck's, so it cannot hang on the upper deck's lines: it stands on ${plural(lower.frame.beams.length, "beam")} and ${plural(ownPosts, "post")} of its own${seats ? `, and is let into the upper deck's posts at ${plural(seats, "place")}` : ""}. Run both decks' joists one way and the lower deck hangs on the upper deck's posts again.`,
+      rule: "IRC R507.4, R507.5.2 · a beam bears on its post; a post and its footing carry every deck above them",
+      fix: { label: "Run the lower deck's joists the same way", patch: { lower: { joistsRun: frame.turned ? "along" : undefined } } },
+    });
+  else add({
     id: "double-deck",
     level: "pass",
     part: PART,
@@ -220,7 +233,7 @@ export function deckChecks(s: DeckStructure): DeckCheck[] {
       id: "deck-corner-beams",
       level: past.length ? "warn" : "pass",
       part: "Beams",
-      text: `${n === 1 ? "The corner cut at an angle has" : `The ${n} corners cut at an angle each have`} a flush ${longest.spec.size} beam along the cut, level with the joists — the deck is too low for a beam under them — its outer face on the deck's edge, from the post at the front beam's end to a post of its own by the deck's side. The joists over the cut are cut at 45° and hang on it in skewed hangers (${frame.hardware.skewHangers}).${past.length ? ` ${past.length === 1 ? "One is" : `${past.length} are`} longer than its size spans between two posts: add a post under it, or a deeper beam.` : ""}`,
+      text: `${n === 1 ? "The corner cut at an angle has" : `The ${n} corners cut at an angle each have`} a flush ${longest.spec.size} beam along the cut, level with the joists — the deck is too low for a beam under them — its outer face on the deck's edge, from the post at ${frame.turned ? "the end of the beam that runs out from the house" : "the front beam's end"} to a post of its own by the deck's ${frame.turned ? "front" : "side"}. The joists over the cut are cut at 45° and hang on it in skewed hangers (${frame.hardware.skewHangers}).${past.length ? ` ${past.length === 1 ? "One is" : `${past.length} are`} longer than its size spans between two posts: add a post under it, or a deeper beam.` : ""}`,
       rule: "IRC R507.5 · R507.9",
     });
   } else if (frame && frame.cornerBeams.length) {
@@ -231,7 +244,7 @@ export function deckChecks(s: DeckStructure): DeckCheck[] {
       id: "deck-corner-beams",
       level: past.length ? "warn" : "pass",
       part: "Beams",
-      text: `${n === 1 ? "The corner cut at an angle has" : `The ${n} corners cut at an angle each have`} an angled ${longest.spec.size} beam under the cut — parallel to it, the joists hanging the same overhang past it as past the front beam — from the post at the front beam's end to a post of its own by the deck's side${n > 1 ? "" : ""}; the longest is ${ftIn(Math.round(longest.lengthIn))}. The joists there are cut to the angled rim.${past.length ? ` ${past.length === 1 ? "One is" : `${past.length} are`} longer than that size spans between two posts on its table: stand a post under its middle, pick a deeper beam, or have it sized.` : ""}`,
+      text: `${n === 1 ? "The corner cut at an angle has" : `The ${n} corners cut at an angle each have`} an angled ${longest.spec.size} beam under the cut — parallel to it, the joists hanging the same overhang past it as past the ${frame.turned ? "beam beside it" : "front beam"} — from the post at ${frame.turned ? "the end of the beam that runs out from the house" : "the front beam's end"} to a post of its own ${frame.turned ? "by the deck's front, or to the post where two such beams meet" : "by the deck's side"}${n > 1 ? "" : ""}; the longest is ${ftIn(Math.round(longest.lengthIn))}. The joists there are cut to the angled rim.${past.length ? ` ${past.length === 1 ? "One is" : `${past.length} are`} longer than that size spans between two posts on its table: stand a post under its middle, pick a deeper beam, or have it sized.` : ""}`,
       rule: "IRC R507.5",
     });
   }
@@ -460,7 +473,7 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
   const front = design.shape.kind === "rect" ? design.shape.front : undefined;
 
   /* ── Joists ─────────────────────────────────────────────────────── */
-  if (frame.turned) add({ id: "joists-along", level: "info", part: "Joists", text: `The joists run along the house, by choice: the beams run out from the house on posts of their own, the boards run out from the house, and nothing hangs on the wall. Sized from the same tables as any deck.`, rule: R.joist, fix: { label: "Run the joists out from the house", patch: { framing: { joistsRun: "out" } } } });
+  if (frame.turned) add({ id: "joists-along", level: "info", part: "Joists", text: `The joists run along the house, by choice: the beams run out from the house on ${prefix && frame.seats.length && !frame.posts.length ? "the upper deck's posts" : "posts of their own"}, the boards run out from the house, and nothing hangs on the wall. Sized from the same tables as any deck${frame.zones.length > 1 ? ` — the deck is framed in ${frame.zones.length} rectangles, each with its joists along the house on its own beams` : ""}.`, rule: R.joist, fix: { label: "Run the joists out from the house", patch: prefix ? { lower: { joistsRun: undefined } } : { framing: { joistsRun: "out" } } } });
   const maxSpan = joistMaxSpanIn(load, group, frame.joistSize, frame.spacingIn);
   const worstSpan = Math.max(...frame.zones.flatMap((z) => z.spansIn));
   const middleBeams = frame.beams.filter((b) => b.role === "middle").length;
@@ -497,7 +510,7 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
         });
     };
     // (Where the joists run along the house, they run past a beam at each END of the deck.)
-    checkCant(z.frontCantIn + frame.frontExtraCantIn, z.spansIn[z.spansIn.length - 1], front?.kind === "curve" ? "outer beam at the middle of the bow" : frame.turned ? "right-end" : "outer", `joist-overhang-${z.zone.id}`);
+    checkCant(z.frontCantIn + frame.frontExtraCantIn, z.spansIn[z.spansIn.length - 1], frame.turned ? "right-end" : front?.kind === "curve" ? "outer beam at the middle of the bow" : "outer", `joist-overhang-${z.zone.id}`);
     if (z.back === "beam") checkCant(z.backCantIn, z.spansIn[0], frame.turned ? "left-end" : "house-side", `joist-overhang-back-${z.zone.id}`);
   }
   if (front?.kind === "curve") {
@@ -511,24 +524,28 @@ function deckFrameChecks(frame: DeckFrame, addRaw: (c: DeckCheck) => void, roof:
       const id = side === "front" ? "front-curve" : `${side}-curve`;
       const part = BOW_SIDE_LABEL[side];
       const what = side === "front" ? "The bow" : `The bow of ${BOW_SIDE_WORDS[side]}`;
-      const sb = frame.sideBows.find((q) => q.side === side);
+      // (JOISTS ALONG THE HOUSE, 2026-12-07: the frame was built from the deck's side, so each real side is carried
+      // as the side it is THERE — the real right side as a front, the real front as a right side: lib/deck/turned.)
+      const fside: BowSide = frame.turned ? ({ front: "right", right: "front", left: "back", back: "left" } as const)[side] : side;
+      const sb = frame.sideBows.find((q) => q.side === fside);
       const carried =
-        side === "front"
+        fside === "front"
           ? "the joists cut to the arc and blocked"
-          : side === "back"
-            ? "the joists run on past the back beam and cut to the arc"
+          : fside === "back"
+            ? `the joists run on past the ${frame.turned ? "beam by that end" : "back beam"} and cut to the arc`
             : sb?.beam
               ? `${sb.outriggers} short joists square to the side, hung on the deck's doubled outside joist and cut to the arc, on a ${sb.beam.size} beam and two posts under the bow`
               : `${sb?.outriggers ?? 0} short joists square to the side (${ftIn(sb?.longestIn ?? 0)} at the longest), hung on the deck's doubled outside joist and cut to the arc`;
       if (R >= bendMinFt) add({ id, level: "pass", part, text: `${what} is a ${R}-ft radius: the rim is laminated from three plies of treated plywood, ${carried}, ${bendMinFt > 0 ? "the border heat-bent to the curve" : "the boards' ends cut to the curve"}.`, rule: "Professional Deck Builder / Fine Homebuilding, curved decks" });
       else add({ id, level: "info", part, text: `${what} is a ${R}-ft radius: the rim is laminated from three plies of treated plywood, ${carried}. ${decking.label} will not bend that tight (it bends to about ${bendMinFt} ft with heat): the border is left out there and the boards' ends are cut to the arc instead.`, rule: "The maker's bending guide" });
       // A side bowed past 2 ft stands on a beam of its own: outside the tables' own layouts — said, not hidden.
-      if (sb && side !== "back" && sb.bowIn > 24) add({ id: `${side}-bow-frame`, level: "info", part, text: `${BOW_SIDE_LABEL[side]} bowed ${ftIn(sb.bowIn)}: more than the short joists carry by themselves (2 ft)${sb.beam ? `, so a ${sb.beam.size} beam on two posts stands under them, ${ftIn(Math.round(sb.beam.y1 - sb.beam.y0))} long, the joists hanging ${sb.beam.cantIn} in. past it at the middle` : ""}. The span tables have no layout for a bowed side: have the plan reviewer or an engineer confirm the short joists and the beam.`, rule: "AWC DCA 6 — outside the prescriptive layouts" });
+      if (sb && fside !== "back" && sb.bowIn > 24) add({ id: `${side}-bow-frame`, level: "info", part, text: `${BOW_SIDE_LABEL[side]} bowed ${ftIn(sb.bowIn)}: more than the short joists carry by themselves (2 ft)${sb.beam ? `, so a ${sb.beam.size} beam on two posts stands under them, ${ftIn(Math.round(sb.beam.y1 - sb.beam.y0))} long, the joists hanging ${sb.beam.cantIn} in. past it at the middle` : ""}. The span tables have no layout for a bowed side: have the plan reviewer or an engineer confirm the short joists and the beam.`, rule: "AWC DCA 6 — outside the prescriptive layouts" });
       // A free deck's back: the joists hang past the back beam by its overhang and the bow.
-      if (sb && side === "back" && sb.cantIn !== undefined && sb.cantMaxIn !== undefined && sb.cantIn > sb.cantMaxIn) {
+      if (sb && fside === "back" && sb.cantIn !== undefined && sb.cantMaxIn !== undefined && sb.cantIn > sb.cantMaxIn) {
         const fitsIn = Math.floor((sb.cantMaxIn - (sb.cantIn - sb.bowIn)) / 3) * 3;
-        const next = withBow(design.shape, "back", fitsIn >= 6 ? fitsIn / 12 : 0);
-        add({ id: "back-bow-overhang", level: "warn", part, text: `At the middle of the back's bow the joists hang ${ftIn(sb.cantIn)} past the back beam; their span allows ${ftIn(sb.cantMaxIn)}. ${fitsIn >= 6 ? `A bow of ${ftIn(fitsIn)} stays inside it.` : "A straight back stays inside it."}`, rule: "AWC DCA 6 — a joist's overhang, a quarter of its span", ...(next ? { fix: { label: fitsIn >= 6 ? `Bow the back ${ftIn(fitsIn)}` : "Make the back straight", patch: { shape: next } } } : {}) });
+        const next = withBow(design.shape, side, fitsIn >= 6 ? fitsIn / 12 : 0);
+        const its = side === "back" ? "the back" : BOW_SIDE_WORDS[side];
+        add({ id: "back-bow-overhang", level: "warn", part, text: `At the middle of ${its}'s bow the joists hang ${ftIn(sb.cantIn)} past the ${side === "back" ? "back beam" : "beam by that end"}; their span allows ${ftIn(sb.cantMaxIn)}. ${fitsIn >= 6 ? `A bow of ${ftIn(fitsIn)} stays inside it.` : `A straight ${side === "back" ? "back" : "side"} stays inside it.`}`, rule: "AWC DCA 6 — a joist's overhang, a quarter of its span", ...(next ? { fix: { label: fitsIn >= 6 ? `Bow ${its} ${ftIn(fitsIn)}` : `Make ${its} straight`, patch: { shape: next } } } : {}) });
       }
     }
   }

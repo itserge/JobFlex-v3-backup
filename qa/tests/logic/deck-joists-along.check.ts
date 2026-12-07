@@ -2,7 +2,7 @@
 // it — make it smart"; design.framing.joistsRun, design joistTurn, lib/deck/frame turnedFrame, lib/deck/surface,
 // lib/deck/joistsRun). A deck whose joists run along the house is the same rectangle framed from its side: the same
 // tables, every piece laid back on the plan with x and y changed over. Checked here:
-//   · which decks can be turned, and that one that cannot keeps its joists out from the house — and says why;
+//   · every deck can be turned (2026-12-07; the shapes in depth: deck-joists-any-shape.check.ts) — but a gazebo on a slab;
 //   · the turned frame IS the side view's frame, piece for piece (nothing about framing is written twice);
 //   · every stick, post, footing and board lies inside the deck as the plan has it; joists along, beams and boards out;
 //   · nothing hangs on the house, the footings go to frost on a deck set on the house, the edges stay the plan's;
@@ -33,19 +33,22 @@ console.log("── which decks can be turned");
 const plain = make();
 check("a plain rectangle on one level can, and is", joistTurn(plain).can && joistTurn(plain).on && joistTurn(plain).why === null);
 check("the design keeps the choice through its own normaliser; anything else reads as out from the house", plain.framing.joistsRun === "along" && normalizeDeckDesign({ ...base, framing: { ...base.framing, joistsRun: "sideways" } }).framing.joistsRun === "out" && base.framing.joistsRun === "out");
-const cant: Array<[string, DeckDesign, RegExp]> = [
-  ["an L", make({ shape: { kind: "L", widthFt: 20, depthFt: 14, notch: { corner: "front-right", widthFt: 8, depthFt: 6 } } }), /L-shaped/],
-  ["cut corners", make({ shape: { kind: "rect", widthFt: 16, depthFt: 12, front: { kind: "clipped", clipFt: 3 } } }), /bowed front or cut corners/],
-  ["a bowed front", make({ shape: { kind: "rect", widthFt: 16, depthFt: 12, front: { kind: "curve", bulgeFt: 2 } } }), /bowed front or cut corners/],
-  ["a lower level", make({ lower: { ...base.lower, on: true } }), /lower level or a double deck/],
+// (2026-12-07: these four could NOT be turned — one plain rectangle on one level only. Every deck turns now; the
+// shapes are checked in depth in deck-joists-any-shape.check.ts. Here: each is turned, and nothing says it is not.)
+const once: Array<[string, DeckDesign]> = [
+  ["an L", make({ shape: { kind: "L", widthFt: 20, depthFt: 14, notch: { corner: "front-right", widthFt: 8, depthFt: 6 } } })],
+  ["cut corners", make({ shape: { kind: "rect", widthFt: 16, depthFt: 12, front: { kind: "clipped", clipFt: 3 } } })],
+  ["a bowed front", make({ shape: { kind: "rect", widthFt: 16, depthFt: 12, front: { kind: "curve", bulgeFt: 2 } } })],
+  ["a deck with a lower level", make({ lower: { ...base.lower, on: true } })],
 ];
-for (const [name, d, why] of cant) {
+for (const [name, d] of once) {
   const t = joistTurn(d);
   const f = buildDeckFrame(d);
-  check(`${name} cannot: asked for, not turned, and the reason is said`, t.asked && !t.can && !t.on && why.test(t.why ?? "") && !f.turned && f.ledgers.length === 1, { t, turned: f.turned, shape: d.shape.kind });
-  const said = deckChecks(buildStructure(d)).find((c) => c.id === "joists-along-not");
-  check(`…and the checks say so, with the way back`, !!said && said.level === "info" && why.test(said.text) && said.fix?.patch.framing?.joistsRun === "out", said);
+  check(`${name} turns too: asked for, turned, nothing hangs on the house`, t.asked && t.can && t.on && t.why === null && f.turned === true && f.ledgers.length === 0, { t, turned: f.turned, shape: d.shape.kind });
+  check(`…and no check says it is not`, !deckChecks(buildStructure(d)).some((c) => c.id === "joists-along-not"));
 }
+const slab = normalizeDeckDesign({ ...base, structure: "gazebo", floor: "slab", framing: { ...base.framing, joistsRun: "along" } });
+check("only where there is no deck frame is there nothing to turn — and the reason is said", !joistTurn(slab).can && !joistTurn(slab).on && /no deck frame/.test(joistTurn(slab).why ?? ""), joistTurn(slab));
 check("a deck that is not turned is told nothing about it", !deckChecks(buildStructure(base)).some((c) => /^joists-along/.test(c.id)));
 
 console.log("── the turned frame is the side view's frame");
@@ -156,8 +159,10 @@ check("…in words: the joists, their length, the beams, the posts, the price", 
 const back = compareJoistsRun(plain, pkg);
 check("on the turned deck it offers the way back, for less", back.now?.run === "along" && back.other?.run === "out" && /^Out from the house instead: 2x8 joists up to [\d'"-]+ long on 1 beam \(4x10\) and 3 posts — about \$[\d,]+ less\.$/.test(back.hint), back.hint);
 check("the two lines are the same two decks", near(say.other!.subtotal, back.now!.subtotal, 0.5) && near(back.other!.subtotal, say.now!.subtotal, 0.5) && joistsRunWords(back.now!) === joistsRunWords(say.other!));
-const no = compareJoistsRun(cant[0][1], priceDeck(cant[0][1]));
-check("where the deck cannot be turned it offers nothing and says why", !no.can && no.other === null && /plain rectangular deck on one level\. An L-shaped deck/.test(no.hint), no.hint);
+const el = compareJoistsRun(once[0][1], priceDeck(once[0][1]));
+check("on an L it offers the way back as on any deck", el.can && el.now?.run === "along" && el.other?.run === "out" && /^Out from the house instead: /.test(el.hint), el.hint);
+const no = compareJoistsRun(slab, priceDeck(slab));
+check("where there is no deck frame it offers nothing and says why", !no.can && no.other === null && /no deck frame/.test(no.hint), no.hint);
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");
 process.exit(bad ? 1 : 0);

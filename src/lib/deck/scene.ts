@@ -592,13 +592,23 @@ export function deckScene(s: DeckStructure): DeckScene {
     // A LOW DECK'S CORNER CUT (2026-11-21): each joist over it hangs on the flush beam along the cut in a 45° skewed
     // hanger — the frame's own list (lib/deck/frame skewAt), so the 3D shows what the material list counts. The seat
     // and the flanges as any hanger's; the plate turned to lie on the beam's face.
+    // (ANY WAY THE JOISTS RUN, AT EITHER END OF THEM — 2026-12-07. `into`: from the joist's cut end into its length —
+    // toward the house on every frame but a turned one, where the joists run along the house and the place is the
+    // plan's own; `back`: the cut is at the joist's near end. A 45° plate reads the same turned with the plan.)
     for (const k of f.skewAt ?? []) {
       const h = joistDepth * 0.75;
-      const y = k.y - 0.9;
-      box("hardware", k.x + ox, y + oy, f.joistBottomIn - 0.09, 1.9, 1.8, 0.12, hangerTag);
-      box("hardware", k.x + ox - 0.85, y + oy, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
-      box("hardware", k.x + ox + 0.85, y + oy, f.joistBottomIn + h / 2, 0.14, 1.8, h, hangerTag);
-      box("hardware", k.x + ox, k.y + oy - 0.1, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag, 0, k.dir === 1 ? Math.PI / 4 : -Math.PI / 4);
+      const into = k.back ? 1 : -1;
+      // (`along` the joist from its cut end, `across` it: the plan's y and x, or — a turned frame — its x and y.)
+      const seat = (across: number, z: number, sAcross: number, sAlong: number, sz: number) => {
+        if (f.turned) box("hardware", k.x + into * 0.9 + ox, k.y + oy + across, z, sAlong, sAcross, sz, hangerTag);
+        else box("hardware", k.x + ox + across, k.y + into * 0.9 + oy, z, sAcross, sAlong, sz, hangerTag);
+      };
+      seat(0, f.joistBottomIn - 0.09, 1.9, 1.8, 0.12);
+      seat(-0.85, f.joistBottomIn + h / 2, 0.14, 1.8, h);
+      seat(0.85, f.joistBottomIn + h / 2, 0.14, 1.8, h);
+      const turn = (k.dir === 1) === !k.back ? Math.PI / 4 : -Math.PI / 4;
+      if (f.turned) box("hardware", k.x + ox + into * 0.1, k.y + oy, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag, 0, turn);
+      else box("hardware", k.x + ox, k.y + oy + into * 0.1, f.joistBottomIn + h / 2, 3.6, 0.12, h, hangerTag, 0, turn);
     }
     // The ties where a joist sits on a dropped beam — the frame's own list (lib/deck/frame tieAt), so the 3D shows the
     // ties the material list counts: none past a beam cut back at a corner, one on each joist over an angled beam.
