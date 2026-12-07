@@ -1777,21 +1777,51 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
   // WHICH WAY THE JOISTS RUN (2026-12-03; lib/deck/joistsRun): the same deck with its joists the other way, built and
   // priced, for the line under the choice — only while the frame's settings are on screen.
   const joistsRunSay = React.useMemo(() => (onMaterials ? compareJoistsRun(design, pkg, { rates: book, market }) : null), [onMaterials, design, pkg, book, market]);
+  // THE SECOND DECK'S OWN JOISTS (2026-12-07 — the owner: "separately you can change the lower deck direction and
+  // upper deck direction"; design.lower.joistsRun): its own line about the other way, the same way.
+  const lowerFrame = structure.lower?.frame ?? null;
+  const lowerRunSay = React.useMemo(() => (onMaterials && lowerFrame ? compareJoistsRun(design, pkg, { rates: book, market }, "lower") : null), [onMaterials, lowerFrame, design, pkg, book, market]);
+  /** What the two decks are called beside the choice: a double deck's floors, or the deck and its lower level. */
+  const deckNames = structure.lower ? (structure.lower.place === "under" ? { upper: "upper deck", lower: "lower deck" } : { upper: "main deck", lower: "lower level" }) : null;
   // TURN THE JOISTS FROM THE DRAWING (2026-12-03 — the owner could not find the choice in the settings): one button
-  // on the framing plan, where the joists are drawn; a press and the drawing turns. Only where the deck can be
-  // turned (design joistTurn) — anywhere else the Materials step says why.
+  // on the framing plan, where the joists are drawn; a press and the drawing turns. On every deck (2026-12-07: any
+  // outline turns) — and where there is a second deck, a button of its own beside it, each named by its deck.
   const joistsTurned = !!frame?.turned;
+  const lowerTurned = !!lowerFrame?.turned;
+  // (A double deck's lower floor has a framing plan of its own where it is shaped on its own — or, 2026-12-07, where
+  // its joists run the other way from the upper deck's: the Upper / Lower switch stands over the plan then.)
+  const lowerPlanApart = double && (lowerNow.own || (!!lowerFrame && lowerTurned !== joistsTurned));
+  // (Over the framing plan only: which deck's frame is drawn. The wall drawing's own switch speaks of shaping.)
+  const planLevelSwitch = (
+    <div className="v1-wall-level" data-deck-plan-level={wallLevel}>
+      <Seg label="Which deck's framing plan" value={wallLevel} onChange={setWallLevel} options={[{ value: "upper", label: "Upper deck" }, { value: "lower", label: "Lower deck" }]} />
+      <span className="v1-meta">{wallLevel === "upper" ? "The upper deck's frame. The lower deck's joists run the other way — it has a plan of its own." : "The lower deck's frame: its joists run the other way, on beams and posts of its own."}</span>
+    </div>
+  );
   const turnJoists =
     withDeck && frame && !viewOnly && joistTurn(design).can ? (
-      <button
-        type="button"
-        className="v1-btn v1-btn-sm v1-turn-joists"
-        onClick={() => patch({ framing: { joistsRun: joistsTurned ? "out" : "along" } })}
-        title={joistsTurned ? "The joists run along the house. Press to run them out from the house." : "The joists run out from the house. Press to run them along the house."}
-        data-deck-turn-joists={joistsTurned ? "along" : "out"}
-      >
-        <RotateCw size={16} aria-hidden /> Turn joists
-      </button>
+      <div className="v1-turn-row">
+        <button
+          type="button"
+          className="v1-btn v1-btn-sm v1-turn-joists"
+          onClick={() => patch({ framing: { joistsRun: joistsTurned ? "out" : "along" } })}
+          title={joistsTurned ? "The joists run along the house. Press to run them out from the house." : "The joists run out from the house. Press to run them along the house."}
+          data-deck-turn-joists={joistsTurned ? "along" : "out"}
+        >
+          <RotateCw size={16} aria-hidden /> {deckNames ? `Turn ${deckNames.upper} joists` : "Turn joists"}
+        </button>
+        {lowerFrame && deckNames ? (
+          <button
+            type="button"
+            className="v1-btn v1-btn-sm v1-turn-joists"
+            onClick={() => patch({ lower: { joistsRun: lowerTurned ? undefined : "along" } })}
+            title={lowerTurned ? `The ${deckNames.lower}'s joists run along the house. Press to run them out from the house.` : `The ${deckNames.lower}'s joists run out from the house. Press to run them along the house.`}
+            data-deck-turn-joists-lower={lowerTurned ? "along" : "out"}
+          >
+            <RotateCw size={16} aria-hidden /> Turn {deckNames.lower} joists
+          </button>
+        ) : null}
+      </div>
     ) : null;
   const tiers =
     onMaterials && tierPrices
@@ -2635,9 +2665,13 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
         {/* WHICH WAY THE JOISTS RUN (2026-12-03 — the owner: "add an option to change the joists' direction if the user
             needs it — make it smart"; design joistTurn, lib/deck/frame turned). Two large answers, each saying what
             it does to the boards; under them, the OTHER way on this very deck — its joists, beams, posts and price
-            (lib/deck/joistsRun). Where the deck cannot be turned, the second answer is off and the line says why.
+            (lib/deck/joistsRun).
             IN THE OPEN (the same day): it stood inside the frame's closed box and the owner could not find it —
-            "I don't see where to change direction". It stands under the framing lumber now, nothing to open. */}
+            "I don't see where to change direction". It stands under the framing lumber now, nothing to open.
+            ON EVERY DECK, AND THE SECOND DECK'S OWN (2026-12-07 — the owner: "the direction can change on any shape,
+            anywhere, and separately you can change the lower deck direction and upper deck direction"): the second
+            answer was off on anything but one plain rectangle; it is on for every outline now, and a lower level or a
+            double deck's lower floor has the same two answers of its own under it (design.lower.joistsRun). */}
         {(() => {
           const turn = joistTurn(design);
           return (
@@ -2645,17 +2679,17 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
               {/* (Not a <label>: a click on the name would press the first answer.) */}
               <div className="v1-field v1-field-wide">
                 <span className="v1-lbl">
-                  <span>Joists run</span>
+                  <span>{deckNames ? `Joists run — ${deckNames.upper}` : "Joists run"}</span>
                   <span className="v1-lbl-aside">{frame.turned ? "the boards run out from the house" : "the boards run along the house"}</span>
                 </span>
                 <Answers
-                  label="Joists run"
+                  label={deckNames ? `Joists run, ${deckNames.upper}` : "Joists run"}
                   cols={2}
                   value={frame.turned ? "along" : "out"}
                   onChange={(v) => patch({ framing: { joistsRun: v } })}
                   options={[
                     { value: "out" as const, label: JOISTS_RUN_LABEL.out, sub: "Boards along the house" },
-                    { value: "along" as const, label: JOISTS_RUN_LABEL.along, sub: turn.can ? "Boards out from the house" : "A plain rectangle on one level", disabled: !turn.can },
+                    { value: "along" as const, label: JOISTS_RUN_LABEL.along, sub: "Boards out from the house", disabled: !turn.can },
                   ]}
                 />
               </div>
@@ -2664,7 +2698,33 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                   Now: {joistsRunSay?.now ? joistsRunWords(joistsRunSay.now) : `${frame.joistSize} joists`}. The beams run out from the house on their own posts — nothing hangs on the house. The permit and build sheets are not drawn for joists along the house yet.
                 </p>
               ) : null}
-              {joistsRunSay?.hint ? <p className="v1-hint" data-deck-joists-run-hint>{joistsRunSay.hint}</p> : !turn.can && turn.why ? <p className="v1-hint" data-deck-joists-run-hint>{`Joists along the house are for a plain rectangular deck on one level. ${turn.why}`}</p> : null}
+              {joistsRunSay?.hint ? <p className="v1-hint" data-deck-joists-run-hint>{joistsRunSay.hint}</p> : !turn.can && turn.why ? <p className="v1-hint" data-deck-joists-run-hint>{turn.why}</p> : null}
+              {lowerFrame && deckNames ? (
+                <>
+                  <div className="v1-field v1-field-wide" data-deck-joists-run-lower={lowerFrame.turned ? "along" : "out"}>
+                    <span className="v1-lbl">
+                      <span>{`Joists run — ${deckNames.lower}`}</span>
+                      <span className="v1-lbl-aside">its own answer</span>
+                    </span>
+                    <Answers
+                      label={`Joists run, ${deckNames.lower}`}
+                      cols={2}
+                      value={lowerFrame.turned ? "along" : "out"}
+                      onChange={(v) => patch({ lower: { joistsRun: v === "along" ? "along" : undefined } })}
+                      options={[
+                        { value: "out" as const, label: JOISTS_RUN_LABEL.out, sub: "Boards along the house" },
+                        { value: "along" as const, label: JOISTS_RUN_LABEL.along, sub: "Boards out from the house" },
+                      ]}
+                    />
+                  </div>
+                  {lowerFrame.turned ? (
+                    <p className="v1-hint" data-deck-joists-run-lower-now>
+                      Now: {lowerRunSay?.now ? joistsRunWords(lowerRunSay.now) : `${lowerFrame.joistSize} joists`}.{frame.turned ? "" : " The permit and build sheets are not drawn for joists along the house yet."}
+                    </p>
+                  ) : null}
+                  {lowerRunSay?.hint ? <p className="v1-hint" data-deck-joists-run-lower-hint>{lowerRunSay.hint}</p> : null}
+                </>
+              ) : null}
             </div>
           );
         })()}
@@ -4695,7 +4755,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                 <PhotoViewBox ph={ph} design={design} patch={patch} what={what} />
                         ) : (
                 <div className="v1-plan-wrap">
-                  {double && lowerNow.own ? wallLevelSwitch : null}
+                  {lowerPlanApart ? (lowerNow.own ? wallLevelSwitch : planLevelSwitch) : null}
                   {turnJoists}
                   <DeckPlan
                     structure={structure}
@@ -5295,7 +5355,7 @@ export function DeckV1Studio({ initialBook, homeState, initialAddress, clientId,
                 <PhotoViewBox ph={ph} design={design} patch={patch} what={what} />
               ) : (
                 <div className="v1-plan-wrap">
-                  {double && lowerNow.own ? wallLevelSwitch : null}
+                  {lowerPlanApart ? (lowerNow.own ? wallLevelSwitch : planLevelSwitch) : null}
                   {turnJoists}
                   <DeckPlan
                     structure={structure}

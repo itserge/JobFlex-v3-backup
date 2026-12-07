@@ -338,10 +338,13 @@ export function deckSurface(frame: DeckFrame): DeckSurface {
   const depth = Math.max(...zones.map((z) => z.y1));
   const pitch = product.widthIn + product.gapIn;
   const againstHouse = design.placement !== "detached";
-  const front = design.shape.kind === "rect" ? design.shape.front : undefined;
+  // A DECK SEEN FROM ITS SIDE whose outline is not one of the design's shapes (2026-12-07; lib/deck/turned): its ring
+  // and its cut corners are the frame's own — nothing here reads them off the design's shape then.
+  const geom = frame.geom ?? null;
+  const front = !geom && design.shape.kind === "rect" ? design.shape.front : undefined;
   const shaped = !!front && front.kind !== "straight";
   const bulgeIn = front?.kind === "curve" ? front.bulgeFt * 12 : 0;
-  const outline = shapeOutline(design.shape);
+  const outline = geom ? geom.outline : shapeOutline(design.shape);
   const frontAt = (x: number) => (shaped ? frontEdgeAt(design.shape, x) : depth);
   const farthest = depth + bulgeIn;
   const borderBoards = design.decking.border;
@@ -353,7 +356,7 @@ export function deckSurface(frame: DeckFrame): DeckSurface {
   const first = back0 + (againstHouse ? 0.25 : borderIn);
   // THE SIDES AND THE BACK, BOWED (2026-11-15): the rows run on into a side's bulge, each cut to the arc; behind a free
   // deck's bowed back, more rows — on the same pitch — fill the bulge there.
-  const bowIn = { left: Math.round(shapeBows(design.shape).left * 12), right: Math.round(shapeBows(design.shape).right * 12), back: againstHouse ? 0 : Math.round(shapeBows(design.shape).back * 12) };
+  const bowIn = geom ? { left: 0, right: 0, back: 0 } : { left: Math.round(shapeBows(design.shape).left * 12), right: Math.round(shapeBows(design.shape).right * 12), back: againstHouse ? 0 : Math.round(shapeBows(design.shape).back * 12) };
   const bowedAside = bowIn.left > 0 || bowIn.right > 0 || bowIn.back > 0;
   const backRows = bowIn.back > 0 ? Math.ceil(bowIn.back / pitch) : 0;
   const rows = Math.max(1, Math.ceil((farthest - first + product.gapIn) / pitch - 1e-9));
@@ -363,7 +366,8 @@ export function deckSurface(frame: DeckFrame): DeckSurface {
 
   // CORNERS CUT AT AN ANGLE on a deck in parts (2026-11-14): the field stops along each cut — behind the border where
   // there is one — and the border's boards are mitred round it. (A rectangle's two clipped corners keep their own way.)
-  const corners = design.shape.kind === "wall" ? frontClips(design.shape) : [];
+  // (Given geometry: a cut may be at the rows' near end too — `back`, the corner on the deck's back line.)
+  const corners = geom ? geom.clips : design.shape.kind === "wall" ? frontClips(design.shape) : [];
   /** A rectangle of board less the corners cut at an angle: what is left of it, as rings ([x, y] pairs) — itself where no cut touches it. */
   const lessCorners = (x0: number, y0: number, x1: number, y1: number): Array<Array<[number, number]>> => {
     let rings: Array<Array<[number, number]>> = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
@@ -371,12 +375,12 @@ export function deckSurface(frame: DeckFrame): DeckSurface {
       const t = k.c + borderIn * Math.SQRT2;
       const xa = Math.min(k.x, k.x + k.dir * t);
       const xb = Math.max(k.x, k.x + k.dir * t);
-      if (y1 <= k.y - t + 0.01 || x1 <= xa + 0.01 || x0 >= xb - 0.01) continue;
+      if ((k.back ? y0 >= k.y + t - 0.01 : y1 <= k.y - t + 0.01) || x1 <= xa + 0.01 || x0 >= xb - 0.01) continue;
       const next: Array<Array<[number, number]>> = [];
       for (const ring of rings) {
         // Beside the corner's square the board is whole; inside it, what lies behind the cut's line is kept.
         const beside = [clipHalf(ring, 1, 0, xa), clipHalf(ring, -1, 0, -xb)];
-        const inside = clipHalf(clipHalf(clipHalf(ring, -1, 0, -xa), 1, 0, xb), -k.dir, 1, k.y - k.dir * k.x - t);
+        const inside = k.back ? clipHalf(clipHalf(clipHalf(ring, -1, 0, -xa), 1, 0, xb), -k.dir, -1, -k.y - k.dir * k.x - t) : clipHalf(clipHalf(clipHalf(ring, -1, 0, -xa), 1, 0, xb), -k.dir, 1, k.y - k.dir * k.x - t);
         for (const q of [...beside, inside]) if (q.length >= 3 && ringArea(q) > 0.5) next.push(q);
       }
       rings = next;
@@ -394,7 +398,7 @@ export function deckSurface(frame: DeckFrame): DeckSurface {
   let longestRowIn = 0;
 
   // The field: inside the border on the open sides, up to the front's line.
-  const fieldX0 = open("left") ? borderIn : 0;
+  const fieldX0 = (geom ? Math.min(...zones.map((z) => z.x0)) : 0) + (open("left") ? borderIn : 0);
   const fieldX1 = W - (open("right") ? borderIn : 0);
   const fieldFront = (x: number) => frontAt(x) - borderIn;
   // What a cut row of the field is clipped to: the outline with its front let down by the border's depth (the border
@@ -652,7 +656,7 @@ export function deckSurface(frame: DeckFrame): DeckSurface {
     }
   } else {
     // A rectangle's field as it was always figured; any other outline's, the field's own rectangles.
-    const areaIn = design.shape.kind === "rect" ? zones.reduce((a, z) => a + (z.x1 - z.x0) * (z.y1 - z.y0), 0) - (borderBoards ? borderIn * (open("left") ? depth : 0) + borderIn * (open("right") ? depth : 0) + borderIn * W : 0) : field.reduce((a, c) => a + (c.x1 - c.x0) * (c.y1 - c.y0), 0);
+    const areaIn = !geom && design.shape.kind === "rect" ? zones.reduce((a, z) => a + (z.x1 - z.x0) * (z.y1 - z.y0), 0) - (borderBoards ? borderIn * (open("left") ? depth : 0) + borderIn * (open("right") ? depth : 0) + borderIn * W : 0) : field.reduce((a, c) => a + (c.x1 - c.x0) * (c.y1 - c.y0), 0);
     netIn = Math.max(0, areaIn) / pitch;
     // On the diagonal a board meets the joists farther apart by the square root of two.
     crossings = Math.round(netIn / (frame.spacingIn * Math.SQRT2));

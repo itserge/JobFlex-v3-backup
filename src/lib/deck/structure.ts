@@ -13,7 +13,7 @@
 // draws it. Nothing here is stored: a design builds the same structure every
 // time.
 
-import { beamOnPlan, buildDeckFrame, type BuildOptions, type DeckFrame, PIER_BLOCK } from "./frame";
+import { beamOnPlan, buildDeckFrame, zoneOnFrame, type BuildOptions, type DeckFrame, PIER_BLOCK } from "./frame";
 import { buildRoofFrame, roofPostsForDeck, type RoofFrame, type StairOpening } from "./roof";
 import { deckSurface, type DeckSurface } from "./surface";
 import { buildStair, stairTopEdge, type StairBuild, type StairLevel } from "./stairs";
@@ -214,6 +214,12 @@ export function buildStructure(raw: DeckDesign, opts: StructureOptions = {}): De
     // SHAPED ON ITS OWN (2026-11-14; lib/deck/doubleDeck — the owner: "show lower / upper to reshape it"): its own
     // outline and place along the house; its beams on the upper deck's lines where they pass over it, seated in the
     // upper's posts where those stand inside it, and on beams and posts of its own beyond.
+    // ITS OWN JOISTS (2026-12-07 — the owner: "separately you can change the lower deck direction and upper deck
+    // direction"; design.lower.joistsRun). While both floors run one way the lower one hangs on the upper deck's own
+    // lines and posts, as it always did — seen from the side with it where both run along the house (lib/deck/frame).
+    // Turned the OTHER way it cannot: its beams cross the upper deck's. It is then framed on its own beams and posts,
+    // and where one of its posts falls on a post of the upper deck it is that post (a seat let into it).
+    const lowerRun = design.lower.joistsRun === "along" ? ("along" as const) : ("out" as const);
     const lf = lowerFloor(design);
     const lowerDesign = normalizeDeckDesign({
       ...design,
@@ -225,11 +231,17 @@ export function buildStructure(raw: DeckDesign, opts: StructureOptions = {}): De
       stairs: [],
       photo: null,
       spa: { ...design.spa, on: false },
-      framing: { ...design.framing, bracesOff: [], pins: [], beamLines: [], backOverhangFt: "auto", postSpacingFt: "auto", joistsRun: "out" },
+      framing: { ...design.framing, bracesOff: [], pins: [], beamLines: [], backOverhangFt: "auto", postSpacingFt: "auto", joistsRun: lowerRun },
     });
     const lowerOpts = { ...opts, groundAt };
     const build = (upper: DeckFrame) => {
-      if (!lf.own) return buildDeckFrame(lowerDesign, { ...lowerOpts, follow: upper });
+      const sameWay = !!upper.turned === (lowerRun === "along");
+      if (!lf.own && sameWay) return buildDeckFrame(lowerDesign, { ...lowerOpts, follow: upper });
+      if (!sameWay || upper.turned) {
+        // (On its own: the upper deck's posts that stand in it, in its own inches.)
+        const ox = Math.round(lf.offsetFt * 12);
+        return buildDeckFrame(lowerDesign, { ...lowerOpts, seatOn: upper.posts.filter((q) => !q.roof).map((q) => ({ x: q.x - ox, y: q.y })) });
+      }
       const share = lowerSharing(upper, lf);
       const shared = normalizeDeckDesign({ ...lowerDesign, framing: { ...lowerDesign.framing, beamLines: share.beamLines, pins: share.pins } });
       return buildDeckFrame(shared, { ...lowerOpts, seatOn: share.seatOn });
@@ -263,7 +275,8 @@ export function buildStructure(raw: DeckDesign, opts: StructureOptions = {}): De
       photo: null,
       // Its own beams are read from its own size; the posts and footings follow the main deck's choices.
       // Braces taken out by hand on the lower level are named "L:…" in the one list (lib/deck/parts).
-      framing: { ...design.framing, joist: "auto", beam: "auto", beamStyle: "auto", overhangFt: "auto", bracesOff: design.framing.bracesOff.filter((k) => k.startsWith(LOWER_KEY)).map((k) => k.slice(LOWER_KEY.length)), pins: [], beamLines: [], backOverhangFt: "auto", joistsRun: "out" },
+      // (…and its joists run its own way: design.lower.joistsRun, 2026-12-07.)
+      framing: { ...design.framing, joist: "auto", beam: "auto", beamStyle: "auto", overhangFt: "auto", bracesOff: design.framing.bracesOff.filter((k) => k.startsWith(LOWER_KEY)).map((k) => k.slice(LOWER_KEY.length)), pins: [], beamLines: [], backOverhangFt: "auto", joistsRun: design.lower.joistsRun === "along" ? "along" : "out" },
     });
     const lowerFrame = buildDeckFrame(lowerDesign, { ...opts, groundAt: (x, y) => groundAt(x + offsetXIn, y + offsetYIn) });
     lower = { design: lowerDesign, frame: lowerFrame, surface: deckSurface(lowerFrame), offsetXIn, offsetYIn, dropIn: design.lower.dropIn, place: "front" };
@@ -368,8 +381,11 @@ export function buildStructure(raw: DeckDesign, opts: StructureOptions = {}): De
           beams: [...frame.beams.map((b) => beamOnPlan(frame, b)), ...frame.cornerBeams.map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }))],
           ...(frame.turned ? { joistsAlong: true } : {}),
           joistDepthIn: frame.joistTopIn - frame.joistBottomIn,
+          // (Each joist's own line with the run of its rectangle beside it, in the frame's axes — 2026-12-07: a turned
+          // frame's was given the plan's, so a kitchen's doubled joists were measured across the deck, not along it.)
           joists: frame.joists.filter((j) => !j.sister).flatMap((j) => {
-            const z = frame.zones.find((q) => q.zone.id === j.zoneId)?.zone;
+            const z0 = frame.zones.find((q) => q.zone.id === j.zoneId)?.zone;
+            const z = z0 ? zoneOnFrame(frame, z0) : undefined;
             return z ? [{ x: j.x, y0: z.y0, y1: z.y1 }] : [];
           }),
         }

@@ -71,6 +71,7 @@ import { deckingProduct, framingSpecies, isCompositeFraming, wallType, type Deck
 import { OC_BEAM_LAST_FT, OC_BLOCKING_MAX_FT, OC_POST, ocBeamMaxSpanIn, ocPostMaxAreaSqFt } from "./ocLumber";
 import { BRACE_ACTUAL_IN, BUILT_UP_CHOICES, DECK_BEAM_LIMITS, braceSizeFor, frontClips, frontEdgeAt, shapeBows, sideBowAt, isSolidBeam, normalizeDeckDesign, shapeAreaSqFt, shapeEdges, shapeOutline, shapeZones, joistTurn, type BeamKind, type BeamSize, type BeamStyle, type DeckDesign, type DeckEdge, type FrontClip, type Zone, spaRectIn } from "./design";
 import { ringEdges } from "./ringEdges";
+import { planClip, sideEdges, sideViewOf, type FrameGeom } from "./turned";
 import { deckingColor, deckingLook, deckingNamed } from "./deckingColors";
 import { deckRate, lumberKey, type DeckRateBook } from "./rates";
 import type { MarketSnapshot } from "../fence/market";
@@ -346,7 +347,7 @@ export interface DeckFrame {
   tieAt: Array<{ x: number; y: number; n: 1 | 2 }>;
   /** Where a joist hangs on a flush beam along a corner cut, in a 45° skewed hanger (2026-11-21): the joist's line, its
    *  end (the beam's inner face), and which way the cut runs (the clip's dir). The 3D draws these, the list counts them. */
-  skewAt?: Array<{ x: number; y: number; dir: 1 | -1 }>;
+  skewAt?: Array<{ x: number; y: number; dir: 1 | -1; /** The joist's NEAR end hangs there (a cut at that end — a deck seen from its side). */ back?: true }>;
   /** Levels, inches above the ground. */
   surfaceIn: number;
   joistTopIn: number;
@@ -407,22 +408,29 @@ export interface DeckFrame {
   bracesLeftOut: number;
   /**
    * JOISTS ALONG THE HOUSE (2026-12-03; design.framing.joistsRun, design joistTurn). The frame was built by the same
-   * engine on the deck seen from its LEFT side, then laid back on the plan. So on a turned frame:
+   * engine on the deck seen from its LEFT side, then laid back on the plan — any outline (2026-12-07; lib/deck/turned).
+   * So on a turned frame:
    *   · everything that is DRAWN or counted where it stands is in the plan's own axes — `sticks`, `posts` and their
-   *     footings, `edges`, `seats`, `tieAt`, `skewAt`: x along the house, y out from it, as on every frame;
+   *     footings, `edges`, `seats`, `tieAt`, `skewAt`, `cornerBeams` (their ends and their `clip`): x along the house,
+   *     y out from it, as on every frame;
    *   · the members that say where a beam or a joist LINE stands are in the frame's own axes, the two changed over —
    *     a beam's `y`, `lineY`, `x0`, `x1`, `postXs`; a joist's `x`; a zone's `beamYs`; a blocking row's `y`. There
    *     "y" is measured along the house from the deck's left end (the joists' run) and "x" out from the house (along
    *     the beams). `framePoint` puts one of those on the plan; lengths, spans, sizes and counts read the same on
    *     either. A zone's RECTANGLE is the plan's own (`zoneOnFrame` gives it in the frame's axes, to set beside a
    *     joist's `x` or a `beamYs`). A beam's role is its place along the joists: "back" by the deck's left end,
-   *     "front" by its right.
+   *     "front" by its right. A corner beam's `behindY` and `overIn`, a `skewAt`'s `dir` and `back`, and `sideBows`
+   *     (named by the SIDE VIEW's sides: its "left" is the real back, its "right" the real front, its "back" the real
+   *     left side — lib/deck/turned SIDE_ON_PLAN) are the frame's own too.
+   *   · `zones` are the rectangles the joists really span: bands out from the house, not the plan's own parts.
    * Nothing hangs on the house: `ledgers` is empty, and the footings go to frost as an attached deck's do.
    */
   turned?: boolean;
   /** A turned frame as it was built — the deck seen from its left side, in that view's own axes, its edges that lie
    *  against the house marked: the boards are laid on it and turned back with it (lib/deck/surface). */
   sideView?: DeckFrame;
+  /** A side view's own geometry, where its outline is not one of the design's shapes (lib/deck/turned): the boards are laid on it. */
+  geom?: FrameGeom;
 }
 
 /** A place on a frame's own lines (a beam's `x0` and `y`, a joist's `x` and a point along it) as a place on the plan. */
@@ -481,6 +489,8 @@ export interface BuildOptions {
   seatOn?: Array<{ x: number; y: number }>;
   /** The hot tub's footprint in this build's own inches, given instead of read off the design (a turned frame's side view: design spaRectIn reads the plan's). Null = no tub. */
   spaAt?: { x0: number; x1: number; y0: number; y1: number } | null;
+  /** The outline given as geometry, instead of read off the design's shape (a deck seen from its side — lib/deck/turned). */
+  geom?: FrameGeom;
 }
 
 /* ------------------------------------------------------------------ */
@@ -680,7 +690,7 @@ interface JoistPlan {
  * beams, then the overhang nearest the one asked for. One overhang for the
  * whole deck, so the beams of two rectangles that share a front line up.
  */
-function planJoists(zones: Zone[], backs: Array<"ledger" | "beam">, style: BeamStyle, size: JoistSize, spacing: SpacingIn, group: FramingGroup, load: LoadPsf, overhang: number | "auto", extraFrontIn = 0, hand: HandBeams = NO_HAND): JoistPlan {
+function planJoists(zones: Zone[], backs: Array<"ledger" | "beam">, style: BeamStyle, size: JoistSize, spacing: SpacingIn, group: FramingGroup, load: LoadPsf, overhang: number | "auto", extraFrontIn = 0, hand: HandBeams = NO_HAND, extraLenIn = 0): JoistPlan {
   const shallow = Math.min(...zones.map((z) => z.y1 - z.y0));
   const want = style === "flush" ? 0 : overhang === "auto" ? autoOverhangIn(shallow) : Math.round(overhang * 12);
   // A bowed front hangs farther at its middle: the beam comes in until the whole bow is inside the table.
@@ -698,6 +708,11 @@ function planJoists(zones: Zone[], backs: Array<"ledger" | "beam">, style: BeamS
         let found: ZoneFrame | null = null;
         for (let k = 0; k <= MAX_MIDDLE_BEAMS && !found; k++) {
           const l = layoutZone(zone, backs[i], c, k, hand);
+          // NO JOIST SPLICED IN THE AIR (2026-12-07). A joist longer than a yard stocks (20 ft) is two pieces, and
+          // they meet over a beam. A rectangle that long on two beams of its own had none there: joists along the
+          // house run the deck's whole WIDTH, and a 21-ft deck's were spliced at mid-span. It takes a middle beam,
+          // whatever the span table allows. (`extraLenIn`: what a bowed front or back adds to the joists.)
+          if (style === "dropped" && backs[i] === "beam" && l.beamYs.length <= 2 && zone.y1 - zone.y0 + extraLenIn > STOCK_MAX_IN + 0.5) continue;
           if (zoneInsideTable(l, size, spacing, group, load, extraFrontIn, withBeams ? style : null)) {
             found = { ...l, ok: true };
             total += k;
@@ -916,27 +931,40 @@ export function splitRun(from: number, to: number, breaks: readonly number[]): A
   const n = Math.ceil(length / STOCK_MAX_IN - 1e-9);
   if (n <= 1) return [[from, to]];
   const inner = breaks.filter((b) => b > from + 1 && b < to - 1).sort((p, q) => p - q);
-  const out: Array<[number, number]> = [];
-  let at = from;
-  for (let i = 1; i < n; i++) {
-    const even = from + (length * i) / n;
-    // A break this piece can reach that still leaves the rest inside stock.
-    const reach = inner.filter((b) => b > at + 1 && b - at <= STOCK_MAX_IN + 1e-6 && to - b <= (n - i) * STOCK_MAX_IN + 1e-6);
-    const cut = reach.length ? reach.reduce((m, b) => (Math.abs(b - even) < Math.abs(m - even) ? b : m)) : Math.min(at + STOCK_MAX_IN, even);
-    out.push([at, cut]);
-    at = cut;
+  /** The run in `pieces` pieces; `onBreaks`: every joint on a break, or null where that cannot be done. */
+  const cutIn = (pieces: number, onBreaks: boolean): Array<[number, number]> | null => {
+    const out: Array<[number, number]> = [];
+    let at = from;
+    for (let i = 1; i < pieces; i++) {
+      const even = from + (length * i) / pieces;
+      // A break this piece can reach that still leaves the rest inside stock.
+      const reach = inner.filter((b) => b > at + 1 && b - at <= STOCK_MAX_IN + 1e-6 && to - b <= (pieces - i) * STOCK_MAX_IN + 1e-6);
+      if (!reach.length && onBreaks) return null;
+      const cut = reach.length ? reach.reduce((m, b) => (Math.abs(b - even) < Math.abs(m - even) ? b : m)) : Math.min(at + STOCK_MAX_IN, even);
+      out.push([at, cut]);
+      at = cut;
+    }
+    out.push([at, to]);
+    return out;
+  };
+  // ONE PIECE MORE RATHER THAN A JOINT IN THE AIR (2026-12-07). The fewest pieces was tried, and where no break let
+  // that many meet on one — a 32-ft run over beams at 11 and 21 ft is three pieces, not two — the run was cut at its
+  // middle, over nothing. Joists along the house run the deck's whole width, so runs that long are common now: a
+  // piece more is taken while there are breaks to meet on. Only a run with no break in reach is cut in the air.
+  for (let pieces = n; pieces <= n + 3 && inner.length; pieces++) {
+    const got = cutIn(pieces, true);
+    if (got) return got;
   }
-  out.push([at, to]);
-  return out;
+  return cutIn(n, false) as Array<[number, number]>;
 }
 
 /** A design → its frame. Never throws: what cannot be done inside the tables is drawn and flagged. */
 export function buildDeckFrame(raw: DeckDesign, opts: BuildOptions = {}): DeckFrame {
   const design = normalizeDeckDesign(raw);
-  // JOISTS ALONG THE HOUSE (2026-12-03): the same deck, framed as it is seen from its side (turnedFrame below). A
-  // double deck's floors are never turned (design joistTurn): the options that tie one floor to the other pass by.
-  if (joistTurn(design).on && !opts.follow && !opts.seatOn && (opts.carries ?? 1) <= 1) return turnedFrame(design, opts);
-  return frameOf(design, opts);
+  // JOISTS ALONG THE HOUSE (2026-12-03): the same deck, framed as it is seen from its side (turnedFrame below).
+  if (joistTurn(design).on) return turnedFrame(design, opts);
+  // (A lower floor is hung on an upper deck's lines only where both run one way: lib/deck/structure sees to it.)
+  return frameOf(design, opts.follow?.turned ? { ...opts, follow: undefined } : opts);
 }
 
 /** x and y changed over: a place on the plan seen from the deck's side, and back again. */
@@ -944,21 +972,28 @@ const turnedXY = <T extends { x: number; y: number }>(p: T): T => ({ ...p, x: p.
 
 /**
  * JOISTS ALONG THE HOUSE (2026-12-03 — the owner: "add an option to change the joists' direction if the user needs
- * it"). Nothing about framing is written twice. A rectangle whose joists run along the house IS a rectangle whose
- * joists run out from a line down its left side: as wide as this deck is deep, as deep as it is wide, standing free
- * (its beams run out from the house on posts of their own; the code's ledger tables are printed for joists, so nothing
- * is hung on the house). That deck is built by the engine as any other — the same joist, beam, post and footing
- * tables, the same overhangs, braces and blocking — and every piece is then laid back on the plan with its x and y
- * changed over. What says where a beam or a joist LINE stands stays in that side view's axes (see DeckFrame.turned).
+ * it"). Nothing about framing is written twice. A deck whose joists run along the house IS a deck whose joists run
+ * out from a line down its left side: as wide as this deck is deep, as deep as it is wide, standing free (its beams
+ * run out from the house on posts of their own; the code's ledger tables are printed for joists, so nothing is hung on
+ * the house). That deck is built by the engine as any other — the same joist, beam, post and footing tables, the same
+ * overhangs, braces and blocking — and every piece is then laid back on the plan with its x and y changed over. What
+ * says where a beam or a joist LINE stands stays in that side view's axes (see DeckFrame.turned).
+ * ANY OUTLINE (2026-12-07 — the owner: "the direction can change on any shape, anywhere"; lib/deck/turned): a
+ * rectangle is a rectangle from its side, its bows gone round with it; an L, a deck in parts, cut corners are handed
+ * to the engine as the side view's own rectangles, edges and cuts.
  *   · The footings go to frost where the deck is attached to the house, as the code asks of an attached deck.
  *   · Beams and posts set by hand were set for joists out from the house: they are not applied, and are named so.
  *   · The joists run past the beam at each END of the deck by the same overhang (the design's one "past the beam").
  *   · A brace keeps the name the side view gave it (deckBraceKey), so one taken out by hand in the 3D stays out.
+ *   · A DOUBLE DECK: the upper deck's posts carry both floors turned as they do otherwise (`carries`); a lower floor
+ *     hung on a turned upper deck follows that deck's SIDE VIEW (`follow`), and the upper deck's posts that stand in
+ *     a lower floor of its own are seen from the side with it (`seatOn`).
  */
 function turnedFrame(design: DeckDesign, opts: BuildOptions): DeckFrame {
+  const seen = sideViewOf(design.shape, design.placement);
   const side: DeckDesign = {
     ...design,
-    shape: { kind: "rect", widthFt: design.shape.depthFt, depthFt: design.shape.widthFt },
+    shape: seen.shape,
     placement: "detached",
     footing: { ...design.footing, frostAlways: design.footing.frostAlways || design.placement === "attached" },
     framing: { ...design.framing, joistsRun: "out", pins: [], beamLines: [], backOverhangFt: design.framing.overhangFt },
@@ -967,18 +1002,22 @@ function turnedFrame(design: DeckDesign, opts: BuildOptions): DeckFrame {
   const groundAt = opts.groundAt;
   const built = frameOf(side, {
     ...opts,
-    follow: undefined,
-    seatOn: undefined,
-    carries: 1,
+    follow: opts.follow?.turned ? opts.follow.sideView : undefined,
+    seatOn: opts.seatOn?.map(turnedXY),
     ...(groundAt ? { groundAt: (x: number, y: number) => groundAt(y, x) } : {}),
     ...(opts.extraPosts ? { extraPosts: opts.extraPosts.map(turnedXY) } : {}),
     spaAt: tub ? { x0: tub.y0, x1: tub.y1, y0: tub.x0, y1: tub.x1 } : null,
+    ...(seen.geom ? { geom: seen.geom } : {}),
   });
   const edges = shapeEdges(design.shape, design.placement);
   // The same sides as the side view sees them: the house's wall stands on ITS left.
-  const SIDE_SEEN: Record<DeckEdge["side"], DeckEdge["side"]> = { back: "left", front: "right", left: "back", right: "front" };
-  const sideView: DeckFrame = { ...built, edges: edges.map((e) => ({ ...e, x0: e.y0, y0: e.x0, x1: e.y1, y1: e.x1, side: SIDE_SEEN[e.side] })) };
-  const stick = (st: Stick): Stick => ({ ...st, cx: st.cy, cy: st.cx, sx: st.sy, sy: st.sx, ...(st.lean ? { lean: { axis: st.lean.axis === "x" ? ("y" as const) : ("x" as const), dir: st.lean.dir } } : {}), ...(st.yaw !== undefined ? { yaw: Math.PI / 2 - st.yaw } : {}) });
+  const sideView: DeckFrame = { ...built, edges: sideEdges(edges) };
+  // (A piece turned in plan — a rim or a beam along a cut corner — is `sx` long along its own axis: that axis goes
+  // round with the plan, its box does not change over. Every other piece's box does.)
+  const stick = (st: Stick): Stick =>
+    st.yaw !== undefined
+      ? { ...st, cx: st.cy, cy: st.cx, yaw: Math.PI / 2 - st.yaw }
+      : { ...st, cx: st.cy, cy: st.cx, sx: st.sy, sy: st.sx, ...(st.lean ? { lean: { axis: st.lean.axis === "x" ? ("y" as const) : ("x" as const), dir: st.lean.dir } } : {}) };
   const byHand = "it was set for joists that run out from the house — with the joists along the house the tables place the beams and the posts";
   return {
     ...built,
@@ -986,15 +1025,17 @@ function turnedFrame(design: DeckDesign, opts: BuildOptions): DeckFrame {
     edges,
     openEdgeFt: edges.filter((e) => !e.house).reduce((a, e) => a + e.lengthIn, 0) / 12,
     houseEdgeFt: edges.filter((e) => e.house).reduce((a, e) => a + e.lengthIn, 0) / 12,
-    // (Each rectangle as the plan has it; its supports stay on the frame's own lines.)
+    // (Each rectangle the joists span, as it lies on the plan; its supports stay on the frame's own lines.)
     zones: built.zones.map((z) => ({ ...z, zone: { ...z.zone, x0: z.zone.y0, x1: z.zone.y1, y0: z.zone.x0, y1: z.zone.x1 } })),
     sticks: built.sticks.map(stick),
     posts: built.posts.map((p) => ({ ...turnedXY(p), footing: turnedXY(p.footing) })),
     seats: built.seats.map(turnedXY),
     tieAt: built.tieAt.map(turnedXY),
     ...(built.skewAt ? { skewAt: built.skewAt.map(turnedXY) } : {}),
+    cornerBeams: built.cornerBeams.map((cb) => ({ ...cb, x0: cb.y0, y0: cb.x0, x1: cb.y1, y1: cb.x1, clip: planClip(cb.clip) })),
     pinsNotSet: design.framing.pins.map((pin) => ({ id: pin.id, why: byHand })),
     beamLinesNotSet: design.framing.beamLines.map((line) => ({ id: line.id, why: byHand })),
+    geom: undefined,
     turned: true,
     sideView,
   };
@@ -1020,20 +1061,30 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
   // OC LUMBER (2026-11-12): sized on Owens Corning's tables, bought on its own price rows.
   const composite = isCompositeFraming(species);
   const load = design.loadPsf;
-  const zones = shapeZones(design.shape);
-  const edges = shapeEdges(design.shape, design.placement);
+  // A DECK SEEN FROM ITS SIDE (2026-12-07; lib/deck/turned): its rectangles, edges, ring and cut corners are GIVEN —
+  // nothing below reads them off the design's shape then. Two of its rectangles may share a stretch of x (a notch in
+  // the real front, a bump-out of the wall), and a corner may be cut at the joists' near end (`back`).
+  const geom = opts.geom ?? null;
+  const zones = geom ? geom.zones : shapeZones(design.shape);
+  const edges = geom ? geom.edges : shapeEdges(design.shape, design.placement);
   const attached = design.placement === "attached";
   const freeStanding = !attached;
 
   const deckingMaxSpacingIn = design.decking.pattern !== "straight" ? decking.maxSpacingIn.diagonal : decking.maxSpacingIn.square;
   // The front's shape (M3) and the ground under the deck.
-  const front = design.shape.kind === "rect" ? design.shape.front : undefined;
+  const front = !geom && design.shape.kind === "rect" ? design.shape.front : undefined;
   // CORNERS CUT AT AN ANGLE (2026-11-14): a rectangle's two clipped corners, or any corner of a front set part by part.
-  const clips = frontClips(design.shape);
-  const shaped = (!!front && front.kind !== "straight") || (design.shape.kind === "wall" && clips.length > 0);
+  const clips = geom ? geom.clips : frontClips(design.shape);
+  const shaped = (!!front && front.kind !== "straight") || ((!!geom || design.shape.kind === "wall") && clips.length > 0);
   const bulgeIn = front?.kind === "curve" ? Math.round(front.bulgeFt * 12) : 0;
-  const backBowIn = design.placement === "detached" ? Math.round(shapeBows(design.shape).back * 12) : 0;
+  const backBowIn = !geom && design.placement === "detached" ? Math.round(shapeBows(design.shape).back * 12) : 0;
   const frontAt = (x: number, y1: number) => (shaped ? frontEdgeAt(design.shape, x) : y1);
+  /** A rectangle's own cut corners at one end of its joists (given geometry), and how far a cut reaches back along a joist's line at `x`. */
+  const clipsOf = (z: Zone, back: boolean) => clips.filter((k) => !!k.back === back && Math.abs((back ? z.y0 : z.y1) - k.y) < 0.5 && (k.dir === 1 ? Math.abs(z.x0 - k.x) < 1 : Math.abs(z.x1 - k.x) < 1));
+  const cutAt = (ks: FrontClip[], x: number) => ks.reduce((m, k) => { const d = (x - k.x) * k.dir; return d >= -0.01 && d < k.c ? Math.max(m, k.c - Math.max(0, d)) : m; }, 0);
+  /** Where a rectangle's joist at `x` ends, and where it starts: the rectangle's own lines, cut back along a corner cut. */
+  const frontOf = (z: Zone, x: number) => (geom ? z.y1 - cutAt(clipsOf(z, false), x) : frontAt(x, z.y1));
+  const backOf = (z: Zone, x: number) => (geom ? z.y0 + cutAt(clipsOf(z, true), x) : z.y0);
   const groundAt = opts.groundAt ?? (() => 0);
   const W0 = Math.max(...zones.map((z) => z.x1));
   const D0 = Math.max(...zones.map((z) => z.y1));
@@ -1102,7 +1153,7 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
     const hand: HandBeams = { backIn: style === "dropped" && anyBackBeam && typeof design.framing.backOverhangFt === "number" ? Math.round(design.framing.backOverhangFt * 12) : null, lines: handLines };
     let plan: JoistPlan | null = null;
     for (const size of sizes) {
-      const p = follow ? followPlan(follow, style, size) : planJoists(zones, backs, style, size, spacingIn, group, load, design.framing.overhangFt, bulgeIn, hand);
+      const p = follow ? followPlan(follow, style, size) : planJoists(zones, backs, style, size, spacingIn, group, load, design.framing.overhangFt, bulgeIn, hand, bulgeIn + backBowIn);
       // Inside both tables beats inside the joist table alone beats neither; then the fewest middle beams.
       const rank = (q: JoistPlan) => (q.inside ? (q.beamsInside ? 2 : 1) : 0);
       if (!plan || rank(p) > rank(plan) || (rank(p) === rank(plan) && (p.dropped < plan.dropped || (p.dropped === plan.dropped && p.middle < plan.middle)))) plan = p;
@@ -1126,24 +1177,29 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
     // that frame ran square to the corner under boards cut at the angle — the joists, the front beam and a post out in
     // the cut-off triangle. Now a flush frame is cut too: the front beam stops where the cut begins, and a flush beam
     // of the same size runs along the cut itself, its outer face on the deck's edge, the joists over the cut hung on it.
-    const cornerPlans: Array<{ clip: FrontClip; frontY: number; overIn: number; behind: number; wide: number; host: MergedLine | null }> = [];
+    const cornerPlans: Array<{ clip: FrontClip; frontY: number; overIn: number; behind: number; wide: number; host: MergedLine | null; zoneId: string }> = [];
     if ((style === "dropped" || style === "flush") && clips.length) {
       for (const k of clips) {
-        const zf = plan.zones.find((q) => Math.abs(q.zone.y1 - k.y) < 0.5 && (k.dir === 1 ? Math.abs(q.zone.x0 - k.x) < 1 : Math.abs(q.zone.x1 - k.x) < 1));
+        // (A CUT AT THE JOISTS' NEAR END — a deck seen from its side, 2026-12-07 — is read as the same cut the other
+        // way round: `s` turns "toward the front" about, the beam nearest the cut is the rectangle's FIRST, and the
+        // support behind it the next one in.)
+        const s = k.back ? -1 : 1;
+        const zf = plan.zones.find((q) => Math.abs((k.back ? q.zone.y0 : q.zone.y1) - k.y) < 0.5 && (k.dir === 1 ? Math.abs(q.zone.x0 - k.x) < 1 : Math.abs(q.zone.x1 - k.x) < 1));
         if (!zf) continue;
-        const frontY = zf.beamYs[zf.beamYs.length - 1];
+        const ys = k.back ? [...zf.beamYs].reverse() : zf.beamYs;
+        const frontY = ys[ys.length - 1];
         // (A flush front beam is the deck's edge: no joist hangs past it.)
-        const overIn = style === "flush" ? 0 : k.y - frontY;
+        const overIn = style === "flush" ? 0 : s * (k.y - frontY);
         const angled = style === "flush" ? k.c >= FLUSH_CLIP_MIN_IN : k.c - overIn > CLIP_ANGLED_MIN_IN;
         // A short cut on a low deck is sawn off the front beam's end: nothing moves.
         if (style === "flush" && !angled) continue;
-        const behind = zf.beamYs.length >= 2 ? zf.beamYs[zf.beamYs.length - 2] : zf.zone.y0;
+        const behind = ys.length >= 2 ? ys[ys.length - 2] : k.back ? zf.zone.y1 : zf.zone.y0;
         let host: MergedLine | null = null;
         for (const line of lines) {
           const atEnd = k.dir === 1 ? Math.abs(line.x0 - k.x) < 1 : Math.abs(line.x1 - k.x) < 1;
-          if (!atEnd || line.y >= k.y) continue;
+          if (!atEnd || s * (line.y - k.y) >= 0) continue;
           // (To the beam's OUTER face: its own half-thickness is past its line.)
-          const excess = k.c - (k.y - line.y) + CLIP_BEAM_HALF_IN;
+          const excess = k.c - s * (k.y - line.y) + CLIP_BEAM_HALF_IN;
           if (excess <= 0) continue;
           const isFront = Math.abs(line.y - frontY) < 0.5;
           const cut = isFront && angled ? k.c : excess + (angled ? overIn + CLIP_BEAM_CLEAR_IN : CLIP_BEAM_INSET_IN);
@@ -1156,7 +1212,7 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
           line.segs = line.segs.filter((sg) => sg.x1 - sg.x0 > 0.5);
           if (isFront && angled) host = line;
         }
-        if (angled) cornerPlans.push({ clip: k, frontY, overIn, behind, wide: zf.zone.x1 - zf.zone.x0, host });
+        if (angled) cornerPlans.push({ clip: k, frontY, overIn, behind, wide: zf.zone.x1 - zf.zone.x0, host, zoneId: zf.zone.id });
       }
       // A beam the cuts left less than 2 ft of is no beam: the angled beams stand on posts of their own there.
       const gone = new Set(lines.filter((l) => l.x1 - l.x0 < CLIP_BEAM_MIN_IN || !l.segs.length));
@@ -1344,37 +1400,56 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
     const cornerEnds: Array<{ cb: CornerBeam; hostAt: "left" | "right" | null }> = [];
     cornerPlans.forEach((cp, n) => {
       const k = cp.clip;
+      // (A cut at the joists' near end: figured as a front cut with y turned about — `s` — and laid back the same way.)
+      const s = k.back ? -1 : 1;
+      const kY = s * k.y;
+      const cpFrontY = s * cp.frontY;
+      const cpBehind = s * cp.behind;
       const hostBeam = cp.host ? beams.find((b) => Math.abs(b.lineY - cp.host!.y) < 0.5 && Math.abs(b.x0 - cp.host!.x0) < 0.5 && Math.abs(b.x1 - cp.host!.x1) < 0.5) ?? null : null;
       const spec = hostBeam?.spec ?? beamSpec(beamChoices[Math.min(1, beamChoices.length - 1)]);
       // From J, where the cut begins on the front beam's line, toward the deck's side — the joists over it hang the same
       // overhang past it as past the front beam.
       // (A cut as wide as its whole part: the front end stands a post's inset inside the part's far side, not on it.)
       const start = Math.max(0, k.c - Math.max(CORNER_POST_IN_IN, cp.wide - CORNER_POST_IN_IN));
-      const reach = Math.min(k.c - CORNER_POST_IN_IN, cp.frontY - (cp.behind + 12)) - start;
+      let reach = Math.min(k.c - CORNER_POST_IN_IN, cpFrontY - (cpBehind + 12)) - start;
+      // TWO CUTS THAT FACE EACH OTHER (given geometry, 2026-12-07 — a pointed front seen from its side: one cut at
+      // each end of the joists, both on the deck's far edge). Their angled beams run toward each other: each stops
+      // where the two meet, and they stand on one post there — run on, each would end in the other's cut-off corner.
+      if (geom && style !== "flush") {
+        const opp = cornerPlans.find((o) => o !== cp && o.zoneId === cp.zoneId && o.clip.dir === k.dir && Math.abs(o.clip.x - k.x) < 1 && !!o.clip.back !== !!k.back);
+        if (opp) {
+          const startO = Math.max(0, opp.clip.c - Math.max(CORNER_POST_IN_IN, opp.wide - CORNER_POST_IN_IN));
+          const jx = k.x + k.dir * (k.c - start);
+          const jxO = opp.clip.x + opp.clip.dir * (opp.clip.c - startO);
+          const jy = cp.frontY - s * start;
+          const jyO = opp.frontY + s * startO;
+          reach = Math.min(reach, (s * (jy - jyO) - k.dir * (jxO - jx)) / 2);
+        }
+      }
       if (!(reach > 12)) return;
       const maxSpanIn = hostBeam ? hostBeam.maxSpanIn : 0;
-      const areaSqFt = Math.round(((k.c * ((cp.frontY - k.c / 2 - cp.behind) / 2 + cp.overIn)) / 144) * 10) / 10;
+      const areaSqFt = Math.round(((k.c * ((cpFrontY - k.c / 2 - cpBehind) / 2 + cp.overIn)) / 144) * 10) / 10;
       if (style === "flush") {
         // Along the cut itself: its centre line half its thickness in from the edge (a 45° line moved in by t/2 drops
         // t/√2), from the front beam's line to a post a few inches in from the deck's side, and on past that post to
         // the side. Its top level with the joists'.
         const t = spec.thickIn;
-        const lineY = (x: number) => k.y - k.c + k.dir * (x - k.x) - t / Math.SQRT2;
-        const J = { x: k.x + k.dir * (k.c - (k.y - cp.frontY) + t / Math.SQRT2 - start), y: cp.frontY - start };
+        const lineY = (x: number) => kY - k.c + k.dir * (x - k.x) - t / Math.SQRT2;
+        const J = { x: k.x + k.dir * (k.c - (kY - cpFrontY) + t / Math.SQRT2 - start), y: cpFrontY - start };
         const xK = k.x + k.dir * CORNER_POST_IN_IN;
         const K = { x: xK, y: lineY(xK) };
         const run = Math.abs(J.x - K.x);
-        if (!(run > 12) || K.y < cp.behind + 12) return;
-        const cb: CornerBeam = { id: `c${n + 1}`, x0: J.x, y0: J.y, x1: K.x, y1: K.y, spec, lengthIn: run * Math.SQRT2, maxSpanIn, bottomIn: joistTopIn - spec.depthIn, hostBeamId: hostBeam?.id ?? null, areaSqFt, clip: k, overIn: 0, behindY: cp.behind, flush: true, pastIn: Math.max(0, (CORNER_POST_IN_IN - t / (2 * Math.SQRT2)) * Math.SQRT2) };
+        if (!(run > 12) || K.y < cpBehind + 12) return;
+        const cb: CornerBeam = { id: `c${n + 1}`, x0: J.x, y0: s * J.y, x1: K.x, y1: s * K.y, spec, lengthIn: run * Math.SQRT2, maxSpanIn, bottomIn: joistTopIn - spec.depthIn, hostBeamId: hostBeam?.id ?? null, areaSqFt, clip: k, overIn: 0, behindY: cp.behind, flush: true, pastIn: Math.max(0, (CORNER_POST_IN_IN - t / (2 * Math.SQRT2)) * Math.SQRT2) };
         cornerBeams.push(cb);
         cornerEnds.push({ cb, hostAt: hostBeam ? (k.dir === 1 ? "left" : "right") : null });
         return;
       }
-      const J = { x: k.x + k.dir * (k.c - start), y: cp.frontY - start };
+      const J = { x: k.x + k.dir * (k.c - start), y: cpFrontY - start };
       const K = { x: J.x - k.dir * reach, y: J.y - reach };
       const lengthIn = reach * Math.SQRT2;
       const topIn = joistBottomIn;
-      const cb: CornerBeam = { id: `c${n + 1}`, x0: J.x, y0: J.y, x1: K.x, y1: K.y, spec, lengthIn, maxSpanIn, bottomIn: topIn - spec.depthIn, hostBeamId: hostBeam?.id ?? null, areaSqFt, clip: k, overIn: cp.overIn, behindY: cp.behind };
+      const cb: CornerBeam = { id: `c${n + 1}`, x0: J.x, y0: s * J.y, x1: K.x, y1: s * K.y, spec, lengthIn, maxSpanIn, bottomIn: topIn - spec.depthIn, hostBeamId: hostBeam?.id ?? null, areaSqFt, clip: k, overIn: cp.overIn, behindY: cp.behind };
       cornerBeams.push(cb);
       cornerEnds.push({ cb, hostAt: hostBeam ? (k.dir === 1 ? "left" : "right") : null });
     });
@@ -1506,23 +1581,33 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
     // Joist positions: one at each side of the outline, the rest on the
     // spacing from the left side. A doubled outside joist gets a sister.
     const joists: JoistLine[] = [];
-    const sideXs: Array<{ x: number; exposed: boolean; inward: 1 | -1 }> = [];
+    const sideXs: Array<{ x: number; exposed: boolean; inward: 1 | -1; y0: number; y1: number }> = [];
     for (const e of edges) {
       if (e.side !== "left" && e.side !== "right") continue;
       const inward = e.side === "left" ? 1 : -1;
       const x = e.x0 + inward * (THICK_2X_IN / 2);
-      const seen = sideXs.find((s) => Math.abs(s.x - x) < 0.01);
+      // (Given geometry: each stretch of edge on its own — two on one line may lie beside two rectangles.)
+      const seen = geom ? undefined : sideXs.find((s) => Math.abs(s.x - x) < 0.01);
       if (seen) seen.exposed = seen.exposed || !e.house;
-      else sideXs.push({ x, exposed: !e.house, inward });
+      else sideXs.push({ x, exposed: !e.house, inward, y0: Math.min(e.y0, e.y1), y1: Math.max(e.y0, e.y1) });
     }
     for (const s of sideXs) {
-      const zone = zoneAt(zones, s.x);
+      // (…the rectangle beside this stretch of edge, where two share its x.)
+      const zone = geom ? zones.find((z) => s.x > z.x0 && s.x < z.x1 && Math.min(z.y1, s.y1) - Math.max(z.y0, s.y0) > 0.5) : zoneAt(zones, s.x);
       if (!zone) continue;
+      if (geom && joists.some((j) => j.zoneId === zone.id && Math.abs(j.x - s.x) < 0.01)) continue;
       joists.push({ x: s.x, zoneId: zone.id, edge: true, sister: false });
       if (design.framing.doubleRim && s.exposed) joists.push({ x: s.x + s.inward * THICK_2X_IN, zoneId: zone.id, edge: true, sister: true });
     }
     const width = Math.max(...zones.map((z) => z.x1));
-    for (let x = spacingIn; x < width; x += spacingIn) {
+    // (Given geometry: from the outline's own first line — a part that reaches back behind the house line starts
+    // before 0 — and a line for EVERY rectangle that x crosses.)
+    const firstX = geom ? Math.min(...zones.map((z) => z.x0)) : 0;
+    for (let x = firstX + spacingIn; x < width; x += spacingIn) {
+      if (geom) {
+        for (const zone of zones) if (x > zone.x0 && x < zone.x1 && !joists.some((j) => j.zoneId === zone.id && Math.abs(j.x - x) < 3)) joists.push({ x, zoneId: zone.id, edge: false, sister: false });
+        continue;
+      }
       if (joists.some((j) => Math.abs(j.x - x) < 3)) continue;
       const zone = zoneAt(zones, x);
       if (zone) joists.push({ x, zoneId: zone.id, edge: false, sister: false });
@@ -1536,6 +1621,13 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
       for (const j of [...joists]) {
         if (j.sister || j.x < spaR.x0 - 1 || j.x > spaR.x1 + 1) continue;
         const sx = j.x + THICK_2X_IN <= width - 1 ? j.x + THICK_2X_IN : j.x - THICK_2X_IN;
+        if (geom) {
+          // (Its own rectangle's, and only one the tub really stands over.)
+          const own = zones.find((z) => z.id === j.zoneId);
+          if (!own || !(sx > own.x0 && sx < own.x1) || !(Math.min(own.y1, spaR.y1) - Math.max(own.y0, spaR.y0) > 0)) continue;
+          if (!joists.some((o) => o.zoneId === own.id && Math.abs(o.x - sx) < 1)) joists.push({ x: sx, zoneId: own.id, edge: false, sister: true });
+          continue;
+        }
         if (joists.some((o) => Math.abs(o.x - sx) < 1)) continue;
         const zone = zoneAt(zones, sx);
         if (zone) joists.push({ x: sx, zoneId: zone.id, edge: false, sister: true });
@@ -1561,19 +1653,25 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
       // (A free deck's bowed back — 2026-11-15: each joist runs on past the back beam to the arc.)
       const backBowed = backBowIn > 0 && zf.back === "beam" && style === "dropped";
       /** A flush angled beam this joist hangs on: over a corner cut of this zone, on a low deck (2026-11-21). */
-      const flushCorner = (x: number) =>
-        style === "flush" ? cornerBeams.find((cb) => cb.flush && (cb.clip.dir === 1 ? x < cb.clip.x + cb.clip.c - 0.01 && x >= cb.clip.x - 0.01 : x > cb.clip.x - cb.clip.c + 0.01 && x <= cb.clip.x + 0.01) && x >= z.x0 - 0.01 && x <= z.x1 + 0.01) ?? null : null;
+      // (Given geometry: this rectangle's own cut, at this end of its joists — `back`: their near end.)
+      const flushCorner = (x: number, back = false) =>
+        style === "flush"
+          ? cornerBeams.find((cb) => cb.flush && (cb.clip.dir === 1 ? x < cb.clip.x + cb.clip.c - 0.01 && x >= cb.clip.x - 0.01 : x > cb.clip.x - cb.clip.c + 0.01 && x <= cb.clip.x + 0.01) && x >= z.x0 - 0.01 && x <= z.x1 + 0.01 && (!geom || (!!cb.clip.back === back && Math.abs(cb.clip.y - (back ? z.y0 : z.y1)) < 0.5))) ?? null
+          : null;
       for (const j of mine) {
         // A shaped front cuts each joist to the arc or the clip (a rim's thickness back from it); on a low deck, a
         // joist over a corner cut ends at the flush angled beam's inner face (its outer face on the edge).
         const fc = flushCorner(j.x);
-        const fcEnd = fc ? frontAt(j.x, z.y1) - fc.spec.thickIn * Math.SQRT2 : null;
-        const end = shaped && style === "dropped" ? frontAt(j.x, z.y1) - frontRim : fcEnd !== null ? Math.min(endStraight, fcEnd) : endStraight;
-        const start = backBowed ? start0 - sideBowAt(design.shape, "back", j.x) : start0;
+        const fcEnd = fc ? frontOf(z, j.x) - fc.spec.thickIn * Math.SQRT2 : null;
+        const end = shaped && style === "dropped" ? frontOf(z, j.x) - frontRim : fcEnd !== null ? Math.min(endStraight, fcEnd) : endStraight;
+        // …and a cut at the joists' NEAR end (a deck seen from its side) does the same to where each one starts.
+        const fcB = geom ? flushCorner(j.x, true) : null;
+        const fcStart = fcB ? backOf(z, j.x) + fcB.spec.thickIn * Math.SQRT2 : null;
+        const start = backBowed ? start0 - sideBowAt(design.shape, "back", j.x) : !geom ? start0 : shaped && style === "dropped" ? backOf(z, j.x) + backRim : fcStart !== null ? Math.max(start0, fcStart) : start0;
         // Where this joist is cut: at every flush middle beam; over a dropped one only when it is longer than stock.
         let cuts: Array<[number, number]>;
         // (…at a flush middle beam only where it runs: one a corner cut stopped short carries nothing past its end.)
-        const crossed = style === "flush" ? middleBeams.filter((b) => j.x >= b.x0 - 0.5 && j.x <= b.x1 + 0.5 && b.y + b.spec.thickIn / 2 < end) : middleBeams;
+        const crossed = style === "flush" ? middleBeams.filter((b) => j.x >= b.x0 - 0.5 && j.x <= b.x1 + 0.5 && b.y + b.spec.thickIn / 2 < end && (!geom || b.y - b.spec.thickIn / 2 > start)) : middleBeams;
         if (style === "flush") {
           cuts = [];
           let at = start;
@@ -1598,10 +1696,15 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
         if (style === "flush") {
           // The end on a flush angled beam takes a 45° skewed hanger; every other end a square one.
           const onCorner = fcEnd !== null && fcEnd < endStraight;
-          hang((backBeam ? 1 : 0) + (onCorner ? 0 : 1) + 2 * crossed.length);
+          const onCornerBack = fcStart !== null && fcStart > start0;
+          hang((backBeam && !onCornerBack ? 1 : 0) + (onCorner ? 0 : 1) + 2 * crossed.length);
           if (onCorner && fc && fcEnd !== null) {
             hardware.skewHangers += 1;
             skewAt.push({ x: j.x, y: fcEnd, dir: fc.clip.dir });
+          }
+          if (onCornerBack && fcB && fcStart !== null) {
+            hardware.skewHangers += 1;
+            skewAt.push({ x: j.x, y: fcStart, dir: fcB.clip.dir, back: true });
           }
         }
         else {
@@ -1627,15 +1730,42 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
       // Rim boards across the joist ends (a flush beam is its own rim).
       if (style === "dropped") {
         const joistXs = mine.map((j) => j.x);
-        const rim = (yFace: number, plies: number, dir: 1 | -1) => {
+        const rim = (yFace: number, plies: number, dir: 1 | -1, xa = z.x0, xb = z.x1) => {
           for (let p = 0; p < plies; p++) {
-            for (const [u, v] of splitRun(z.x0, z.x1, joistXs)) {
+            for (const [u, v] of splitRun(xa, xb, joistXs)) {
               sticks.push({ role: "rim", nominal: joistSize, lengthIn: v - u, cx: (u + v) / 2, cy: yFace + dir * (p + 0.5) * THICK_2X_IN, cz: joistBottomIn + joistDepth / 2, sx: v - u, sy: THICK_2X_IN, sz: joistDepth, ground: joistGround, of: z.id });
             }
           }
           hardware.rimScrews += 3 * mine.length;
         };
-        if (shaped) {
+        if (geom && shaped) {
+          // GIVEN GEOMETRY WITH CUT CORNERS (2026-12-07): at each end of the joists, the straight rim between this
+          // rectangle's own cuts, and a piece along each cut — laid inside the edge, as the pieces below are.
+          for (const back of [false, true]) {
+            const ks = clipsOf(z, back);
+            const plies = rimPlies(back ? backExposed : frontExposed);
+            const cutL = ks.filter((k) => k.dir === 1).reduce((m, k) => Math.max(m, k.c), 0);
+            const cutR = ks.filter((k) => k.dir === -1).reduce((m, k) => Math.max(m, k.c), 0);
+            if (z.x1 - cutR - (z.x0 + cutL) > 1) rim(back ? z.y0 : z.y1, plies, back ? 1 : -1, z.x0 + cutL, z.x1 - cutR);
+            else hardware.rimScrews += 3 * mine.length;
+            for (const k of ks) {
+              const ax = k.x + k.dir * k.c;
+              const by = k.y + (back ? 1 : -1) * k.c;
+              const len = k.c * Math.SQRT2;
+              const ux = (k.x - ax) / len;
+              const uy = (by - k.y) / len;
+              const mx = (ax + k.x) / 2;
+              const my = (k.y + by) / 2;
+              // (Into the deck: away from the corner that was cut off.)
+              const inX = (mx - k.x) / (k.c / Math.SQRT2);
+              const inY = (my - k.y) / (k.c / Math.SQRT2);
+              for (let p = 0; p < plies; p++) {
+                const off = (p + 0.5) * THICK_2X_IN;
+                sticks.push({ role: "rim", nominal: joistSize, lengthIn: len, cx: mx + inX * off, cy: my + inY * off, cz: joistBottomIn + joistDepth / 2, sx: len, sy: THICK_2X_IN, sz: joistDepth, ground: joistGround, of: z.id, yaw: Math.atan2(uy, ux) });
+              }
+            }
+          }
+        } else if (shaped) {
           // The front rim follows the outline: short straight pieces along a clip or around the bow (bent plies), laid
           // INSIDE it, against the joist ends cut a rim's thickness back (2026-10-11). The ring runs counter-clockwise in
           // plan, so the deck is on each edge's left (lib/deck/ringEdges): the plies were laid outside the outline — the
@@ -1670,7 +1800,7 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
           }
           hardware.rimScrews += 3 * mine.length;
         } else rim(z.y1, rimPlies(frontExposed), -1);
-        if (zf.back === "beam" && !backBowed) rim(z.y0, rimPlies(backExposed), 1);
+        if (zf.back === "beam" && !backBowed && !(geom && shaped)) rim(z.y0, rimPlies(backExposed), 1);
       }
     }
 
@@ -1777,7 +1907,8 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
         for (let i = 0; i + 1 < xs.length; i++) {
           const gap = xs[i + 1] - xs[i] - THICK_2X_IN;
           if (gap < 3) continue;
-          if (shaped && row.y > Math.min(frontAt(xs[i], z.y1), frontAt(xs[i + 1], z.y1)) - 2) continue;
+          if (shaped && row.y > Math.min(frontOf(z, xs[i]), frontOf(z, xs[i + 1])) - 2) continue;
+          if (geom && shaped && row.y < Math.max(backOf(z, xs[i]), backOf(z, xs[i + 1])) + 2) continue;
           pieces += 1;
           sticks.push({ role: "blocking", nominal: joistSize, lengthIn: gap, cx: (xs[i] + xs[i + 1]) / 2, cy: row.y, cz: joistBottomIn + joistDepth / 2, sx: gap, sy: THICK_2X_IN, sz: joistDepth, ground: joistGround, of: z.id });
         }
@@ -1813,7 +1944,8 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
             // outside joist at the deck's edge, legs equal so it stays at 45° — and only where the joists reach past
             // the beam far enough for a real leg (owner, 2026-10-10: a brace that ends in the air "looks disconnected").
             const out: 1 | -1 = b.role === "front" ? 1 : -1;
-            const edgeY = out === 1 ? Math.max(...zones.map((zn) => zn.y1)) : Math.min(...zones.map((zn) => zn.y0));
+            const own = geom ? zones.filter((zn) => b.zoneIds.includes(zn.id)) : zones;
+            const edgeY = out === 1 ? Math.max(...own.map((zn) => zn.y1)) : Math.min(...own.map((zn) => zn.y0));
             const leg = Math.min(BRACE_LEG_IN, Math.abs(edgeY - p.y));
             if (leg >= 12 && bracesOff.has(deckBraceKey(b.id, k, "y"))) bracesLeftOut += 1;
             else if (leg >= 12) {
@@ -1922,7 +2054,7 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
       load,
       zones: plan.zones,
       edges,
-      areaSqFt: shapeAreaSqFt(design.shape),
+      areaSqFt: geom ? geom.areaSqFt : shapeAreaSqFt(design.shape),
       openEdgeFt: edges.filter((e) => !e.house).reduce((a, e) => a + e.lengthIn, 0) / 12,
       houseEdgeFt: edges.filter((e) => e.house).reduce((a, e) => a + e.lengthIn, 0) / 12,
       joistSize,
@@ -1958,6 +2090,7 @@ function frameOf(design: DeckDesign, opts: BuildOptions): DeckFrame {
       groundLowIn,
       flags: { tooLow, droppedDoesNotFit, joistBeyondTable: !plan.inside, beamBeyondTable: beyond },
       bracesLeftOut,
+      ...(geom ? { geom } : {}),
     };
   };
 

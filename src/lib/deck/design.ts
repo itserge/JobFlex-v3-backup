@@ -517,6 +517,13 @@ export interface LowerLevel {
   shape?: DeckShape;
   /** …and where its left end stands along the house, ft from the main deck's left end (− = farther left). */
   offsetFt?: number;
+  /**
+   * WHICH WAY ITS OWN JOISTS RUN (2026-12-07 — the owner: "separately you can change the lower deck direction and
+   * upper deck direction"). Its own answer, apart from the main deck's `framing.joistsRun`; absent = out from the
+   * house, as every lower deck was. A double deck's lower floor hangs on the upper deck's beam lines and posts while
+   * both run the same way; turned the other way it stands on beams and posts of its own (lib/deck/structure).
+   */
+  joistsRun?: "along";
 }
 /** `storeyIn`: the least from one deck's boards up to the other's for a double deck to be one — room to stand under the upper deck's frame. */
 export const LOWER_LIMITS = { widthFt: { min: 4, max: 60 }, depthFt: { min: 4, max: 30 }, dropIn: { min: 4, max: 96 }, heightIn: { min: 6, max: 144 }, storeyIn: 90 } as const;
@@ -714,8 +721,8 @@ export interface DeckDesign {
      * needs it"). "out": out from the house, the boards along it — what every deck was. "along": ALONG the house — the
      * beams then run out from the house on posts of their own, nothing hangs on the house (the code's ledger tables
      * are printed for joists, not for beams), and the boards turn with the joists and run out from the house. Framed
-     * by the same tables either way (lib/deck/frame). Only where the deck can be turned (joistTurn below); anywhere
-     * else the deck is framed "out" and the studio says why.
+     * by the same tables either way (lib/deck/frame), on any outline (2026-12-07: an L, a deck in parts, cut corners,
+     * a bow — lib/deck/turned). A second deck has its own answer (`lower.joistsRun`).
      */
     joistsRun: JoistsRun;
   };
@@ -1203,6 +1210,12 @@ export interface FrontClip {
   y: number;
   dir: 1 | -1;
   c: number;
+  /**
+   * The cut is at the joists' NEAR end, not their far one (2026-12-07): only on a deck seen from its side, where the
+   * joists run along the house and a corner of the real front lies at one END of them or the other (lib/deck/turned).
+   * The corner is then on its rectangle's back line and the cut runs back from it toward the front (+y).
+   */
+  back?: true;
 }
 /** Every corner of the front that is cut at an angle — a rectangle's two clipped corners, or each part's own. */
 export function frontClips(shape: DeckShape): FrontClip[] {
@@ -1767,6 +1780,8 @@ function normalizeLower(raw: unknown, shape: DeckShape, heightIn: number): Lower
   const d = defaultLowerLevel();
   const r = obj(raw);
   const lowerHeightIn = Math.round(clamp(num(r.heightIn, d.heightIn), LOWER_LIMITS.heightIn.min, LOWER_LIMITS.heightIn.max));
+  // (Its own joists along the house — 2026-12-07; anything else reads as out from it.)
+  const along = r.joistsRun === "along" ? { joistsRun: "along" as const } : {};
   // A DOUBLE DECK: the main deck's own outline, under it. It is kept as asked even where the two heights leave no
   // storey between them — hasLowerLevel then says no and the checks say why, with the way to make room.
   if (r.place === "under") {
@@ -1776,7 +1791,7 @@ function normalizeLower(raw: unknown, shape: DeckShape, heightIn: number): Lower
     const offsetFt = own ? Math.round(clamp(num(r.offsetFt, 0), -(own.widthFt - 4), shape.widthFt - 4) * 2) / 2 : 0;
     const same = !own || (offsetFt === 0 && JSON.stringify(own) === JSON.stringify(shape));
     const outline = same ? shape : own;
-    return { on: r.on === true, place: "under", widthFt: outline.widthFt, depthFt: outline.depthFt, dropIn: Math.max(0, heightIn - lowerHeightIn), align: "left", heightIn: lowerHeightIn, ...(same ? {} : { shape: own, offsetFt }) };
+    return { on: r.on === true, place: "under", widthFt: outline.widthFt, depthFt: outline.depthFt, dropIn: Math.max(0, heightIn - lowerHeightIn), align: "left", heightIn: lowerHeightIn, ...(same ? {} : { shape: own, offsetFt }), ...along };
   }
   const front = shape.kind === "rect" ? shape.front : undefined;
   const on = r.on === true && shape.kind !== "L" && heightIn > LOWER_LIMITS.dropIn.min + 4 && front?.kind !== "curve";
@@ -1791,6 +1806,7 @@ function normalizeLower(raw: unknown, shape: DeckShape, heightIn: number): Lower
     dropIn: Math.round(clamp(num(r.dropIn, d.dropIn), LOWER_LIMITS.dropIn.min, maxDrop) * 4) / 4,
     align: oneOf(r.align, ["left", "centre", "right"] as const, d.align),
     heightIn: lowerHeightIn,
+    ...along,
   };
 }
 
@@ -1839,30 +1855,21 @@ export function isDoubleDeck(design: DeckDesign): boolean {
 
 /**
  * CAN THIS DECK'S JOISTS RUN ALONG THE HOUSE, AND DO THEY (2026-12-03; `framing.joistsRun`)? A deck is turned by
- * framing it as the same rectangle seen from its side (lib/deck/frame), so it can be turned where that side view is
- * a deck the engine frames: ONE plain rectangle on one level. A front that is bowed or cut at its corners, an L, a
- * deck set part by part along the wall or run past the house's corner, a lower level or a double deck all lean on
- * which side the house is — those keep their joists out from the house, and `why` says so in the studio's words.
+ * framing it as the same outline seen from its side (lib/deck/frame, lib/deck/turned). It was one plain rectangle on
+ * one level only; since 2026-12-07 (the owner: "make sure the direction can change on any shape, anywhere") EVERY deck
+ * turns — an L, a deck set part by part along the wall or run round the house's corner, cut corners, a bowed front or
+ * side — and a second deck keeps its own answer (`lowerJoistsAlong`). Only where there is no deck frame at all (a
+ * gazebo on a slab) is there nothing to turn, and `why` says so in the studio's words.
  * `asked`: the design asks for joists along the house. `on`: it asks and can — the frame IS turned.
  */
 export function joistTurn(design: DeckDesign): { asked: boolean; can: boolean; on: boolean; why: string | null } {
   const asked = design.framing.joistsRun === "along";
-  const s = design.shape;
-  const bows = shapeBows(s);
-  const why = !hasDeck(design)
-    ? "There is no deck frame here: this stands on a slab or on footings."
-    : s.kind === "L"
-      ? "An L-shaped deck is framed leg by leg out from the house."
-      : s.kind === "wall"
-        ? "A deck set part by part along the wall is framed part by part, out from the house."
-        : s.front && s.front.kind !== "straight"
-          ? "A bowed front or cut corners are carried by joists that run out to them."
-          : bows.left > 0 || bows.right > 0 || bows.back > 0
-            ? "A bowed side is carried by joists that run out from the house."
-            : design.lower.on
-              ? "A lower level or a double deck is framed on the main deck's own lines, out from the house."
-              : null;
+  const why = !hasDeck(design) ? "There is no deck frame here: this stands on a slab or on footings." : null;
   return { asked, can: why === null, on: asked && why === null, why };
+}
+/** The second deck's own joists run along the house (a lower level in front, or a double deck's lower floor). */
+export function lowerJoistsAlong(design: DeckDesign): boolean {
+  return hasLowerLevel(design) && design.lower.joistsRun === "along";
 }
 
 /* ------------------------------------------------------------------ */
