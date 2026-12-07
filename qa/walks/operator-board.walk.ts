@@ -401,7 +401,49 @@ async function main() {
     check("…once", (await page.locator(`${ROOT} [data-opb-cards] [data-opb-task]`).filter({ has: page.locator(".opb-card-t", { hasText: "How many proposals are waiting" }) }).count()) === 1);
     await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "off", undefined, { timeout: 30_000 }).catch(() => {});
     await shot(page, "16-spoken");
+    // FAST (2026-12-07, the owner: "it is very slow not instant"). A second tap sends what was heard at once — it
+    // does not wait for the voice to stop (the recording goes on for six seconds).
+    await fake({ reset: true, text: "Which jobs are losing money?", pieceMs: 30 });
+    const told = page.waitForRequest((r) => r.url().includes("/api/assistant/turn") && r.method() === "POST" && /"trace"/.test(r.postData() ?? "") && /"client"/.test(r.postData() ?? ""), { timeout: 40_000 }).catch(() => null);
+    await mic.click();
+    await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "listening" && document.querySelector(".jf-opb")?.hasAttribute("data-opb-voiced"), undefined, { timeout: 20_000 }).catch(() => {});
+    const tappedAt = Date.now();
+    await mic.click();
+    const early = await card(page, "Which jobs are losing money").waitFor({ timeout: 4_000 }).then(() => true).catch(() => false);
+    check("a second tap sends what was heard at once", early, `${Date.now() - tappedAt} ms · ${await words(page, `${ROOT} [data-opb-dock]`)}`);
+    await settled(page, "Which jobs are losing money", 60_000).catch(() => null);
+    check("…and the ears are off with it: nothing goes on listening", (await page.waitForFunction(() => ["off", "speaking"].includes(document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") ?? ""), undefined, { timeout: 15_000 }).then(() => true).catch(() => false)));
+    // A slower tap (the finger down long enough for the microphone to be on already): it goes on listening on the
+    // same microphone, and what was said is asked once.
+    await settled(page, "Which jobs are losing money", 60_000).catch(() => null);
+    await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "off", undefined, { timeout: 30_000 }).catch(() => {});
+    await fake({ reset: true, text: "What reminders do I have?", pieceMs: 30 });
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(170);
+    await page.mouse.up();
+    const slow = await settled(page, "What reminders do I have", 60_000).catch(() => null);
+    check("a slower tap listens too, and what was said is asked once", slow !== null && (await page.locator(`${ROOT} [data-opb-cards] [data-opb-task]`).filter({ has: page.locator(".opb-card-t", { hasText: "What reminders do I have" }) }).count()) === 1, await states(page));
+    const sent = await told;
+    const client = sent ? ((JSON.parse(sent.postData() ?? "{}") as { client?: Record<string, unknown> }).client ?? null) : null;
+    check("the page tells the server its own times for the request — numbers only", client !== null && typeof client.answeredMs === "number" && Object.values(client).every((v) => v === null || typeof v === "number"), client);
   } else console.log("skip talk (no QA_VOICE_WAV)");
+
+  // ── said, not asked: a hello and a job with no job in it are answered at once, with no model ──
+  await fake({ reset: true, pieceMs: 40 });
+  await page.locator(`${ROOT} [data-opb-tab='tasks']`).click();
+  await quiet(page).catch(() => {});
+  const chats0 = ((await fake()) as { chats: unknown[] }).chats.length;
+  await type(page, "Can you do a proposal?");
+  const jobCard = await settled(page, "Can you do a proposal");
+  check("'can you do a proposal?' is asked what job at once", (await jobCard.getAttribute("data-state")) === "done" && /What's the job/.test(await jobCard.innerText()), await jobCard.innerText());
+  await type(page, "Are you here?");
+  const here = await settled(page, "Are you here");
+  check("'are you here?' is answered at once — with the question still open, so the thread is not lost", /I'm here\. What's the job, and about how big/.test((await here.innerText()).replace(/\s+/g, " ")), await here.innerText());
+  check("…neither asked the model", ((await fake()) as { chats: unknown[] }).chats.length === chats0, ((await fake()) as { chats: unknown[] }).chats.length - chats0);
+  await type(page, "Hey, what's up?");
+  const up = await settled(page, "what's up");
+  check("'what's up' is the Today list, from the look-up itself", (await up.getAttribute("data-state")) === "done" && ((await fake()) as { chats: unknown[] }).chats.length === chats0 && (await up.locator(".opb-card-f").innerText()).trim().length > 8, await up.innerText());
 
   // ── on a phone the AI Operator IS this screen, for those who have it ──
   await page.goto(`${BASE}/mobile-assistant-v1`, NAV);
