@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { actorForSession } from "@/lib/assistant/actor";
 import { approve, callOff, handleTurn, readFeed } from "@/lib/assistant/engine";
-import { SPEECH_LANGS, type AssistantFeed, type FeedAction, type SpeechLang } from "@/lib/assistant/shared";
+import { SPEECH_LANGS, packMeta, type AssistantFeed, type FeedAction, type SpeechLang } from "@/lib/assistant/shared";
 import type { AssistantPrefs } from "@/lib/assistant/prefs";
 import type { OperatorEngine, TurnSpeed } from "@/lib/assistant/words";
 import { span, traceFacts, withTrace } from "@/lib/assistant/trace";
@@ -16,7 +16,8 @@ import { db } from "@/lib/db";
 export type AskResult = { ok: true; reply: string; feed: AssistantFeed; running?: string | null; speed?: TurnSpeed | null } | { ok: false; error: string };
 
 const askInput = z.object({ text: z.string().trim().min(1).max(1200), spoken: z.boolean().optional() });
-const answerInput = z.object({ actionId: z.string().min(1).max(64), answer: z.enum(["yes", "no"]), pin: z.string().regex(/^\d{4}$/).optional() });
+// `many` (2026-12-07): answered on the Operator's board, where other read-backs may wait beside this one (lib/assistant/many).
+const answerInput = z.object({ actionId: z.string().min(1).max(64), answer: z.enum(["yes", "no"]), pin: z.string().regex(/^\d{4}$/).optional(), many: z.boolean().optional() });
 
 export async function askAssistant(raw: unknown): Promise<AskResult> {
   const parsed = askInput.safeParse(raw);
@@ -42,13 +43,15 @@ export async function answerAssistant(raw: unknown): Promise<AskResult> {
     const actor = await span("auth", actorForSession());
     traceFacts({ organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, kind: "quick" });
     const { actionId, answer, pin } = parsed.data;
-    const keep = (direction: "IN" | "OUT", body: string) =>
-      db.assistantMessage.create({ data: { organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, direction, body } });
+    const keep = (direction: "IN" | "OUT", body: string, meta: string | null = null) =>
+      db.assistantMessage.create({ data: { organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, direction, body, ...(meta ? { metaJson: meta } : {}) }, select: { id: true } });
     // The PIN itself is never kept in the conversation.
-    await span("start", keep("IN", answer === "yes" ? (pin ? "Do it (with PIN)" : "Do it") : "Cancel"));
+    const [tap, many] = await span("start", Promise.all([keep("IN", answer === "yes" ? (pin ? "Do it (with PIN)" : "Do it") : "Cancel"), parsed.data.many ? import("@/lib/assistant/open").then((m) => m.operatorAppFor(actor.userId)) : false]));
     const stopped = answer === "yes" ? 0 : await span("tool:cancel", callOff(actor, actionId));
-    const reply = answer === "yes" ? await span("tool:approve", approve(actor, actionId, new Date(), pin ?? null)) : stopped > 1 ? "OK — I won't do any of it." : stopped ? "OK — I won't do it." : "That's no longer waiting.";
-    await span("keep", keep("OUT", reply));
+    const reply = answer === "yes" ? await span("tool:approve", approve(actor, actionId, new Date(), pin ?? null, { many })) : stopped > 1 ? "OK — I won't do any of it." : stopped ? "OK — I won't do it." : "That's no longer waiting.";
+    // The reply names the tap it answers and the change it was on (shared MessageMeta `re`, `about`): other requests
+    // may be answered around it, and other read-backs may wait beside that one.
+    await span("keep", keep("OUT", reply, packMeta({ re: tap.id, about: actionId })));
     return { ok: true, reply, feed: await span("feed", readFeed(actor)) };
   });
 }

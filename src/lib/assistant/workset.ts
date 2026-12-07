@@ -68,24 +68,44 @@ export async function recallWorkset(actor: AssistantActor): Promise<WorkItem[]> 
 
 // ── the chain: several changes, one yes ───────────────────────────────────────
 
-export async function setChain(actor: AssistantActor, ids: readonly string[]): Promise<void> {
-  const key = chainKey(actor);
+export async function setChain(actor: AssistantActor, ids: readonly string[], beside = false): Promise<void> {
+  // One chain a person, as ever — unless it was planned beside other requests (the Operator's board, 2026-12-07,
+  // lib/assistant/many): then each chain is kept under its own first change, and another request's is left alone.
+  const base = chainKey(actor);
+  const key = beside ? `${base}:${ids[0]}` : base;
   const cursor = JSON.stringify({ ids, at: new Date().toISOString() });
   await db.syncState.upsert({ where: { key }, create: { key, cursor }, update: { cursor } }).catch(() => null);
 }
 
-/** The chain this action belongs to, in order — null when it stands alone. */
-export async function chainOf(actor: AssistantActor, actionId: string): Promise<string[] | null> {
-  const row = await db.syncState.findUnique({ where: { key: chainKey(actor) }, select: { cursor: true } }).catch(() => null);
-  if (!row?.cursor) return null;
-  try {
-    const v = JSON.parse(row.cursor) as { ids?: string[] };
-    return Array.isArray(v.ids) && v.ids.includes(actionId) ? v.ids : null;
-  } catch {
-    return null;
+/** Every chain kept for this person: the one under their own key, and the ones planned side by side. */
+async function chainRows(actor: AssistantActor): Promise<{ key: string; ids: string[] }[]> {
+  const base = chainKey(actor);
+  const rows = await db.syncState.findMany({ where: { OR: [{ key: base }, { key: { startsWith: `${base}:` } }] }, select: { key: true, cursor: true } }).catch(() => []);
+  const out: { key: string; ids: string[] }[] = [];
+  for (const row of rows) {
+    try {
+      const v = JSON.parse(row.cursor) as { ids?: unknown };
+      if (Array.isArray(v.ids)) out.push({ key: row.key, ids: v.ids.filter((x): x is string => typeof x === "string") });
+    } catch {
+      /* not a chain */
+    }
   }
+  return out;
 }
 
-export async function clearChain(actor: AssistantActor): Promise<void> {
-  await db.syncState.deleteMany({ where: { key: chainKey(actor) } }).catch(() => null);
+/** The chain this action belongs to, in order — null when it stands alone. */
+export async function chainOf(actor: AssistantActor, actionId: string): Promise<string[] | null> {
+  return (await chainRows(actor)).find((c) => c.ids.includes(actionId))?.ids ?? null;
+}
+
+/** A chain is over. With `actionId`: the one that change belongs to (answered, or called off) — another request's
+ *  chain keeps waiting. Without: all of this person's. */
+export async function clearChain(actor: AssistantActor, actionId?: string): Promise<void> {
+  const base = chainKey(actor);
+  if (!actionId) {
+    await db.syncState.deleteMany({ where: { OR: [{ key: base }, { key: { startsWith: `${base}:` } }] } }).catch(() => null);
+    return;
+  }
+  const keys = (await chainRows(actor)).filter((c) => c.ids.includes(actionId)).map((c) => c.key);
+  if (keys.length) await db.syncState.deleteMany({ where: { key: { in: keys } } }).catch(() => null);
 }

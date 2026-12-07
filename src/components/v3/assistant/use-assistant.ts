@@ -59,6 +59,9 @@ export type AssistantState = {
   noteHandOn: (t: HandOn) => void;
   noteVoiceStart: () => void;
   load: () => void;
+  /** A conversation read elsewhere on the page is the one to show now (2026-12-07: the Operator's board asks several
+   *  requests at once, each through its own call, and hands what comes back to this one state). */
+  takeFeed: (f: AssistantFeed) => void;
   /** The sheet opened or the microphone came on: the server gets ready for the first request (a few minutes apart). */
   warm: () => void;
   loadTasks: () => void;
@@ -454,7 +457,7 @@ export function useAssistant(): AssistantState {
     [takeFeed],
   );
 
-  return { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, liveVoice, speed, noteHandOn, noteVoiceStart, load, warm, loadTasks, ask, answer };
+  return { feed, pending, busy, isBusy, turn, building, landed, error, tasks, muted, setMuted, lang, fast, liveVoice, speed, noteHandOn, noteVoiceStart, load, takeFeed, warm, loadTasks, ask, answer };
 }
 
 /** A reply as it is read out: the read-back's tap prompt becomes a spoken one, a dash range "to", money in whole

@@ -18,7 +18,7 @@ import { APPROVAL_TTL_MS, RUNNING_STALE_MS } from "@/lib/assistant/shared";
 /** Run one queued action and say what happened where it was asked: the conversation, and a text for a text.
  *  False when another run already has it. `early`: a build run by the turn or the panel that started it, before
  *  the minute job's grace is up. */
-export async function runAndReport(actionId: string, now = new Date(), opts: { early?: boolean } = {}): Promise<boolean> {
+export async function runAndReport(actionId: string, now = new Date(), opts: { early?: boolean; many?: boolean } = {}): Promise<boolean> {
   const a = await db.assistantAction.findUnique({ where: { id: actionId }, select: { organizationId: true, userId: true, channel: true } });
   if (!a) return false;
   const r = await runAction(actionId, now, opts);
