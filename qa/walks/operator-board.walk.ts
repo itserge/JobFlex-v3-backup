@@ -1,0 +1,478 @@
+// WALK — the Operator on a phone: the board, /operator (2026-12-07). The owner, with his design "Your business, in
+// motion." (two tasks running, two complete, one waiting for him): "here is the design how it's supposed to look
+// like. Only for the mobile version, and this is the design that will go later into the App Store. And this is
+// multifunction at the same time. So check and make it smart … and make sure it works super fast. And wow effect."
+//
+// On a phone, signed in as a platform admin: the screen is the board (a desk keeps the conversation; either by name
+// with ?look=); it opens on Tasks with the headline, the count line and the microphone to tap. A look-up typed in is a
+// running card, then a complete one with the answer's first line and the real page to open. Three asked together are
+// out TOGETHER — three running cards, each saying what it is checking, each landing its own answer; one that leans on
+// another ("and text him") waits as Next and can be taken out of the line. Two changes wait for an OK at once, each
+// on its own card: a bare "yes" is asked which; Confirm on one sends it and leaves the other waiting; "Don't do it"
+// calls the other off; Change replaces the one changed and no other. Opened again, what waits is still there. A build
+// counts its real steps as a percentage. The microphone tapped listens and sends what was said; held, it says "Let go
+// to send" and a slide off cancels. The pages follow a swipe; Results and Activity keep what was done; the menu turns
+// the voice off and on. On a phone it is their AI Operator: the handheld page, the phone menu's row and the dial
+// button come here. Signed out, the page is the sign-in; the crew never sees it.
+//
+// Wants on the stand: QA_BASE_URL, QA_PASS_OWNER (qa@acme.test a platform admin), QA Co with a "Smith roof
+// replacement" proposal and a worker named Mike, the fake model (qa/fixtures/assistant-fake-openai.ts) behind
+// OPENAI_BASE_URL — its address here as QA_FAKE_OPENAI — and, for the spoken part, QA_VOICE_WAV (a sentence as a
+// 48 kHz mono WAV for the fake microphone). The Operator's conversation cleared first. QA_WALK_SHOTS = a folder for
+// the pictures.
+import path from "node:path";
+import { chromium, type Page } from "@playwright/test";
+import { baseUrl } from "../lib/env";
+import { authFile, signInRole } from "../lib/roles";
+
+let bad = 0;
+let good = 0;
+const check = (name: string, ok: boolean, extra: unknown = "") => {
+  if (!ok) bad++;
+  else good++;
+  const more = extra === "" || extra === undefined ? "" : ` — ${typeof extra === "string" ? extra : JSON.stringify(extra)}`;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : more}`);
+};
+
+const BASE = baseUrl();
+const FAKE = (process.env.QA_FAKE_OPENAI || "http://127.0.0.1:4601").replace(/\/$/, "");
+const NAV = { waitUntil: "domcontentloaded" as const, timeout: 180_000 };
+const SHOTS = process.env.QA_WALK_SHOTS || "";
+const WAV = process.env.QA_VOICE_WAV || "";
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, userAgent: IPHONE, hasTouch: true, isMobile: true };
+const shot = async (page: Page, name: string, rest = 450) => {
+  if (!SHOTS) return;
+  // A sheet slides in, a card rises: the picture is of the screen at rest (and without the dev server's own badge).
+  await page.addStyleTag({ content: "nextjs-portal{display:none!important}" }).catch(() => {});
+  await page.waitForTimeout(rest);
+  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+};
+
+const fake = async (set?: Record<string, unknown>): Promise<unknown> => {
+  const res = await fetch(`${FAKE}/__fake/ears`, set ? { method: "POST", body: JSON.stringify(set) } : undefined);
+  return res.json();
+};
+
+const consoleErrors: string[] = [];
+const NOISE = /Download the React DevTools|\[HMR\]|\[Fast Refresh\]|favicon|webpack-hmr|_next\/static\/.*\.map|Failed to load resource|WebGL|THREE\./i;
+function watch(page: Page): Page {
+  page.on("console", (m) => {
+    if (m.type() === "error" && !NOISE.test(m.text())) consoleErrors.push(`${new URL(page.url()).pathname}: ${m.text().slice(0, 200)}`);
+  });
+  page.on("pageerror", (e) => consoleErrors.push(`${new URL(page.url()).pathname}: ${e.message.slice(0, 200)}`));
+  return page;
+}
+
+const ROOT = ".jf-opb";
+const TALK = ".jf-opx";
+const words = async (page: Page, sel: string) => (await page.locator(sel).first().innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+const pageNow = async (page: Page) => (await page.locator(ROOT).getAttribute("data-opb-page")) ?? "";
+/** The card of a request, by the words it was asked with. */
+const card = (page: Page, asked: string) => page.locator(`${ROOT} [data-opb-task]`).filter({ has: page.locator(".opb-card-t", { hasText: asked }) }).first();
+const states = (page: Page) => page.locator(`${ROOT} [data-opb-cards] [data-opb-task]`).evaluateAll((els) => els.map((e) => `${e.getAttribute("data-state")}:${(e.querySelector(".opb-card-t")?.textContent ?? "").slice(0, 28)}`));
+const count = (page: Page, state: string) => page.locator(`${ROOT} [data-opb-cards] [data-opb-task][data-state='${state}']`).count();
+
+/** One request typed into the sheet the keyboard button opens — at a person's speed. */
+async function type(page: Page, text: string) {
+  await page.locator(`${ROOT} [data-opb-open='type']`).click();
+  const box = page.locator(`${ROOT} [data-opb-box]`);
+  await box.waitFor({ timeout: 30_000 });
+  await box.pressSequentially(text, { delay: 9 });
+  await page.locator(`${ROOT} [data-opb-send]`).click();
+  await page.locator(`${ROOT} [data-opb-sheet='type']`).waitFor({ state: "detached", timeout: 15_000 });
+}
+/** …and waited for: its card is no longer running or in line. */
+async function settled(page: Page, asked: string, timeout = 120_000) {
+  await page.waitForFunction(
+    (t) => {
+      const el = [...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].find((e) => (e.querySelector(".opb-card-t")?.textContent ?? "").includes(t));
+      return Boolean(el) && !["working", "next"].includes(el?.getAttribute("data-state") ?? "working");
+    },
+    asked,
+    { timeout },
+  );
+  return card(page, asked);
+}
+const quiet = (page: Page, timeout = 120_000) => page.waitForFunction(() => ![...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].some((e) => ["working", "next"].includes(e.getAttribute("data-state") ?? "")), undefined, { timeout });
+/** Where the page in view begins: 0 when the screen is at rest on a page, never between two. */
+const pageLeft = async (page: Page) => {
+  await page.waitForTimeout(600);
+  const now = await pageNow(page);
+  return Math.round((await page.locator(`${ROOT} [data-opb-pane='${now}']`).boundingBox())?.x ?? -1);
+};
+const closeSheet = async (page: Page) => {
+  await page.locator(`${ROOT} [data-opb-close]`).click();
+  await page.locator(`${ROOT} [data-opb-sheet]`).waitFor({ state: "detached", timeout: 10_000 });
+};
+
+async function main() {
+  await fake({ reset: true, pieceMs: 40 });
+  const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", ...(WAV ? [`--use-file-for-fake-audio-capture=${WAV}%noloop`] : [])] });
+
+  // ── who sees it, and which screen ──
+  const out = await browser.newContext(PHONE);
+  const anon = await out.newPage();
+  await anon.goto(`${BASE}/operator`, NAV);
+  check("gate: signed out, the page is the sign-in", /\/auth\/login/.test(anon.url()) && /operator/.test(decodeURIComponent(anon.url())), anon.url());
+  await out.close();
+
+  const r = await signInRole(browser, "owner");
+  if (!r.ok) throw new Error(`sign in: ${r.note}`);
+  const ctx = await browser.newContext({ ...PHONE, storageState: authFile("owner"), permissions: ["microphone"] });
+  const page = watch(await ctx.newPage());
+  const t0 = Date.now();
+  await page.goto(`${BASE}/operator`, NAV);
+  await page.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 180_000 });
+  await page.waitForLoadState("networkidle", { timeout: 60_000 }).catch(() => {});
+  console.log(`(the board was on the screen ${Date.now() - t0} ms after the address was asked — a dev server, not a measure)`);
+
+  check("a phone gets the board, not the conversation", (await page.locator(ROOT).count()) === 1 && (await page.locator(TALK).count()) === 0);
+  check("…and the bar above the page takes the board's night", (await page.locator("meta[name='theme-color']").first().getAttribute("content")) === "#04050f", await page.locator("meta[name='theme-color']").first().getAttribute("content"));
+  check("it opens on Tasks, with the headline and the count line", (await pageNow(page)) === "tasks" && /Your business, in motion\./.test(await words(page, `${ROOT} [data-opb-pane='tasks'] .opb-h1`)) && /All quiet/.test(await words(page, `${ROOT} [data-opb-count]`)), await words(page, `${ROOT} [data-opb-pane='tasks']`));
+  check("…one microphone to tap, and four pages", /Tap to speak/.test(await words(page, `${ROOT} [data-opb-mic-title]`)) && (await page.locator(`${ROOT} [data-opb-tab]`).allInnerTexts()).map((t) => t.trim()).join() === "Voice,Tasks,Results,Activity", await page.locator(`${ROOT} [data-opb-tab]`).allInnerTexts());
+  check("…at rest: nothing listens until the microphone is tapped", (await page.locator(ROOT).getAttribute("data-opb-phase")) === "off");
+  const fits = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, v: window.innerWidth }));
+  check("a phone's width: nothing scrolls sideways", fits.w <= fits.v, fits);
+  const small = (p: Page) =>
+    p.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>(".jf-opb button, .jf-opb a")]
+        .filter((el) => !el.closest("[inert]"))
+        .map((el) => ({ el, r: el.getBoundingClientRect() }))
+        .filter(({ r }) => r.width > 0 && r.height > 0 && (r.width < 44 || r.height < 44))
+        .map(({ el, r }) => `${(el.getAttribute("aria-label") || el.innerText).slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`),
+    );
+  check("…and everything a finger taps is at least 44 px", (await small(page)).length === 0, await small(page));
+  await shot(page, "01-open");
+
+  // ── a plain question is answered at once, from the look-up itself — no model ──
+  const chatsBefore = ((await fake()) as { chats: unknown[] }).chats.length;
+  const fast0 = Date.now();
+  await type(page, "What needs my attention today?");
+  const today = await settled(page, "What needs my attention today");
+  console.log(`(a plain question, sent to answered: ${Date.now() - fast0} ms — a dev server, not a measure)`);
+  check("a plain question is answered at once: the card is complete and carries the answer's first line", (await today.getAttribute("data-state")) === "done" && /Completed/.test(await today.innerText()) && (await today.locator(".opb-card-f").innerText()).trim().length > 8, await today.innerText());
+  check("…from the look-up itself: the model was not asked", ((await fake()) as { chats: unknown[] }).chats.length === chatsBefore, ((await fake()) as { chats: unknown[] }).chats.length - chatsBefore);
+  const firstOpen = today.locator("a[data-opb-open-record]").first();
+  check("…it offers to open a real page of JobFlex, in a new tab", /^\/dashboard\//.test((await firstOpen.getAttribute("href")) ?? "") && (await firstOpen.getAttribute("target")) === "_blank", await firstOpen.getAttribute("href"));
+  await today.locator("[data-opb-card-open]").click();
+  const taskSheet = page.locator(`${ROOT} [data-opb-sheet='task']`);
+  await taskSheet.waitFor({ timeout: 10_000 });
+  check("a tap on the card opens the whole answer, what was checked, and what usually follows", (await taskSheet.locator("[data-opb-answer]").innerText()).trim().length > 8 && (await taskSheet.locator("[data-opb-steps] li.done").count()) >= 1 && (await taskSheet.locator("[data-opb-next]").count()) >= 1, await words(page, `${ROOT} [data-opb-sheet='task']`));
+  await shot(page, "02-answer");
+  await page.keyboard.press("Escape");
+  await taskSheet.waitFor({ state: "detached", timeout: 10_000 });
+  check("Escape closes a sheet", true);
+
+  // ── one the model answers: a running card that says what it is checking ──
+  await fake({ pieceMs: 300 });
+  await type(page, "Which jobs are losing money?");
+  const first = card(page, "Which jobs are losing money");
+  await first.waitFor({ timeout: 60_000 });
+  await page.waitForFunction(() => /Check(ing|ed) /.test(document.querySelector(".jf-opb [data-opb-task][data-state='working'] [data-opb-doing]")?.textContent ?? ""), undefined, { timeout: 30_000 }).catch(() => {});
+  check("asked: a running card that says what it is checking, in the tool's own name", (await first.getAttribute("data-state")) === "working" && /Check(ing|ed) /.test(await first.locator("[data-opb-doing]").innerText().catch(() => "")), await first.innerText().catch(() => ""));
+  check("…with no made-up percentage, and no button that pretends to pause it", !/%/.test(await first.innerText()) && (await first.locator(".opb-bar.free").count()) === 1 && !/pause/i.test(await first.innerHTML()));
+  check("…and the count line and the light say one is running", /1\s*running/.test(await words(page, `${ROOT} [data-opb-count]`)) && /1 working/.test(await words(page, `${ROOT} [data-opb-status]`)), await words(page, `${ROOT} [data-opb-count]`));
+  await fake({ pieceMs: 30 });
+  check("…then it is complete, with its answer", (await (await settled(page, "Which jobs are losing money")).getAttribute("data-state")) === "done");
+
+  // ── three asked together are out together ──
+  await fake({ reset: true, pieceMs: 650 });
+  await type(page, "How was last week?");
+  await type(page, "What are we spending on?");
+  await type(page, "Show my open proposals");
+  const together = await page
+    .waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='working']").length >= 3, undefined, { timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+  check("three asked one after another are all running at the same time — none waits for another", together, await states(page));
+  check("…the count line says so, and each card says what it is doing itself", /3\s*running/.test(await words(page, `${ROOT} [data-opb-count]`)) && (await page.locator(`${ROOT} [data-opb-task][data-state='working'] [data-opb-doing]`).count()) === 3, await words(page, `${ROOT} [data-opb-count]`));
+  await page.waitForFunction(() => [...document.querySelectorAll(".jf-opb [data-opb-task][data-state='working'] [data-opb-doing]")].filter((e) => /Check(ing|ed) |Found|Finding/.test(e.textContent ?? "")).length >= 2, undefined, { timeout: 20_000 }).catch(() => {});
+  const doing = await page.locator(`${ROOT} [data-opb-task][data-state='working'] [data-opb-doing]`).allInnerTexts();
+  check("…their look-ups move side by side (more than one is checking something at once)", doing.filter((d) => /Check(ing|ed) |Found|Finding/.test(d)).length >= 2, doing);
+  // One that leans on another waits for it.
+  await type(page, "and text him");
+  const lean = card(page, "And text him");
+  await lean.waitFor({ timeout: 15_000 });
+  check("a request that leans on another (“and text him”) waits as Next — it is not asked beside them", (await lean.getAttribute("data-state")) === "next" && /Next/.test(await lean.innerText()), await lean.innerText());
+  await shot(page, "03-together", 150);
+  await lean.locator("[data-opb-drop]").click();
+  await lean.waitFor({ state: "detached", timeout: 10_000 });
+  check("…and can be taken out of the line", (await count(page, "next")) === 0);
+  await fake({ pieceMs: 30 });
+  await quiet(page);
+  const week = card(page, "How was last week");
+  const spend = card(page, "What are we spending on");
+  const props = card(page, "Show my open proposals");
+  const lines = [await week.locator(".opb-card-f").innerText().catch(() => ""), await spend.locator(".opb-card-f").innerText().catch(() => ""), await props.locator(".opb-card-f").innerText().catch(() => "")].map((l) => l.trim());
+  check("each lands its own answer on its own card", lines.every((l) => l.length > 6) && new Set(lines).size === 3 && /booked|spen|\$/i.test(lines[1]) && /proposal|Smith|signed/i.test(lines[2]), lines);
+  check("…the one taken out of the line was never asked", (await card(page, "And text him").count()) === 0);
+  // Two more plain ones, asked together: each opens its own page.
+  await type(page, "How much did we make last month?");
+  await type(page, "What's on tomorrow?");
+  await quiet(page);
+  const money = card(page, "How much did we make last month");
+  const tomorrow = card(page, "What's on tomorrow");
+  check("money opens the financials, the day opens the calendar or a job", (await money.locator("a[data-opb-open-record]").first().getAttribute("href")) === "/dashboard/financials" && /^\/dashboard\/(jobs\/|calendar)/.test((await tomorrow.locator("a[data-opb-open-record]").first().getAttribute("href")) ?? ""), await tomorrow.locator("a[data-opb-open-record]").first().getAttribute("href"));
+  check("the count line counts what is complete", /7\s*complete/.test(await words(page, `${ROOT} [data-opb-count]`)), await words(page, `${ROOT} [data-opb-count]`));
+
+  // ── two changes wait for an OK at once, each on its own card ──
+  await type(page, "Send the Smith proposal");
+  await type(page, "Text Mike we start at seven");
+  const send = card(page, "Send the Smith proposal");
+  const text = card(page, "Text Mike we start at seven");
+  await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length >= 2, undefined, { timeout: 120_000 }).catch(() => {});
+  check("two changes are read back and wait at once — the second did not expire the first", (await send.getAttribute("data-state")) === "needs" && (await text.getAttribute("data-state")) === "needs" && (await send.locator("[data-opb-review]").count()) === 1 && (await text.locator("[data-opb-review]").count()) === 1, await states(page));
+  check("…they come first on the board, the count line and the Tasks tab say two", /2\s*need you/.test(await words(page, `${ROOT} [data-opb-count]`)) && (await words(page, `${ROOT} [data-opb-tab='tasks'] [data-opb-badge]`)) === "2" && (await states(page)).slice(0, 2).every((s) => s.startsWith("needs:")), await states(page));
+  check("…each card says what is about to happen", /Smith/.test(await send.locator(".opb-card-f").innerText()) && /Mike/.test(await text.locator(".opb-card-f").innerText()), [await send.innerText(), await text.innerText()]);
+  check("…and the screen is square on its page: nothing slid sideways while requests came and went", (await pageLeft(page)) === 0 && (await page.evaluate(() => document.querySelector(".jf-opb .opb-phone")?.scrollLeft ?? -1)) === 0, await pageLeft(page));
+  await shot(page, "04-two-wait");
+
+  // A bare yes is never guessed.
+  await type(page, "yes");
+  const toast = page.locator(`${ROOT} [data-opb-toast]`);
+  await page.waitForFunction(() => /things are waiting/.test(document.querySelector(".jf-opb [data-opb-toast]")?.textContent ?? ""), undefined, { timeout: 60_000 }).catch(() => {});
+  check("a bare “yes” with two waiting is asked which — nothing is sent on a guess", /2 things are waiting for your OK/.test(await toast.innerText()) && (await count(page, "needs")) === 2 && (await card(page, "Yes").count()) === 0, await toast.innerText());
+  await shot(page, "05-which-one", 200);
+
+  // Opened again, what waits is still there.
+  await page.reload(NAV);
+  await page.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 120_000 });
+  await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length >= 2, undefined, { timeout: 60_000 }).catch(() => {});
+  check("opened again, both still wait, and today's results are still on the board", (await count(page, "needs")) === 2 && (await count(page, "done")) >= 7, await states(page));
+
+  // Confirm one: it is sent, the other still waits.
+  await send.locator("[data-opb-review]").click();
+  const review = page.locator(`${ROOT} [data-opb-sheet='review']`);
+  await review.waitFor({ timeout: 10_000 });
+  check("Review shows the whole of it before anything happens: Confirm, Change, Later, and a way to call it off", /Smith roof replacement/.test(await review.locator("[data-opb-readback]").innerText()) && /Needs your decision/.test(await review.innerText()) && (await review.locator("[data-opb-do]").count()) === 1 && (await review.locator("[data-opb-change]").count()) === 1 && (await review.locator("[data-opb-later]").count()) === 1 && (await review.locator("[data-opb-cancel-it]").count()) === 1 && /Nothing happens until you confirm/.test(await review.innerText()), await review.innerText());
+  check("…the sheet's controls are 44 px too", (await small(page)).length === 0, await small(page));
+  await shot(page, "06-review");
+  await review.locator("[data-opb-later]").click();
+  await review.waitFor({ state: "detached", timeout: 10_000 });
+  check("Later closes it and changes nothing", (await send.getAttribute("data-state")) === "needs");
+  await send.locator("[data-opb-review]").click();
+  await review.waitFor({ timeout: 10_000 });
+  await review.locator("[data-opb-do]").click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].some((e) => (e.querySelector(".opb-card-t")?.textContent ?? "").includes("Send the Smith proposal") && e.getAttribute("data-state") === "done"), undefined, { timeout: 120_000 }).catch(() => {});
+  check("Confirm: it is sent, and its card says so", (await send.getAttribute("data-state")) === "done", await states(page));
+  check("…the other is untouched: it still waits for its own OK", (await text.getAttribute("data-state")) === "needs" && /1\s*needs you/.test(await words(page, `${ROOT} [data-opb-count]`)), await words(page, `${ROOT} [data-opb-count]`));
+  if (await review.count()) await closeSheet(page);
+  const sentOpen = send.locator("a[data-opb-open-record='proposal']").first();
+  check("…and the sent one opens the proposal itself", /^\/dashboard\/proposals\/[A-Za-z0-9_-]+$/.test((await sentOpen.getAttribute("href")) ?? ""), await sentOpen.getAttribute("href").catch(() => null));
+  await shot(page, "07-sent");
+
+  // Change: the one changed is replaced, no other.
+  await type(page, "Send the Smith proposal");
+  await page.waitForFunction(() => document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']").length >= 2, undefined, { timeout: 120_000 }).catch(() => {});
+  await page.locator(`${ROOT} [data-opb-task][data-state='needs']`).filter({ has: page.locator(".opb-card-t", { hasText: "Send the Smith proposal" }) }).first().locator("[data-opb-review]").click();
+  await review.waitFor({ timeout: 10_000 });
+  await review.locator("[data-opb-change]").click();
+  const changeBox = review.locator("[data-opb-change-box]");
+  await changeBox.waitFor({ timeout: 10_000 });
+  await changeBox.pressSequentially("Send the Smith proposal to dana@example.test", { delay: 9 });
+  await shot(page, "08-change");
+  await review.locator("[data-opb-change-send]").click();
+  await review.waitFor({ state: "detached", timeout: 10_000 });
+  const changed = await settled(page, "dana@example.test");
+  check("Change: the new read-back takes the place of the one changed — and of no other", (await changed.getAttribute("data-state")) === "needs" && /dana@example\.test/.test(await changed.locator(".opb-card-f").innerText()) && (await count(page, "needs")) === 2 && (await text.getAttribute("data-state")) === "needs", await states(page));
+
+  // Don't do it.
+  await text.locator("[data-opb-review]").click();
+  await review.waitFor({ timeout: 10_000 });
+  await review.locator("[data-opb-cancel-it]").click();
+  await review.waitFor({ state: "detached", timeout: 30_000 });
+  await text.waitFor({ state: "detached", timeout: 30_000 }).catch(() => {});
+  check("Don't do it: it is called off and leaves the board; the other still waits", (await text.count()) === 0 && (await count(page, "needs")) === 1, await states(page));
+  await changed.locator("[data-opb-review]").click();
+  await review.waitFor({ timeout: 10_000 });
+  await review.locator("[data-opb-cancel-it]").click();
+  await review.waitFor({ state: "detached", timeout: 30_000 });
+  await page.waitForFunction(() => !document.querySelector(".jf-opb [data-opb-cards] [data-opb-task][data-state='needs']"), undefined, { timeout: 30_000 }).catch(() => {});
+  check("…and with nothing left to decide, the badge is gone", (await count(page, "needs")) === 0 && (await page.locator(`${ROOT} [data-opb-badge]`).count()) === 0, await states(page));
+
+  // ── a build counts its real steps ──
+  await fake({ reset: true, pieceMs: 30 });
+  await type(page, "Build a deck 12 by 16 for John Smith");
+  const build = card(page, "Build a deck 12 by 16");
+  await build.waitFor({ timeout: 60_000 });
+  const pct = await page
+    .waitForFunction(() => /\d+%/.test([...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].find((e) => (e.querySelector(".opb-card-t")?.textContent ?? "").includes("Build a deck"))?.querySelector(".opb-card-l b")?.textContent ?? ""), undefined, { timeout: 60_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (pct) await shot(page, "09-build", 0);
+  const built = await settled(page, "Build a deck 12 by 16", 240_000).catch(() => null);
+  const builtState = built ? await built.getAttribute("data-state") : "";
+  if (builtState === "needs") {
+    // (a stand whose builds are read back first: the OK starts it)
+    await built?.locator("[data-opb-review]").click();
+    await review.waitFor({ timeout: 10_000 });
+    await review.locator("[data-opb-do]").click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".jf-opb [data-opb-cards] [data-opb-task]")].some((e) => (e.querySelector(".opb-card-t")?.textContent ?? "").includes("Build a deck") && e.getAttribute("data-state") === "done"), undefined, { timeout: 240_000 }).catch(() => {});
+    if (await review.count()) await closeSheet(page);
+  }
+  check("a build runs behind and lands as a complete card that opens what it made", (await build.getAttribute("data-state")) === "done" && /^\/dashboard\//.test((await build.locator("a[data-opb-open-record]").first().getAttribute("href").catch(() => "")) ?? ""), await build.innerText().catch(() => ""));
+  check("…while it ran it showed a percentage of its own steps", pct, await build.innerText().catch(() => ""));
+
+  // ── the pages follow a swipe; Results and Activity keep what was done ──
+  const swipe = async (from: number, to: number) => {
+    await page.mouse.move(from, 330);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) await page.mouse.move(from + ((to - from) * i) / 6, 330 + i, { steps: 2 });
+    await page.mouse.up();
+    await page.waitForTimeout(550);
+  };
+  await swipe(320, 60);
+  check("a swipe to the left turns to the next page", (await pageNow(page)) === "results", await pageNow(page));
+  const results = page.locator(`${ROOT} [data-opb-pane='results']`);
+  check("Results keeps every answer, under its day, each a tap from the whole of it", /today/i.test(await results.innerText()) && (await results.locator("[data-opb-result]").count()) >= 6 && /What needs my attention today/.test(await results.innerText()), (await results.innerText()).slice(0, 300));
+  await shot(page, "10-results");
+  await swipe(320, 60);
+  check("…and again to Activity", (await pageNow(page)) === "activity", await pageNow(page));
+  const activity = page.locator(`${ROOT} [data-opb-pane='activity']`);
+  await activity.locator("[data-opb-activity]").first().waitFor({ timeout: 30_000 }).catch(() => {});
+  const acts = (await activity.innerText()).replace(/\s+/g, " ");
+  check("Activity is the line of every change it made or offered: done, cancelled, replaced", /Done/.test(acts) && /Cancelled/.test(acts) && /Expired/.test(acts) && (await activity.locator("[data-opb-activity]").count()) >= 4, acts.slice(0, 400));
+  await shot(page, "11-activity");
+  await swipe(60, 320);
+  await swipe(60, 320);
+  check("a swipe to the right turns back", (await pageNow(page)) === "tasks", await pageNow(page));
+  // A drag too short to mean it springs back.
+  await page.mouse.move(300, 330);
+  await page.mouse.down();
+  await page.mouse.move(270, 331, { steps: 3 });
+  await page.mouse.up();
+  check("…a short drag springs back: the screen rests on a page, never between two", (await pageNow(page)) === "tasks" && (await pageLeft(page)) === 0, await pageLeft(page));
+  await page.locator(`${ROOT} [data-opb-tab='voice']`).click();
+  await page.waitForTimeout(500);
+  const voicePane = page.locator(`${ROOT} [data-opb-pane='voice']`);
+  check("Voice shows the last thing asked and what came back, and what to try saying", (await pageNow(page)) === "voice" && (await voicePane.locator("[data-opb-talk] .mine").count()) === 1 && (await voicePane.locator("[data-opb-talk] .theirs").innerText()).trim().length > 4 && (await voicePane.locator("[data-opb-try]").count()) >= 3, (await voicePane.innerText()).slice(0, 300));
+  await shot(page, "12-voice");
+
+  // ── the menu ──
+  await page.locator(`${ROOT} [data-opb-open='menu']`).click();
+  const mute = page.locator(`${ROOT} [data-opb-mute]`);
+  await mute.waitFor({ timeout: 15_000 });
+  const before = await mute.getAttribute("aria-checked");
+  await mute.click();
+  check("the menu turns spoken answers off and on", (await mute.getAttribute("aria-checked")) !== before);
+  await mute.click();
+  check("…says how many requests the plan's cycle has used, and leads back to the Operator before, by name", /requests (used )?this cycle/.test(await words(page, `${ROOT} [data-opb-sheet='menu']`)) && (await page.locator(`${ROOT} [data-opb-classic]`).getAttribute("href")) === "/mobile-assistant-v1?classic=1", await words(page, `${ROOT} [data-opb-sheet='menu']`));
+  check("…its controls are 44 px too", (await small(page)).length === 0, await small(page));
+  await shot(page, "13-menu");
+  await closeSheet(page);
+
+  // ── said to the microphone ──
+  const mic = page.locator(`${ROOT} [data-opb-mic]`);
+  const at = await mic.boundingBox();
+  if (!at) throw new Error("the microphone has no place on the page");
+  const cx = at.x + at.width / 2;
+  const cy = at.y + at.height / 2;
+  // Held: "Let go to send"; a slide off cancels, and nothing is asked.
+  const cardsBefore = await page.locator(`${ROOT} [data-opb-task]`).count();
+  await fake({ reset: true, text: "", pieceMs: 30 });
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  const heldOn = await page
+    .waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "listening" && /Let go to send/.test(document.querySelector(".jf-opb [data-opb-mic-title]")?.textContent ?? ""), undefined, { timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+  check("the microphone held: it listens for as long as it is held — Let go to send", heldOn, await words(page, `${ROOT} [data-opb-dock]`));
+  await shot(page, "14-held", 150);
+  await page.mouse.move(cx + 40, cy - 60, { steps: 3 });
+  await page.mouse.move(cx + 90, cy - 140, { steps: 3 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "off", undefined, { timeout: 20_000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  check("…a slide off cancels: nothing was asked", (await page.locator(ROOT).getAttribute("data-opb-phase")) === "off" && (await page.locator(`${ROOT} [data-opb-task]`).count()) === cardsBefore, await words(page, `${ROOT} [data-opb-dock]`));
+  if (WAV) {
+    // Tapped: it listens, writes down what was said when the voice stops, and asks it — a card like a typed one.
+    await fake({ reset: true, text: "How many proposals are waiting?", pieceMs: 30 });
+    await page.locator(`${ROOT} [data-opb-tab='tasks']`).click();
+    await mic.click();
+    const hears = await page
+      .waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "listening", undefined, { timeout: 20_000 })
+      .then(() => true)
+      .catch(() => false);
+    check("the microphone tapped: it listens — Tap again to send", hears && /Listening/.test(await words(page, `${ROOT} [data-opb-mic-title]`)) && (await page.locator(`${ROOT} [data-opb-cancel]`).count()) === 1, await words(page, `${ROOT} [data-opb-dock]`));
+    await shot(page, "15-listening", 150);
+    const spoken = await settled(page, "How many proposals are waiting", 150_000).catch(() => null);
+    check("…when the voice stops, what was said is asked — a card like a typed one, answered", spoken !== null && (await spoken.getAttribute("data-state")) === "done", await states(page));
+    check("…once", (await page.locator(`${ROOT} [data-opb-cards] [data-opb-task]`).filter({ has: page.locator(".opb-card-t", { hasText: "How many proposals are waiting" }) }).count()) === 1);
+    await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "off", undefined, { timeout: 30_000 }).catch(() => {});
+    await shot(page, "16-spoken");
+  } else console.log("skip talk (no QA_VOICE_WAV)");
+
+  // ── on a phone the AI Operator IS this screen, for those who have it ──
+  await page.goto(`${BASE}/mobile-assistant-v1`, NAV);
+  await page.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 120_000 });
+  check("the handheld page sends them on to the board", new URL(page.url()).pathname === "/operator" && (await page.locator(".jf-operator").count()) === 0, page.url());
+  await page.goto(`${BASE}/mobile-proposals-v2`, NAV);
+  const dial = page.locator(".jf-opfab");
+  await dial.waitFor({ timeout: 120_000 });
+  await page.locator("button[aria-label='Open navigation']").click();
+  const row = page.locator("a[aria-label^='AI Operator']").first();
+  await row.waitFor({ timeout: 15_000 });
+  check("the phone menu's AI Operator row goes to it", (await row.getAttribute("href")) === "/operator", await row.getAttribute("href"));
+  await page.locator("button[aria-label='Close navigation']").first().click();
+  await page.waitForTimeout(500);
+  await dial.click();
+  await page.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 120_000 });
+  check("the dial button opens the board, at rest — the microphone is given only to a tap on it", new URL(page.url()).pathname === "/operator" && (await page.locator(ROOT).getAttribute("data-opb-phase")) === "off", page.url());
+
+  // ── either screen by name; a desk keeps the conversation ──
+  await page.goto(`${BASE}/operator?look=talk`, NAV);
+  await page.locator(`${TALK} [data-opx-mic]`).waitFor({ timeout: 120_000 });
+  check("?look=talk is the conversation, even on a phone", (await page.locator(ROOT).count()) === 0 && (await page.locator("meta[name='theme-color']").first().getAttribute("content")) === "#f2f0eb");
+  const desk = await browser.newContext({ storageState: authFile("owner"), viewport: { width: 1440, height: 900 } });
+  const wide = watch(await desk.newPage());
+  await wide.goto(`${BASE}/operator`, NAV);
+  await wide.locator(`${TALK} [data-opx-mic]`).waitFor({ timeout: 120_000 });
+  await wide.waitForTimeout(800);
+  check("a desk keeps the conversation", (await wide.locator(ROOT).count()) === 0 && (await wide.locator(TALK).count()) === 1);
+  await wide.setViewportSize({ width: 420, height: 860 });
+  const swapped = await wide
+    .locator(`${ROOT} [data-opb-mic]`)
+    .waitFor({ timeout: 60_000 })
+    .then(() => true)
+    .catch(() => false);
+  check("…a desk window pulled as narrow as a phone gets the board", swapped && (await wide.locator(TALK).count()) === 0);
+  await wide.setViewportSize({ width: 1440, height: 900 });
+  await wide.goto(`${BASE}/operator?look=board`, NAV);
+  await wide.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 120_000 });
+  await wide.waitForTimeout(900);
+  const frame = await wide.locator(`${ROOT} .opb-phone`).boundingBox();
+  check("?look=board is the board on a desk: a phone-sized column in the middle", frame !== null && Math.round(frame.width) === 430 && Math.abs(frame.x + frame.width / 2 - 720) < 2, frame);
+  if (SHOTS) await wide.screenshot({ path: path.join(SHOTS, "17-desk-board.png") });
+  await desk.close();
+
+  // ── less motion for whoever asks for it ──
+  const calm = await browser.newContext({ ...PHONE, storageState: authFile("owner"), reducedMotion: "reduce" });
+  const still = watch(await calm.newPage());
+  await still.goto(`${BASE}/operator`, NAV);
+  await still.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 120_000 });
+  const moving = await still.evaluate(() => [...document.querySelectorAll(".jf-opb *")].filter((el) => getComputedStyle(el).animationName !== "none").length);
+  check("asked for less motion, nothing on the board moves by itself", moving === 0, moving);
+  await calm.close();
+
+  // ── the crew never sees it ──
+  const w = await signInRole(browser, "worker");
+  if (w.ok) {
+    const crew = await browser.newContext({ ...PHONE, storageState: authFile("worker") });
+    const cp = await crew.newPage();
+    await cp.goto(`${BASE}/operator`, NAV);
+    await cp.waitForLoadState("networkidle", { timeout: 60_000 }).catch(() => {});
+    check("gate: the crew is sent away, never shown the Operator's screen", (await cp.locator(ROOT).count()) === 0 && !/\/operator$/.test(new URL(cp.url()).pathname), cp.url());
+    await crew.close();
+  } else console.log(`skip crew gate (${w.note})`);
+
+  check("no errors in the browser's console", consoleErrors.length === 0, consoleErrors.slice(0, 5));
+  await browser.close();
+  console.log(`\n${good} ok, ${bad} failed`);
+  process.exit(bad ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

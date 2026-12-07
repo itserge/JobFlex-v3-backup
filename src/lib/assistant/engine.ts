@@ -24,6 +24,8 @@ import { noteRequestOrg } from "@/lib/trialMeter";
 import { checkPlanLimit } from "@/lib/limitsEngine";
 import { isUnlimited } from "@/lib/planLimits";
 import { actorFor, refusal, type AssistantActor } from "@/lib/assistant/actor";
+import { operatorAppFor } from "@/lib/assistant/open";
+import { historyFor, sameThing, whichOneWords } from "@/lib/assistant/many";
 import { TOOLS, toolNamed, type AnyTool, type Offer, type ToolContext } from "@/lib/assistant/tools";
 import { recentBuilds } from "@/lib/assistant/build";
 import { capabilityPrompt, modelTools, toolOff } from "@/lib/assistant/registry";
@@ -59,6 +61,12 @@ export interface TurnInput {
    *  words as the model writes them, a read-back the moment it is planned. With it the model's rounds are streamed;
    *  without it (a text message, the panel's own action) a turn runs as it always has. */
   onEvent?: (ev: TurnEvent) => void;
+  /** Asked on the Operator's board, beside other requests (2026-12-07, lib/assistant/many): it is not told of the
+   *  ones still being answered, and a read-back it plans replaces only the one it corrects — the others keep waiting.
+   *  Honoured only for a person whose Operator is that screen (lib/assistant/open operatorAppFor). */
+  many?: boolean;
+  /** The read-back this request changes (the board's "Change" on a card): the one the model is told is waiting. */
+  about?: string | null;
 }
 
 export interface TurnResult {
@@ -75,7 +83,7 @@ export interface TurnResult {
 // ── the system prompt ───────────────────────────────────────────────────────
 
 /** The prompt for a turn: the rules, then what the tools shown this turn can do (lib/assistant/registry), then the moment. */
-export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[]; short?: boolean; more?: string } | null = null): string {
+export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[]; short?: boolean; more?: string } | null = null, board = ""): string {
   const short = actor.channel === "sms" ? "one or two text messages, under 300 characters" : "a few short lines";
   // THE NEW ENGINE (2026-11-13) puts what never changes first — the rules and what the tools do — and the moment
   // (who, when, what waits) last: OpenAI keeps a prompt's unchanged opening ready (prompt caching), and the clock on
@@ -114,6 +122,7 @@ export function systemPrompt(actor: AssistantActor, now: Date, waiting: string |
     // What they said was written down by a speech model: their own words settle a name it only came close to.
     fast?.words.length ? `THEIR OWN WORDS (names and terms this person uses — when a word they said sounds like one of these, it is this one): ${fast.words.join(", ")}` : "",
     waiting ? `WAITING FOR THEIR ANSWER: "${waiting}". If they now say yes in other words, tell them to tap Do it (in the app) or reply YES.` : "",
+    board,
     built.length ? `ESTIMATES BUILT LATELY (newest first):\n${built.map((b, i) => `${i + 1}. ${b}`).join("\n")}` : "",
     records,
   ]
@@ -279,18 +288,19 @@ const tidiedAt = new WeakMap<AssistantActor, number>();
 const usageOf = new WeakMap<AssistantActor, { used: number; limit: number | null }>();
 const TIDY_AGAIN_MS = 15_000;
 
-/** The read-back this person is being asked about, if one is still open. Older
- *  ones are marked EXPIRED on the way. */
-async function openAwaiting(actor: AssistantActor, now: Date) {
+/** Every read-back this person is still being asked about, the newest first — one, unless requests were asked side
+ *  by side on the board (lib/assistant/many). Ones past their time are marked EXPIRED on the way. */
+async function openWaiting(actor: AssistantActor, now: Date) {
   // Asked together (2026-12-02): the two tidy-ups and the read touch different rows, and the newest read-back is
   // checked for its age below either way — one round trip to the database where there were three in a row. And not
   // twice in one request: the conversation read after a turn finds them tidied a moment ago.
   const tidy = now.getTime() - (tidiedAt.get(actor) ?? 0) > TIDY_AGAIN_MS;
   if (tidy) tidiedAt.set(actor, now.getTime());
-  const [a] = await Promise.all([
-    db.assistantAction.findFirst({
+  const [rows] = await Promise.all([
+    db.assistantAction.findMany({
       where: { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" },
       orderBy: { createdAt: "desc" },
+      take: 8,
     }),
     tidy
       ? db.assistantAction.updateMany({
@@ -306,7 +316,27 @@ async function openAwaiting(actor: AssistantActor, now: Date) {
         })
       : null,
   ]);
-  return a && stillAwaiting(a, now.getTime()) ? a : null;
+  return rows.filter((a) => stillAwaiting(a, now.getTime()));
+}
+
+/** The read-back a bare yes or no answers: the newest one still open. */
+async function openAwaiting(actor: AssistantActor, now: Date) {
+  return (await openWaiting(actor, now))[0] ?? null;
+}
+
+/** A new read-back takes the place of older ones still open: all of them — one read-back is open at a time — or,
+ *  asked side by side on the board (`many`), only the one it is a new version of (lib/assistant/many sameThing) and
+ *  the one the person said they were changing. */
+async function replaceOpen(actor: AssistantActor, planned: readonly FeedAction[], many: boolean, about: string | null = null): Promise<void> {
+  const mine = { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" };
+  const ids = planned.map((a) => a.id);
+  if (!many) {
+    await db.assistantAction.updateMany({ where: { ...mine, id: { notIn: ids } }, data: { status: "EXPIRED" } });
+    return;
+  }
+  const open = await db.assistantAction.findMany({ where: { ...mine, id: { notIn: ids } }, orderBy: { createdAt: "desc" }, take: 8 });
+  const gone = open.filter((row) => row.id === about || planned.some((p) => sameThing(p, feedAction(row)))).map((row) => row.id);
+  if (gone.length) await db.assistantAction.updateMany({ where: { ...mine, id: { in: gone } }, data: { status: "EXPIRED" } });
 }
 
 // ── approving and running ───────────────────────────────────────────────────
@@ -316,7 +346,7 @@ async function openAwaiting(actor: AssistantActor, now: Date) {
  * the window is nil and it runs now; by text the cron runs it (slice 2).
  * Returns what to say.
  */
-export async function approve(actor: AssistantActor, actionId: string, now = new Date(), pin: string | null = null): Promise<string> {
+export async function approve(actor: AssistantActor, actionId: string, now = new Date(), pin: string | null = null, opts: { many?: boolean } = {}): Promise<string> {
   // A chain (several changes planned in one turn, spec §11): one yes does them all, in order.
   const ids = (await chainOf(actor, actionId)) ?? [actionId];
   const rows = await db.assistantAction.findMany({ where: { id: { in: ids }, organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" }, select: { id: true, tool: true } });
@@ -342,12 +372,12 @@ export async function approve(actor: AssistantActor, actionId: string, now = new
     });
     if (r.count === 1) moved.push(id);
   }
-  if (ids.length > 1) await clearChain(actor);
+  if (ids.length > 1) await clearChain(actor, actionId);
   if (!moved.length) return "That's no longer waiting — it was already answered or it expired. Ask me again.";
   const several = moved.length > 1;
   if (due.getTime() > now.getTime()) return `OK — doing ${several ? `all ${moved.length}` : "it"} in ${Math.round(undoWindowMs(actor.channel) / 60_000)} minutes. Reply UNDO to stop ${several ? "them" : "it"}.`;
   const says: string[] = [];
-  for (const id of moved) says.push((await runAction(id))?.say ?? "It's already being done.");
+  for (const id of moved) says.push((await runAction(id, new Date(), { many: opts.many }))?.say ?? "It's already being done.");
   return several ? says.map((t, i) => `${i + 1}) ${t}`).join("\n") : says[0];
 }
 
@@ -363,7 +393,7 @@ export async function callOff(actor: AssistantActor, actionId: string): Promise<
     where: { organizationId: actor.organizationId, userId: actor.userId, status: { in: ["AWAITING", "QUEUED"] }, OR: [{ id: { in: ids } }, ...together] },
     data: { status: "CANCELED" },
   });
-  if (ids.length > 1) await clearChain(actor);
+  if (ids.length > 1) await clearChain(actor, actionId);
   return moved.count;
 }
 
@@ -381,7 +411,7 @@ export interface RunOutcome {
  * YES is refused), the stored payload re-validated, then the tool's execute.
  * Returns what to say, or null when another caller already has it.
  */
-export async function runAction(actionId: string, now = new Date(), opts: { early?: boolean } = {}): Promise<RunOutcome | null> {
+export async function runAction(actionId: string, now = new Date(), opts: { early?: boolean; many?: boolean } = {}): Promise<RunOutcome | null> {
   // `early`: the build's own turn or panel, ahead of the minute job's grace (a change's undo window is never skipped).
   const claimed = await db.assistantAction.updateMany({
     where: { id: actionId, status: "QUEUED", ...(opts.early ? { approvedAt: { not: null }, tool: { in: instantTools() } } : { OR: [{ executeAfter: null }, { executeAfter: { lte: now } }] }) },
@@ -414,7 +444,7 @@ export async function runAction(actionId: string, now = new Date(), opts: { earl
     const out = await tool.execute({ actor, now, actionId: a.id, report: (step) => reportProgress(a.id, step) }, payload);
     await db.assistantAction.update({ where: { id: a.id }, data: { status: "DONE", resultJson: JSON.stringify({ say: out.say, result: out.result ?? null, v: tool.card.version }).slice(0, 20000) } });
     void noteWorkset(actor, workItemsFrom(out.result, now.toISOString()));
-    const proposed = out.offer ? await offer(actor, out.offer, now).catch(() => null) : null;
+    const proposed = out.offer ? await offer(actor, out.offer, now, opts.many === true).catch(() => null) : null;
     return { say: proposed ? `${out.say}\n${proposed.readback} ${confirmPrompt(actor.channel, needsPin(proposed.tool))}` : out.say, proposed, instant };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -425,7 +455,7 @@ export async function runAction(actionId: string, now = new Date(), opts: { earl
 
 /** What a build offers next, read back and waiting for a yes like any change the model proposed: planned by the
  *  tool's own code, so the read-back is the code's words. A newer read-back replaces an older one still open. */
-async function offer(actor: AssistantActor, o: Offer, now: Date): Promise<FeedAction | null> {
+async function offer(actor: AssistantActor, o: Offer, now: Date, many = false): Promise<FeedAction | null> {
   const next = toolNamed(o.tool);
   if (!next || next.kind !== "write" || next.instant) return null;
   if (await refusal(actor, next.need, true)) return null;
@@ -433,11 +463,12 @@ async function offer(actor: AssistantActor, o: Offer, now: Date): Promise<FeedAc
   if (!args.success) return null;
   const plan = await next.plan({ actor, now }, args.data);
   if (!plan.ok) return null;
-  await db.assistantAction.updateMany({ where: { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING" }, data: { status: "EXPIRED" } });
   const row = await db.assistantAction.create({
     data: { organizationId: actor.organizationId, userId: actor.userId, channel: actor.channel, tool: next.name, argsJson: JSON.stringify(plan.payload), readback: plan.readback, status: "AWAITING" },
   });
-  return feedAction(row);
+  const made = feedAction(row);
+  await replaceOpen(actor, [made], many);
+  return made;
 }
 
 /** A numbered reply to the morning briefing's projects (Project Overview part 2, 2026-11-09): the row's step planned
@@ -560,10 +591,12 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     // …and for "him" and "it" next time (lib/assistant/workset), as before.
     void noteWorkset(actor, items);
   };
+  /** This request's own message, once it is kept: every reply names it (shared MessageMeta `re`). */
+  let inboundId: string | null = null;
   const say = async (reply: string, proposed: FeedAction | null = null, cardId: string | null = null): Promise<TurnResult> => {
     const kept = startSpan("keep");
     await marked;
-    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId, meta: packMeta({ records: mergeWorkItems([], touched, 8), tools: ran, ms: Date.now() - t0 }) });
+    await keep(actor, "OUT", reply, { actionId: proposed?.id ?? cardId, meta: packMeta({ records: mergeWorkItems([], touched, 8), tools: ran, ms: Date.now() - t0, re: inboundId }) });
     kept();
     const turnMs = Date.now() - t0;
     const cachedPct = promptTokens ? Math.round((cachedTokens / promptTokens) * 100) : null;
@@ -579,7 +612,25 @@ async function turn(input: TurnInput): Promise<TurnResult> {
 
   let quick = quickReply(text);
   // Read together, not one after another (2026-11-07: every one was a round trip to the database before the model).
-  const [inbound, closed, awaiting, way] = await span("start", Promise.all([keep(actor, "IN", text, { externalId: input.externalId ?? null }), refusal(actor, "today", false), openAwaiting(actor, now), operatorWay(actor.organizationId, actor.userId)]));
+  const [inbound, closed, open, way, board] = await span("start", Promise.all([
+    keep(actor, "IN", text, { externalId: input.externalId ?? null }),
+    refusal(actor, "today", false),
+    openWaiting(actor, now),
+    operatorWay(actor.organizationId, actor.userId),
+    // Side by side only for a person whose Operator is the board (lib/assistant/open) — asked beside the rest, not after.
+    input.many && actor.channel === "app" ? operatorAppFor(actor.userId) : false,
+  ]));
+  inboundId = inbound.id;
+  /** Asked beside other requests (lib/assistant/many). */
+  const many = board === true;
+  // The page learns which message is its request's (never the first thing it is shown: not timed as one).
+  try {
+    input.onEvent?.({ t: "kept", id: inbound.id });
+  } catch {
+    /* nobody is listening any more */
+  }
+  /** The read-back a yes, a no or a change is about: the one they named (the board's Change), else the newest. */
+  const awaiting = (input.about ? open.find((a) => a.id === input.about) : null) ?? open[0] ?? null;
   // Known from the start, so a turn answered without the model (a yes, a no, an undo) is timed for the readout too.
   engine = way.engine;
   route = way.route;
@@ -588,9 +639,15 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     kind = "closed";
     return say(closed);
   }
-
   // Four digits alone are a PIN only when a read-back waits for one; otherwise they answer the model ("2200 sq ft").
   if (quick?.kind === "yes" && quick.bare && !(awaiting && needsPin(awaiting.tool))) quick = null;
+  // MORE THAN ONE WAITS (2026-12-07): a bare yes or no never picks one of them. Changes read back together in one
+  // request are one thing (their chain) and one yes; anything else waiting beside them makes it a question.
+  if (open.length > 1 && (quick?.kind === "yes" || quick?.kind === "no" || quick?.kind === "undo" || (quick?.kind === "stop" && actor.channel === "app"))) {
+    const together = (await chainOf(actor, open[0].id)) ?? [open[0].id];
+    const others = open.filter((a) => !together.includes(a.id));
+    if (others.length) return say(whichOneWords([open[0], ...others].map((a) => a.readback), actor.channel === "app"));
+  }
   if (quick?.kind === "help") return say(HELP);
   if (awaiting && quick?.kind === "yes") return say(await approve(actor, awaiting.id, now, quick.pin ?? null));
   if (awaiting && (quick?.kind === "no" || quick?.kind === "undo" || (quick?.kind === "stop" && actor.channel === "app"))) {
@@ -636,16 +693,18 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   // A plain common question the instant lane may answer (lib/assistant/quickAsks): its look-up starts now, beside the
   // reads below — only where the lane runs (the new engine's short way, nothing waiting for a yes). A look-up handed
   // to the model is the short way's (lookAhead, below), so the two never make the same look-up twice.
-  const hit = picked || engine !== "new" || route !== "short" || awaiting ? null : earlyAsk(ask, now, actor.timezone);
+  // (on the board a waiting read-back is a card of its own: a plain question beside it is still a plain question)
+  const hit = picked || engine !== "new" || route !== "short" || (awaiting && !many) ? null : earlyAsk(ask, now, actor.timezone);
   const lookup = hit?.instant ? callTool(toolNamed(hit.tool), JSON.stringify(hit.args), ctx).catch(() => null) : null;
   // The limit, and everything the model is given, read together.
   const [limit, history, built, workset, live, resolved, prefs] = await span("context", Promise.all([
     checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }),
+    // (a few more than are shown: a request still being answered elsewhere is left out of this one's reading)
     db.assistantMessage.findMany({
       where: { organizationId: actor.organizationId, userId: actor.userId, id: { not: inbound.id } },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: HISTORY,
-      select: { direction: true, body: true },
+      take: HISTORY + 8,
+      select: { id: true, direction: true, body: true, createdAt: true, metaJson: true },
     }),
     recentBuilds(actor, now).catch(() => [] as string[]),
     // The records the last turns touched (lib/assistant/workset): what "him", "it", "that job" mean.
@@ -700,14 +759,23 @@ async function turn(input: TurnInput): Promise<TurnResult> {
    *  ahead's own tool, whatever its group: its call is in the conversation). */
   let shown: readonly AnyTool[] = live;
   let aheadKept: AnyTool | null = null;
-  const sys = () => systemPrompt(actor, now, awaiting?.readback ?? null, built, shown, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short", more: shownGroups ? moreToolsPrompt(shownGroups) : "" } : null);
+  // On the board every waiting change is a card with its own buttons: the model is told of the one being changed
+  // (or the only one), and that the rest are on the screen — never to remind them of those.
+  const beside = many ? open.filter((a) => a.id !== (input.about ?? (open.length === 1 ? open[0].id : null))) : [];
+  const toldWaiting = many && !input.about && open.length > 1 ? null : (awaiting?.readback ?? null);
+  const boardNote = beside.length
+    ? `ALSO WAITING ON THEIR SCREEN, each a card with its own Do it / Cancel: ${beside.map((a, i) => `${i + 1}) ${a.readback}`).join(" ")} Do not remind them of these and do not plan them again; if they ask to change one, plan that change again with its tool.`
+    : "";
+  const sys = () => systemPrompt(actor, now, toldWaiting, built, shown, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short", more: shownGroups ? moreToolsPrompt(shownGroups) : "" } : null, boardNote);
   const show = (groups: Group[]) => {
     shownGroups = groups;
     shown = live.filter((t) => groups.includes(t.card.group as Group) || t === aheadKept);
   };
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: sys() },
-    ...history.reverse().map((m): ChatCompletionMessageParam => (m.direction === "IN" ? { role: "user", content: m.body } : { role: "assistant", content: m.body })),
+    // Each reply after the message it answers, whatever order they were kept in; asked side by side, without the
+    // requests still being answered elsewhere (lib/assistant/many).
+    ...historyFor(history.reverse(), { dropOpen: many, nowMs: now.getTime(), keep: HISTORY }).map((m): ChatCompletionMessageParam => (m.direction === "IN" ? { role: "user", content: m.body } : { role: "assistant", content: m.body })),
     { role: "user", content: ask },
     ...(heard ? [{ role: "system" as const, content: `NOTE-TAKER — this request came by voice, worded by a voice model from what it heard. A second listener wrote the same words down as: "${heard}". The two mishear numbers and names differently: where they differ on a number, an address or a name, do not pick one silently — use the one the records support, or ask which it is.` }] : []),
   ];
@@ -772,14 +840,15 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   const chain: FeedAction[] = [];
   const finishChain = async (planned: FeedAction[]): Promise<TurnResult> => {
     const ids = planned.map((a) => a.id);
-    // New read-backs replace older ones still open.
-    await db.assistantAction.updateMany({ where: { organizationId: actor.organizationId, userId: actor.userId, status: "AWAITING", id: { notIn: ids } }, data: { status: "EXPIRED" } });
+    // New read-backs replace older ones still open — on the board, only the ones they correct.
+    await replaceOpen(actor, planned, many, input.about ?? null);
     const last = planned[planned.length - 1];
     if (planned.length === 1) {
-      await clearChain(actor);
+      // (one read-back open at a time: no chain is left over. Side by side, another request's chain is its own.)
+      if (!many) await clearChain(actor);
       return say(`${last.readback} ${confirmPrompt(actor.channel, needsPin(last.tool))}`, last);
     }
-    await setChain(actor, ids);
+    await setChain(actor, ids, many);
     const pin = planned.some((a) => needsPin(a.tool));
     const lines = planned.map((a, i) => `${i + 1}) ${a.readback}`);
     return say(`${planned.length} things to do:\n${lines.join("\n")}\n${confirmPrompt(actor.channel, pin)} One yes does all ${planned.length}, in order.`, last);
@@ -1085,8 +1154,8 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
   // Read together, not one after another (2026-11-13): the conversation comes back with every answer, and each of
   // these was a round trip to the database before the reply could be shown or said.
   const metered = usageOf.get(actor) ?? null;
-  const [awaiting, rows, status, prefs, engine] = await Promise.all([
-    openAwaiting(actor, now),
+  const [waiting, rows, status, prefs, engine] = await Promise.all([
+    openWaiting(actor, now),
     db.assistantMessage.findMany({
       where: { organizationId: actor.organizationId, userId: actor.userId },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -1104,9 +1173,11 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
     messages: rows.reverse().map((r) => {
       const at = r.createdAt.toISOString();
       const meta = r.direction === "OUT" ? metaOf(r.metaJson, at) : null;
-      return { id: r.id, direction: r.direction === "IN" ? "IN" : "OUT", body: r.body, createdAt: at, action: r.actionId ? byId.get(r.actionId) ?? null : null, ...(meta ? { records: meta.records, tools: meta.tools, ms: meta.ms } : {}) };
+      return { id: r.id, direction: r.direction === "IN" ? "IN" : "OUT", body: r.body, createdAt: at, action: r.actionId ? byId.get(r.actionId) ?? null : null, ...(meta ? { records: meta.records, tools: meta.tools, ms: meta.ms, ...(meta.re ? { re: meta.re } : {}), ...(meta.about ? { about: meta.about } : {}) } : {}) };
     }),
-    awaiting: awaiting ? feedAction(awaiting) : null,
+    awaiting: waiting[0] ? feedAction(waiting[0]) : null,
+    waiting: waiting.map(feedAction),
+    at: Date.now(),
     usage: metered ?? { used: status?.used ?? 0, limit: status && !isUnlimited(status.limit) ? status.limit : null },
     lang: prefs?.lang ?? DEFAULT_SPEECH_LANG,
     fast: engine === "new",
