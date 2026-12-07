@@ -17,7 +17,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { ensureModel, getOpenAI, isOpenAIEnabled, isReasoningModelName, resolveOpenAIModel, samplingOptions } from "@/lib/sdk/openai";
 import { operatorEngine, operatorWay } from "@/lib/assistant/speed";
-import { AHEAD_TOOLS, GROUPS, MORE_TOOLS, fitGroups, freshKinds, groupsAsked, lookAhead, moreToolsPrompt, widen, type Group, type OperatorRoute } from "@/lib/assistant/route";
+import { AHEAD_TOOLS, FRESH_MS, GROUPS, MORE_TOOLS, fitGroups, freshKinds, groupsAsked, lookAhead, moreToolsPrompt, widen, type Group, type OperatorRoute } from "@/lib/assistant/route";
 import { NEW_BRAIN_MODEL, brainOptions, liveVoiceFor, type OperatorEngine, type TurnSpeed } from "@/lib/assistant/words";
 import { isGpt6 } from "@/lib/sdk/openaiModels";
 import { noteRequestOrg } from "@/lib/trialMeter";
@@ -32,7 +32,7 @@ import { capabilityPrompt, modelTools, toolOff } from "@/lib/assistant/registry"
 import { chainOf, clearChain, noteWorkset, recallWorkset, setChain } from "@/lib/assistant/workset";
 import { checkPin } from "@/lib/assistant/pin";
 import { readPrefs } from "@/lib/assistant/prefs";
-import { earlyAsk, instantReply, mayAskMore } from "@/lib/assistant/quickAsks";
+import { earlyAsk, instantReply, instantSay, instantSayReply, lastQuestion, mayAskMore } from "@/lib/assistant/quickAsks";
 import { reportProgress } from "@/lib/assistant/progress";
 import { newAssembler, type StepKind, type StreamChunk, type TurnEvent } from "@/lib/assistant/stream";
 import { currentTraceId, span, startSpan, traceFacts, traceMark, traceTool, withTrace } from "@/lib/assistant/trace";
@@ -696,6 +696,12 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   // (on the board a waiting read-back is a card of its own: a plain question beside it is still a plain question)
   const hit = picked || engine !== "new" || route !== "short" || (awaiting && !many) ? null : earlyAsk(ask, now, actor.timezone);
   const lookup = hit?.instant ? callTool(toolNamed(hit.tool), JSON.stringify(hit.args), ctx).catch(() => null) : null;
+  // SAID, NOT ASKED (2026-12-07, quickAsks instantSay — the owner after his first spoken requests on the phone board:
+  // "it is very slow not instant"): a hello or "are you here?", and a proposal asked for with no job in it, have one
+  // possible answer and nothing to look up — each had waited two to three seconds on the model. Where the instant lane
+  // runs, by the same rules; on the live voice line only when the second listener heard the same.
+  const talk = hit || picked || engine !== "new" || route !== "short" || (awaiting && !many) ? null : instantSay(ask);
+  const saying = talk && (!heard || instantSay(heard)?.lane === talk.lane) ? talk : null;
   // The limit, and everything the model is given, read together.
   const [limit, history, built, workset, live, resolved, prefs] = await span("context", Promise.all([
     checkPlanLimit(actor.organizationId, "assistantCommands", 1, { actorId: actor.userId }),
@@ -725,7 +731,8 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   if (!isOpenAIEnabled()) return say("The AI Operator isn't switched on here yet (no AI key on this server).");
   // A digit answering the model's "1 or 2?" is part of the last request, not a new one.
   // A briefing's numbered question is a request of its own.
-  const counted = quick?.kind !== "digit" || picked;
+  // …and a hello answered by our own code is nobody's request.
+  const counted = (quick?.kind !== "digit" || picked) && saying?.lane !== "hello";
   marked = Promise.all([db.assistantMessage.update({ where: { id: inbound.id }, data: { countsAsCommand: counted } }), noteRequestOrg(actor.organizationId).catch(() => undefined)]);
   // The meter as it stands with this request on it: the conversation read after the turn shows it without asking the
   // plan again (four more queries for a number already in hand). An unlimited plan is not counted at all.
@@ -742,6 +749,18 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   // live voice line only when the second listener heard the very same plain question (else the model weighs the two);
   // anything more than the plain question goes to the model. A person who switched the short way off is never
   // answered this way.
+  // (the conversation is newest first here) What it said last, when nothing was said to it since and that was minutes
+  // ago; and, when that was a question, the request it was asked about with it — this request may be its answer.
+  const newest = history[0] ?? null;
+  const lastOut = newest && newest.direction === "OUT" && now.getTime() - newest.createdAt.getTime() < FRESH_MS ? newest.body : null;
+  const askedLast = lastQuestion(lastOut);
+  const thread = askedLast && lastOut ? `${lastOut} ${history.find((m) => m.direction === "IN")?.body ?? ""}`.slice(0, 600) : null;
+  if (saying) {
+    const style = input.spoken || actor.channel === "voice" ? "spoken" : actor.channel === "sms" ? "sms" : "text";
+    instantFrom = `say:${saying.lane}`;
+    // A hello in the middle of something gets the question still open again, so the thread is not lost.
+    return say(instantSayReply(saying, style, saying.lane === "hello" ? askedLast : null));
+  }
   const second = heard ? earlyAsk(heard, now, actor.timezone) : null;
   const agreed = !heard || (second?.instant === hit?.instant && second?.label === hit?.label);
   if (hit?.instant && early && agreed) {
@@ -821,7 +840,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
     const awaitingGroup = awaiting ? ((toolNamed(awaiting.tool)?.card.group as Group | undefined) ?? null) : null;
     // (only what the conversation touched in the last minutes: a client looked up this morning points at nothing now)
     const fresh = freshKinds(workset, now.getTime());
-    show(fitGroups(`${ask} ${heard ?? ""}`, { ahead: aheadAt >= 0, awaitingGroup, kinds: fresh, builtLately: built.length > 0 && fresh.includes("proposal") }));
+    show(fitGroups(`${ask} ${heard ?? ""}`, { ahead: aheadAt >= 0, awaitingGroup, kinds: fresh, builtLately: built.length > 0 && fresh.includes("proposal"), thread }));
     messages[0] = { role: "system", content: sys() };
     toolsShown = shown.length;
   }

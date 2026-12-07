@@ -240,6 +240,18 @@ const QUICK_SEND_QUIET_MS = 1500;
 /** …and words that sound unfinished wait three seconds for the rest, not five: "send it to me" ends on a word a
  *  sentence usually doesn't end on, and five seconds of nothing after it read as the Operator not having heard. */
 const QUICK_UNFINISHED_WAIT_MS = 3000;
+/** The Operator's phone board (`snap`, 2026-12-07 — the owner after his first spoken requests there: "it is very slow
+ *  not instant"). A tap listened ONCE: 1.3 s of quiet, then the upload and the write-down, and only then was the
+ *  request asked — two seconds and more after the last word; and a sentence that paused mid-way went as it stood ("I
+ *  need to do..."). Snap is live listening for ONE request: a piece is written down as soon as the voice stops for
+ *  SNAP_LIVE_QUIET_MS, while the pause is still running; it goes the moment its words are back, sound finished, and
+ *  nothing more was said for SNAP_SEND_QUIET_MS; words that stop mid-way wait for the rest with the microphone still
+ *  on; the ears go off by themselves when it has gone; and the words show while they are said (hold-captions). A
+ *  second tap sends what was heard at once (stop). */
+const SNAP_LIVE_QUIET_MS = 600;
+const SNAP_SEND_QUIET_MS = 1000;
+/** Snap, ended by a tap: the last piece has this long to come back before what was heard goes without it. */
+const SNAP_END_MAX_MS = 8000;
 
 /** Words a sentence doesn't end on: "Create me a proposal from…", "I need to", "for the" — the rest is coming. */
 const DANGLING = new Set(
@@ -356,6 +368,8 @@ export interface SpeechHandlers {
   serverEarsAlways?: boolean;
   /** The Operator's new engine: hand a finished sentence on sooner (QUICK_* above). */
   quick?: boolean;
+  /** The Operator's phone board: live listening is for ONE request, handed on as soon as it can be (SNAP_* above). */
+  snap?: boolean;
   /** The Operator's new engine (2026-11-16): where to ask for the streaming ears' pass (api/assistant/ears). Live
    *  listening streams the microphone to them when the route says they're on (stream-ears): the words come back
    *  while they're said and the speech model says when a sentence is finished. Off, or failing, the server's ears. */
@@ -410,7 +424,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   /** Live: a sentence was handed on — the ears rest until the reply has been said (or resume()). */
   const thinking = React.useRef(false);
   /** Record mode: the microphone, the take on it, the meter's nodes and its timer; and a microphone being opened. */
-  const media = React.useRef<{ stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; captions?: () => void } | null>(null);
+  const media = React.useRef<{ stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; how: HearHow; captions?: () => void } | null>(null);
   const opening = React.useRef(false);
   /** Live: words heard and written down, not handed on yet; pieces still being written down; when the last piece
    *  came back; since when the words have stopped mid-sentence (0: they haven't); the wait before they go. */
@@ -434,6 +448,12 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     timedSince.current = false;
   }, []);
   const decideTimer = React.useRef(0);
+  /** Snap: a tap ended it and its last piece is still being written down; that wait's limit; the pieces that came
+   *  back with nothing in a row; and how the ears go off with the request (set once the recorder's own stop exists). */
+  const snapEnd = React.useRef(false);
+  const snapTimer = React.useRef(0);
+  const snapEmpty = React.useRef(0);
+  const endSnapRef = React.useRef<() => void>(() => {});
   /** The natural voice playing, the answer it belongs to (a newer one drops a late one), and whether it works here. */
   const audio = React.useRef<HTMLAudioElement | null>(null);
   const sayRun = React.useRef(0);
@@ -472,10 +492,26 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     window.clearTimeout(graceTimer.current);
     window.clearTimeout(restartTimer.current);
     window.clearTimeout(startWatch.current);
+    snapEnd.current = false;
+    window.clearTimeout(snapTimer.current);
     stopStream();
     setHearing("off");
     setMic("off");
   }, [stopStream]);
+
+  /** Snap, ended by a tap ("send it now"): everything heard goes as it stands — or, with nothing heard, says so. */
+  const finishSnap = React.useCallback(() => {
+    const said = livePending.current.trim();
+    off();
+    setWriting(false);
+    h.current.onInterim("");
+    if (!said) {
+      h.current.onNothing?.();
+      return;
+    }
+    handingOn();
+    h.current.onFinal([said]);
+  }, [off, handingOn]);
 
   /** Hold and live: hand on what was heard as one request (the finals, and the words still being said unless told not to). */
   const flush = React.useCallback((keepInterim: boolean) => {
@@ -713,13 +749,15 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     const now = Date.now();
     const unfinished = soundsUnfinished(said);
     const sinceWords = now - landedAt.current;
+    const snap = h.current.snap === true;
+    const quick = snap || h.current.quick === true;
     let left: number;
-    if (unfinished) left = (h.current.quick ? QUICK_UNFINISHED_WAIT_MS : UNFINISHED_WAIT_MS) - sinceWords;
-    else if (!h.current.quick) left = HANDON_GRACE_MS - sinceWords;
-    else if (lastVoiceAt.current && !timedSince.current) left = Math.max(QUICK_HANDON_GRACE_MS - sinceWords, QUICK_SEND_QUIET_MS - (now - lastVoiceAt.current));
+    if (unfinished) left = (quick ? QUICK_UNFINISHED_WAIT_MS : UNFINISHED_WAIT_MS) - sinceWords;
+    else if (!quick) left = HANDON_GRACE_MS - sinceWords;
+    else if (lastVoiceAt.current && !timedSince.current) left = Math.max(QUICK_HANDON_GRACE_MS - sinceWords, (snap ? SNAP_SEND_QUIET_MS : QUICK_SEND_QUIET_MS) - (now - lastVoiceAt.current));
     else left = QUICK_BLIND_GRACE_MS - sinceWords;
     if (left > 0) {
-      decideTimer.current = window.setTimeout(() => decideLiveRef.current(), Math.min(left, 200));
+      decideTimer.current = window.setTimeout(() => decideLiveRef.current(), Math.min(left, snap ? 100 : 200));
       return;
     }
     livePending.current = "";
@@ -727,6 +765,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     thinking.current = true;
     h.current.onInterim("");
     handingOn(unfinished);
+    // Snap listens for one request: the ears go off with it.
+    if (snap) endSnapRef.current();
     h.current.onFinal([said]);
   }, [handingOn]);
   React.useEffect(() => {
@@ -750,9 +790,24 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         // What's been heard so far shows while they finish ("Create me a proposal from…").
         h.current.onInterim(livePending.current);
       }
+      if (h.current.snap) {
+        // Ended by a tap: it goes when its last piece is back.
+        if (snapEnd.current) {
+          if (!inFlight.current) finishSnap();
+          return;
+        }
+        // Where no level can be read every piece goes on a timer: two in a row with nothing in them and nothing
+        // heard before is nobody talking — the microphone is not left on.
+        snapEmpty.current = text ? 0 : snapEmpty.current + 1;
+        if (snapEmpty.current >= 2 && !livePending.current && !inFlight.current && !media.current?.take?.spoke) {
+          endSnapRef.current();
+          h.current.onNothing?.();
+          return;
+        }
+      }
       decideLive();
     },
-    [writeDown, decideLive],
+    [writeDown, decideLive, finishSnap],
   );
 
   const transcribe = React.useCallback(
@@ -863,7 +918,9 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       return;
     }
     const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((x) => MediaRecorder.isTypeSupported?.(x)) ?? "";
-    const m: { stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; captions?: () => void } = { stream, take: null, nodes, watch: 0 };
+    // (`how` is the microphone's own from here on, and may change while it is open: a touch that began as a hold and
+    //  lifted as a tap goes on as live listening on the SAME microphone — see start)
+    const m: { stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; how: HearHow; captions?: () => void } = { stream, take: null, nodes, watch: 0, how };
     media.current = m;
 
     // The meter's state: the last three seconds of levels, and whether a level can be read right now (`blind`: not
@@ -897,15 +954,17 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         // some of it (`timed`): then it goes, and the server writes nothing down for silence. One exception: a
         // meter known to work here that read exactly nothing all through it — that microphone was silent (live and
         // held only; and not on an iPhone or iPad, where a meter can come loose from a microphone that still hears).
-        const silent = (how === "live" || how === "hold") && t.timed && !t.spoke && t.zero && meterProven && !isAppleMobile();
+        const silent = (m.how === "live" || m.how === "hold") && t.timed && !t.spoke && t.zero && meterProven && !isAppleMobile();
         if ((!t.timed && !t.spoke) || silent || !t.chunks.length) {
-          if (how === "hold") h.current.onNothing?.();
+          if (m.how === "hold") h.current.onNothing?.();
+          // Snap, ended by a tap with nothing in its last piece: what was heard before it goes.
+          else if (m.how === "live" && snapEnd.current && !inFlight.current) finishSnap();
           return;
         }
         const blob = new Blob(t.chunks, { type: recorder.mimeType || type || "audio/mp4" });
         if (t.timed && !t.spoke) timedSince.current = true;
-        if (how === "live") void hearLive(blob, t.spoke);
-        else void transcribe(blob, how);
+        if (m.how === "live") void hearLive(blob, t.spoke);
+        else void transcribe(blob, m.how);
       };
       m.take = t;
       setVoiced(false);
@@ -927,7 +986,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     };
 
     begin();
-    if (how === "hold" && h.current.holdWords) {
+    if ((m.how === "hold" && h.current.holdWords) || (m.how === "live" && h.current.snap)) {
       m.captions = startHoldCaptions(stream, {
         url: h.current.transcribeUrl ?? "/api/deck/voice/transcribe",
         language: (h.current.lang ?? "en-US").slice(0, 2).toLowerCase(),
@@ -946,7 +1005,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       const dt = now - last;
       last = now;
       const age = now - t.at;
-      if (how === "hold" && age > HOLD_RECORD_MAX_MS) {
+      if (m.how === "hold" && age > HOLD_RECORD_MAX_MS) {
         stopRecording(true);
         return;
       }
@@ -999,37 +1058,43 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
           // They went on talking: words that stopped mid-sentence aren't waiting on their own any more.
           unfinishedAt.current = 0;
         }
-        if (how === "hold") return;
-        if (t.spoke && (t.quietMs >= (how === "live" ? (h.current.quick ? QUICK_LIVE_QUIET_MS : LIVE_QUIET_MS) : QUIET_MS) || age > TAKE_MAX_MS)) {
-          if (how === "live") endTake();
+        if (m.how === "hold") return;
+        if (t.spoke && (t.quietMs >= (m.how === "live" ? (h.current.snap ? SNAP_LIVE_QUIET_MS : h.current.quick ? QUICK_LIVE_QUIET_MS : LIVE_QUIET_MS) : QUIET_MS) || age > TAKE_MAX_MS)) {
+          if (m.how === "live") endTake();
           else stopRecording(true);
           return;
         }
         // Some of this take had no level to read: it goes at the timed length, though no speech was noticed in it.
         if (t.timed && !t.spoke && age > BLIND_TAKE_MS) {
-          if (how === "live") endTake();
+          if (m.how === "live") endTake();
           else stopRecording(true);
           return;
         }
         // Nothing said in a long while: the take starts over (a long silence is never sent) — a single sentence's
         // listening (once) gives up instead.
         if (!t.spoke && age > IDLE_TAKE_MS) {
-          if (how === "once") {
+          if (m.how === "once" || (m.how === "live" && h.current.snap && !livePending.current && !inFlight.current)) {
             stopRecording(false);
             off();
           } else begin();
         }
         return;
       }
-      if (how !== "hold" && age > BLIND_TAKE_MS) {
-        if (how === "live") endTake();
+      if (m.how !== "hold" && age > BLIND_TAKE_MS) {
+        if (m.how === "live") endTake();
         else stopRecording(true);
       }
     }, WATCH_MS);
-  }, [stopRecording, off, transcribe, hearLive]);
+  }, [stopRecording, off, transcribe, hearLive, finishSnap]);
   React.useEffect(() => {
     startRecordingRef.current = startRecording;
   }, [startRecording]);
+  React.useEffect(() => {
+    endSnapRef.current = () => {
+      stopRecording(false);
+      off();
+    };
+  }, [stopRecording, off]);
 
   /** Live on the streaming ears: a finished sentence goes at once — unless it stops mid-way ("send it to…"); then it
    *  waits up to QUICK_UNFINISHED_WAIT_MS for the rest, as on the server's ears. Words that go on clear the wait. */
@@ -1160,11 +1225,21 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       unfinishedAt.current = 0;
       lastVoiceAt.current = 0;
       timedSince.current = false;
+      snapEnd.current = false;
+      snapEmpty.current = 0;
+      window.clearTimeout(snapTimer.current);
       window.clearTimeout(decideTimer.current);
       quickEnds.current = 0;
       setHearing(w);
       if (mode === "native") startNative();
       else if (mode === "record") {
+        // Snap: the touch began as a hold (the microphone starts coming on with it) and lifted as a tap. The
+        // microphone that is already on goes on listening, live — it is not closed and opened again, which would
+        // lose the words said meanwhile. (One still coming on reads how it is wanted when it is on: startRecording.)
+        if (w === "live" && h.current.snap && media.current?.how === "hold") {
+          media.current.how = "live";
+          return;
+        }
         // A take still open (another way of listening) is thrown away; this one opens its own.
         stopRecording(false);
         stopStream();
@@ -1209,6 +1284,24 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       }, heardSome ? HEARD_GRACE_MS : END_GRACE_MS);
       return;
     }
+    if (mode === "record" && w === "live" && h.current.snap) {
+      // Snap, a second tap: "send it now". The piece being said is written down and everything heard goes with it,
+      // with no more waiting; with nothing heard it says so. (Listening is still wanted until that piece is back:
+      // it is the request's.)
+      const take = media.current?.take;
+      const open = !!take && take.recorder.state !== "inactive";
+      snapEnd.current = true;
+      window.clearTimeout(decideTimer.current);
+      setHearing("off");
+      setMic("sending");
+      stopRecording(true);
+      window.clearTimeout(snapTimer.current);
+      snapTimer.current = window.setTimeout(() => {
+        if (snapEnd.current) finishSnap();
+      }, SNAP_END_MAX_MS);
+      if (!open && !inFlight.current) finishSnap();
+      return;
+    }
     want.current = null;
     window.clearTimeout(restartTimer.current);
     setHearing("off");
@@ -1222,7 +1315,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     stopRecording(true);
     stopStream();
     setMic((m) => (m === "sending" ? m : "off"));
-  }, [mode, stopRecording, stopStream, flush, off]);
+  }, [mode, stopRecording, stopStream, flush, off, finishSnap]);
 
   /** Stop listening and throw away what was heard (a slide off the dial, a cancel). */
   const cancel = React.useCallback(() => {
@@ -1468,7 +1561,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.getVoices();
     const runs = sayRun;
     const playing = audio;
-    const timers = [flushTimer, graceTimer, restartTimer, decideTimer, bridgeTimer];
+    const timers = [flushTimer, graceTimer, restartTimer, decideTimer, bridgeTimer, snapTimer];
     return () => {
       want.current = null;
       for (const t of timers) window.clearTimeout(t.current);

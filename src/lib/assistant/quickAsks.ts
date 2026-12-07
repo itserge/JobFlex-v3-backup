@@ -7,6 +7,10 @@
 //     "what's on today and text the crew" goes to the model exactly as before.
 //   · mayAskMore — after one change is planned, whether the request may ask for another, so the model is asked once
 //     more only when it might; a plain single ask ends at the read-back, one round sooner.
+//   · instantSay (2026-12-07, the owner after his first five spoken requests on the phone board: "it is very slow not
+//     instant") — what has only one possible answer and needs nothing looked up: a hello or "are you here?", and a bare
+//     "can you do a proposal?" with no job in it. Each waited two to three seconds on the model for one line; they are
+//     answered by this code at once.
 import { dayOf } from "@/lib/assistant/shared";
 
 /** The look-ups a plain question opens with (lib/assistant/tools). */
@@ -90,6 +94,9 @@ type Rule = { re: RegExp; tool: EarlyTool; instant: InstantKind | null; label?: 
  *  judgement — the model answers those, with the look-up already made. */
 const RULES: readonly Rule[] = [
   { re: /^(?:what's|whats|what is) on(?: for)? today$|^what needs (?:my |our )?attention(?: today)?$|^what should (?:i|we) do(?: today| first| now| next)?$|^today's list$/, tool: "today", instant: "today" },
+  // (2026-12-07, his first words to the phone board: "Hey, what's up?" — the model read it as this and took 2.1 s)
+  // ("what's happening today" stays the calendar's, below; "what's going on today" the model's, with the list in hand)
+  { re: /^(?:what's|whats|what is) (?:up|new)(?: today| right now| now)?$|^(?:what's|whats|what is) (?:going on|happening)(?: right now| now)?$|^anything new(?: today)?$|^what did i miss$|^catch me up$|^what do (?:i|we) need to do today$/, tool: "today", instant: "today" },
   { re: /^what (?:do|have) (?:i|we) (?:got |have )?(?:on |going on )?today$|^who owes (?:me|us)(?: money)?$|^any new leads(?: today)?$|^how are we doing(?: today)?$|^today's (?:plan|agenda)$/, tool: "today", instant: null },
   { re: /^что (?:у (?:меня|нас) )?(?:на )?сегодня$|^qué (?:hay|tengo|tenemos)(?: para)? hoy$/, tool: "today", instant: null },
   { re: /^(?:which|what) proposals (?:aren't|are not|haven't been|have not been) signed(?: yet)?$|^(?:any |which )?unsigned proposals$/, tool: "open_proposals", instant: "unsigned" },
@@ -107,6 +114,61 @@ export function earlyAsk(text: string, now: Date, tz: string): EarlyAsk | null {
   const t = plainAsk(text);
   for (const r of RULES) if (r.re.test(t)) return { tool: r.tool, args: r.args?.({ now, tz }) ?? {}, instant: r.instant, label: r.label ?? "" };
   return null;
+}
+
+// ── said, not asked: a hello, and a job with no job in it ────────────────────────────────────────────────────────
+// Whole sentences only, English only, nothing looked up and nothing changed: the one thing there is to say back.
+
+/** `hello`: it was greeted, or asked whether it is there. `job`: asked for a proposal or an estimate, of nothing yet. */
+export type SayLane = "hello" | "job";
+export type InstantSay = { lane: SayLane };
+
+const HELLO =
+  /^(?:(?:hey|hi|hello|yo)(?: there| operator| jobflex)?|operator|good (?:morning|afternoon|evening)|(?:are )?you (?:still )?(?:here|there|with me|listening|ready|awake)|(?:can|do|did) you hear me(?: now| ok| okay)?|(?:is )?(?:anybody|anyone) (?:here|there)|(?:testing|test)(?: (?:testing|test|one|two|three|1|2|3))*|mic check)$/;
+const MAKE = "(?:do|make|create|build|write|prepare|draft|start|generate|put together|work up|price)";
+const A_JOB = "(?:a |an |the |one |another |a new |new )?(?:smart |quick |new )?(?:proposal|estimate|quote|bid)";
+const JOB = new RegExp(
+  [
+    `^(?:can|could|will|would) (?:you|we) ${MAKE}(?: me| us)? ${A_JOB}(?: for me| for us| now)?$`,
+    `^(?:(?:let's|lets|let us|i need to|i want to|i'd like to|i would like to|we need to|help me|time to) )?${MAKE}(?: me| us)? ${A_JOB}(?: for me| for us| now)?$`,
+    `^(?:i|we) (?:need|want) ${A_JOB}$`,
+    `^(?:smart |new |another )?(?:proposal|estimate|quote|bid)$`,
+  ].join("|"),
+);
+
+/** What is only said back, at once — or null (the usual case: it is a request, and the model or a look-up answers). */
+export function instantSay(text: string): InstantSay | null {
+  const t = plainAsk(text);
+  if (!t || t.length > 60) return null;
+  // (a greeting is read whole too: plainAsk takes a leading "hi" or "hey" off, and "hi there" is one)
+  const whole = text.toLowerCase().replace(/[.!?¿¡,]+/g, " ").replace(/\s+/g, " ").trim();
+  if (HELLO.test(t) || HELLO.test(whole)) return { lane: "hello" };
+  if (JOB.test(t)) return { lane: "job" };
+  return null;
+}
+
+/** The last question the Operator asked, if what it said last ends on one: "…and how big?" (a sentence, 160 at most). */
+export function lastQuestion(reply: string | null | undefined): string | null {
+  const t = (reply ?? "").replace(/\s+/g, " ").trim();
+  if (!t.endsWith("?")) return null;
+  const from = Math.max(t.lastIndexOf(". ", t.length - 2), t.lastIndexOf("! ", t.length - 2), t.lastIndexOf("? ", t.length - 2));
+  const q = t.slice(from < 0 ? 0 : from + 2).trim();
+  return q.length >= 6 && q.length <= 160 ? q : null;
+}
+
+const HELLO_SAID = "I'm here. What do you need?";
+const JOB_SAID = "Sure. What's the job, and about how big: a deck, a roof, a fence, anything?";
+/** What it says aloud that is always the same words: the page has these sounds made ahead, so they start at once
+ *  (components/v3/assistant/ack). */
+export const INSTANT_SAID: readonly string[] = [HELLO_SAID, JOB_SAID];
+
+/** Its words. `asked`: the question it asked just before and is still waiting on — a hello gets it again, so "are
+ *  you here?" in the middle of an estimate does not lose the thread. */
+export function instantSayReply(say: InstantSay, style: ReplyStyle, asked: string | null = null): string {
+  if (say.lane === "hello") return asked ? `I'm here. ${asked.charAt(0).toUpperCase()}${asked.slice(1)}` : HELLO_SAID;
+  // (one sentence, the question first: a card shows a reply's first sentence, and a hello after it gets the question
+  //  again — lastQuestion)
+  return style === "spoken" ? JOB_SAID : "Sure. What's the job, and about how big: a deck, a roof, a fence, HVAC, a lawn, anything else?";
 }
 
 // ── the instant lane's words ────────────────────────────────────────────────────────────────────────────────────

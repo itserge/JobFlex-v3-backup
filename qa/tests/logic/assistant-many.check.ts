@@ -16,6 +16,8 @@ import { fresherFeed, historyFor, IN_FLIGHT_MS, MANY_AT_ONCE, OUT_FOR_MS, sameTh
 import { metaOf, packMeta, reOf, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
 import { EMPTY_TURN, takeEvent } from "../../../src/lib/assistant/stream";
 import { BOARD_MAX_WIDTH, isPhone, operatorLook } from "../../../src/components/v3/operator-app/look";
+import { earlyAsk, instantSay, instantSayReply, lastQuestion } from "../../../src/lib/assistant/quickAsks";
+import { fitGroups, lookAhead } from "../../../src/lib/assistant/route";
 
 let bad = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -177,7 +179,8 @@ const feedOf = (messages: FeedMessage[], waiting: FeedAction[] = [], more: Parti
   // The page of the board.
   check("the page asks every request beside the others and never re-asks one it is unsure of", /many: true/.test(many) && /MANY_AT_ONCE/.test(many) && /standsAlone/.test(many) && /unsure/.test(many));
   check("…and takes the newer of two conversations, whichever lands last", /fresherFeed/.test(src("src/components/v3/assistant/use-assistant.ts")) || /fresherFeed/.test(many));
-  check("the microphone is given only to a tap or a hold, never by itself", (voice.match(/speech\.start\(/g) ?? []).length === 1 && /const begin = \(mode: "once" \| "hold"\) => \{/.test(voice) && !/"live"|useOperatorCall\(/.test(noComments(voice)) && !/useEffect\(\(\) => \{[^}]*begin\(/.test(voice) && /onPointerDown=\{onMicDown\}/.test(board));
+  // (the ears begin in `begin`, and once more where a touch that began as a hold lifts as a tap — nowhere else)
+  check("the microphone is given only to a tap or a hold, never by itself", (voice.match(/speech\.start\(/g) ?? []).length === 2 && /const begin = \(mode: "tap" \| "hold"\) => \{/.test(voice) && /else if \(d\.began\) speech\.start\(tapWay\(\)\);/.test(voice) && !/useOperatorCall\(|streamEarsUrl/.test(noComments(voice)) && !/useEffect\(\(\) => \{[^}]*(?:begin|speech\.start)\(/.test(voice) && /onPointerDown=\{onMicDown\}/.test(board));
   check("the screen is still a platform admin's, and a phone gets the board", /if \(!\(await operatorAppFor\(userId\)\)\) redirect\("\/mobile-assistant-v1"\);/.test(page) && /look === "board" \? <OperatorBoard \/> : <OperatorDesk named=\{named\} \/>/.test(page) && /themeColor: look === "board"/.test(page));
   check("the desk's conversation still answers one request at a time", /while \(alive\.current && line\.current\.length\)/.test(deskHook) && !/many: true/.test(deskHook));
   check("the board never pretends to pause a request", !/pause/i.test(noComments(board)) && !/pause/i.test(noComments(many)) && !/pause/i.test(noComments(voice)));
@@ -195,6 +198,60 @@ const feedOf = (messages: FeedMessage[], waiting: FeedAction[] = [], more: Parti
   check("glass that blurs what is behind it is kept off the cards, which scroll", !/\.opb-card[^{]*\{[^}]*backdrop-filter/.test(css) && !/\.opb-row[^{]*\{[^}]*backdrop-filter/.test(css));
   const used = [...new Set([...board.matchAll(/className=(?:"([^"]+)"|\{`([^`]+)`\})/g)].flatMap((m) => (m[1] ?? m[2] ?? "").replace(/\$\{[^}]*\}/g, " ").split(/\s+/)).filter((c) => c.startsWith("opb-")))];
   check("every class the screen names has its rule", used.length > 60 && used.every((c) => css.includes(`.${c}`) || c === "opb-day-g"), used.filter((c) => !css.includes(`.${c}`)));
+}
+
+// ── FAST (2026-12-07, the owner after his first five spoken requests on the board: "it is very slow not instant") ──
+// What he said, and what each cost: "Hey, what's up?" 2.1 s (two rounds of the model), "Can you do a proposal?" 2.9 s
+// and "Let's do smart proposal." 3.1 s (a round to fetch the estimators, a round to ask what job), "Are you here?"
+// 2.0 s, "I need to do..." sent before he had finished. None of them needed the model.
+{
+  const tz = "America/Los_Angeles";
+  const hello = ["Are you here?", "Hey", "Hello.", "hi there", "Can you hear me?", "you there", "Testing, one two three", "Good morning", "Operator?"];
+  const job = ["Can you do a proposal?", "Let's do smart proposal.", "I need an estimate", "Make me a quote", "Could you create a new proposal for me?", "New proposal", "let's build an estimate", "Proposal"];
+  const neither = [
+    "Can you do a proposal for a 12 by 16 deck?",
+    "Send the Smith proposal",
+    "Are you here tomorrow?",
+    "Hello and text Mike we start at seven",
+    "Hey, what's up?",
+    "I need a proposal for the Johnson roof",
+    "Can you hear the crew on site?",
+    "Find the Smith proposal",
+    "Make it wider",
+    "yes",
+  ];
+  check("a hello, or 'are you here?', is only said back to", hello.every((t) => instantSay(t)?.lane === "hello"), hello.filter((t) => instantSay(t)?.lane !== "hello"));
+  check("a proposal or an estimate asked for with no job in it is asked what job", job.every((t) => instantSay(t)?.lane === "job"), job.filter((t) => instantSay(t)?.lane !== "job"));
+  check("…and anything that says more than that is a request, read as before", neither.every((t) => instantSay(t) === null), neither.filter((t) => instantSay(t) !== null));
+  check("the question it asked last is found, and only when it ended on one", lastQuestion("Yes, I'm here. What kind of job should I price, and what size?") === "What kind of job should I price, and what size?" && lastQuestion("What's the job?") === "What's the job?" && lastQuestion("Done. The proposal went to Smith.") === null && lastQuestion('Send "Smith roof" to Smith? Tap Do it to go ahead, or Cancel.') === null && lastQuestion(null) === null);
+  check("a hello in the middle of something gets the open question again", instantSayReply({ lane: "hello" }, "spoken", "What's the job, and about how big?") === "I'm here. What's the job, and about how big?" && instantSayReply({ lane: "hello" }, "spoken") === "I'm here. What do you need?");
+  const jobSaid = instantSayReply({ lane: "job" }, "spoken");
+  check("what is read aloud stays short, and every way of saying it ends on its question", jobSaid.split(/\s+/).length <= 30 && (["spoken", "text", "sms"] as const).every((st) => /^What's the job, and about how big: .+\?$/.test(lastQuestion(instantSayReply({ lane: "job" }, st)) ?? "")));
+  const up = earlyAsk("Hey, what's up?", NOW, tz);
+  check("'what's up' is the Today list, answered outright", up?.tool === "today" && up.instant === "today" && earlyAsk("What's new?", NOW, tz)?.instant === "today" && earlyAsk("Catch me up", NOW, tz)?.instant === "today");
+  check("…and the calendar's own question keeps its answer", earlyAsk("What's happening today?", NOW, tz)?.tool === "schedule" && earlyAsk("What's on tomorrow?", NOW, tz)?.tool === "schedule");
+  check("the short way knows it too (the model with the list in hand, when the lane is not run)", lookAhead("Hey, what's up?", "2026-12-07")?.tool === "today" && lookAhead("what did I miss", "2026-12-07")?.tool === "today");
+  const heavy = (t: string, thread: string | null = null) => fitGroups(t, { thread }).includes("estimates");
+  check("a proposal somebody wants MADE shows the estimators at once; one to send or find does not", heavy("Can you do a proposal?") && heavy("Let's do smart proposal.") && heavy("I need a new proposal for Dana") && !heavy("Send the Smith proposal") && !heavy("Find the Lee proposal") && !heavy("Which proposals aren't signed yet?"));
+  check("the answer to its question belongs to the question's group", !heavy("the one on Oak, for Dana") && heavy("the one on Oak, for Dana", `${instantSayReply({ lane: "job" }, "spoken")} Can you do a proposal?`));
+
+  const engine = src("src/lib/assistant/engine.ts");
+  const ears = src("src/components/v3/deck-voice/use-deck-speech.ts");
+  const voice = src("src/components/v3/operator-app/use-board-voice.ts");
+  const many = src("src/components/v3/operator-app/use-operator-many.ts");
+  const hear = src("src/app/api/assistant/transcribe/route.ts");
+  check("said back only where the instant lane runs — and never beside a look-up of it", /const talk = hit \|\| picked \|\| engine !== "new" \|\| route !== "short" \|\| \(awaiting && !many\) \? null : instantSay\(ask\);/.test(engine) && /const saying = talk && \(!heard \|\| instantSay\(heard\)\?\.lane === talk\.lane\) \? talk : null;/.test(engine));
+  check("…after the plan's limit and the AI's own switch, like any request", engine.indexOf("if (saying) {") > engine.indexOf("if (!limit.allowed) {") && engine.indexOf("if (saying) {") > engine.indexOf("if (!isOpenAIEnabled()) return say("));
+  check("a hello is nobody's request: it is not counted toward the plan", /const counted = \(quick\?\.kind !== "digit" \|\| picked\) && saying\?\.lane !== "hello";/.test(engine));
+  check("the tools are fitted with the question it asked last", /const thread = askedLast && lastOut \?/.test(engine) && /fresh\.includes\("proposal"\), thread \}\)\);/.test(engine));
+  check("a tap listens for one request, the fast way: a piece is written down while the pause runs", /const SNAP_LIVE_QUIET_MS = 600;/.test(ears) && /const SNAP_SEND_QUIET_MS = 1000;/.test(ears) && /snap: true,/.test(voice) && /const tapWay = \(\) => \(speech\.mode === "record" \? "live" : "once"\);/.test(voice));
+  check("…a sentence that stops mid-way is waited for, and the ears go off with the request", /if \(unfinished\) left = \(quick \? QUICK_UNFINISHED_WAIT_MS : UNFINISHED_WAIT_MS\) - sinceWords;/.test(ears) && /if \(snap\) endSnapRef\.current\(\);\s+h\.current\.onFinal\(\[said\]\);/.test(ears));
+  check("…a second tap sends what was heard at once, and silence leaves no microphone on", /if \(mode === "record" && w === "live" && h\.current\.snap\) \{/.test(ears) && /if \(!inFlight\.current\) finishSnap\(\);/.test(ears) && /snapEmpty\.current >= 2/.test(ears) && /how === "live" && h\.current\.snap && !livePending\.current && !inFlight\.current/.test(ears));
+  check("nobody else's listening changed: every snap rule asks for the board's own switch", (noComments(ears).match(/SNAP_[A-Z_]+_MS/g) ?? []).length === 6 && !/snap: true/.test(src("src/components/v3/assistant/operator-sheet.tsx")) && !/snap: true/.test(src("src/components/v3/assistant/conversation.tsx")) && !/snap: true/.test(src("src/components/v3/operator-app/use-operator-voice.ts")));
+  check("the microphone starts coming on with the touch, not when the finger lifts", /if \(!hushed\) \{\s+begin\("hold"\);\s+d\.began = true;\s+\}/.test(voice) && /if \(d\.held \|\| d\.began\) cancel\(\);/.test(voice));
+  check("…and one already on when the finger lifts goes on listening: it is not closed and opened again", /if \(w === "live" && h\.current\.snap && media\.current\?\.how === "hold"\) \{\s+media\.current\.how = "live";\s+return;\s+\}/.test(ears) && ears.indexOf('media.current.how = "live";') < ears.indexOf("// A take still open (another way of listening) is thrown away; this one opens its own."));
+  check("the page tells the server its own times for every request — numbers only", /body: JSON\.stringify\(\{ trace: traceId, client: \{ \.\.\.t, answeredMs \} \}\)/.test(many) && /times: \(\) => \(\{ sentMs:/.test(voice) && !/text|body|said/.test((many.match(/client: \{[^}]*\}/) ?? [""])[0]));
+  check("the write-down route reads its settings beside the upload, not after it", hear.indexOf("const earsWay = readWay().catch(() => null);") > 0 && hear.indexOf("const earsWay = readWay()") < hear.indexOf("form = await req.formData();") && /const \{ engine, keywords \} = \(await earsWay\) \?\? \(await readWay\(\)\);/.test(hear));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall ok");

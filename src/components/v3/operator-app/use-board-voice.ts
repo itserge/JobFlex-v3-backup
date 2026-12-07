@@ -3,6 +3,12 @@
 // (deck-voice/use-deck-speech): nothing about hearing or speaking is new. What this screen does with them:
 //  · TAP TO SPEAK (the design's own words): a tap and the ears are on; they end by themselves a moment after the
 //    person stops talking, and what was heard goes as a request. A second tap sends it at once.
+//    FAST (2026-12-07, the owner after his first five spoken requests here: "it is very slow not instant"): the
+//    microphone starts coming on with the touch itself, not when the finger lifts; a tap listens the ears' `snap` way
+//    (use-deck-speech SNAP_*) — written down while the pause still runs, sent the moment the words are back and sound
+//    finished, a sentence that stops mid-way waited for with the microphone on; the words show while they are said;
+//    and the page tells the server its own times for each request (the wait after the last word, the writing down,
+//    the voice), so the next "slow" can be read from numbers.
 //  · HOLD works too — the ears are on for as long as the button is held, the words fill the screen as they are said,
 //    let go to send, slide off to drop it (the conversation screen's way, kept: ./use-operator-voice).
 //  · What is heard is a request like a typed one, and goes out beside the ones still being answered
@@ -13,7 +19,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { unlockVoice, useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
 import { wantsAck } from "@/lib/assistant/stream";
-import { nextAck, prepareAcks } from "@/components/v3/assistant/ack";
+import { clipOf, nextAck, prepareAcks, prepareClips } from "@/components/v3/assistant/ack";
+import { INSTANT_SAID } from "@/lib/assistant/quickAsks";
 import { forSpeech, type AssistantState } from "@/components/v3/assistant/use-assistant";
 import type { ManyAsk } from "./use-operator-many";
 
@@ -48,6 +55,13 @@ export interface BoardVoice {
   tell: (words: string) => void;
 }
 
+/** What the Operator's own code answers a hello or a bare "make a proposal" with, as it is said: made ahead. */
+const SAID_AHEAD = INSTANT_SAID.map((t) => forSpeech(t));
+/** Said now: with its sound made ahead when there is one. */
+const withClip = (t: string) => {
+  const clip = clipOf(t);
+  return clip ? { clip } : undefined;
+};
 /** A press shorter than this is a tap. */
 const TAP_MS = 240;
 /** A hint goes by itself; what went wrong stays until it is dismissed or the button is pressed again. */
@@ -65,7 +79,7 @@ export function useBoardVoice({
   /** "Cancel that", said aloud: the read-back is called off when exactly one waits. False when it couldn't tell which. */
   cancelOnly: () => boolean;
 }): BoardVoice {
-  const { muted, lang, fast, warm, noteHandOn, noteVoiceStart } = state;
+  const { muted, lang, fast, warm } = state;
   const [heard, setHeard] = useState("");
   const [note, setNote] = useState<BoardVoiceNote | null>(null);
   const mutedRef = useRef(muted);
@@ -82,6 +96,9 @@ export function useBoardVoice({
   /** A "One sec." of this screen is sounding: the answer it stands for is handed straight to the voice, which says
    *  it the moment those words end. */
   const bridgeOn = useRef(false);
+  /** The ears' own times for the request they are handing on, and the reply whose voice has not started yet. */
+  const handOn = useRef<{ sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; at: number } | null>(null);
+  const voiceMark = useRef<{ repliedAt: number; voiceAt: number } | null>(null);
 
   /** Said now, or after what is being said; never while they talk or with the voice off. */
   const tell = useCallback((words: string) => {
@@ -90,7 +107,7 @@ export function useBoardVoice({
     if (!t) return;
     if (bridgeOn.current && !line.current.length) {
       bridgeOn.current = false;
-      sayRef.current(t);
+      sayRef.current(t, withClip(t));
       return;
     }
     if (speakingRef.current || line.current.length) {
@@ -99,7 +116,7 @@ export function useBoardVoice({
       return;
     }
     speakingRef.current = true;
-    sayRef.current(t);
+    sayRef.current(t, withClip(t));
   }, []);
 
   /** One spoken request: "One sec." when a look-up starts, the answer said when its words exist. */
@@ -107,8 +124,14 @@ export function useBoardVoice({
     async (said: string) => {
       let acked = false;
       let told = false;
+      // The ears handed this on a moment ago: their times are this request's.
+      const ears = handOn.current && Date.now() - handOn.current.at < 1500 ? handOn.current : null;
+      handOn.current = null;
+      const mark = { repliedAt: 0, voiceAt: 0 };
       const reply = await requestRef.current(said, {
         spoken: true,
+        // (a timed piece has no last word to count from: its wait is not told)
+        times: () => ({ sentMs: ears && ears.ears !== "timed" ? ears.sinceVoiceMs : null, heardMs: ears?.heardMs ?? null, voiceMs: mark.voiceAt && mark.repliedAt ? Math.max(0, mark.voiceAt - mark.repliedAt) : null }),
         onEvent: (ev) => {
           // Only into silence: another answer may be being said.
           if (acked || mutedRef.current || busyRef.current || speakingRef.current || line.current.length || !wantsAck(ev, langRef.current)) return;
@@ -120,6 +143,8 @@ export function useBoardVoice({
         },
         onReply: (words) => {
           told = true;
+          mark.repliedAt = Date.now();
+          voiceMark.current = mark;
           tell(words);
         },
       });
@@ -169,34 +194,50 @@ export function useBoardVoice({
     appleServerEars: true,
     serverEarsAlways: earsFast,
     quick: earsFast,
+    snap: true,
     holdWords: true,
-    onHandOn: noteHandOn,
-    onVoiceStart: noteVoiceStart,
+    onHandOn: (t) => {
+      handOn.current = { sinceVoiceMs: t.sinceVoiceMs, heardMs: t.heardMs, ears: t.ears, at: Date.now() };
+    },
+    onVoiceStart: () => {
+      const m = voiceMark.current;
+      voiceMark.current = null;
+      if (m && !m.voiceAt) m.voiceAt = Date.now();
+    },
   });
   if (fast !== earsFast && speech.mic === "off" && speech.hearing === "off" && !speech.speaking) setEarsFast(fast);
 
   const micOn = speech.mic === "listening" || speech.mic === "recording";
   const listening = speech.hearing !== "off" || micOn;
   const writing = !listening && (speech.mic === "sending" || speech.writing);
-  const how = !listening ? null : speech.hearing === "hold" ? "hold" : "tap";
+  /** The button has been down long enough to be a hold (the ears begin as one with every touch — see press). */
+  const [holding, setHolding] = useState(false);
+  const how = !listening ? null : holding ? "hold" : "tap";
 
-  const begin = (mode: "once" | "hold") => {
+  /** How a tap listens: live for one request where the server writes it down (the ears' `snap`); where the browser
+   *  hears for itself its own recogniser ends the sentence. */
+  const tapWay = () => (speech.mode === "record" ? "live" : "once");
+  const begin = (mode: "tap" | "hold") => {
     setNote(null);
     line.current = [];
     if (speech.speaking) speech.hush();
     if (speech.mode === "none") return;
     warm();
-    if (!mutedRef.current) prepareAcks();
+    if (!mutedRef.current) {
+      prepareAcks();
+      prepareClips(SAID_AHEAD);
+    }
     setHeard("");
-    speech.start(mode);
+    speech.start(mode === "hold" ? "hold" : tapWay());
   };
   const cancel = () => {
     setHeard("");
+    setHolding(false);
     speech.cancel();
   };
 
   // ── the button ──
-  const down = useRef<{ at: number; timer: ReturnType<typeof setTimeout> | null; held: boolean; hushed: boolean; was: boolean } | null>(null);
+  const down = useRef<{ at: number; timer: ReturnType<typeof setTimeout> | null; held: boolean; began: boolean; hushed: boolean; was: boolean } | null>(null);
   const press = () => {
     if (speech.mode === "none") return;
     // Inside the touch itself: an iPhone lets a page make sound only from there.
@@ -206,13 +247,21 @@ export function useBoardVoice({
       line.current = [];
       speech.hush();
     }
-    const d: NonNullable<typeof down.current> = { at: Date.now(), timer: null, held: false, hushed, was: listening };
-    // Still down after a moment: hold-to-talk (unless the ears are already on after a tap — then this press ends them).
+    const d: NonNullable<typeof down.current> = { at: Date.now(), timer: null, held: false, began: false, hushed, was: listening };
+    // (unless the ears are already on after a tap — then this press ends them)
     if (!d.was) {
+      // THE MICROPHONE STARTS COMING ON WITH THE TOUCH (a phone takes a moment to open it, and people talk at once):
+      // a tap and a hold both need it, so it is not left until the finger lifts. It begins as a hold; a quick lift
+      // makes it a tap's listening (release). On a voice that was talking the touch only quiets it — unless it stays.
+      if (!hushed) {
+        begin("hold");
+        d.began = true;
+      }
       d.timer = setTimeout(() => {
         if (down.current !== d) return;
         d.held = true;
-        begin("hold");
+        setHolding(true);
+        if (!d.began) begin("hold");
       }, TAP_MS);
     }
     down.current = d;
@@ -222,21 +271,24 @@ export function useBoardVoice({
     down.current = null;
     if (!d) return;
     if (d.timer) clearTimeout(d.timer);
+    setHolding(false);
     if (d.held) {
       // Let go: what was heard goes.
       speech.stop();
       return;
     }
-    // A tap. On ears that are on: send now. On a voice that was talking: only quiet it. Otherwise: listen.
+    // A tap. On ears that are on: send now. On a voice that was talking: only quiet it. Otherwise: listen, hands free
+    // (the ears that began with the touch go on as a tap's).
     if (d.was) speech.stop();
-    else if (!d.hushed) begin("once");
+    else if (d.began) speech.start(tapWay());
+    else if (!d.hushed) begin("tap");
   };
   const slideOff = () => {
     const d = down.current;
     down.current = null;
     if (!d) return;
     if (d.timer) clearTimeout(d.timer);
-    if (d.held) cancel();
+    if (d.held || d.began) cancel();
   };
   const tap = () => {
     if (speech.mode === "none") return;
@@ -245,7 +297,7 @@ export function useBoardVoice({
     else if (speech.speaking) {
       line.current = [];
       speech.hush();
-    } else begin("once");
+    } else begin("tap");
   };
 
   useEffect(() => {
@@ -281,7 +333,7 @@ export function useBoardVoice({
       return;
     }
     speakingRef.current = true;
-    sayRef.current(next);
+    sayRef.current(next, withClip(next));
   }, [speaking]);
 
   // The page is going: nothing keeps listening or talking behind it.

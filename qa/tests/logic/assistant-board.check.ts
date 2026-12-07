@@ -216,7 +216,7 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("the screen opens empty: no counts, no headline, no prompts — only what waits for their OK or is still being worked on", !/opx-fbar|opx-big|opx-try|TRY_SAYING|Just say the word|Things to say/.test(app) && /t\.state === "needs" \|\| t\.state === "working" \|\| t\.state === "next"\) keep\.add\(t\.id\)/.test(app));
   const turn = app.slice(app.indexOf("function Turn("), app.indexOf("function Job("));
   check("a request reads: their words, the card of what is being done, then the Operator's words", turn.indexOf('opx-bub mine') > 0 && turn.indexOf('opx-bub mine') < turn.indexOf("<Job ") && turn.indexOf("<Job ") < turn.indexOf("data-opx-answer"));
-  check("the words fill in while they are said, and can never cost the request: a recorder of its own, shown and not sent", /holdWords: true/.test(voice) && /if \(how === "hold" && h\.current\.holdWords\)/.test(ears) && /if \(media\.current === m\) h\.current\.onInterim\(words\);/.test(ears) && /new MediaRecorder\(stream/.test(captions) && !/onFinal|onError/.test(captions));
+  check("the words fill in while they are said, and can never cost the request: a recorder of its own, shown and not sent", /holdWords: true/.test(voice) && /if \(\(m\.how === "hold" && h\.current\.holdWords\) \|\| \(m\.how === "live" && h\.current\.snap\)\)/.test(ears) && /if \(media\.current === m\) h\.current\.onInterim\(words\);/.test(ears) && /new MediaRecorder\(stream/.test(captions) && !/onFinal|onError/.test(captions));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

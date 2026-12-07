@@ -28,6 +28,9 @@ export type ManyAsk = {
   about?: string | null;
   onEvent?: (ev: TurnEvent) => void;
   onReply?: (reply: string) => void;
+  /** A spoken request's own times, asked for a few seconds after its answer (its voice has started by then): the
+   *  wait after the last word, the writing down, the voice. */
+  times?: () => { sentMs: number | null; heardMs: number | null; voiceMs: number | null };
 };
 
 type Entry = {
@@ -48,6 +51,8 @@ const TURN_URL = "/api/assistant/turn";
 const FAILED = "That didn't go through. Check your connection and try again.";
 const LIVE_EVENTS = new Set(["step", "stepDone", "stepGone", "words", "clear", "card"]);
 const POLL_MS = 2500;
+/** The page's own times for a request go to its trace this long after the answer (its voice has started by then). */
+const TIMES_WAIT_MS = 4000;
 
 const sleep = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
@@ -147,6 +152,7 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
         fail(FAILED);
       };
       let res: Response;
+      const askedAt = Date.now();
       try {
         res = await fetch(TURN_URL, {
           method: "POST",
@@ -163,8 +169,10 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
       }
       let done: { ok: true; reply: string; feed: AssistantFeed; running: string | null } | { ok: false; error: string } | null = null;
       let replied = false;
+      let repliedAt = 0;
+      let trace: string | null = null;
       await readLines(res.body, (value) => {
-        const ev = value as { t?: unknown; id?: unknown; ok?: unknown; reply?: unknown; error?: unknown; feed?: unknown; running?: unknown };
+        const ev = value as { t?: unknown; id?: unknown; ok?: unknown; reply?: unknown; error?: unknown; feed?: unknown; running?: unknown; trace?: unknown };
         if (ev.t === "kept" && typeof ev.id === "string") {
           e.inId = ev.id;
           alias.current.set(ev.id, e.key);
@@ -172,11 +180,13 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
         } else if (ev.t === "reply" && typeof ev.reply === "string") {
           if (replied) return;
           replied = true;
+          repliedAt = Date.now();
           // On the card at once (a read-back's own card is there already and says it).
           if (!e.turn.cards.length) e.turn = { ...e.turn, words: ev.reply };
           show();
           e.opts?.onReply?.(ev.reply);
         } else if (ev.t === "done") {
+          if (typeof ev.trace === "string") trace = ev.trace;
           done = ev.ok === true && typeof ev.reply === "string" && ev.feed ? { ok: true, reply: ev.reply, feed: ev.feed as AssistantFeed, running: typeof ev.running === "string" ? ev.running : null } : { ok: false, error: typeof ev.error === "string" ? ev.error : FAILED };
         } else if (typeof ev.t === "string" && LIVE_EVENTS.has(ev.t)) {
           e.turn = takeEvent(e.turn, ev as TurnEvent);
@@ -188,6 +198,22 @@ export function useOperatorMany(state: AssistantState): ManyBoard {
       if (!end) return unsure();
       if (!end.ok) return fail(end.error);
       take(end.feed);
+      // THE PAGE'S OWN TIMES for this request (lib/assistant/trace, 2026-12-07 — the board told none, so its first
+      // "it is slow" could only be read from the server's half): how long the answer took to arrive here, and for a
+      // spoken one the wait after the last word, the writing down and the voice. Numbers only, once, behind the answer.
+      const traceId: string | null = trace;
+      if (traceId) {
+        const answeredMs = (repliedAt || Date.now()) - askedAt;
+        const times = e.opts?.times;
+        setTimeout(
+          () => {
+            const t = times?.() ?? { sentMs: null, heardMs: null, voiceMs: null };
+            void fetch(TURN_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trace: traceId, client: { ...t, answeredMs } }), keepalive: true }).catch(() => undefined);
+          },
+          // (never at once: the trace's row is written behind the answer)
+          times ? TIMES_WAIT_MS : TIMES_WAIT_MS / 2,
+        );
+      }
       // A build left to run behind its reply: started now, with room for it; the reading below sees it move and land.
       if (end.running) void fetch("/api/assistant/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: end.running, many: true }) }).catch(() => undefined);
       over(end.reply);

@@ -59,6 +59,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Not signed in." }, { status: 403 });
   }
   if (!isOpenAIEnabled()) return NextResponse.json({ error: "Speech needs the AI set up on this server." }, { status: 503 });
+  // Which ears, and the company's words for them: read now, beside the checks and the upload below, not after them
+  // (2026-12-07 — every spoken request waits on this route before it is even asked).
+  const readWay = async () => {
+    const engine = await operatorEngine(organizationId, userId);
+    return { engine, keywords: engine === "new" ? await operatorKeywords(organizationId, userId) : [] };
+  };
+  const earsWay = readWay().catch(() => null);
   const limit = await rateLimitShared(`assistant-hear:${organizationId}`, 200, HOUR);
   if (!limit.ok) return NextResponse.json({ error: "Too much talking for one hour — type it instead." }, { status: 429 });
   let form: FormData;
@@ -89,8 +96,8 @@ export async function POST(req: Request) {
       return status === 400 || status === 403 || status === 404;
     };
     const t0 = Date.now();
-    const engine = await operatorEngine(organizationId, userId);
-    const keywords = engine === "new" ? await operatorKeywords(organizationId, userId) : [];
+    // (read ahead, above; if that failed it is read here, and a failure is this request's as before)
+    const { engine, keywords } = (await earsWay) ?? (await readWay());
     let model = MODEL;
     let res: { text?: string } | null = null;
     let given = 0;

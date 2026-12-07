@@ -82,6 +82,9 @@ export function lookAhead(text: string, today: string): Ahead | null {
     /^what(?:'s| is)? ?needs? (?:my |our )?attention(?: today| right now| now)?$/.test(t) ||
     /^what should i do(?: today| now| first)?$/.test(t) ||
     /^what(?:'s| is) (?:on|going on|up|happening)(?: for)? today$/.test(t) ||
+    // (2026-12-07: "Hey, what's up?" — said to the phone board first thing; the model read it as the Today list)
+    /^what(?:'s| is) (?:up|new|going on|happening)(?: right now| now)?$/.test(t) ||
+    /^anything new(?: today)?$|^what did i miss$|^catch me up$|^what do (?:i|we) (?:need|have) to do today$/.test(t) ||
     /^who (?:still )?owes (?:me|us)(?: money)?$/.test(t) ||
     /^(?:do we have |are there |got )?any new leads(?: today)?$/.test(t) ||
     /^how are we doing(?: today)?$/.test(t) ||
@@ -230,13 +233,18 @@ export const HEAVY_GROUPS = ["people", "estimates", "projects"] as const satisfi
  *  a group missing costs a round. */
 const HINTS: Record<(typeof HEAVY_GROUPS)[number], RegExp> = {
   people: /\b(?:clients?|customers?|leads?|inbox|repl(?:y|ies|ied)|wrote|write|writes|e-?mail|message|follow[- ]?ups?|promis\w*|campaigns?|merge|duplicates?|page|link|heard from|bring back|phone|address|was built|built in|house facts|waiting for an answer|unanswered|haven't answered)\b/,
-  estimates: /\b(?:estimates?|price|pricing|quote|build|deck|pergola|gazebo|roof\w*|shingles?|metal|fence|fencing|gate|hvac|furnace|heat pump|air condition\w*|lawn|yard|mow\w*|fertiliz\w*|paint\w*|floor\w*|square f(?:ee|oo)t|sq\.? ?ft|\d+ ?(?:by|x) ?\d+|make it|change it|cheaper|wider|taller|longer|composite|cedar|the best one)\b|\b\d{2,6} [a-z0-9 ]{2,30} (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way)\b/,
+  // (2026-12-07: "Can you do a proposal?" and "Let's do smart proposal" each cost a round asking for this group —
+  //  a proposal somebody wants MADE is an estimate; one they want sent or found is not, and stays out)
+  estimates: /\b(?:estimates?|price|pricing|quote|bid|build|deck|pergola|gazebo|roof\w*|shingles?|metal|fence|fencing|gate|hvac|furnace|heat pump|air condition\w*|lawn|yard|mow\w*|fertiliz\w*|paint\w*|floor\w*|siding|gutters?|concrete|driveway|patio|insulation|drywall|square f(?:ee|oo)t|sq\.? ?ft|\d+ ?(?:by|x) ?\d+|make it|change it|cheaper|wider|taller|longer|composite|cedar|the best one|smart proposal|new proposal|another proposal)\b|\b(?:do|make|create|write|prepare|draft|start|generate|put together|work up|need|want)\b[^.?!]{0,24}\bproposals?\b|\b\d{2,6} [a-z0-9 ]{2,30} (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|ct|court|pl|place|blvd|way)\b/,
   projects: /\b(?:projects?|stages?|tasks?|subs?|subcontractors?|contractors?|framers?|framing|plumb\w*|electric\w*|quotes?|award|draws?|lender|bank|funded|inspections?|rough-?in|punch|selections?|allowance|picked|chose|permit|materials?|order\w*|bought|buy|railing|site|gate|budget|kitchen|bath\w*|remodel\w*|addition|new build|house|footings?|install|slipped|push|sign(?:ed)? off|finish\w*|update|problems?|files?|plans?|need to do this week|on my plate)\b/,
 };
 
 export interface FitContext {
   /** a look-up was made ahead (the short way): the answer is in hand */
   ahead?: boolean;
+  /** the question the Operator asked last and the request it was asked about, while this one may be its answer
+   *  (2026-12-07): "a 12 by 16 one" after "what's the job?" belongs to the group the question was about */
+  thread?: string | null;
   /** the tool of a read-back still waiting for its yes */
   awaitingGroup?: Group | null;
   /** the kinds of record the conversation touched in the last minutes (freshKinds) */
@@ -257,7 +265,7 @@ export function freshKinds(items: ReadonlyArray<{ kind: string; at: string }>, n
 /** The groups a request is shown. Pure: the words, and what the conversation already holds. */
 export function fitGroups(text: string, ctx: FitContext = {}): Group[] {
   if (ctx.ahead) return [...AHEAD_GROUPS];
-  const t = text.toLowerCase().replace(/[’‘`]/g, "'");
+  const t = `${text} ${ctx.thread ?? ""}`.toLowerCase().replace(/[’‘`]/g, "'");
   const want = new Set<Group>(CORE_GROUPS);
   for (const g of HEAVY_GROUPS) if (HINTS[g].test(t)) want.add(g);
   if (ctx.awaitingGroup) want.add(ctx.awaitingGroup);
