@@ -370,6 +370,20 @@ export async function recentCardHolds(limit = 30): Promise<Array<CardHoldRecord 
     .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
 }
 
+/** Admin → Trial watch, per sign-up: every check written since `since` (the refused ones name no account, so the
+ *  page matches them to an account by the address). Never throws. */
+export async function cardHoldsSince(since: Date): Promise<CardHoldRecord[]> {
+  const rows = await db.syncState.findMany({ where: { key: { startsWith: KEY_PREFIX }, updatedAt: { gte: since } }, select: { cursor: true }, take: 5000 }).catch(() => []);
+  return rows.flatMap((r) => {
+    try {
+      const rec = JSON.parse(r.cursor) as CardHoldRecord;
+      return rec?.sessionId && rec.at ? [rec] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** The webhook's guard: an event about one of these holds is ours alone and moves nothing else. */
 export function isSignupCardHoldObject(obj: { metadata?: Stripe.Metadata | null } | null | undefined): boolean {
   return obj?.metadata?.jfKind === SIGNUP_CARD_HOLD_KIND;

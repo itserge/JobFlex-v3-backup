@@ -31,7 +31,10 @@ import t from "./admin-trials.module.css";
 import type { PaymentCard } from "@/lib/paymentCard";
 import { PaymentCardLabel } from "@/components/v3/admin-subscribers/payment-card";
 import pc from "@/components/v3/admin-subscribers/payment-card.module.css";
-import { CardHoldsPanel, cardHoldWords, type CardHoldRow } from "./card-holds-panel";
+import { CardHoldsPanel, type CardHoldRow } from "./card-holds-panel";
+import { RepeatBadge, SignupCell, SignupDetail } from "./signup-facts";
+import { MarkRow, SignupMarksChart } from "./signup-marks";
+import { signupMarks } from "@/lib/signupMarks";
 
 const LEVEL_LABEL: Record<TrialLevel, string> = { suspicious: "Look at this", watch: "Watch", clear: "Clear" };
 /** The card-less trial's card, as the row's second line says it. */
@@ -74,6 +77,22 @@ function StreamedCardLine({ id, card, payments, winback = null }: { id: string; 
   return <CardLine card={card} payment={use(payments)[id] ?? null} winback={winback} />;
 }
 
+type Facts = TrialWatchData["rows"][number]["signup"];
+/** The Sign-up filter's rules, one a choice. */
+const SIGNUP_FILTER = {
+  email: (f: Facts) => f.path === "email",
+  phone: (f: Facts) => f.path === "phone",
+  google: (f: Facts) => f.path === "google",
+  comp: (f: Facts) => f.comp,
+  "admin-trial": (f: Facts) => f.adminTrial,
+  repeat: (f: Facts) => !!f.repeat,
+  "card-declined": (f: Facts) => (f.card?.declined ?? 0) > 0,
+  "setup-open": (f: Facts) => f.setup.state === "open-seen" || f.setup.state === "open-unseen",
+  "email-waiting": (f: Facts) => f.email.state === "waiting",
+  bounced: (f: Facts) => f.email.bounced,
+  "in-app": (f: Facts) => f.browser?.app === "instagram" || f.browser?.app === "facebook",
+} as const;
+
 export function AdminTrialsContent({
   data,
   policy,
@@ -98,21 +117,28 @@ export function AdminTrialsContent({
   cardHolds: CardHoldRow[];
   comp?: { offer: CompOfferState; numbers: CompNumbers; origin: string };
 }) {
-  const holdByOrg = useMemo(() => new Map(cardHolds.filter((h) => h.orgId).map((h) => [h.orgId as string, h])), [cardHolds]);
   const [level, setLevel] = useState<"" | TrialLevel>("");
   // Card-less trials apart (owner, 2026-10-01): "no-card" is every trial that
   // started without one, whatever has happened since; the rest narrow it.
   const [card, setCard] = useState<"" | "no-card" | TrialCard>("");
   const [query, setQuery] = useState("");
   // Score first (the watch's own order), or what the trial cost us in paid APIs.
-  const [sort, setSort] = useState<"score" | "spend">("score");
+  // "newest" is the feed: by sign-up time, with the sign-up's changes (lib/signupMarks) as rows between the trials.
+  const [sort, setSort] = useState<"score" | "spend" | "newest">("score");
+  // How the sign-up went (lib/trialSignupFacts): one way in, or one thing to look at.
+  const [signup, setSignup] = useState<"" | "email" | "phone" | "google" | "comp" | "admin-trial" | "repeat" | "setup-open" | "email-waiting" | "bounced" | "in-app" | "card-declined">("");
   const [open, setOpen] = useState<string | null>(null);
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const cardOk = (c: TrialCard | null) => !card || (card === "no-card" ? c !== null : c === card);
-    const kept = data.rows.filter((r) => (!level || r.level === level) && cardOk(r.card) && (!q || r.name.toLowerCase().includes(q) || (r.ownerEmail ?? "").toLowerCase().includes(q)));
+    const kept = data.rows.filter((r) => (!level || r.level === level) && cardOk(r.card) && (!signup || SIGNUP_FILTER[signup](r.signup)) && (!q || r.name.toLowerCase().includes(q) || (r.ownerEmail ?? "").toLowerCase().includes(q)));
+    if (sort === "newest") return [...kept].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return sort === "spend" ? [...kept].sort((a, b) => b.spend.cents - a.spend.cents || b.score - a.score) : kept;
-  }, [data.rows, level, card, query, sort]);
+  }, [data.rows, level, card, query, sort, signup]);
+  const signupCount = (k: keyof typeof SIGNUP_FILTER) => data.rows.filter((r) => SIGNUP_FILTER[k](r.signup)).length;
+  // The feed's marks, newest first, numbered as on the chart; only the ones inside the listed span are rows.
+  const marks = useMemo(() => signupMarks().map((m, i) => ({ m, n: i + 1 })).reverse(), []);
+  const oldestListed = rows.length ? Math.min(...rows.map((r) => Date.parse(r.createdAt))) : Infinity;
   const spendTotal = data.rows.reduce((n, r) => n + r.spend.cents, 0);
   const spenders = data.rows.filter((r) => r.spend.cents > 0).length;
   const cardless = data.rows.filter((r) => r.card !== null).length;
@@ -186,10 +212,18 @@ export function AdminTrialsContent({
         A screenshot cannot be seen. Behaviour can: an account that opens every screen and creates nothing, races through the product, signs up from a competitor&apos;s domain or shares a device with another trial scores up; proposals sent and jobs scheduled score it down. Page views are kept for a company&apos;s first {data.watchDays} days. Every screen of an unpaid account carries a faint watermark with the company, the email and the date, so a leaked screenshot names its source.
       </p>
 
+      <SignupMarksChart rows={data.rows.map((r) => ({ createdAt: r.createdAt, repeat: !!r.signup.repeat }))} now={data.now} windowDays={data.windowDays} />
+
+      {!data.browsersAvailable && (
+        <p className={s.note} data-browsers-missing>
+          PostHog is not connected here, so no row can say which browser it was made in.
+        </p>
+      )}
+
       <div className="card">
         <div className="card-head">
           <div className="card-titles">
-            <div className="card-title">Trials, highest score first</div>
+            <div className="card-title">{sort === "newest" ? "Trials, newest first" : sort === "spend" ? "Trials, highest API spend first" : "Trials, highest score first"}</div>
           </div>
           <span className={s.count}>
             {rows.length} of {data.rows.length}
@@ -216,20 +250,38 @@ export function AdminTrialsContent({
             </select>
           </span>
           <span className={`bp-sel bp-sel--admin ${s.fSel}`}>
+            <select className="bp-sel-in" aria-label="Sign-up" value={signup} onChange={(e) => setSignup(e.target.value as typeof signup)}>
+              <option value="">Any sign-up</option>
+              <option value="email">Email code ({signupCount("email")})</option>
+              <option value="phone">SMS code ({signupCount("phone")})</option>
+              <option value="google">Google ({signupCount("google")})</option>
+              <option value="comp">From Complimentary ({signupCount("comp")})</option>
+              <option value="admin-trial">Admin trial ({signupCount("admin-trial")})</option>
+              <option value="repeat">Repeat trial ({signupCount("repeat")})</option>
+              <option value="card-declined">Card declined first ({signupCount("card-declined")})</option>
+              <option value="setup-open">Setup window open ({signupCount("setup-open")})</option>
+              <option value="email-waiting">Email not confirmed ({signupCount("email-waiting")})</option>
+              <option value="bounced">Letter came back ({signupCount("bounced")})</option>
+              <option value="in-app">Instagram / Facebook browser ({signupCount("in-app")})</option>
+            </select>
+          </span>
+          <span className={`bp-sel bp-sel--admin ${s.fSel}`}>
             <select className="bp-sel-in" aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
               <option value="score">Highest score first</option>
               <option value="spend">Highest API spend first</option>
+              <option value="newest">Newest first</option>
             </select>
           </span>
         </div>
         {rows.length === 0 ? (
           <div className="empty">{data.rows.length ? "No trials match." : `No companies signed up in the last ${data.windowDays} days.`}</div>
         ) : (
-          <table className={s.tbl}>
+          <table className={`${s.tbl} ${t.trials}`}>
             <thead>
               <tr>
                 <th>Company</th>
                 <th>Signed up</th>
+                <th>Sign-up</th>
                 <th className={s.num}>Screens</th>
                 <th className={s.num}>Records</th>
                 <th>Active</th>
@@ -245,13 +297,19 @@ export function AdminTrialsContent({
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {rows.map((r, i) => (
                 <Fragment key={r.id}>
+                  {sort === "newest"
+                    ? marks
+                        .filter(({ m }) => Date.parse(m.at) > Date.parse(r.createdAt) && (i === 0 || Date.parse(m.at) <= Date.parse(rows[i - 1].createdAt)))
+                        .map(({ m, n }) => <MarkRow key={m.hash} mark={m} n={n} span={9} />)
+                    : null}
                   <tr data-trial-row={r.id} data-level={r.level}>
                     <td data-l="Company">
                       <div>
                         <b>{r.name}</b>
                         <div className={s.sub}>{r.ownerEmail ?? "no owner email"}</div>
+                        {r.signup.repeat ? <RepeatBadge repeat={r.signup.repeat} /> : null}
                       </div>
                     </td>
                     <td data-l="Signed up">
@@ -263,20 +321,18 @@ export function AdminTrialsContent({
                         <Suspense fallback={<CardLine card={r.card} payment={null} winback={r.winback} />}>
                           <StreamedCardLine id={r.id} card={r.card} payments={payments} winback={r.winback} />
                         </Suspense>
-                        {holdByOrg.get(r.id) ? (
-                          <div className={s.sub} data-card-hold-line={holdByOrg.get(r.id)!.result}>
-                            {cardHoldWords(holdByOrg.get(r.id)!)}
-                          </div>
-                        ) : null}
                       </div>
+                    </td>
+                    <td data-l="Sign-up">
+                      <SignupCell f={r.signup} />
                     </td>
                     <td data-l="Screens" className={s.num}>
                       {r.distinctRoutes}
-                      <span className={s.sub}> · {r.views} views</span>
+                      <span className={s.sub}>{r.views} views</span>
                     </td>
                     <td data-l="Records" className={s.num}>
                       {r.writes}
-                      <span className={s.sub}> · {r.records.sent} sent</span>
+                      <span className={s.sub}>{r.records.sent} sent</span>
                     </td>
                     <td data-l="Active">
                       {r.sessions ? `${r.sessions} ${r.sessions === 1 ? "sitting" : "sittings"} · ${r.minutesActive} min` : "—"}
@@ -284,7 +340,7 @@ export function AdminTrialsContent({
                     </td>
                     <td data-l="API spend" className={s.num} data-spend={r.spend.cents}>
                       {r.spend.cents > 0 ? formatSpend(r.spend.cents) : "—"}
-                      {r.spend.byService.length ? <span className={s.sub}> · {r.spend.byService.reduce((n, x) => n + x.calls, 0)} calls</span> : null}
+                      {r.spend.byService.length ? <span className={s.sub}>{r.spend.byService.reduce((n, x) => n + x.calls, 0)} calls</span> : null}
                     </td>
                     <td data-l="Score">
                       <div className={t.score}>
@@ -305,8 +361,9 @@ export function AdminTrialsContent({
                   </tr>
                   {open === r.id && (
                     <tr className={s.detail} data-trial-detail>
-                      <td colSpan={8}>
+                      <td colSpan={9}>
                         <div className={t.detail}>
+                          <SignupDetail f={r.signup} />
                           <div>
                             <div className={s.detailHead}>Signals</div>
                             {r.signals.length ? (
@@ -370,6 +427,7 @@ export function AdminTrialsContent({
                   )}
                 </Fragment>
               ))}
+              {sort === "newest" ? marks.filter(({ m }) => Date.parse(m.at) <= oldestListed && Date.parse(m.at) >= Date.parse(data.now) - data.windowDays * 86_400_000).map(({ m, n }) => <MarkRow key={m.hash} mark={m} n={n} span={9} />) : null}
             </tbody>
           </table>
         )}

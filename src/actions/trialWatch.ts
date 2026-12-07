@@ -22,6 +22,7 @@ import type Stripe from "stripe";
 import { getStripe, isStripeEnabled } from "@/lib/sdk/stripe";
 import { CARD_EXPAND, paymentCardsFor, type PaymentCard } from "@/lib/paymentCard";
 import { STRIPE_MAX_PAGES, STRIPE_PAGE_SIZE } from "@/components/v3/admin-subscribers/billing-metrics";
+import { browserOf, cardCheckOf, emailFactOf, repeatOf, setupWindowOf, signupPathOf, type RepeatParty, type SignupFacts } from "@/lib/trialSignupFacts";
 
 /** Where a company's card stands on a card-less trial (lib/cardlessTrial):
  *  null for a company that did not start one (a card-first signup). */
@@ -41,7 +42,9 @@ export type TrialWatchData = {
   watchDays: number;
   /** False when the PageView table could not be read — not pushed to this database yet. */
   viewsAvailable: boolean;
-  rows: Array<TrialAssessment & { card: TrialCard | null; spend: TrialSpend; winback: { sent: number; offerUntil: string | null } | null }>;
+  rows: Array<TrialAssessment & { card: TrialCard | null; spend: TrialSpend; winback: { sent: number; offerUntil: string | null } | null; signup: SignupFacts }>;
+  /** False when PostHog is not connected here: no row can say which browser it was made in. */
+  browsersAvailable: boolean;
 };
 
 /** How each listed company's subscription pays, by organization id
@@ -125,12 +128,18 @@ export async function getTrialWatch(): Promise<TrialWatchData> {
       name: true,
       createdAt: true,
       subscription: { select: { plan: true, status: true, trialEndsAt: true } },
-      memberships: { select: { role: true, user: { select: { email: true } } } },
+      phone: true,
+      billingEmail: true,
+      website: true,
+      memberships: { select: { role: true, user: { select: { id: true, email: true, phone: true, smsPhone: true, emailVerified: true, createdAt: true, accounts: { select: { provider: true } } } } } },
     },
   });
+  // The dates below are the account's own: a complimentary company is listed on the day it bought a plan, but its
+  // sign-up — the address, the window, the earlier company it may repeat — happened the day it was made.
+  const madeAt = new Map(found.map((o) => [o.id, o.createdAt]));
   const orgs = found.map((o) => ({ ...o, createdAt: signupAt(paidFrom, o) })).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   const ids = orgs.map((o) => o.id);
-  if (!ids.length) return { now: new Date().toISOString(), windowDays: TRIAL_WINDOW_DAYS, watchDays: WATCH_DAYS, viewsAvailable: true, rows: [] };
+  if (!ids.length) return { now: new Date().toISOString(), windowDays: TRIAL_WINDOW_DAYS, watchDays: WATCH_DAYS, viewsAvailable: true, browsersAvailable: false, rows: [] };
   const inOrgs = { organizationId: { in: ids } };
   const [clients, proposals, sent, jobs, leads] = await Promise.all([
     db.client.groupBy({ by: ["organizationId"], where: inOrgs, _count: { _all: true } }),
@@ -219,5 +228,90 @@ export async function getTrialWatch(): Promise<TrialWatchData> {
       : [];
     return { ...r, spend: { cents: meterSpendCents(m), byService, uses: m?.uses ?? {} }, winback };
   });
-  return { now: new Date().toISOString(), windowDays: TRIAL_WINDOW_DAYS, watchDays: WATCH_DAYS, viewsAvailable, rows: rowsOut };
+
+  // ── HOW EACH SIGN-UP WENT (2026-12-07, lib/trialSignupFacts) ──────────────────────────────────────────────────────
+  // Read only, from what the app already keeps: the person and their Google account, the SyncState marks the sign-up
+  // and the setup window leave, the card checks, the undeliverable list, the trail, and PostHog for the browser.
+  // Every read answers "nothing" when it fails — the watch itself never goes down with one of them.
+  const ownerOf = new Map(orgs.map((o) => [o.id, (o.memberships.find((m) => m.role === "OWNER") ?? o.memberships[0])?.user ?? null]));
+  const ownerIds = [...ownerOf.values()].filter((u): u is NonNullable<typeof u> => !!u).map((u) => u.id);
+  const oldest = new Date(Math.min(since.getTime(), ...[...madeAt.values()].map((d) => d.getTime())) - 86_400_000);
+  const state = (keys: string[]) =>
+    keys.length ? db.syncState.findMany({ where: { key: { in: keys } }, select: { key: true, cursor: true } }).catch(() => [] as Array<{ key: string; cursor: string }>) : Promise.resolve([] as Array<{ key: string; cursor: string }>);
+  const { cardHoldsSince } = await import("@/lib/signupCardHold");
+  const { bouncedAmong } = await import("@/lib/mailBounce");
+  const { confirmAsked } = await import("@/lib/emailConfirm");
+  const { readCompRecords } = await import("@/lib/compPlan/server");
+  const { isPostHogEnabled, signupBrowsers } = await import("@/lib/posthog");
+  const [marks, phoneRows, doneRows, holds, bounced, compRecords, trail, everyone, acquired] = await Promise.all([
+    state([...ownerIds.map((id) => `ownerNameDue:${id}`), ...ids.map((id) => `phoneSetup:${id}`), ...ids.map((id) => `adminTrial:${id}`)]),
+    db.syncState.findMany({ where: { key: { startsWith: "phone-login:" } }, select: { cursor: true }, take: 20_000 }).catch(() => [] as Array<{ cursor: string }>),
+    db.syncState.findMany({ where: { key: { startsWith: "signup-done:" }, updatedAt: { gte: oldest } }, select: { cursor: true }, take: 5000 }).catch(() => [] as Array<{ cursor: string }>),
+    cardHoldsSince(oldest),
+    bouncedAmong([...ownerOf.values()].map((u) => u?.email ?? "").filter(Boolean)).catch(() => new Map<string, unknown>()),
+    readCompRecords().catch(() => new Map<string, unknown>()),
+    db.activityEvent
+      .findMany({ where: { ...inOrgs, kind: "SETTINGS", OR: [{ summary: { startsWith: "Finished the company setup" } }, { summary: { startsWith: "Added their name" } }] }, orderBy: { createdAt: "asc" }, select: { organizationId: true, createdAt: true } })
+      .catch(() => [] as Array<{ organizationId: string; createdAt: Date }>),
+    // Every company ever made, for "the same business again": the name, the phones and the addresses only.
+    db.organization
+      .findMany({
+        orderBy: { createdAt: "desc" },
+        take: 20_000,
+        select: { id: true, name: true, createdAt: true, deletedAt: true, phone: true, billingEmail: true, website: true, subscription: { select: { status: true } }, memberships: { select: { user: { select: { email: true, phone: true, smsPhone: true } } } } },
+      })
+      .catch(() => []),
+    db.acquisition.findMany({ where: inOrgs, select: { organizationId: true, visitorId: true } }).catch(() => [] as Array<{ organizationId: string; visitorId: string | null }>),
+  ]);
+  const marked = new Set(marks.map((m) => m.key));
+  const json = <T,>(cursor: string): T | null => {
+    try {
+      return JSON.parse(cursor) as T;
+    } catch {
+      return null;
+    }
+  };
+  const phoneUsers = new Set(phoneRows.map((r) => json<{ userId?: string }>(r.cursor)?.userId).filter((x): x is string => !!x));
+  const signupEmailOf = new Map<string, string>();
+  for (const r of doneRows) {
+    const rec = json<{ userId?: string; email?: string }>(r.cursor);
+    if (rec?.userId && rec.email) signupEmailOf.set(rec.userId, rec.email);
+  }
+  const finishedAt = new Map<string, string>();
+  for (const e of trail) if (!finishedAt.has(e.organizationId)) finishedAt.set(e.organizationId, e.createdAt.toISOString());
+  const parties: RepeatParty[] = everyone.map((o) => ({
+    id: o.id,
+    name: o.name,
+    createdAt: o.createdAt.toISOString(),
+    status: o.subscription?.status ?? "FREE",
+    deleted: !!o.deletedAt,
+    phones: [o.phone, ...o.memberships.flatMap((m) => [m.user.phone, m.user.smsPhone])],
+    emails: [o.billingEmail, ...o.memberships.map((m) => m.user.email)],
+    website: o.website,
+  }));
+  const partyOf = new Map(parties.map((p) => [p.id, p]));
+  const visitorOf = new Map(acquired.filter((a) => a.visitorId).map((a) => [a.organizationId, a.visitorId as string]));
+  const browsersAvailable = isPostHogEnabled();
+  const browsers = browsersAvailable ? await signupBrowsers([...visitorOf.values()], oldest.toISOString()) : new Map<string, { ua: string; device: string }>();
+
+  const rowsWithSignup = rowsOut.map((r) => {
+    const u = ownerOf.get(r.id) ?? null;
+    const path = signupPathOf({ phoneLogin: !!u && phoneUsers.has(u.id), providers: u?.accounts.map((a) => a.provider) ?? [] });
+    const asked = confirmAsked(u?.createdAt ?? madeAt.get(r.id));
+    const email = emailFactOf({ email: u?.email ?? null, emailVerified: u?.emailVerified?.toISOString() ?? null, confirmAsked: asked, path, signupEmail: u ? (signupEmailOf.get(u.id) ?? null) : null, bounced: !!u?.email && bounced.has(u.email.trim().toLowerCase()) });
+    const seen = browsers.get(visitorOf.get(r.id) ?? "");
+    const self = partyOf.get(r.id);
+    const signup: SignupFacts = {
+      path,
+      comp: compRecords.has(r.id),
+      adminTrial: marked.has(`adminTrial:${r.id}`),
+      card: cardCheckOf(r.id, holds),
+      email,
+      setup: setupWindowOf({ path, nameDue: !!u && marked.has(`ownerNameDue:${u.id}`), phoneSetupDue: marked.has(`phoneSetup:${r.id}`), email, finishedAt: finishedAt.get(r.id) ?? null, asked: path === "phone" || (path === "email" && asked), views: r.views }),
+      browser: seen ? browserOf(seen.ua, seen.device) : null,
+      repeat: self ? repeatOf(self, parties) : null,
+    };
+    return { ...r, signup };
+  });
+  return { now: new Date().toISOString(), windowDays: TRIAL_WINDOW_DAYS, watchDays: WATCH_DAYS, viewsAvailable, browsersAvailable, rows: rowsWithSignup };
 }

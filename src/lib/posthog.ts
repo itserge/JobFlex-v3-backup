@@ -124,6 +124,34 @@ export async function recentServerErrors(organizationId: string, days = 7): Prom
   });
 }
 
+/**
+ * THE BROWSER EACH SIGN-UP WAS MADE IN (Admin → Trial watch, 2026-12-07): for these visitor ids (Acquisition.visitorId
+ * = the browser's PostHog id), the user agent and device type of their latest view of the sign-up page — else of any
+ * page. Read by lib/trialSignupFacts browserOf. An empty map without PostHog; never throws.
+ */
+export async function signupBrowsers(visitorIds: readonly string[], sinceIso: string): Promise<Map<string, { ua: string; device: string }>> {
+  const out = new Map<string, { ua: string; device: string }>();
+  const ids = [...new Set(visitorIds.filter((id) => /^[0-9a-zA-Z_-]{8,80}$/.test(id)))].sort();
+  const since = new Date(sinceIso);
+  if (!isPostHogEnabled() || !ids.length || Number.isNaN(since.getTime())) return out;
+  const day = since.toISOString().slice(0, 10);
+  const onForm = `ifNull(toString(properties.$pathname), '') LIKE '/auth/register%'`;
+  const dev = `ifNull(toString(properties.$device_type), '')`;
+  try {
+    const { rows } = await cachedRows(`signup browsers|${day}|${ids.length}|${ids[0]}|${ids[ids.length - 1]}`, POSTHOG_TTL.today, () => hogql(
+      `SELECT distinct_id, argMaxIf(${UA_SQL}, timestamp, ${onForm}), argMaxIf(${dev}, timestamp, ${onForm}), argMax(${UA_SQL}, timestamp), argMax(${dev}, timestamp) FROM events WHERE event = '$pageview' AND timestamp >= toDateTime('${day} 00:00:00') AND distinct_id IN (${ids.map((id) => `'${id}'`).join(", ")}) GROUP BY distinct_id LIMIT 2000`,
+    ));
+    for (const r of rows) {
+      const ua = String(r[1] || r[3] || "");
+      const device = String(r[2] || r[4] || "");
+      if (ua || device) out.set(String(r[0]), { ua, device });
+    }
+  } catch (err) {
+    console.warn("[trial-watch] sign-up browsers not read:", err instanceof Error ? err.message : err);
+  }
+  return out;
+}
+
 const num = (v: unknown): number => {
   const n = typeof v === "number" ? v : Number(v);
   return Number.isFinite(n) ? n : 0;

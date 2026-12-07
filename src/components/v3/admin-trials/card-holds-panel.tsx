@@ -79,8 +79,3 @@ export function CardHoldsPanel({ rows, now }: { rows: CardHoldRow[]; now: string
     </div>
   );
 }
-
-/** A trial row's own line: how its sign-up's card check went. */
-export function cardHoldWords(r: CardHoldRecord): string {
-  return r.result === "passed" ? "Card check passed" : r.result === "declined" ? `Card check declined (${r.code ?? "card_declined"})` : `Card check skipped (${r.reason ?? "—"})`;
-}
