@@ -37,6 +37,7 @@ import { InsightsPanel } from "./insights-panel";
 import { CompSection } from "./comp-section";
 import type { CompActivity } from "@/lib/compPlan/activityRead";
 import { COMP_TAG_WORDS, isCompTrailKind, type CompTag } from "@/lib/compPlan/journey";
+import { trailGroup, trailVerb } from "@/lib/adminActivityTrail";
 import { longDate, money, relative, shortDate } from "@/lib/format";
 import { TEAM_TZ } from "@/lib/adminTasks/teamShared";
 import { Chip, Empty, Ic, KpiStrip, Sheet, type Tone, cx, useMdl, useReveal } from "@/components/v3/admin-influencers/admin-ui";
@@ -63,9 +64,12 @@ export interface ActivityUserRow {
   sentValue: number;
   accepted: number;
   acceptedValue: number;
-  /** Estimates made: roof measurements, HVAC sizings. */
-  roof: number;
-  hvac: number;
+  /** Of the accepted, the ones JobFlex never sent: the client signed on a link the member shared themselves. */
+  acceptedUnsent: number;
+  /** Estimates made, every estimator: roof measurements and HVAC sizings (their tables), and a deck, a fence, a
+   *  lawn, a kitchen, a Smart Proposal priced (the trail — lib/adminActivityTrail). And the same by estimator. */
+  estimates: number;
+  estimateSplit: string;
   /** A member of a Complimentary company: still free, or bought a plan from it (null: neither). */
   comp?: CompTag | null;
 }
@@ -83,6 +87,9 @@ export interface ActivityEventDTO {
   proposalId: string | null;
   leadId: string | null;
   clientId: string | null;
+  /** The row stands for this many more like it, done in one go back to `since` (lib/adminActivityTrail foldBursts). */
+  more?: number;
+  since?: string | null;
 }
 
 export interface ProposalPeek {
@@ -123,9 +130,10 @@ const RANGE_LABEL: Record<ActivityRange, string> = { "7": "7 days", "30": "30 da
 /* ── what a row of the trail says ── */
 
 function describe(e: ActivityEventDTO): { verb: string; tone: Tone } {
+  // What an estimator's row, a change order's draft and the drawings' own rows are: one rule, shared with the counts.
+  const known = trailVerb(e);
+  if (known) return known;
   switch (e.kind) {
-    case "CREATED":
-      return e.proposalId ? { verb: "Created a proposal", tone: "bp" } : e.leadId ? { verb: "Added a lead", tone: "bp" } : { verb: "Created", tone: "bp" };
     case "SENT":
       return { verb: e.proposalId ? "Sent a proposal" : "Sent", tone: "ok" };
     case "EDITED":
@@ -187,7 +195,7 @@ function describe(e: ActivityEventDTO): { verb: string; tone: Tone } {
     case "COMP_ROOF":
       return { verb: "Bought a roof report", tone: "ok" };
     default: {
-      const words = e.kind.toLowerCase().replace(/_/g, " ");
+      const words = e.kind.toLowerCase().replace(/[_.]/g, " ");
       return { verb: words.charAt(0).toUpperCase() + words.slice(1), tone: "mute" };
     }
   }
@@ -206,12 +214,9 @@ const GROUPS: { key: Group; label: string }[] = [
 /** Groups drawn only when the trail has a row of theirs. */
 const SOMETIMES: readonly Group[] = ["SCREENS", "COMP"];
 function groupOf(e: ActivityEventDTO): Exclude<Group, "ALL"> {
-  if (e.kind === "SCREEN") return "SCREENS";
   if (isCompTrailKind(e.kind)) return "COMP";
-  if (e.kind === "ESTIMATE_ROOF" || e.kind === "ESTIMATE_HVAC") return "ESTIMATES";
-  if (e.proposalId) return "PROPOSALS";
-  if (e.leadId || e.clientId) return "PEOPLE";
-  return "OTHER";
+  // An estimator's row is an estimate, also when it carries the proposal it made (lib/adminActivityTrail).
+  return trailGroup(e);
 }
 
 type Sort = "busiest" | "created" | "sent" | "won" | "recent";
@@ -339,7 +344,7 @@ export function AdminActivityContent({
   const shown = unfolded.key === filterKey ? unfolded.n : PAGE;
 
   const userRows = useMemo(() => {
-    const score = (r: ActivityUserRow) => r.created + r.sent + r.roof + r.hvac;
+    const score = (r: ActivityUserRow) => r.created + r.sent + r.estimates;
     const by: Record<Sort, (a: ActivityUserRow, b: ActivityUserRow) => number> = {
       busiest: (a, b) => score(b) - score(a) || b.actions - a.actions,
       created: (a, b) => b.created - a.created || score(b) - score(a),
@@ -552,8 +557,8 @@ export function AdminActivityContent({
           <div className="card-titles">
             <div className="card-title">By user</div>
             <div className="card-sub">
-              Proposals created and sent by the member, what their proposals won, the estimates they ran, and when they were last seen — over the last{" "}
-              {RANGE_LABEL[range].toLowerCase()}. Pick a row to narrow the trail below to that member.
+              Each member&apos;s own proposals — made, sent, accepted — counted off the proposals themselves, whichever tool made them; the estimates they ran in every
+              estimator; and when they were last seen (&ldquo;not sent first&rdquo;: the client accepted on a link the member shared themselves) — {range === "all" ? "over all time" : `over the last ${RANGE_LABEL[range].toLowerCase()}`}. Pick a row to narrow the trail below to that member.
             </div>
           </div>
           <div className={ui.filters} role="group" aria-label="Sort members">
@@ -579,7 +584,7 @@ export function AdminActivityContent({
               <span />
             </div>
             {userRows.map((u) => (
-              <div key={u.id} className={cx(ui.tr, styles.userCols, userId === u.id && styles.userRowOn)} role="row">
+              <div key={u.id} className={cx(ui.tr, styles.userCols, userId === u.id && styles.userRowOn)} role="row" data-user-row={u.id}>
                 <div className={ui.tdWide}>
                   <div className={ui.tdName} title={u.email ?? undefined}>
                     {u.name}
@@ -603,11 +608,16 @@ export function AdminActivityContent({
                   <span className={ui.tdLbl}>Accepted</span>
                   {u.accepted}
                   {u.acceptedValue ? <span className={styles.won}>{money(u.acceptedValue)}</span> : null}
+                  {u.acceptedUnsent ? (
+                    <span className={cx(styles.split, styles.splitWrap)} data-accepted-unsent title="The client signed on a link the member shared themselves: JobFlex never sent this proposal, so it is not in Sent.">
+                      {u.acceptedUnsent === u.accepted ? "not sent first" : `${u.acceptedUnsent} not sent first`}
+                    </span>
+                  ) : null}
                 </div>
-                <div className={cx(ui.tdNum, !(u.roof + u.hvac) && ui.tdNumMute)}>
+                <div className={cx(ui.tdNum, !u.estimates && ui.tdNumMute)}>
                   <span className={ui.tdLbl}>Estimates</span>
-                  {u.roof + u.hvac}
-                  {u.roof + u.hvac ? <span className={styles.split}>{[u.roof ? `${u.roof} roof` : null, u.hvac ? `${u.hvac} hvac` : null].filter(Boolean).join(" · ")}</span> : null}
+                  {u.estimates}
+                  {u.estimateSplit ? <span className={cx(styles.split, styles.splitWrap)}>{u.estimateSplit}</span> : null}
                 </div>
                 <div>
                   <span className={ui.tdLbl}>Last seen</span>
@@ -632,7 +642,8 @@ export function AdminActivityContent({
           <div className="card-titles">
             <div className="card-title">Activity</div>
             <div className="card-sub">
-              Every recorded action, newest first{totals.feedTruncated ? " — the most recent few hundred; the counts above cover the whole range" : ""}. A proposal on a row opens here.
+              Every recorded action, newest first{totals.feedTruncated ? " — the most recent ones; the counts above cover the whole range" : ""}. The same thing done many times in one go is one row
+              that says how many. A proposal on a row opens here.
             </div>
           </div>
           <div className={ui.filters} role="group" aria-label="Filter activity">
@@ -672,7 +683,7 @@ export function AdminActivityContent({
                 const d = describe(e);
                 const p = e.proposalId ? proposals[e.proposalId] : undefined;
                 return (
-                  <div key={e.id} className={cx(ui.tr, styles.feedCols)} role="row">
+                  <div key={e.id} className={cx(ui.tr, styles.feedCols)} role="row" data-trail-kind={e.kind} data-trail-group={groupOf(e)}>
                     <div>
                       <span className={styles.when} title={longDate(e.at, when)}>
                         {relative(e.at, when)}
@@ -693,6 +704,11 @@ export function AdminActivityContent({
                     </div>
                     <div className={ui.tdWide}>
                       <div className={styles.detail}>{e.summary}</div>
+                      {e.more ? (
+                        <span className={styles.detailRef} data-trail-more={e.more}>
+                          and {e.more.toLocaleString("en-US")} more like it in the same go{e.since ? ` · from ${relative(e.since, when)}` : ""}
+                        </span>
+                      ) : null}
                       {p ? (
                         <span className={styles.detailRef}>
                           {p.title}
