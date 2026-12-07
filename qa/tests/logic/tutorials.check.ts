@@ -38,9 +38,9 @@ for (const t of TUTORIALS) {
 check("clock: 0:00 · 3:27 · 1:02:03", clock(0) === "0:00" && clock(207.9) === "3:27" && clock(3723) === "1:02:03");
 check("minutes: 8 min, never 0", minutes(506) === "8 min" && minutes(20) === "1 min");
 const deck = tutorialBySlug("deck-studio")!;
-// (the Deck Studio film, v2 of 2026-11-15: its seventh row, "What a deck has", starts at 3:35)
-check("chapterAt: the chapter started, the one before at its edge", chapterAt(deck, 0) === 0 && chapterAt(deck, 216) === 6 && chapterAt(deck, 214.9) === 6 && chapterAt(deck, 214) === 5);
-check("the Deck Studio film is its second version: 16 chapters after the opening, 11½ minutes", deck.version === "v2" && deck.chapters.length === 17 && deck.duration === 689 && tutorialFile(deck, "mp4") === "tutorials/deck-studio-v2.mp4");
+// (the Deck Studio film, v3 of 2026-12-06: its seventh row, "What a deck has", starts at 4:20)
+check("chapterAt: the chapter started, the one before at its edge", chapterAt(deck, 0) === 0 && chapterAt(deck, 261) === 6 && chapterAt(deck, 259.9) === 6 && chapterAt(deck, 259) === 5);
+check("the Deck Studio film is its third version: 16 chapters after the opening, 13 minutes", deck.version === "v3" && deck.chapters.length === 17 && deck.duration === 777 && tutorialFile(deck, "mp4") === "tutorials/deck-studio-v3.mp4");
 const home = tutorialBySlug("new-home")!;
 check("the New Home Builder film is its second version: 16 chapters after the opening, 12 minutes", home.version === "v2" && home.chapters.length === 17 && home.duration === 727 && tutorialFile(home, "mp4") === "tutorials/new-home-v2.mp4");
 check("an unknown slug opens nothing", tutorialBySlug("nope") === null && tutorialBySlug(null) === null);
