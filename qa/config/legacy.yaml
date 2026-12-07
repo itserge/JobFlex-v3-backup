@@ -90,6 +90,7 @@ scripts:
   - { file: deck-zfight.check.ts, suite: visual, kind: check, status: live, note: "geometry-level: no coplanar faces (3D flicker)" }
 
   # ── logic (engines, server actions, data rules — no browser) ────────────
+  - { file: admin-activity-trail.check.ts, suite: logic, kind: check, status: live, note: "Admin → User activity (owner 2026-12-07: the summary read 0 created beside a trail full of work; lib/adminActivityTrail): every sentence filed under the kind ESTIMATE as its writer writes it — an estimate made, the trail's copy of a roof measurement or an HVAC sizing, a re-price, or something else; the database filter and the trail on one rule; a row's tab and words; one go folded into one row; and a tripwire that fails when a new estimator writes a sentence the lib has not been told about" }
   - { file: admin-mail.check.ts, suite: logic, kind: check, status: live }
   - { file: ad-spend-today.check.ts, suite: logic, kind: check, status: live, note: "added upstream 2026-10-15 (64ef854c) in scripts/qa, moved in the merge; forwarder left in scripts/qa" }
   - { file: admin-tasks.check.ts, suite: logic, kind: check, status: live }
