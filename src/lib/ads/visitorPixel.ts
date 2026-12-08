@@ -34,7 +34,7 @@ export async function signupPixel(from: { industry?: string | null; tool?: strin
   if (bound) return bound;
   try {
     const map = await pixelMap();
-    return pixelOfWord(map, from.industry) || pixelOfWord(map, from.tool) || map.d;
+    return pixelOfWord(map, from.tool) || pixelOfWord(map, from.industry) || map.d;
   } catch {
     return null;
   }

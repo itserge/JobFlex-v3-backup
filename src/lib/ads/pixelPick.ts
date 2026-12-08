@@ -7,7 +7,9 @@
 //
 // THE RULE (owner, 2026-11-18):
 //   · the server knows the person (a signed-in company, a pending sign-up): its Pixel — the page's <meta name="jf-pixel">;
-//   · a first visit (no `jf_px` cookie): the Pixel of this landing's industry (`?industry=` / `?trade=`, then `?tool=`),
+//   · a first visit (no `jf_px` cookie): the Pixel of the link's `?tool=` word, then of the landing's industry
+//     (`?industry=` / `?trade=`) — owner, 2026-12-08: an ad account's own word wins over the hero it opens
+//     (`?industry=decking&tool=jobflex-ads`: the Deck hero, the Second Ads Account's Pixel), as lib/ads/touch does,
 //     else the default — and the person is bound to it for 30 days (`jf_px`, beside jf_attr);
 //   · bound already, and this visit is an AD LINK (fbclid, utm_*, Meta's jf_c) to a landing: that landing's Pixel, and the
 //     binding moves to it; an ad link to the main page binds the default;
@@ -65,7 +67,7 @@ export function pickPixel(
     q = new URLSearchParams();
   }
   let landing: string | null = null;
-  for (const k of ["industry", "trade", "tool"]) {
+  for (const k of ["tool", "industry", "trade"]) {
     const v = q.get(k);
     if (!v || landing) continue;
     const n = v.trim().toLowerCase().replace(/\s+/g, " ");
@@ -96,7 +98,7 @@ var ok=function(x){return typeof x==='string'&&/^\\d{10,20}$/.test(x);};
 if(!M){return ok(H)?{px:H,bind:H,why:'no map'}:{px:ok(C)?C:F,bind:null,why:'no map'};}
 var on=function(x){return ok(x)&&(x===M.d||M.p.indexOf(x)>=0);};
 var q;try{q=new URLSearchParams(S||'');}catch(e){q=new URLSearchParams('');}
-var u=null,ks=['industry','trade','tool'];
+var u=null,ks=['tool','industry','trade'];
 for(var i=0;i<ks.length;i++){var v=q.get(ks[i]);if(!v||u)continue;var n=String(v).trim().toLowerCase().replace(/\\s+/g,' ');u=M.w[n]||M.w[n.replace(/[\\s_]+/g,'-')]||null;}
 var ad=!!q.get('fbclid')||!!q.get('jf_c');q.forEach(function(v,k){if(/^utm_/.test(k)&&v)ad=true;});
 if(ok(H)){return on(H)?{px:H,bind:H,why:'account'}:{px:M.d,bind:H,why:"fallback: the account's Pixel is off"};}

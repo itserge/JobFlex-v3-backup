@@ -14,12 +14,13 @@ const check = (name: string, ok: boolean, detail: unknown = "") => {
 const DECK = "1086396204114658";
 const HVAC = "1479890520906247";
 const ROOF = "4531679817160985";
+const SECOND = "3175660096099820";
 const OFF = "9999999999999999"; // a Pixel switched off in the panel
 const F = DECK;
 const M: PixelMap = {
   d: DECK,
-  w: { hvac: HVAC, heating: HVAC, roofing: ROOF, roof: ROOF, roofer: ROOF, "kitchen & bath": "1142611684804480", "kitchen-bath": "1142611684804480", remodeler: "1142611684804480" },
-  p: [DECK, HVAC, ROOF, "1142611684804480"],
+  w: { hvac: HVAC, heating: HVAC, roofing: ROOF, roof: ROOF, roofer: ROOF, "kitchen & bath": "1142611684804480", "kitchen-bath": "1142611684804480", remodeler: "1142611684804480", decking: DECK, "jobflex-ads": SECOND },
+  p: [DECK, HVAC, ROOF, "1142611684804480", SECOND],
   c: {},
 };
 
@@ -36,7 +37,10 @@ const cases: Case[] = [
   ["…by an alias", M, null, "?industry=Roofers".toLowerCase().replace("roofers", "roofer"), "/", null, { px: ROOF, bind: ROOF }],
   ["…by ?trade=", M, null, "?trade=heating", "/", null, { px: HVAC, bind: HVAC }],
   ["…by ?tool= (no industry)", M, null, "?tool=remodeler", "/", null, { px: "1142611684804480" }],
-  ["industry wins over tool", M, null, "?industry=hvac&tool=roof", "/", null, { px: HVAC }],
+  ["tool wins over industry (2026-12-08)", M, null, "?industry=hvac&tool=roof", "/", null, { px: ROOF }],
+  ["the Deck hero on another account's word → that account's Pixel", M, null, "?industry=decking&tool=jobflex-ads", "/", null, { px: SECOND, bind: SECOND }],
+  ["a tool word with no Pixel → the industry's", M, null, "?industry=hvac&tool=crm", "/", null, { px: HVAC }],
+  ["bound Deck, ad on the Deck hero with the new word → rebound", M, DECK, "?industry=decking&tool=jobflex-ads&fbclid=x", "/", null, { px: SECOND, bind: SECOND }],
   ["Kitchen & Bath spelt out", M, null, "?industry=Kitchen%20%26%20Bath", "/", null, { px: "1142611684804480" }],
   ["a landing without its own Pixel → default", M, null, "?industry=plumbing", "/", null, { px: DECK, bind: DECK }],
   ["bound roofing, main page, no ad → roofing kept", M, ROOF, "", "/", null, { px: ROOF, bind: null }],
