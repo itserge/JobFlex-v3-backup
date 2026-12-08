@@ -38,7 +38,7 @@ export async function POST(req: Request) {
   if (!sameSite(req)) return NextResponse.json({ error: "Not allowed from there." }, { status: 403 });
   const cfg = hearConfig();
   if (!cfg) return NextResponse.json(OFF, { status: 404 });
-  const raw = (await req.json().catch(() => null)) as { lang?: unknown; ended?: unknown } | null;
+  const raw = (await req.json().catch(() => null)) as { lang?: unknown; ended?: unknown; said?: unknown } | null;
   let organizationId: string;
   let userId: string;
   try {
@@ -60,6 +60,19 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  // What the service said about itself on the page (an error's code, the message it was about, its sentence): for
+  // the log, so a refusal on somebody's phone can be read. Nothing they said is in it.
+  if (raw && raw.said && typeof raw.said === "object") {
+    const told = await rateLimitShared(`assistant-live-ears-said:${organizationId}`, 30, HOUR);
+    if (told.ok) {
+      const s = raw.said as Record<string, unknown>;
+      const str = (x: unknown, n: number) => (typeof x === "string" ? x.replace(/\s+/g, " ").slice(0, n) : null);
+      const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.round(x) : null);
+      console.warn(`[assistant] live ears on a page: ${JSON.stringify({ err: str(s.err, 160), cfg: str(s.cfg, 160), seen: num(s.seen), auto: num(s.auto), early: s.early === true, msg: str(s.msg, 300) })}`);
+    }
+    return NextResponse.json({ ok: true });
+  }
+
   // (its own count, beside the write-downs' — a key for each microphone opening at the most)
   const limit = await rateLimitShared(`assistant-live-ears:${organizationId}`, 240, HOUR);
   if (!limit.ok) return NextResponse.json({ error: "Too much talking for one hour — type it instead." }, { status: 429 });
@@ -74,7 +87,12 @@ export async function POST(req: Request) {
     await trial.refund();
     return NextResponse.json({ error: "Live listening couldn't start." }, { status: 502 });
   }
-  // (the key may be good for more than one microphone opening: the page keeps it a little less long than it lives.
-  //  `session` is the one the key was made for — the page says it once more when it connects.)
-  return NextResponse.json({ key: made.key, url: cfg.socket, rate: HEAR_SAMPLE_RATE, seconds: HEAR_KEY_SECONDS, session: hearSession(cfg, language, keywords, made.plain) }, { headers: { "Cache-Control": "no-store" } });
+  // (the key is good for more than one microphone opening: the page keeps it a little less long than it lives.
+  //  `session` is the one the key was made for — the page says it when it connects, as OpenAI's guide asks; `plain`
+  //  is the least it can be asked for, for when the service will not take the session as said.)
+  if (made.plain) console.warn("[assistant] the live ears' key was made the plain way: the session as asked was refused");
+  return NextResponse.json(
+    { key: made.key, url: cfg.socket, rate: HEAR_SAMPLE_RATE, seconds: HEAR_KEY_SECONDS, session: hearSession(cfg, language, keywords, made.plain), plain: made.plain ? null : hearSession(cfg, language, [], true) },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

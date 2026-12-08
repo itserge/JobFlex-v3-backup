@@ -127,7 +127,7 @@ async function main() {
   // the way before); hears (the words come while they are said, final when the page ends the turn — the text
   // set, once — then nobody speaks); goes mute (connected, a turn never comes back); or drops in
   // the middle of a sentence.
-  const live = { mode: "refuse" as "refuse" | "hear" | "mute" | "drop", text: "", opened: 0, said: 0, sound: 0, commits: 0 };
+  const live = { mode: "refuse" as "refuse" | "hear" | "mute" | "drop" | "fussy" | "self", text: "", opened: 0, said: 0, plain: 0, sound: 0, commits: 0 };
   await page.routeWebSocket(/\/realtime\?intent=transcription/, (ws) => {
     live.opened++;
     const mode = live.mode;
@@ -141,24 +141,38 @@ async function main() {
     let items = 0;
     let got = 0;
     ws.onMessage((raw) => {
-      let m: { type?: string };
+      let m: { type?: string; event_id?: string };
       try {
-        m = JSON.parse(String(raw)) as { type?: string };
+        m = JSON.parse(String(raw)) as { type?: string; event_id?: string };
       } catch {
         return;
       }
       if (m.type === "session.update") {
         live.said++;
-        tell({ type: "session.updated" });
+        if (m.event_id === "jf_session_plain") live.plain++;
+        // Fussy: the session as asked is refused, and the error names no message — the plain one is taken.
+        if (mode === "fussy" && m.event_id !== "jf_session_plain") tell({ type: "error", error: { type: "invalid_request_error", code: "invalid_value", param: "session.audio.input.transcription.keywords", message: "Invalid keywords." } });
+        else tell({ type: "session.updated" });
       } else if (m.type === "input_audio_buffer.append") {
         live.sound++;
         got++;
         if (mode === "drop" && got === 4) void ws.close({ code: 4002, reason: "dropped by the walk" });
+        // Self: the service ends the turn by itself and writes it down, before the page's own commit.
+        else if (mode === "self" && got === 8 && live.text) {
+          tell({ type: "input_audio_buffer.committed", item_id: "self_1" });
+          tell({ type: "conversation.item.input_audio_transcription.completed", item_id: "self_1", transcript: live.text });
+          live.text = "";
+        }
         // (the first words, while they are still being said)
-        else if (mode === "hear" && got === 2 && items === 0 && live.text) tell({ type: "conversation.item.input_audio_transcription.delta", item_id: "live_1", delta: live.text.split(" ").slice(0, 2).join(" ") });
+        else if ((mode === "hear" || mode === "fussy") && got === 2 && items === 0 && live.text) tell({ type: "conversation.item.input_audio_transcription.delta", item_id: "live_1", delta: live.text.split(" ").slice(0, 2).join(" ") });
       } else if (m.type === "input_audio_buffer.commit") {
         live.commits++;
-        if (mode !== "hear") return;
+        if (mode === "mute" || mode === "drop") return;
+        // (…so the page's commit finds the buffer empty)
+        if (mode === "self") {
+          tell({ type: "error", error: { type: "invalid_request_error", code: "input_audio_buffer_commit_empty", message: "Error committing input audio buffer: buffer too small.", event_id: m.event_id } });
+          return;
+        }
         const item = `live_${++items}`;
         tell({ type: "input_audio_buffer.committed", item_id: item });
         tell({ type: "conversation.item.input_audio_transcription.completed", item_id: item, transcript: live.text });
@@ -614,7 +628,7 @@ async function main() {
           undefined,
           { timeout: 90_000, polling: 100 },
         )
-        .catch(() => {});
+        .catch(() => console.log("(not at rest after 90 s — the walk went on)"));
     // (how the answer's sound is asked for, all through the spoken requests below)
     const speaks: string[] = [];
     /** Every line whose sound was asked for as a file (said now, or made ahead to be said at once). */
@@ -735,16 +749,43 @@ async function main() {
     };
     const tellsItsTimes = () => page.waitForRequest((r) => r.url().includes("/api/assistant/turn") && r.method() === "POST" && /"trace"/.test(r.postData() ?? "") && /"client"/.test(r.postData() ?? ""), { timeout: 60_000 }).catch(() => null);
     const keysMade = async () => ((await (await fetch(`${FAKE}/__fake/realtime`)).json()) as { sessions: Array<{ type?: string; audio?: { input?: { turn_detection?: unknown; format?: { rate?: number }; transcription?: { model?: string; languages?: string[] } } } }> }).sessions;
+    /** Tap the microphone, and be sure the recorded sentence is heard in that opening. The stand's microphone plays
+     *  its file ONCE per capture (`%noloop`), and an opening that joins a capture still winding down from the one
+     *  before hears only its silent end: the page then rightly sends nothing. That is the stand, not the board — the
+     *  microphone is tapped shut and opened again (and the walk says so). `said`: what the live service hears. */
+    const tapAndSpeak = async (said?: string) => {
+      for (let n = 0; n < 3; n++) {
+        if (said !== undefined) live.text = said;
+        await mic.click();
+        const heard = await page
+          .waitForFunction(
+            () => {
+              const el = document.querySelector(".jf-opb");
+              const phase = el?.getAttribute("data-opb-phase");
+              return !!el?.hasAttribute("data-opb-voiced") || phase === "writing" || phase === "speaking";
+            },
+            undefined,
+            { timeout: 6_000 },
+          )
+          .then(() => true)
+          .catch(() => false);
+        if (heard) return true;
+        console.log(`(the stand's microphone played only silence into opening ${n + 1} — tapped shut and opened again)`);
+        if ((await page.locator(ROOT).getAttribute("data-opb-phase")) === "listening") await mic.click();
+        await atRest();
+      }
+      return false;
+    };
     // (a new visit: the page asks for the live ears again)
     await page.reload(NAV);
     await mic.waitFor({ timeout: 120_000 });
     await page.waitForLoadState("networkidle", { timeout: 60_000 }).catch(() => {});
     await fetch(`${FAKE}/__fake/realtime`, { method: "POST", body: JSON.stringify({ reset: true }) });
-    Object.assign(live, { mode: "hear", text: "Who still owes me money?", opened: 0, said: 0, sound: 0, commits: 0 });
+    Object.assign(live, { mode: "hear", text: "Who still owes me money?", opened: 0, said: 0, plain: 0, sound: 0, commits: 0 });
     // (the old ears hear NOTHING from here on: words can only come from the live connection)
     await fake({ reset: true, text: "", pieceMs: 30 });
     let toldLive = tellsItsTimes();
-    await mic.click();
+    await tapAndSpeak("Who still owes me money?");
     const whileSaid = await page
       .waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "listening" && /Who still/.test(document.querySelector(".jf-opb [data-opb-dock]")?.textContent ?? ""), undefined, { timeout: 20_000 })
       .then(() => true)
@@ -775,12 +816,32 @@ async function main() {
     keys = await keysMade();
     liveTimes = await clientOf(toldLive);
     check("held and let go: the lift ends the turn, and the words are the live ones too — on the key kept from the tap before", heldCard !== null && live.opened >= 2 && keys.length === 1 && liveTimes !== null && typeof liveTimes.liveMs === "number" && liveTimes.liveFail === null, { live, keys: keys.length, liveTimes, cards: await states(page) });
+    // AFTER THE OWNER'S FIRST REAL TRY (2026-12-08: "refused by the service", and nothing to say what). A service
+    // that refuses the session as it was asked for — naming no message — is told it the plain way and still hears;
+    // what it refused is in the request's own times as its code, never as words.
+    await atRest();
+    live.mode = "fussy";
+    toldLive = tellsItsTimes();
+    await tapAndSpeak("How much is still unpaid this month?");
+    const fussyCard = await settled(page, "How much is still unpaid this month", 90_000).catch(() => null);
+    liveTimes = await clientOf(toldLive);
+    check("a service that refuses the session as asked is told it the plain way, and the request is still the live words", fussyCard !== null && live.plain >= 1 && liveTimes !== null && typeof liveTimes.liveMs === "number" && liveTimes.liveFail === null, { live, liveTimes });
+    check("…and what it refused is told as the service's own code and field — an identifier, with the events seen", liveTimes !== null && liveTimes.liveErr === "none:invalid_value@session.audio.input.transcription.keywords" && typeof liveTimes.liveSeen === "number" && (liveTimes.liveSeen & 64) > 0 && (liveTimes.liveSeen & 16) > 0, liveTimes);
+    // A service that ends the turn by itself has the words written down already when the page's own commit is
+    // refused as empty: they are the piece's.
+    await atRest();
+    live.mode = "self";
+    toldLive = tellsItsTimes();
+    await tapAndSpeak("Is anything booked for Friday?");
+    const selfCard = await settled(page, "Is anything booked for Friday", 90_000).catch(() => null);
+    liveTimes = await clientOf(toldLive);
+    check("a service that ends the turn by itself: its words are the request, though the page's own commit was refused as empty", selfCard !== null && liveTimes !== null && typeof liveTimes.liveMs === "number" && liveTimes.liveFail === null && liveTimes.liveErr === "commit:input_audio_buffer_commit_empty" && typeof liveTimes.liveAuto === "number" && liveTimes.liveAuto >= 1, { live, liveTimes });
     // A connection that goes quiet: the piece is written down the way before a moment later.
     await atRest();
     live.mode = "mute";
     await fake({ reset: true, text: "Did anyone call while I was out?", pieceMs: 30 });
     toldLive = tellsItsTimes();
-    await mic.click();
+    await tapAndSpeak();
     const muteCard = await settled(page, "Did anyone call while I was out", 90_000).catch(() => null);
     // (nobody speaks from here on)
     await fake({ text: "" });
@@ -791,7 +852,7 @@ async function main() {
     live.mode = "drop";
     await fake({ reset: true, text: "How many jobs are open right now?", pieceMs: 30 });
     toldLive = tellsItsTimes();
-    await mic.click();
+    await tapAndSpeak();
     const dropCard = await settled(page, "How many jobs are open right now", 90_000).catch(() => null);
     await fake({ text: "" });
     liveTimes = await clientOf(toldLive);

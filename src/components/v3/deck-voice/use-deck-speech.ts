@@ -71,7 +71,7 @@ import * as React from "react";
 import { holdMic } from "@/lib/micOwner";
 import { OTHER_SCRIPT, cleanHeard } from "@/lib/assistant/heard";
 import { startHoldCaptions } from "./hold-captions";
-import { openLiveEars, type LiveEars, type LivePass, type LiveWords } from "./live-ears";
+import { openLiveEars, type LiveEars, type LivePass, type LiveReport, type LiveWords } from "./live-ears";
 import { openStreamEars, type StreamEars } from "./stream-ears";
 
 /** What another voice tool is told when this one is listening (lib/micOwner). */
@@ -427,7 +427,7 @@ export interface SpeechHandlers {
   /** Server's ears: a request is being handed on — how long since their voice was last heard (null where no level
    *  could be read: the takes were timed), how long the last piece took to be written down, and whether the words
    *  sounded unfinished and were waited on (the admin's speed readout). */
-  onHandOn?: (t: { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean; cutMs?: number | null; pieces?: number; liveMs?: number | null; liveFail?: number | null }) => void;
+  onHandOn?: (t: { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean; cutMs?: number | null; pieces?: number; liveMs?: number | null; liveFail?: number | null; liveSaid?: LiveReport | null }) => void;
   /** A reply's sound started. */
   onVoiceStart?: () => void;
   /** A reply's sound, asked for in parts: how long its first part took to be made and fetched. */
@@ -439,7 +439,7 @@ export interface SpeechHandlers {
  *  `zero`: a meter was on it all along and read exactly nothing. */
 type Take = { recorder: MediaRecorder; chunks: Blob[]; send: boolean; spoke: boolean; timed: boolean; zero: boolean; voiceMs: number; quietMs: number; at: number; endAt?: number; live?: LiveTake };
 /** A piece's words from the live ears (live-ears): on their way, and what went wrong with those ears if anything. */
-type LiveTake = { words: Promise<LiveWords | null>; mark: () => number | null };
+type LiveTake = { words: Promise<LiveWords | null>; mark: () => number | null; report: () => LiveReport };
 type Media = { stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; how: HearHow; captions?: () => void; live?: LiveEars };
 
 export function useDeckSpeech(handlers: SpeechHandlers) {
@@ -508,11 +508,16 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   const liveBefore = React.useRef<{ ears: LiveEars; reused: boolean } | null>(null);
   const lastLiveMs = React.useRef<number | null>(null);
   const lastLiveFail = React.useRef<number | null>(null);
+  /** …and what the service said about itself on the last piece (live-ears `report`), and when the server's log was
+   *  last told of an error of its (once in a while, not every piece). */
+  const lastLiveSaid = React.useRef<LiveReport | null>(null);
+  const liveToldAt = React.useRef(0);
   const handingOn = React.useCallback((rest = false) => {
     const timed = timedSince.current;
-    h.current.onHandOn?.({ sinceVoiceMs: !timed && lastVoiceAt.current ? Date.now() - lastVoiceAt.current : null, heardMs: lastHeardMs.current, ears: timed ? "timed" : "meter", rest, cutMs: lastCutMs.current, pieces: piecesHeard.current, liveMs: lastLiveMs.current, liveFail: lastLiveFail.current });
+    h.current.onHandOn?.({ sinceVoiceMs: !timed && lastVoiceAt.current ? Date.now() - lastVoiceAt.current : null, heardMs: lastHeardMs.current, ears: timed ? "timed" : "meter", rest, cutMs: lastCutMs.current, pieces: piecesHeard.current, liveMs: lastLiveMs.current, liveFail: lastLiveFail.current, liveSaid: lastLiveSaid.current });
     lastLiveMs.current = null;
     lastLiveFail.current = null;
+    lastLiveSaid.current = null;
     // The next request is timed from its own last word, never from this one's (2026-11-13: after a turn the meter
     // could not read, the readout counted from the turn before — "sent after 22.7 s").
     lastVoiceAt.current = 0;
@@ -854,9 +859,20 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
           const text = w ? cleanHeard(w.text).slice(0, 600) : "";
           return text && !(english && OTHER_SCRIPT.test(text)) ? text : "";
         });
+      /** What the service said about itself goes with the request's times — and an error of its, its sentence
+       *  included, to the server's log (api/assistant/hear), once in a while. */
+      const note = () => {
+        const said = live.report();
+        lastLiveSaid.current = said;
+        const url = h.current.liveEarsUrl;
+        if (!url || (!said.err && !said.cfg) || Date.now() - liveToldAt.current < 20_000) return;
+        liveToldAt.current = Date.now();
+        void fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ said }), keepalive: true }).catch(() => undefined);
+      };
       const use = (text: string) => {
         lastLiveMs.current = ms;
         lastHeardMs.current = ms;
+        note();
         return { text, failed: false };
       };
       /** What stood in the live ears' way for this piece. */
@@ -867,6 +883,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       const old = writeDown(blob, quiet);
       if (back) {
         lastLiveFail.current = why();
+        note();
         return old;
       }
       const won = await Promise.race([theirs.then((text) => ({ live: text })), old.then((o) => ({ old: o }))]);
@@ -875,6 +892,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         return use(won.live);
       }
       lastLiveFail.current = "old" in won ? 6 : why();
+      note();
       return old;
     },
     [writeDown],
@@ -891,9 +909,10 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         // Not on here, or not for them: not asked again this visit.
         if (res.status === 404) liveOff.current = true;
         if (!res.ok) return null;
-        const j = (await res.json().catch(() => null)) as { key?: unknown; url?: unknown; session?: unknown } | null;
+        const j = (await res.json().catch(() => null)) as { key?: unknown; url?: unknown; session?: unknown; plain?: unknown } | null;
         if (!j || typeof j.key !== "string" || !j.key || typeof j.url !== "string" || !/^wss?:\/\//.test(j.url)) return null;
-        return { key: j.key, url: j.url, session: j.session && typeof j.session === "object" ? (j.session as Record<string, unknown>) : null };
+        const obj = (x: unknown) => (x && typeof x === "object" ? (x as Record<string, unknown>) : null);
+        return { key: j.key, url: j.url, session: obj(j.session), plain: obj(j.plain) };
       })
       .catch(() => null)
       .finally(() => window.clearTimeout(timer));
@@ -1047,7 +1066,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     const live = m.live;
     if (live) {
       // The live ears: the last piece's turn is ended with the recorder's, and they close once its words are back.
-      if (send && t && t.recorder.state !== "inactive") t.live = { words: live.take(), mark: live.mark };
+      if (send && t && t.recorder.state !== "inactive") t.live = { words: live.take(), mark: live.mark, report: live.report };
       live.close(send);
       const seconds = live.seconds();
       // (how long they streamed, for the cost page)
@@ -1189,7 +1208,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       t.send = true;
       t.endAt = performance.now();
       // The live ears' turn ends where the recorder's piece does: its words are final in a moment.
-      if (m.live) t.live = { words: m.live.take(), mark: m.live.mark };
+      if (m.live) t.live = { words: m.live.take(), mark: m.live.mark, report: m.live.report };
       try {
         t.recorder.stop();
       } catch {
@@ -1203,6 +1222,11 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     // may still be on its way — the sound is kept for it. Whatever they cannot do, the recorder's piece is written
     // down the way before (wordsOf).
     if (h.current.liveEarsUrl && h.current.snap && (m.how === "live" || m.how === "hold")) {
+      // (a request's marks are this opening's own: a piece of the opening before that never became a request —
+      //  nobody spoke into a microphone the page had opened — does not ride along with the next one)
+      lastLiveMs.current = null;
+      lastLiveFail.current = null;
+      lastLiveSaid.current = null;
       judgeLive();
       if (liveOff.current) lastLiveFail.current = 8;
       else if (!ctx || ctx.state !== "running") lastLiveFail.current = 9;

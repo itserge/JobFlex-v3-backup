@@ -135,6 +135,14 @@ export interface ClientTimes {
    *  way as a number (use-deck-speech lists them). */
   liveMs?: number | null;
   liveFail?: number | null;
+  /** …and what the service said about itself (2026-12-08, after the first real try came back only "refused"): its
+   *  own error code and the message it was about (`commit:input_audio_buffer_commit_empty`), the same for the
+   *  session's message, which of its events were seen at all (live-ears LIVE_SEEN, +128 when words came while they
+   *  were said), and how many turns it ended by itself. Identifiers and counts — never anybody's words. */
+  liveErr?: string | null;
+  liveCfg?: string | null;
+  liveSeen?: number | null;
+  liveAuto?: number | null;
 }
 
 /** The page's times as it may send them: whole milliseconds between 0 and ten minutes, anything else dropped. */
@@ -150,7 +158,25 @@ export function cleanClientTimes(raw: unknown): ClientTimes | null {
   const madeMs = ms(v.madeMs);
   const liveMs = ms(v.liveMs);
   const liveFail = typeof v.liveFail === "number" && Number.isInteger(v.liveFail) && v.liveFail >= 1 && v.liveFail <= 20 ? v.liveFail : null;
-  return { ...out, ...(cutMs !== null ? { cutMs } : {}), ...(pieces !== null ? { pieces } : {}), ...(madeMs !== null ? { madeMs } : {}), ...(liveMs !== null ? { liveMs } : {}), ...(liveFail !== null ? { liveFail } : {}) };
+  // (an identifier of the service's — no spaces, so never a sentence)
+  const code = (x: unknown): string | null => (typeof x === "string" && /^[a-z0-9_.:@|[\]-]{1,160}$/.test(x) ? x : null);
+  const liveErr = code(v.liveErr);
+  const liveCfg = code(v.liveCfg);
+  const small = (x: unknown): number | null => (typeof x === "number" && Number.isInteger(x) && x >= 0 && x <= 1000 ? x : null);
+  const liveSeen = small(v.liveSeen);
+  const liveAuto = small(v.liveAuto);
+  return {
+    ...out,
+    ...(cutMs !== null ? { cutMs } : {}),
+    ...(pieces !== null ? { pieces } : {}),
+    ...(madeMs !== null ? { madeMs } : {}),
+    ...(liveMs !== null ? { liveMs } : {}),
+    ...(liveFail !== null ? { liveFail } : {}),
+    ...(liveErr !== null ? { liveErr } : {}),
+    ...(liveCfg !== null ? { liveCfg } : {}),
+    ...(liveSeen !== null ? { liveSeen } : {}),
+    ...(liveAuto !== null ? { liveAuto } : {}),
+  };
 }
 
 export function parseClientTimes(json: string | null | undefined): ClientTimes | null {

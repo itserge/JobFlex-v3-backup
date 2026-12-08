@@ -9,13 +9,25 @@
 // dropped, the turn refused) or is late. So nothing here may throw, and every wait has an end.
 //  · Sound is read from the first moment and kept (fifteen seconds at most) while the connection comes up, then sent
 //    in order — the first words are not lost to the handshake.
-//  · One connection per microphone opening; a key may be good for several (use-deck-speech keeps it, and stops
-//    keeping them the first time a kept one is not taken).
-//  · The session the key was made for is said once more when the connection opens (`session.update`): a service
-//    that did not carry it over still transcribes; one that will not be told twice only refuses that one message,
-//    which is let pass.
-//  · `mark()` is what went wrong, as a number for the request's trace (numbers only): 1 no key, 2 never opened,
-//    3 dropped, 4 refused by the service, 5 a turn that never came back. (use-deck-speech adds its own: 6–10.)
+//  · One connection per microphone opening; a key is good for several until it expires (OpenAI's pages say so;
+//    use-deck-speech keeps it, and stops keeping them the first time a kept one is not taken).
+//  · The session is said when the connection opens (`session.update`, as OpenAI's guide asks), the way the key was
+//    made for it. Refused, it is said once more the plainest way — the model alone.
+//  · `mark()` is what went wrong, as a number for the request's trace: 1 no key, 2 never opened, 3 dropped,
+//    4 refused by the service, 5 a turn that never came back. (use-deck-speech adds its own: 6–10.)
+//
+// 2026-12-08, AFTER THE OWNER'S FIRST REAL TRY (five spoken requests: the first came back "refused by the service",
+// and three microphone openings later the ears were left alone for the visit — every request was heard the way
+// before). The connection had opened and the service had answered; but ANY error it sent while no turn was waiting
+// ended the listening, and what it had refused could not be read — the mark was only a number. So:
+//  · AN ERROR IS ABOUT ONE MESSAGE, NOT THE CONNECTION. It ends the turn it names (or, with no name on it, the turn
+//    that is waiting); it never ends the listening by itself. Only a run of them does (STRAY_MAX).
+//  · A PIECE IS WHATEVER THE SERVICE WROTE DOWN SINCE THE PIECE BEFORE — not "the one turn this page ended". Should
+//    the service end a turn by itself, those words are already written down when the page's commit finds the buffer
+//    empty and is refused; they are the piece's. `take()` asks for the rest and answers with all of it, in order.
+//  · WHAT THE SERVICE SAID ABOUT ITSELF IS KEPT (`report()`): its own error code and which message it was about,
+//    and which of its events were seen at all — identifiers and counts, never anybody's words — for the request's
+//    trace. The error's sentence goes to the server's log only (api/assistant/hear).
 import { makeResampler } from "./stream-ears";
 
 /** What OpenAI's Realtime API takes: 24 kHz (lib/assistant/liveEars HEAR_SAMPLE_RATE). */
@@ -30,11 +42,21 @@ const OPEN_MAX_MS = 4000;
 const SESSION_WAIT_MS = 700;
 /** A turn whose words have not come back by now is given up (the piece was written down the way before long ago). */
 export const LIVE_TAKE_MAX_MS = 4000;
-/** The name of the one message that says the session again (an error about it is let pass). */
+/** The names of the messages that say the session (an error about one is never a turn's). */
 const SESSION_EVENT = "jf_session";
+const SESSION_PLAIN_EVENT = "jf_session_plain";
+/** This many errors that name no message of ours, and the service is not listening: the page goes on the way before. */
+export const STRAY_MAX = 6;
+/** What was seen of the service, added up for the trace (`report().seen`). */
+export const LIVE_SEEN = { created: 1, updated: 2, delta: 4, committed: 8, completed: 16, failed: 32, error: 64 } as const;
 
-export type LivePass = { key: string; url: string; session?: Record<string, unknown> | null };
+export type LivePass = { key: string; url: string; session?: Record<string, unknown> | null; plain?: Record<string, unknown> | null };
 export type LiveWords = { text: string; ms: number };
+/** What the service said about itself: its first error's code and the message it was about
+ *  (`commit:input_audio_buffer_commit_empty`), the same for the session's own message, how many turns it ended by
+ *  itself, whether words came while they were said, which events were seen (LIVE_SEEN), and — for the server's log
+ *  only — that first error's sentence. */
+export type LiveReport = { err: string | null; cfg: string | null; auto: number; early: boolean; seen: number; msg: string | null };
 export type LiveEars = {
   /** The piece that just ended: its words, final — null when they cannot be had. */
   take: () => Promise<LiveWords | null>;
@@ -48,19 +70,28 @@ export type LiveEars = {
   worked: () => boolean;
   /** How long sound was sent, in seconds (for the cost page). */
   seconds: () => number;
+  report: () => LiveReport;
 };
 export type LiveEvents = {
   /** The words of the piece being said, so far. `early`: before its turn was ended — they come while it is said. */
   onPartial: (text: string, early: boolean) => void;
 };
 
-type Waiting = { at: number; item: string | null; done: (w: LiveWords | null) => void; timer: number };
+/** What the service wrote down, in the order it named it. `id` "" is words that came with no name on them yet. */
+type Item = { id: string; text: string; final: boolean };
+/** A piece waited for: its commit's name, the first of its items, and — once the commit is answered — where they end. */
+type Waiting = { at: number; id: string; from: number; to: number | null; done: (w: LiveWords | null) => void; timer: number };
 
 function base64(pcm: Int16Array): string {
   const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
+}
+
+/** An identifier the service used (an error's code, the field it names): letters, digits, `_ . [ ] -` — or "". */
+export function liveIdent(x: unknown): string {
+  return typeof x === "string" && /^[A-Za-z0-9_.[\]-]{1,60}$/.test(x) ? x.toLowerCase() : "";
 }
 
 /** Open the live ears on a microphone already granted. `pass` may still be on its way. */
@@ -74,11 +105,17 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
   let worked = false;
   let sent = 0;
   let opening = 0;
+  let commits = 0;
+  let strays = 0;
+  let plain: Record<string, unknown> | null = null;
+  let plainSaid = false;
+  const said: LiveReport = { err: null, cfg: null, auto: 0, early: false, seen: 0, msg: null };
   /** Sound and turn ends not sent yet, in order. */
-  let pending: Array<Int16Array | "commit"> = [];
+  let pending: Array<Int16Array | { commit: string }> = [];
   let pendingSamples = 0;
-  const texts = new Map<string, string>();
-  const finals = new Map<string, string>();
+  const items: Item[] = [];
+  /** Items before this one belonged to the pieces before. */
+  let consumed = 0;
   const waiting: Waiting[] = [];
 
   const send = (o: unknown) => {
@@ -112,7 +149,7 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
         pending.push(pcm);
         pendingSamples += pcm.length;
         // Too long coming up: the oldest sound goes (never a turn's end).
-        while (pendingSamples > PENDING_MAX_SAMPLES && pending.length > 1 && pending[0] !== "commit") pendingSamples -= (pending.shift() as Int16Array).length;
+        while (pendingSamples > PENDING_MAX_SAMPLES && pending.length > 1 && pending[0] instanceof Int16Array) pendingSamples -= (pending.shift() as Int16Array).length;
       }
     };
     source.connect(reader);
@@ -139,7 +176,7 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
     if (i < 0) return;
     waiting.splice(i, 1);
     window.clearTimeout(w.timer);
-    if (words) worked = true;
+    if (words && words.text) worked = true;
     w.done(words);
   };
   const shut = () => {
@@ -166,18 +203,72 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
     ready = true;
     window.clearTimeout(opening);
     for (const p of pending) {
-      if (p === "commit") send({ type: "input_audio_buffer.commit" });
-      else append(p);
+      if (p instanceof Int16Array) append(p);
+      else send({ type: "input_audio_buffer.commit", event_id: p.commit });
     }
     pending = [];
     pendingSamples = 0;
   };
-  /** A turn's words are final: whoever waits for that turn is answered. */
+  /** The session as asked was not taken: it is said once more the plainest way. */
+  const sayPlain = () => {
+    if (plainSaid || !plain) return;
+    plainSaid = true;
+    send({ type: "session.update", event_id: SESSION_PLAIN_EVENT, session: plain });
+  };
+
+  /** The item the service names (made when first named). Words that came with no name yet were this one's. */
+  const itemFor = (id: string): Item => {
+    let it = items.find((x) => x.id === id);
+    if (it) return it;
+    if (id) {
+      const loose = items.findIndex((x, i) => x.id === "" && !x.final && i >= consumed);
+      if (loose >= 0) {
+        items[loose].id = id;
+        return items[loose];
+      }
+    }
+    it = { id, text: "", final: false };
+    items.push(it);
+    return it;
+  };
+  /** A piece's commit is answered: its items are those the service has named since the piece before. */
+  const answered = (w: Waiting, refused: boolean) => {
+    if (w.to !== null) return;
+    w.to = items.length;
+    consumed = w.to;
+    // Refused, with nothing written down for it: there are no words to wait for.
+    if (refused && w.to === w.from) {
+      miss = 4;
+      finish(w, null);
+    }
+  };
+  /** Every piece whose items are all final is answered with their words, in order. */
   const settle = () => {
     for (const w of [...waiting]) {
-      if (w.item === null) continue;
-      if (finals.has(w.item)) finish(w, { text: finals.get(w.item) ?? "", ms: Math.round(performance.now() - w.at) });
+      if (w.to === null) continue;
+      const mine = items.slice(w.from, w.to);
+      if (!mine.length || !mine.every((x) => x.final)) continue;
+      const text = mine
+        .map((x) => x.text)
+        .filter(Boolean)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      finish(w, { text, ms: Math.round(performance.now() - w.at) });
     }
+  };
+  /** The words so far of the piece being said — or, once its turn is ended, of the piece being written down. */
+  const partial = () => {
+    const w = waiting[0];
+    const text = (w ? items.slice(w.from, w.to ?? items.length) : items.slice(consumed))
+      .map((x) => x.text)
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text) return;
+    if (!waiting.length) said.early = true;
+    ev.onPartial(text, !waiting.length);
   };
 
   if (problem === null) {
@@ -185,6 +276,7 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
       .then((p) => {
         if (closed || problem !== null) return;
         if (!p) return giveUp(1);
+        plain = p.plain ?? null;
         const socket = new WebSocket(p.url, ["realtime", `openai-insecure-api-key.${p.key}`]);
         ws = socket;
         opening = window.setTimeout(() => {
@@ -196,48 +288,80 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
         };
         socket.onmessage = (m) => {
           if (closed || problem !== null || typeof m.data !== "string") return;
-          let msg: { type?: unknown; item_id?: unknown; delta?: unknown; transcript?: unknown; error?: { event_id?: unknown } | null };
+          let msg: { type?: unknown; item_id?: unknown; delta?: unknown; transcript?: unknown; error?: { event_id?: unknown; code?: unknown; type?: unknown; param?: unknown; message?: unknown } | null };
           try {
             msg = JSON.parse(m.data) as typeof msg;
           } catch {
             return;
           }
           const type = typeof msg.type === "string" ? msg.type : "";
-          const item = typeof msg.item_id === "string" ? msg.item_id : "";
-          if (/session\.(created|updated)$/.test(type)) begin();
-          else if (type === "conversation.item.input_audio_transcription.delta") {
-            const text = `${texts.get(item) ?? ""}${typeof msg.delta === "string" ? msg.delta : ""}`;
-            texts.set(item, text);
-            // (before its turn was ended: nobody is waiting for this piece yet)
-            if (!finals.has(item) && text.trim()) ev.onPartial(text.trim(), !waiting.length);
+          const id = typeof msg.item_id === "string" ? msg.item_id : "";
+          if (/session\.(created|updated)$/.test(type)) {
+            said.seen |= /created$/.test(type) ? LIVE_SEEN.created : LIVE_SEEN.updated;
+            begin();
+          } else if (type === "conversation.item.input_audio_transcription.delta") {
+            said.seen |= LIVE_SEEN.delta;
+            const it = itemFor(id);
+            if (!it.final && typeof msg.delta === "string") it.text += msg.delta;
+            partial();
           } else if (type === "input_audio_buffer.committed") {
-            // The oldest turn still without a name is this one.
-            const w = waiting.find((x) => x.item === null);
-            if (w) w.item = item;
+            said.seen |= LIVE_SEEN.committed;
+            if (id) itemFor(id);
+            // The oldest piece whose commit is not answered yet is answered by this; with none waiting the service
+            // ended the turn by itself, and its words are the next piece's.
+            const w = waiting.find((x) => x.to === null);
+            if (w) answered(w, false);
+            else said.auto += 1;
             settle();
           } else if (type === "conversation.item.input_audio_transcription.completed") {
-            finals.set(item, typeof msg.transcript === "string" ? msg.transcript.trim() : (texts.get(item) ?? "").trim());
-            // (its "committed" never came: the oldest turn waiting is the one that has just been written down)
-            if (!waiting.some((x) => x.item === item)) {
-              const w = waiting.find((x) => x.item === null);
-              if (w) w.item = item;
-            }
+            said.seen |= LIVE_SEEN.completed;
+            const it = itemFor(id);
+            it.text = typeof msg.transcript === "string" ? msg.transcript.trim() : it.text.trim();
+            it.final = true;
+            // (its "committed" never came: the turn that waits is the one that has just been written down)
+            const w = waiting.find((x) => x.to === null);
+            if (w && items.indexOf(it) >= w.from) answered(w, false);
             settle();
           } else if (type === "conversation.item.input_audio_transcription.failed") {
-            const w = waiting.find((x) => x.item === item) ?? waiting.find((x) => x.item === null);
-            if (w) {
-              miss = 5;
-              finish(w, null);
-            }
+            said.seen |= LIVE_SEEN.failed;
+            const it = itemFor(id);
+            it.text = "";
+            it.final = true;
+            miss = 5;
+            const w = waiting.find((x) => x.to === null);
+            if (w && items.indexOf(it) >= w.from) answered(w, false);
+            settle();
           } else if (type === "error") {
-            // The session said twice and not taken the second time: the first still stands.
-            if (msg.error && msg.error.event_id === SESSION_EVENT) return;
-            // Refused: a turn that was waiting is answered null; with none waiting the session is not what was asked.
-            const w = waiting[0];
+            said.seen |= LIVE_SEEN.error;
+            const e = msg.error ?? {};
+            const about = typeof e.event_id === "string" ? e.event_id : "";
+            const param = liveIdent(e.param);
+            const code = `${liveIdent(e.code) || liveIdent(e.type) || "error"}${param ? `@${param}` : ""}`;
+            if (said.msg === null && typeof e.message === "string") said.msg = e.message.replace(/\s+/g, " ").trim().slice(0, 300);
+            // The session's own message: never a turn's. As asked it was not taken — the plainest way, once.
+            if (about === SESSION_EVENT || about === SESSION_PLAIN_EVENT) {
+              said.cfg = `${said.cfg ? `${said.cfg}|` : ""}${about === SESSION_PLAIN_EVENT ? "plain:" : ""}${code}`.slice(0, 160);
+              if (about === SESSION_EVENT) sayPlain();
+              return;
+            }
+            // About a turn's end: that turn is answered — with what the service had written down for it by itself,
+            // or with nothing. With no name on it, the turn that is waiting is the one.
+            const w = about ? waiting.find((x) => x.id === about) : waiting.find((x) => x.to === null);
             if (w) {
-              miss = 4;
-              finish(w, null);
-            } else giveUp(4);
+              said.err ??= `commit:${code}`;
+              answered(w, true);
+              settle();
+              return;
+            }
+            // (a turn of ours already answered: nothing more to do with it)
+            if (/^jf_commit_/.test(about)) {
+              said.err ??= `commit:${code}`;
+              return;
+            }
+            said.err ??= `${about ? "other" : "none"}:${code}`;
+            // Before any turn was ended, an error with no name on it may be the session's: the plainest way, once.
+            if (!about && !commits) sayPlain();
+            if (++strays >= STRAY_MAX) giveUp(4);
           }
         };
         socket.onerror = () => giveUp(ready ? 3 : 2);
@@ -250,25 +374,28 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
     take: () =>
       new Promise<LiveWords | null>((resolve) => {
         if (closed || problem !== null) return resolve(null);
-        const w: Waiting = { at: performance.now(), item: null, done: resolve, timer: 0 };
+        const w: Waiting = { at: performance.now(), id: `jf_commit_${++commits}`, from: consumed, to: null, done: resolve, timer: 0 };
         w.timer = window.setTimeout(() => {
           miss = 5;
           finish(w, null);
         }, LIVE_TAKE_MAX_MS);
         waiting.push(w);
-        // (words that came with no turn's name on them were this turn's)
-        texts.delete("");
-        if (ready) send({ type: "input_audio_buffer.commit" });
-        else pending.push("commit");
+        if (ready) send({ type: "input_audio_buffer.commit", event_id: w.id });
+        else pending.push({ commit: w.id });
       }),
     clear: () => {
       if (closed || problem !== null) return;
-      texts.delete("");
-      if (ready) send({ type: "input_audio_buffer.clear" });
+      // (what the service wrote down by itself meanwhile is dropped with it)
+      if (!waiting.length) consumed = items.length;
+      if (ready) send({ type: "input_audio_buffer.clear", event_id: "jf_clear" });
       else {
         // Only the sound after the last turn's end is dropped.
-        pending = pending.slice(0, pending.lastIndexOf("commit") + 1);
-        pendingSamples = pending.reduce((n, p) => (p === "commit" ? n : n + p.length), 0);
+        let last = -1;
+        pending.forEach((p, i) => {
+          if (!(p instanceof Int16Array)) last = i;
+        });
+        pending = pending.slice(0, last + 1);
+        pendingSamples = pending.reduce((n, p) => (p instanceof Int16Array ? n + p.length : n), 0);
       }
     },
     close: (after = false) => {
@@ -294,5 +421,6 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
     mark: () => problem ?? miss,
     worked: () => worked,
     seconds: () => Math.round(sent / LIVE_RATE),
+    report: () => ({ ...said }),
   };
 }

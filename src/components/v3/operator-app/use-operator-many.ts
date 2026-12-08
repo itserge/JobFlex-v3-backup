@@ -30,7 +30,7 @@ export type ManyAsk = {
   onReply?: (reply: string) => void;
   /** A spoken request's own times, asked for a few seconds after its answer (its voice has started by then): the
    *  wait after the last word, the writing down, the voice. */
-  times?: () => { sentMs: number | null; heardMs: number | null; voiceMs: number | null; cutMs?: number | null; pieces?: number | null; madeMs?: number | null; liveMs?: number | null; liveFail?: number | null };
+  times?: () => { sentMs: number | null; heardMs: number | null; voiceMs: number | null; cutMs?: number | null; pieces?: number | null; madeMs?: number | null; liveMs?: number | null; liveFail?: number | null; liveErr?: string | null; liveCfg?: string | null; liveSeen?: number | null; liveAuto?: number | null };
 };
 
 type Entry = {
