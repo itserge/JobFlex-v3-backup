@@ -36,6 +36,17 @@ export const CATALOG: Catalog = {
     "scheduled": false,
     "version": 1
   },
+  "open_record": {
+    "label": "Open",
+    "group": "lookups",
+    "effect": "read",
+    "kind": "read",
+    "build": false,
+    "steps": null,
+    "pin": false,
+    "scheduled": false,
+    "version": 1
+  },
   "open_proposals": {
     "label": "Unsigned proposals",
     "group": "lookups",
@@ -248,7 +259,7 @@ export const CATALOG: Catalog = {
     ],
     "pin": false,
     "scheduled": false,
-    "version": 1
+    "version": 2
   },
   "change_deck": {
     "label": "Deck estimate",
@@ -264,7 +275,7 @@ export const CATALOG: Catalog = {
     ],
     "pin": false,
     "scheduled": false,
-    "version": 1
+    "version": 2
   },
   "build_estimate": {
     "label": "Estimate",
@@ -337,7 +348,7 @@ export const CATALOG: Catalog = {
     ],
     "pin": false,
     "scheduled": false,
-    "version": 1
+    "version": 2
   },
   "build_hvac": {
     "label": "HVAC estimate",

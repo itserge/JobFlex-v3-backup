@@ -28,7 +28,7 @@ import { wantsAck } from "@/lib/assistant/stream";
 import { clipOf, nextAck, prepareAcks, prepareClips } from "@/components/v3/assistant/ack";
 import { INSTANT_SAID } from "@/lib/assistant/quickAsks";
 import { forSpeech, type AssistantState } from "@/components/v3/assistant/use-assistant";
-import { ELSE_EVERY_MS, ELSE_LINES, FOLLOW_IDLE_MS, VOICE_ACTIVE_MS, afterSaid } from "@/lib/assistant/board";
+import { ELSE_EVERY_MS, ELSE_LINES, FOLLOW_IDLE_MS, VOICE_ACTIVE_MS, afterSaid, spokenResult } from "@/lib/assistant/board";
 import type { ManyAsk } from "./use-operator-many";
 
 export type BoardVoicePhase = "off" | "listening" | "writing" | "speaking";
@@ -192,10 +192,12 @@ export function useBoardVoice({
           told = true;
           mark.repliedAt = Date.now();
           voiceMark.current = mark;
-          tell(words);
+          // (a build that ran inside its own request answers with its whole result: said, it is the price and what
+          //  was done — lib/assistant/board spokenResult; everything else is said as it is)
+          tell(spokenResult(words));
         },
       });
-      if (!told && reply) tell(reply);
+      if (!told && reply) tell(spokenResult(reply));
     },
     [tell],
   );

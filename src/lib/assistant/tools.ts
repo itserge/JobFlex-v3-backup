@@ -29,6 +29,7 @@ import { BUILDERS } from "@/lib/assistant/build";
 import { PEOPLE_TOOLS } from "@/lib/assistant/people";
 import { VISIT_TOOLS } from "@/lib/assistant/visits";
 import { REMIND_TOOLS } from "@/lib/assistant/remind";
+import { OPEN_TOOLS } from "@/lib/assistant/openRecord";
 import { MONEY_TOOLS } from "@/lib/assistant/money";
 import { FENCE_TOOLS } from "@/lib/assistant/fence";
 import { ROOF_TOOLS } from "@/lib/assistant/roof";
@@ -1003,6 +1004,7 @@ export const TOOLS: readonly AnyTool[] = [
   today,
   schedule,
   find,
+  ...OPEN_TOOLS,
   openProposals,
   moneyTool,
   ...BUSINESS_TOOLS, ...CONTRACTOR_TOOLS, ...SUB_TOOLS,

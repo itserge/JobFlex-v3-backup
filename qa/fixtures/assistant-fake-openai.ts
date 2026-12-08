@@ -16,6 +16,15 @@
 //   "build|price|estimate … deck|pergola|gazebo 12 by 16 [roof] [for <name>]" → find(any) → build_deck (slice 3)
 //   "build|price|estimate <anything else> [for <name>]" → find(any) → build_estimate
 //   "change …" / "make it …" / "use …"            → change_deck | change_estimate on the newest built (the system prompt's list)
+//   "add|put steps … all around / all four sides" on a deck built lately → change_deck with the studio's own COMMANDS
+//      (box steps on four sides), proposalId null = the newest deck; any other "add|put|take off … <a deck part>" →
+//      change_deck with the words alone (the studio's rules read them) — 2026-12-07
+//   "<n> percent waste", "ice and water on the whole roof", "<n> sheets of plywood", "new gutters", "a dumpster for
+//      <n>" after a roof → build_roof again with replaces and only those options — 2026-12-07
+//   "open|show|pull up the <name> proposal" → open_record with the name (the newest one of a trade never reaches the
+//      model: lib/assistant/quickAsks answers it) — 2026-12-07
+//   The Deck Studio's reader (json_object, "They said: …"): "from anywhere / every side" → box steps on four sides;
+//      anything else → no commands — 2026-12-07
 //   "send it"                                      → send_proposal on the newest built
 //   "roof … at <address> [<n> sq ft, two-story, <material>]" → build_roof; "hvac|furnace|heat pump … at <address> <n> sq ft" → build_hvac
 //   "the yard at <address>" → lawn_site; "price … mowing|fertilizer … at <address> | <n> sq ft" → build_lawn (2026-11-05)
@@ -250,13 +259,39 @@ function answer(body: { messages: Msg[] }) {
   const storeysOf = (t: string) => { const m = /\b(one|two|three|1|2|3)[- ](?:stor(?:e)?y|stories|floors?)\b/i.exec(t); return m ? ({ one: 1, two: 2, three: 3 } as Record<string, number>)[m[1].toLowerCase()] ?? Number(m[1]) : null; };
   const builtTrade = (trade: string) => new RegExp(`proposalId=(\\S+) · "[^"]*" · ${trade} \\(change it`).exec(system)?.[1] ?? null;
   const isChange = /^\s*(change|make it|make|use|the (best|good|better) one|go with)\b/.test(text);
+  const ROOF_OPTION_WORDS = /\bwaste\b|\bice (?:and|&) water\b|\bplywood\b|\bgutters?\b|\bunderlayment\b|\bfelt\b|\bpermit\b|\bdumpster\b|\bfascia\b|\bdrip edge\b|\bchimneys?\b|\bskylights?\b/;
+  const roofOptionsOf = (t: string, said: string) => {
+    const n = (re: RegExp) => {
+      const m = re.exec(t);
+      return m ? Number(m[1]) : null;
+    };
+    const dumpster = /\bdumpster for \$?(\d+)/.exec(t);
+    void said;
+    return {
+      wastePct: n(/\b(\d+) ?(?:percent|%) waste\b/),
+      iceWater: /\bno ice (?:and|&) water\b/.test(t) ? "none" : /\bice (?:and|&) water (?:on|over) the (?:whole|entire) (?:roof|deck)\b|\bfull ice (?:and|&) water\b/.test(t) ? "full" : /\bice (?:and|&) water\b/.test(t) ? "eaves_valleys" : null,
+      underlayment: /\b((?:30|15) (?:lb|pound) felt|synthetic|peel and stick)\b/.exec(t)?.[1] ?? null,
+      plywoodSheets: n(/\b(\d+) sheets? of (?:plywood|decking)\b/),
+      gutters: /\bnew gutters\b|\breplace the gutters\b/.test(t) ? "replace" : /\bleave the gutters\b/.test(t) ? "none" : null,
+      fascia: /\bno fascia\b/.test(t) ? false : /\b(?:new|replace the) fascia\b/.test(t) ? true : null,
+      dripEdge: /\bno drip edge\b/.test(t) ? false : null,
+      chimneys: n(/\b(\d+) chimneys?\b/),
+      skylights: n(/\b(\d+) skylights?\b/),
+      permit: n(/\bpermit (?:for|of|is|at) \$?(\d+)/),
+      extras: dumpster ? [{ name: "Dumpster", qty: 1, unit: "lot", unitPrice: Number(dumpster[1]), kind: "material" }] : null,
+    };
+  };
   const ROOF_WORDS = /\b(standing.?seam|metal panel|metal|3.?tab|three.?tab|impact|designer|concrete tile|clay tile|tile|cedar shake|shake|synthetic slate|slate|tpo|epdm|membrane|architectural(?: shingles?)?|shingles?)\b/i;
   // A change names the trade by its "built lately" line, not by a trade word: "make it standing seam" after a roof,
   // "the best one" after HVAC, "every other week" after a lawn.
   if (((/\broof\b/.test(text) && addrOf(user)) || (isChange && builtTrade("roof") && ROOF_WORDS.test(user))) && !/\b(deck|pergola)\b/.test(text)) {
     const material = ROOF_WORDS.exec(user)?.[1] ?? null;
     const layers = /\b(two|2|three|3) layers?\b/i.exec(text);
-    return call("build_roof", { address: addrOf(user), clientId: null, leadId: null, material, existing: /\bnow\b.*\b(metal|tile|shake)\b/.exec(text)?.[1] ?? null, storeys: storeysOf(text), homeSqft: sqftOf(text), tearOffLayers: layers ? ({ two: 2, three: 3 } as Record<string, number>)[layers[1]] ?? Number(layers[1]) : null, replaces: isChange ? builtTrade("roof") : null });
+    return call("build_roof", { address: addrOf(user), clientId: null, leadId: null, material, existing: /\bnow\b.*\b(metal|tile|shake)\b/.exec(text)?.[1] ?? null, storeys: storeysOf(text), homeSqft: sqftOf(text), tearOffLayers: layers ? ({ two: 2, three: 3 } as Record<string, number>)[layers[1]] ?? Number(layers[1]) : null, replaces: isChange ? builtTrade("roof") : null, ...roofOptionsOf(text, user) });
+  }
+  // What a hand sets on the roof page, said after a roof was built (2026-12-07): the roof again, with only those.
+  if (builtTrade("roof") && ROOF_OPTION_WORDS.test(text) && !/\b(deck|pergola|gazebo)\b/.test(text)) {
+    return call("build_roof", { address: null, clientId: null, leadId: null, material: null, existing: null, storeys: null, homeSqft: null, tearOffLayers: null, replaces: builtTrade("roof"), ...roofOptionsOf(text, user) });
   }
   if ((/\b(hvac|furnace|heat pump|air condition|a\/?c unit|new ac\b|mini.?split|ductless|water heater|new system)\b/.test(text) && addrOf(user)) || (isChange && builtTrade("HVAC") && /\b(best|good|better|premium|value|cheapest|heat pump|furnace|system|unit|1|2|3)\b/.test(text))) {
     const job = /water heater/.test(text) ? "water-heater" : /mini.?split|ductless/.test(text) ? "ductless" : /furnace only|just the furnace|new furnace/.test(text) ? "replace-furnace" : /add (ac|cooling|air)/.test(text) ? "add-ac" : /convert|heat pump conversion/.test(text) ? "heat-pump-conversion" : /outdoor unit|condenser only|just the (ac|condenser)/.test(text) ? "replace-outdoor" : "replace-system";
@@ -636,12 +671,28 @@ function answer(body: { messages: Msg[] }) {
       const size = /(\d+(?:\.\d+)?)\s*(?:x|by|×)\s*(\d+(?:\.\d+)?)/.exec(text);
       if (!size) return reply("How big is it — feet along the house, and how far out?");
       const cover = /\broof\b|covered/.test(text) ? "roof" : /pergola/.test(text) ? "pergola" : /gazebo/.test(text) ? "gazebo" : "none";
-      return call("build_deck", { clientId, leadId, address: null, widthFt: +size[1], depthFt: +size[2], heightFt: null, cover, boards: /composite|cedar|trex|pressure.treated/.exec(text)?.[0] ?? null, rail: /aluminum|cable|glass/.exec(text)?.[0] ?? null, stairs: /\bstairs?\b/.test(text) ? true : null, more: null });
+      return call("build_deck", { clientId, leadId, address: null, widthFt: +size[1], depthFt: +size[2], heightFt: null, cover, boards: /composite|cedar|trex|pressure.treated/.exec(text)?.[0] ?? null, rail: /aluminum|cable|glass/.exec(text)?.[0] ?? null, stairs: /\bstairs?\b/.test(text) ? true : null, more: null, commands: null });
     }
     const projectType = /roof/.test(text) ? "Roof replacement" : /fence/.test(text) ? "Fence" : /paint/.test(text) ? "Interior painting" : "General repair";
     return call("build_estimate", { projectType, description: user, clientId, leadId, address: null });
   }
-  if (/^\s*(change|make it|use)\b/.test(text) && lately) return call(lately[2] === "deck" ? "change_deck" : "change_estimate", { proposalId: lately[1], change: user.replace(/^\s*change( it)?[:,]?\s*/i, "") || user });
+  // A deck part said of a deck built lately, however the sentence starts (2026-12-07). Steps "all around / on all
+  // four sides" are written as the studio's own commands, the way the real model is told to; the rest goes as words.
+  const deckLately = /proposalId=(\S+) · "[^"]*" · deck/.exec(system);
+  const DECK_PART = /\b(steps?|stairs?|rail(?:ing|ings|s)?|fan|lights?|hot tub|bench(?:es)?|skirt(?:ing)?|gazebo|pergola|deck)\b/;
+  if (deckLately && DECK_PART.test(text) && /^\s*(add|put|take off|remove|no|give it|wrap|i want|let|can you)\b/.test(text)) {
+    const allRound = /\bsteps?\b/.test(text) && /\ball (?:the way )?around\b|\b(?:all|every|four|4)(?: of)?(?: the)?(?: four| 4)? sides?\b|\bwhole (?:thing|perimeter)\b/.test(text);
+    // (a sentence the rules cannot read and the model wrote no commands for goes to the studio's reader)
+    return call("change_deck", { proposalId: null, change: user, commands: allRound ? JSON.stringify([{ do: "stairs", op: "add", wrap: true, wrapSides: 4 }]) : null });
+  }
+  if (/^\s*(change|make it|use)\b/.test(text) && lately) return call(lately[2] === "deck" ? "change_deck" : "change_estimate", lately[2] === "deck" ? { proposalId: lately[1], change: user.replace(/^\s*change( it)?[:,]?\s*/i, "") || user, commands: null } : { proposalId: lately[1], change: user.replace(/^\s*change( it)?[:,]?\s*/i, "") || user });
+  // A record asked to be OPENED by a name (the newest of a trade is answered before the model is asked).
+  const openName = /^\s*(?:open|show(?: me)?|pull up|bring up)\s+(?:the |my )?([a-z][a-z' -]{1,40}?)\s+(proposal|estimate|quote)\b/.exec(text);
+  if (openName && !/\b(last|latest|newest|recent|open|all|every)\b/.test(openName[1])) {
+    const o = done.get("open_record") as { opened?: boolean; title?: string; client?: string | null; total?: string; status?: string; note?: string } | undefined;
+    if (!o) return call("open_record", { what: "proposal", id: null, trade: null, query: openName[1].trim() });
+    return reply(o.opened ? `Here it is: "${o.title}"${o.client ? ` for ${o.client}` : ""} — ${o.total}, ${String(o.status ?? "a draft").toLowerCase()}.` : (o.note ?? "I couldn't find that one."));
+  }
   if (/\bsend it\b/.test(text) && lately) return call("send_proposal", { proposalId: lately[1], email: /\S+@\S+\.\w+/.exec(user)?.[0] ?? null, clientName: null });
 
   // Batches 1–2 (2026-11-05): people, visits, reminders, a crew text each, money.
@@ -1537,6 +1588,14 @@ http
             // read off the prompt; a known cedar decking fact is superseded by composite, the way a changed mind is.
             // The inbox (lib/inbox/reader, lib/inbox/drafts, 2026-11-08): a deterministic reading of the message —
             // composite/cedar, Thanksgiving, "pay Friday" and "broken"/"crack" are the words it answers to.
+            // The Deck Studio's reader, asked by the Operator for a sentence no rule read (lib/assistant/build
+            // deckReader, 2026-12-07): the studio's own commands, or none.
+            if (prompt.includes("They said:") && prompt.includes("The design now:")) {
+              const they = (/They said: "([^"]*)"/.exec(prompt)?.[1] ?? "").toLowerCase();
+              const cmds = /\bfrom (?:anywhere|any side|every side)\b|\bevery side\b/.test(they) ? [{ do: "stairs", op: "add", wrap: true, wrapSides: 4 }] : [];
+              res.end(JSON.stringify(reply(JSON.stringify({ cmds, unsupported: cmds.length ? null : /\bzip ?line\b/.test(they) ? "a zip line" : null }))));
+              return;
+            }
             if (prompt.includes("CLIENT MESSAGE READ")) {
               const msg = prompt.split("MESSAGE:").pop() ?? "";
               const lower = msg.toLowerCase();

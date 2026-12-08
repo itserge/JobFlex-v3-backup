@@ -14,7 +14,7 @@
 //  · The session is said when the connection opens (`session.update`, as OpenAI's guide asks), the way the key was
 //    made for it. Refused, it is said once more the plainest way — the model alone.
 //  · `mark()` is what went wrong, as a number for the request's trace: 1 no key, 2 never opened, 3 dropped,
-//    4 refused by the service, 5 a turn that never came back. (use-deck-speech adds its own: 6–10.)
+//    4 refused by the service, 5 a turn that never came back. (use-deck-speech adds its own: 6–11.)
 //
 // 2026-12-08, AFTER THE OWNER'S FIRST REAL TRY (five spoken requests: the first came back "refused by the service",
 // and three microphone openings later the ears were left alone for the visit — every request was heard the way
@@ -48,9 +48,12 @@ const SESSION_PLAIN_EVENT = "jf_session_plain";
 /** This many errors that name no message of ours, and the service is not listening: the page goes on the way before. */
 export const STRAY_MAX = 6;
 /** What was seen of the service, added up for the trace (`report().seen`). */
-export const LIVE_SEEN = { created: 1, updated: 2, delta: 4, committed: 8, completed: 16, failed: 32, error: 64 } as const;
+export const LIVE_SEEN = { created: 1, updated: 2, delta: 4, committed: 8, completed: 16, failed: 32, error: 64, second: 256 } as const;
+/** The models the key may be asked for, in order (api/assistant/hear `rung`: 0 the live model, 1 the second). */
+export const LIVE_RUNGS = 2;
 
-export type LivePass = { key: string; url: string; session?: Record<string, unknown> | null; plain?: Record<string, unknown> | null };
+/** `rung`: which model the key was made for (absent = the first). */
+export type LivePass = { key: string; url: string; session?: Record<string, unknown> | null; plain?: Record<string, unknown> | null; rung?: number };
 export type LiveWords = { text: string; ms: number };
 /** What the service said about itself: its first error's code and the message it was about
  *  (`commit:input_audio_buffer_commit_empty`), the same for the session's own message, how many turns it ended by
@@ -92,6 +95,13 @@ function base64(pcm: Int16Array): string {
 /** An identifier the service used (an error's code, the field it names): letters, digits, `_ . [ ] -` — or "". */
 export function liveIdent(x: unknown): string {
   return typeof x === "string" && /^[A-Za-z0-9_.[\]-]{1,60}$/.test(x) ? x.toLowerCase() : "";
+}
+
+/** THE SERVICE HAS NO SUCH MODEL FOR THIS ACCOUNT (2026-12-07 — the owner's tries after the first fix: the connection
+ *  answered `model_not_found` and nothing else, every time). Not a turn's error and not the session's shape: asking
+ *  again the same way can only be refused again. The page asks for the next model instead (use-deck-speech). */
+export function modelRefused(r: Pick<LiveReport, "err" | "cfg"> | null | undefined): boolean {
+  return !!r && /(^|[:|])model_not_found(@|\||$)/.test(`${r.err ?? ""}|${r.cfg ?? ""}`);
 }
 
 /** Open the live ears on a microphone already granted. `pass` may still be on its way. */
@@ -277,6 +287,8 @@ export function openLiveEars(pass: Promise<LivePass | null>, stream: MediaStream
         if (closed || problem !== null) return;
         if (!p) return giveUp(1);
         plain = p.plain ?? null;
+        // (which model this opening listens with is told with what was seen of the service)
+        if (p.rung) said.seen |= LIVE_SEEN.second;
         const socket = new WebSocket(p.url, ["realtime", `openai-insecure-api-key.${p.key}`]);
         ws = socket;
         opening = window.setTimeout(() => {

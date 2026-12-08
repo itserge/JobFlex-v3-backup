@@ -42,7 +42,10 @@ import { DEFAULT_PREFS, parsePrefs } from "../../../src/lib/assistant/prefs";
 import { systemPrompt } from "../../../src/lib/assistant/engine";
 import type { AssistantActor } from "../../../src/lib/assistant/actor";
 import { layoutFence, orient, pickHouse, siteWords, type FenceSite } from "../../../src/lib/fence/voiceLayout";
-import { roofExistingFor, roofFamilyFor, roofSystemFor, yardFromSaid, HVAC_TIER_ID, LAWN_USUAL } from "../../../src/lib/assistant/estimatorWords";
+import { roofExistingFor, roofFamilyFor, roofSystemFor, roofUnderlaymentFor, withRoofOptions, yardFromSaid, HVAC_TIER_ID, LAWN_USUAL } from "../../../src/lib/assistant/estimatorWords";
+import { roofFactsFromSize } from "../../../src/lib/publicEstimate/roof";
+import { buildRoofPackage, defaultSpec, withSystem } from "../../../src/lib/roofPackage/takeoff";
+import { roofOptionWords } from "../../../src/lib/assistant/shared";
 import { BUILTIN_LISTS } from "../../../src/lib/roofPackage/catalog";
 import { priceYard, DEFAULT_LAWN_SETTINGS, DEFAULT_OPTIONS } from "../../../src/lib/lawn/pricing";
 
@@ -243,6 +246,35 @@ function check(name: string, ok: boolean, extra?: unknown) {
   check("roof words: '3-tab shingles' is the asphalt three-tab", roofSystemFor("3-tab shingles", "asphalt", BUILTIN_LISTS)?.id === "three_tab");
   check("roof words: nothing said is architectural shingles", roofFamilyFor(null) === "asphalt" && roofSystemFor(null, "asphalt", BUILTIN_LISTS)?.id === "architectural");
   check("roof words: a flat roof takes a membrane whatever was asked", roofSystemFor("architectural shingles", "low-slope", BUILTIN_LISTS)?.id === "tpo");
+  // What a hand sets on the roof page, said instead (2026-12-07: "follows everything that you can manually modify … in a roofing studio").
+  {
+    const facts = roofFactsFromSize(2400, { existing: "asphalt", storeys: 2, material: "architectural", tearOffLayers: 1, leaks: false, skylights: false, solarPanels: false }, "TX");
+    const arch = roofSystemFor(null, "asphalt", BUILTIN_LISTS)!;
+    const spec = withSystem(defaultSpec(facts, BUILTIN_LISTS, null), arch, facts, BUILTIN_LISTS);
+    const total = (x: typeof spec) => {
+      const pkg = buildRoofPackage(x, facts);
+      return [...pkg.materials, ...pkg.labor].reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+    };
+    check("roof options: the underlayment by its usual words, and the company's own row by its name", roofUnderlaymentFor("30 pound felt", BUILTIN_LISTS)?.id === "felt30" && roofUnderlaymentFor("fifteen lb felt", BUILTIN_LISTS)?.id === "felt15" && roofUnderlaymentFor("synthetic underlayment", BUILTIN_LISTS)?.id === "synthetic" && roofUnderlaymentFor("high temp", BUILTIN_LISTS)?.id === "synthetic_premium" && roofUnderlaymentFor("peel and stick", BUILTIN_LISTS)?.id === "peel_stick" && roofUnderlaymentFor("titanium", { ...BUILTIN_LISTS, underlayments: [...BUILTIN_LISTS.underlayments, { id: "own1", label: "Titanium UDL30", perSq: 40 }] })?.id === "own1" && roofUnderlaymentFor("unobtainium", BUILTIN_LISTS) === null && roofUnderlaymentFor(null, BUILTIN_LISTS) === null);
+    const o = withRoofOptions(spec, { wastePct: 15, iceWater: "full", underlayment: "30 lb felt", plywoodSheets: 4, gutters: "replace", fascia: true, dripEdge: true, chimneys: 1, skylights: 2, permit: 350, extras: [{ name: "Dumpster", qty: 1, unit: "lot", unitPrice: 450, kind: "material" }] }, BUILTIN_LISTS);
+    check("roof options: each one is set on the roof page's own setting", o.spec.wastePct === 15 && o.spec.iceWater === "full" && o.spec.underlaymentId === "felt30" && o.spec.plywoodSheets === 4 && o.spec.plywoodUnit === "sheet" && o.spec.gutterPlan === "replace" && o.spec.fasciaOn && o.spec.dripEdgeOn && o.spec.chimneyCount === 1 && o.spec.curbCount === 2 && o.spec.permitLump === 350 && o.spec.custom.some((c) => c.name === "Dumpster" && c.unitPrice === 450) && !o.skipped.length && !o.notes.length, { skipped: o.skipped, notes: o.notes });
+    const lines = buildRoofPackage(o.spec, facts);
+    const names = [...lines.materials, ...lines.labor].map((l) => l.name).join(" | ");
+    check("…and priced by the package like a hand's: plywood, the chimney, the skylights, the permit, the extra line", /Plywood replacement/.test(names) && /Chimney flashing/.test(names) && /Curb flashing/.test(names) && /Permit & inspection/.test(names) && /Dumpster/.test(names) && /Gutter/.test(names) && total(o.spec) > total(spec) + 450, names.slice(0, 400));
+    const none = withRoofOptions(spec, { wastePct: null, iceWater: null, underlayment: null, plywoodSheets: null, gutters: null, fascia: null, dripEdge: null, chimneys: null, skylights: null, permit: null, extras: null }, BUILTIN_LISTS);
+    check("roof options: nothing said changes nothing — and neither does an estimate kept before there were any", JSON.stringify(none.spec) === JSON.stringify(spec) && JSON.stringify(withRoofOptions(spec, {}, BUILTIN_LISTS).spec) === JSON.stringify(spec));
+    const twice = withRoofOptions(o.spec, { extras: [{ name: "Dumpster", qty: 1, unit: "lot", unitPrice: 500, kind: "material" }] }, BUILTIN_LISTS);
+    check("…the extra lines said again on a change are the whole list, never doubled", twice.spec.custom.filter((c) => c.name === "Dumpster").length === 1 && twice.spec.custom[0].unitPrice === 500);
+    const unknown = withRoofOptions(spec, { underlayment: "unobtainium" }, BUILTIN_LISTS);
+    check("…an underlayment the book does not have is said, and the one in use kept", unknown.spec.underlaymentId === spec.underlaymentId && unknown.skipped.includes("underlayment") && /no "unobtainium" underlayment/.test(unknown.notes.join(" ")), unknown.notes);
+    const noFascia = withRoofOptions(spec, { fascia: false, gutters: "replace" }, BUILTIN_LISTS);
+    check("…new gutters with the fascia left alone is told as the page prices it: no gutter line", noFascia.skipped.includes("gutters") && /priced with the fascia/.test(noFascia.notes.join(" ")), noFascia.notes);
+    const tpo = roofSystemFor("tpo", "low-slope", BUILTIN_LISTS)!;
+    const flat = withRoofOptions(withSystem(spec, tpo, facts, BUILTIN_LISTS), { iceWater: "full", dripEdge: true, plywoodSheets: 3, permit: 200 }, BUILTIN_LISTS);
+    check("…a flat roof keeps what it has (plywood, a permit) and is told what a membrane has none of", flat.spec.plywoodSheets === 3 && flat.spec.permitLump === 200 && flat.spec.iceWater === "none" && !flat.spec.dripEdgeOn && flat.skipped.includes("iceWater") && flat.skipped.includes("dripEdge") && /flat roof's package has no ice and water shield or drip edge/.test(flat.notes.join(" ")), flat.notes);
+    const said = roofOptionWords({ wastePct: 15, iceWater: "full", underlayment: "30 lb felt", plywoodSheets: 4, gutters: "replace", fascia: false, chimneys: 1, skylights: 0, permit: 350, extras: [{ name: "Dumpster", qty: 1, unitPrice: 450 }] });
+    check("roof options: read back in plain words, each said the one way", said.join(" · ") === "15% waste · ice & water on the whole roof · 30 lb felt underlayment · 4 sheets of plywood · new gutters · no fascia work · 1 chimney flashed · no skylight flashing · a $350 permit · Dumpster ($450)" && roofOptionWords({ address: "14 Oak St", material: "metal" }).length === 0, said.join(" · "));
+  }
   check("roof words: 'clay tile' / 'cedar shake' / 'impact resistant'", roofSystemFor("clay tile", "tile", BUILTIN_LISTS)?.id === "clay_tile" && roofSystemFor("cedar shake", "shake", BUILTIN_LISTS)?.id === "cedar_shake" && roofSystemFor("impact resistant", "asphalt", BUILTIN_LISTS)?.id === "impact_resistant");
   check("roof words: what's on it now", roofExistingFor(null) === "asphalt" && roofExistingFor("metal roof") === "metal" && roofExistingFor("tile") === "tile" && roofExistingFor("something") === "unsure");
   check("hvac words: good / better / best are the catalog's value / mid / premium", HVAC_TIER_ID.good === "value" && HVAC_TIER_ID.better === "mid" && HVAC_TIER_ID.best === "premium");

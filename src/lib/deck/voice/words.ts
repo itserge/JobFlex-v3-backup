@@ -323,8 +323,10 @@ export function splitClauses(normalized: string): string[] {
       out.push(sentence.trim());
       continue;
     }
-    for (const part of sentence.split(/\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and then|then|and also|also|plus|after that|and|but|as well as)\s+/)) {
-      const p = part.trim();
+    // ("the front and both sides" is ONE place — steps round three sides — never two commands; 2026-12-07)
+    const whole = sentence.replace(/\b(front|back) and ((?:both|the two|two|the) sides)\b/g, "$1 \u0001 $2");
+    for (const part of whole.split(/\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and then|then|and also|also|plus|after that|and|but|as well as)\s+/)) {
+      const p = part.replace(/\u0001/g, "and").trim();
       if (p) out.push(p);
     }
   }

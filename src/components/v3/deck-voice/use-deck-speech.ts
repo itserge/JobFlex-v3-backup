@@ -71,7 +71,7 @@ import * as React from "react";
 import { holdMic } from "@/lib/micOwner";
 import { OTHER_SCRIPT, cleanHeard } from "@/lib/assistant/heard";
 import { startHoldCaptions } from "./hold-captions";
-import { openLiveEars, type LiveEars, type LivePass, type LiveReport, type LiveWords } from "./live-ears";
+import { LIVE_RUNGS, modelRefused, openLiveEars, type LiveEars, type LivePass, type LiveReport, type LiveWords } from "./live-ears";
 import { openStreamEars, type StreamEars } from "./stream-ears";
 
 /** What another voice tool is told when this one is listening (lib/micOwner). */
@@ -339,6 +339,25 @@ const LIVE_PASS_MS = 8 * 60_000;
 const LIVE_PASS_WAIT_MS = 5000;
 /** This many microphone openings in a row they could not be used on, and they are off for the rest of the visit. */
 const LIVE_STRIKES = 3;
+/** The model the service refused on this phone is not asked for again for a day (it may be given to the account any
+ *  day; until then every visit starts on the one that works). Kept on the phone only — a number and a time. */
+const LIVE_RUNG_KEY = "jf-live-ears-rung";
+const LIVE_RUNG_MS = 24 * 60 * 60_000;
+function keptLiveRung(): number {
+  try {
+    const j = JSON.parse(window.localStorage.getItem(LIVE_RUNG_KEY) ?? "null") as { rung?: unknown; at?: unknown } | null;
+    return j && typeof j.rung === "number" && j.rung >= 1 && j.rung < LIVE_RUNGS && typeof j.at === "number" && Date.now() - j.at < LIVE_RUNG_MS ? j.rung : 0;
+  } catch {
+    return 0;
+  }
+}
+function keepLiveRung(rung: number) {
+  try {
+    window.localStorage.setItem(LIVE_RUNG_KEY, JSON.stringify({ rung, at: Date.now() }));
+  } catch {
+    /* a private window: asked the long way again next visit */
+  }
+}
 const BLIND_TAKE_MS = 6_000;
 /** The level meter reads every this many ms; a meter that reads exactly nothing this long is not working. */
 const WATCH_MS = 50;
@@ -500,11 +519,15 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
    *  not be used on; the ears of the opening before (judged when the next one starts); and, for the phone's own
    *  numbers, how long the last piece's live words took after its turn was ended (null: not theirs) and what stood
    *  in their way (1–5 live-ears' own; 6 late — the write-down was first; 7 nothing usable in them; 8 off for the
-   *  visit; 9 no sound could be read; 10 a kept key was not taken). */
+   *  visit; 9 no sound could be read; 10 a kept key was not taken; 11 the service had no such model — this opening
+   *  asks for the next one). */
   const livePass = React.useRef<{ at: number; pass: Promise<LivePass | null> } | null>(null);
   const liveOff = React.useRef(false);
   const liveKeep = React.useRef(true);
   const liveStrikes = React.useRef(0);
+  /** Which model the key is asked for (live-ears LIVE_RUNGS): null until the first microphone opening reads what
+   *  the phone kept. */
+  const liveRung = React.useRef<number | null>(null);
   const liveBefore = React.useRef<{ ears: LiveEars; reused: boolean } | null>(null);
   const lastLiveMs = React.useRef<number | null>(null);
   const lastLiveFail = React.useRef<number | null>(null);
@@ -904,15 +927,17 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     if (kept && liveKeep.current && Date.now() - kept.at < LIVE_PASS_MS) return { pass: kept.pass, reused: true };
     const line = new AbortController();
     const timer = window.setTimeout(() => line.abort(), LIVE_PASS_WAIT_MS);
-    const pass = fetch(h.current.liveEarsUrl ?? "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: (h.current.lang ?? "en-US").slice(0, 2).toLowerCase() }), signal: line.signal })
+    if (liveRung.current === null) liveRung.current = keptLiveRung();
+    const rung = liveRung.current;
+    const pass = fetch(h.current.liveEarsUrl ?? "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: (h.current.lang ?? "en-US").slice(0, 2).toLowerCase(), ...(rung ? { rung } : {}) }), signal: line.signal })
       .then(async (res): Promise<LivePass | null> => {
-        // Not on here, or not for them: not asked again this visit.
-        if (res.status === 404) liveOff.current = true;
+        // Not on here, or not for them — or no other model to listen with: not asked again this visit.
+        if (res.status === 404 || res.status === 409) liveOff.current = true;
         if (!res.ok) return null;
         const j = (await res.json().catch(() => null)) as { key?: unknown; url?: unknown; session?: unknown; plain?: unknown } | null;
         if (!j || typeof j.key !== "string" || !j.key || typeof j.url !== "string" || !/^wss?:\/\//.test(j.url)) return null;
         const obj = (x: unknown) => (x && typeof x === "object" ? (x as Record<string, unknown>) : null);
-        return { key: j.key, url: j.url, session: obj(j.session), plain: obj(j.plain) };
+        return { key: j.key, url: j.url, session: obj(j.session), plain: obj(j.plain), rung };
       })
       .catch(() => null)
       .finally(() => window.clearTimeout(timer));
@@ -933,6 +958,18 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     if (!b) return;
     if (b.ears.worked()) {
       liveStrikes.current = 0;
+      return;
+    }
+    // THE SERVICE HAS NO SUCH MODEL FOR THIS ACCOUNT (live-ears modelRefused): the same key asked again can only be
+    // refused again, so it is not one more strike — the next model is asked for, from this opening on, and the phone
+    // remembers for a day. (Mark 11 on the request this opening carries: "the model was changed here".)
+    const rung = liveRung.current ?? 0;
+    if (rung + 1 < LIVE_RUNGS && modelRefused(b.ears.report())) {
+      liveRung.current = rung + 1;
+      keepLiveRung(rung + 1);
+      livePass.current = null;
+      liveStrikes.current = 0;
+      lastLiveFail.current = 11;
       return;
     }
     const mark = b.ears.mark();

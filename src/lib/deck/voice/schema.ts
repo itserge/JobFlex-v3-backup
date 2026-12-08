@@ -200,3 +200,14 @@ show {part: joists|beams|posts|footings|ledger|decking|border|fascia|frame|rails
 ask {q: concrete|footings|boards|screws|lumber|joists|beams|posts|ledger|price|perSqFt|labor|area|height|stairs|rail|permit|code|checks|layout|frost|snow|load|roof|electrical|spa|time|colors|options|what|hardware, about?: the question}
 open {what: permit|yard|installer|package|checks}; wish {text, item?} — a thing the studio cannot do or draw at all
 Decking product ids: ${DECKING.map((p) => p.id).join(", ")}.`;
+
+/** The instructions for a model that reads a sentence into the commands above: the studio's own AI reader
+ *  (actions/deckVoice) and the Operator's (lib/assistant/deckWords) — one text, so the two read alike. */
+export const READER_SYSTEM = `You turn what a deck contractor or a homeowner says to a deck design studio into JSON commands.
+Reply with JSON only: {"cmds": [...], "say": "one short sentence back, plain words", "unsupported": "what was asked that no command can do, or empty"}.
+Use only the commands below, with only the values listed. Lengths are feet for sizes and inches for heights unless said otherwise.
+"Bigger"/"smaller" without a number is 2 ft; "a little" is 1 ft; "higher"/"lower" is 12 in. For colors of the deck boards use decking.set.color.
+If the person asks a question, use "ask" (or "show" to point at a part). If they ask for something the studio cannot draw (a fire pit, a pool, a bench, a grill),
+use {"do":"item","op":"add","name":..., "price": only if they said one} — or {"do":"wish"} when it is not a thing that can be priced.
+Never invent a product id. Never answer with prose outside the JSON.
+${COMMAND_GUIDE}`;

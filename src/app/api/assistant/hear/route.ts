@@ -36,9 +36,13 @@ function sameSite(req: Request): boolean {
 
 export async function POST(req: Request) {
   if (!sameSite(req)) return NextResponse.json({ error: "Not allowed from there." }, { status: 403 });
-  const cfg = hearConfig();
-  if (!cfg) return NextResponse.json(OFF, { status: 404 });
-  const raw = (await req.json().catch(() => null)) as { lang?: unknown; ended?: unknown; said?: unknown } | null;
+  if (!hearConfig()) return NextResponse.json(OFF, { status: 404 });
+  const raw = (await req.json().catch(() => null)) as { lang?: unknown; ended?: unknown; said?: unknown; rung?: unknown } | null;
+  // The second model, asked for by a page the service refused the first on (lib/assistant/liveEars). Where there is
+  // none the page is told so (409): it listens the way before, and does not ask again this visit.
+  const rung = raw?.rung === 1 ? 1 : 0;
+  const cfg = hearConfig(process.env, rung);
+  if (!cfg) return NextResponse.json({ error: "No other model to listen with." }, { status: 409 });
   let organizationId: string;
   let userId: string;
   try {
@@ -91,8 +95,9 @@ export async function POST(req: Request) {
   //  `session` is the one the key was made for — the page says it when it connects, as OpenAI's guide asks; `plain`
   //  is the least it can be asked for, for when the service will not take the session as said.)
   if (made.plain) console.warn("[assistant] the live ears' key was made the plain way: the session as asked was refused");
+  if (rung) console.warn(`[assistant] the live ears' key was made for the second model (${cfg.model}): the page was refused the first`);
   return NextResponse.json(
-    { key: made.key, url: cfg.socket, rate: HEAR_SAMPLE_RATE, seconds: HEAR_KEY_SECONDS, session: hearSession(cfg, language, keywords, made.plain), plain: made.plain ? null : hearSession(cfg, language, [], true) },
+    { key: made.key, url: cfg.socket, rate: HEAR_SAMPLE_RATE, seconds: HEAR_KEY_SECONDS, rung, session: hearSession(cfg, language, keywords, made.plain), plain: made.plain ? null : hearSession(cfg, language, [], true) },
     { headers: { "Cache-Control": "no-store" } },
   );
 }

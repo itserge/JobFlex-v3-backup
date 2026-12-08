@@ -245,6 +245,38 @@ export interface Fact {
 }
 
 /** A build's steps in order, as the trace names them (the tools' cards); a running build reports the one it is on. */
+const ROOF_ICE_WORDS: Record<string, string> = { none: "no ice & water shield", eaves: "ice & water at the eaves", eaves_valleys: "ice & water at the eaves and valleys", full: "ice & water on the whole roof" };
+const ROOF_GUTTER_WORDS: Record<string, string> = { none: "gutters left alone", reset: "gutters taken off and put back", replace: "new gutters" };
+
+/** A roof's said options in plain words ("15% waste", "ice & water on the whole roof", "4 sheets of plywood") — read
+ *  off build_roof's arguments: the card's facts, the read-back and the result all say them the one way. */
+export function roofOptionWords(a: Record<string, unknown>): string[] {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const count = (v: number, one: string) => `${v} ${one}${v === 1 ? "" : "s"}`;
+  const out: string[] = [];
+  const waste = num(a.wastePct);
+  if (waste != null) out.push(`${waste}% waste`);
+  if (typeof a.iceWater === "string" && ROOF_ICE_WORDS[a.iceWater]) out.push(ROOF_ICE_WORDS[a.iceWater]);
+  if (typeof a.underlayment === "string" && a.underlayment.trim()) out.push(`${a.underlayment.trim().replace(/\s*underlayment$/i, "")} underlayment`);
+  const ply = num(a.plywoodSheets);
+  if (ply != null) out.push(ply > 0 ? `${count(ply, "sheet")} of plywood` : "no plywood replacement");
+  if (typeof a.gutters === "string" && ROOF_GUTTER_WORDS[a.gutters]) out.push(ROOF_GUTTER_WORDS[a.gutters]);
+  if (typeof a.fascia === "boolean") out.push(a.fascia ? "new fascia" : "no fascia work");
+  if (typeof a.dripEdge === "boolean") out.push(a.dripEdge ? "drip edge" : "no drip edge");
+  const chimneys = num(a.chimneys);
+  if (chimneys != null) out.push(chimneys > 0 ? `${count(chimneys, "chimney")} flashed` : "no chimney flashing");
+  const skylights = num(a.skylights);
+  if (skylights != null) out.push(skylights > 0 ? `${count(skylights, "skylight")} flashed` : "no skylight flashing");
+  const permit = num(a.permit);
+  if (permit != null) out.push(permit > 0 ? `a $${permit.toLocaleString("en-US")} permit` : "no permit line");
+  for (const e of Array.isArray(a.extras) ? (a.extras as Array<Record<string, unknown>>) : []) {
+    const qty = num(e?.qty);
+    const each = num(e?.unitPrice);
+    if (typeof e?.name === "string" && e.name.trim() && qty != null && each != null) out.push(`${e.name.trim()} ($${Math.round(qty * each).toLocaleString("en-US")})`);
+  }
+  return out;
+}
+
 export const BUILD_STEPS: Record<string, readonly string[]> = Object.fromEntries(TOOL_NAMES.filter((n) => CATALOG[n].steps).map((n) => [n, CATALOG[n].steps as readonly string[]]));
 
 /** Where a running build is: the index of its step, −1 before the first. */
@@ -305,6 +337,9 @@ export function factsOf(tool: string, args: unknown): Fact[] {
   } else if (tool === "change_deck") {
     const c = s(a.change);
     if (c) out.push({ k: "Change", v: c });
+    // What the Deck Studio made of it, in its own words (the change as it was understood — lib/assistant/deckChange).
+    const did = s(a.did);
+    if (did) out.push({ k: "Deck Studio", v: did });
   } else if (tool === "build_fence") {
     const where = s(a.siteAddress) ?? s(a.address);
     if (where) out.push({ k: "Where", v: where });
@@ -327,6 +362,8 @@ export function factsOf(tool: string, args: unknown): Fact[] {
     out.push({ k: "House", v: sq ? `${Math.round(sq).toLocaleString("en-US")} sq ft${st ? ` · ${st} floor${st === 1 ? "" : "s"}` : ""}` : "Measured from the air" });
     const layers = n(a.tearOffLayers);
     if (layers != null) out.push({ k: "Tear-off", v: layers === 0 ? "None · roof over" : `${layers} layer${layers === 1 ? "" : "s"}` });
+    const options = roofOptionWords(a);
+    if (options.length) out.push({ k: "Also", v: options.join(" · ") });
   } else if (tool === "build_hvac") {
     const where = s(a.address);
     if (where) out.push({ k: "Where", v: where });

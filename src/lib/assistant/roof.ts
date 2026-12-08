@@ -19,7 +19,8 @@ import { z } from "zod";
 import type { WriteTool } from "@/lib/assistant/tools";
 import type { AssistantActor } from "@/lib/assistant/actor";
 import { archiveReplaced, buildCaps, landed, overPrior, priorBuild, replaceable, whoFor } from "@/lib/assistant/estimatorShared";
-import { roofExistingFor, roofFamilyFor, roofSystemFor } from "@/lib/assistant/estimatorWords";
+import { roofExistingFor, roofFamilyFor, roofSystemFor, withRoofOptions, type RoofOptions } from "@/lib/assistant/estimatorWords";
+import { roofOptionWords } from "@/lib/assistant/shared";
 import { isPageLocked } from "@/lib/customPageAccess";
 import { stateFromAddress } from "@/lib/pricing/salesTax";
 import { splitAddress } from "@/lib/hvac/coolcalc";
@@ -52,7 +53,7 @@ type RoofArgs = {
   homeSqft: number | null;
   tearOffLayers: number | null;
   replaces: string | null;
-};
+} & RoofOptions;
 
 const roofArgs = z.object({
   address: z.string().max(200).nullable().describe("the house, with city and state; null = the client's or lead's address on file"),
@@ -68,6 +69,38 @@ const roofArgs = z.object({
   homeSqft: z.number().min(300).max(20000).nullable().describe("the house's living area in sq ft, when said — the roof is sized from it when the air can't read the roof"),
   tearOffLayers: z.number().int().min(0).max(3).nullable().describe("layers to tear off, when said (0 = roof over the old one); null = one"),
   replaces: ID.nullable().describe("the proposalId of a roof built earlier that this one changes, else null"),
+  // What a hand sets on the roof page (2026-12-07) — each one only when they SAY it; null = the roof book's usual.
+  wastePct: z.number().min(0).max(40).nullable().describe("waste percent, when said ('fifteen percent waste' → 15)"),
+  iceWater: z.enum(["none", "eaves", "eaves_valleys", "full"]).nullable().describe("ice and water shield, when said: none · eaves · eaves_valleys · full (the whole roof / the whole deck)"),
+  underlayment: z.string().max(60).nullable().describe("the underlayment in their words, when said: synthetic, high-temp synthetic, 15 lb felt, 30 lb felt, peel and stick"),
+  plywoodSheets: z.number().int().min(0).max(400).nullable().describe("sheets of damaged plywood / roof decking to replace, when said (0 = none)"),
+  gutters: z.enum(["none", "reset", "replace"]).nullable().describe("gutters, when said: none (leave them) · reset (take off, put back) · replace (new gutters)"),
+  fascia: z.boolean().nullable().describe("replace the fascia boards: true / false, when said"),
+  dripEdge: z.boolean().nullable().describe("drip edge: true / false, when said"),
+  chimneys: z.number().int().min(0).max(8).nullable().describe("chimneys to flash, when said"),
+  skylights: z.number().int().min(0).max(20).nullable().describe("skylights to flash, when said"),
+  permit: z.number().min(0).max(10000).nullable().describe("the permit's cost in dollars, when said (0 = no permit line)"),
+  extras: z
+    .array(z.object({ name: z.string().min(2).max(120), qty: z.number().min(0.01).max(10000), unit: z.enum(["each", "sq ft", "linear ft", "square", "hour", "lot"]), unitPrice: z.number().min(0).max(100000), kind: z.enum(["material", "labor"]) }))
+    .max(8)
+    .nullable()
+    .describe("extra lines they name WITH a price ('add a dumpster for 450' → name Dumpster, qty 1, unit lot, unitPrice 450, kind material); null = none"),
+});
+
+/** The said options as they were kept with the build — an estimate made before 2026-12-07 has none. */
+const roofPayload = roofArgs.extend({
+  address: z.string(),
+  wastePct: roofArgs.shape.wastePct.optional(),
+  iceWater: roofArgs.shape.iceWater.optional(),
+  underlayment: roofArgs.shape.underlayment.optional(),
+  plywoodSheets: roofArgs.shape.plywoodSheets.optional(),
+  gutters: roofArgs.shape.gutters.optional(),
+  fascia: roofArgs.shape.fascia.optional(),
+  dripEdge: roofArgs.shape.dripEdge.optional(),
+  chimneys: roofArgs.shape.chimneys.optional(),
+  skylights: roofArgs.shape.skylights.optional(),
+  permit: roofArgs.shape.permit.optional(),
+  extras: roofArgs.shape.extras.optional(),
 });
 
 /** The provider the roof page's Measure button uses on this server. */
@@ -93,7 +126,7 @@ function pinWords(error: string, address: string, pin: { how: "parcel" | "struct
   return error;
 }
 
-const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
+const buildRoof: WriteTool<RoofArgs, z.infer<typeof roofPayload>> = {
   kind: "write",
   // After the reply: an EagleView order can take minutes (the page's own budget), and the texted or spoken result lands then.
   instant: "background",
@@ -101,8 +134,8 @@ const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
   need: "estimates.build",
   card: {
     "label": "Roof estimate",
-    "purpose": "Measure a roof from the air and price it with the company's roof catalog, as a DRAFT with its photo and plan.",
-    "when": "A roof from an ADDRESS: build_roof with the material they want, what is on it now, and the house's square feet and floors when said (the fallback when the air can't read the roof — ask for the size only when the build says so). To change it: build_roof again with replaces = its proposalId.",
+    "purpose": "Measure a roof from the air and price it with the company's roof catalog — and change one: the material, tear-off, waste, ice and water, underlayment, plywood, gutters, fascia, drip edge, chimneys, skylights, a permit, extra lines — as a DRAFT with its photo and plan.",
+    "when": "A roof from an ADDRESS: build_roof with the material they want, what is on it now, and the house's square feet and floors when said (the fallback when the air can't read the roof — ask for the size only when the build says so). To CHANGE a roof ('make it metal', 'add ice and water on the whole roof', 'fifteen percent waste', 'four sheets of plywood', 'new gutters', 'add a dumpster for 450'): build_roof again with replaces = its proposalId and ONLY what changes — everything left null stays as it was built.",
     "objects": [
       "estimate",
       "proposal",
@@ -112,7 +145,7 @@ const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
     ],
     "effect": "draft",
     "group": "estimates",
-    "version": 1,
+    "version": 2,
     "since": "2026-11-05",
     "steps": [
       "Aerial read",
@@ -132,7 +165,18 @@ const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
           "storeys": null,
           "homeSqft": null,
           "tearOffLayers": null,
-          "replaces": null
+          "replaces": null,
+          "wastePct": null,
+          "iceWater": null,
+          "underlayment": null,
+          "plywoodSheets": null,
+          "gutters": null,
+          "fascia": null,
+          "dripEdge": null,
+          "chimneys": null,
+          "skylights": null,
+          "permit": null,
+          "extras": null
         }
       },
       {
@@ -146,15 +190,51 @@ const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
           "storeys": null,
           "homeSqft": null,
           "tearOffLayers": null,
-          "replaces": "p_1"
+          "replaces": "p_1",
+          "wastePct": null,
+          "iceWater": null,
+          "underlayment": null,
+          "plywoodSheets": null,
+          "gutters": null,
+          "fascia": null,
+          "dripEdge": null,
+          "chimneys": null,
+          "skylights": null,
+          "permit": null,
+          "extras": null
+        }
+      },
+      {
+        "say": "add ice and water on the whole roof, fifteen percent waste and four sheets of plywood",
+        "args": {
+          "address": null,
+          "clientId": null,
+          "leadId": null,
+          "material": null,
+          "existing": null,
+          "storeys": null,
+          "homeSqft": null,
+          "tearOffLayers": null,
+          "replaces": "p_1",
+          "wastePct": 15,
+          "iceWater": "full",
+          "underlayment": null,
+          "plywoodSheets": 4,
+          "gutters": null,
+          "fascia": null,
+          "dripEdge": null,
+          "chimneys": null,
+          "skylights": null,
+          "permit": null,
+          "extras": null
         }
       }
     ]
   },
   description:
-    "Measure a roof from the air at an address (Google's aerial model of the roof) and price it with the company's roof catalog — the system they ask for, tear-off, underlayment, edges, vents — saved as a DRAFT proposal (nothing goes to the client). Pass the house's square feet and floors when they say them: where the air can't read the roof, the roof is sized from the house. Pass `replaces` to change a roof built earlier (another material, more layers).",
+    "Measure a roof from the air at an address (Google's aerial model of the roof) and price it with the company's roof catalog — the system they ask for, tear-off, underlayment, edges, vents — saved as a DRAFT proposal (nothing goes to the client). Pass the house's square feet and floors when they say them: where the air can't read the roof, the roof is sized from the house. Pass `replaces` to change a roof built earlier — another material, more layers, or anything the roof page lets a hand set: waste percent, ice and water shield, the underlayment, plywood sheets, gutters, fascia, drip edge, chimneys and skylights to flash, a permit, extra priced lines. On a change pass only what changes; the rest is kept.",
   params: roofArgs,
-  payload: roofArgs.extend({ address: z.string() }),
+  payload: roofPayload,
   async plan({ actor }, said) {
     const gate = await roofGate(actor);
     if (gate) return { ok: false, say: gate };
@@ -177,7 +257,9 @@ const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
     }
     const how = eagleView() ? `measuring the roof at ${address} from the air (EagleView)` : isSolarEnabled() ? `measuring the roof at ${address} from the air` : `sizing the roof at ${address} from a ${a.homeSqft!.toLocaleString("en-US")} sq ft house`;
     const back = actor.channel === "sms" ? "I'll text you" : actor.channel === "voice" ? "I'll tell you" : "You'll see";
-    return { ok: true, payload: { ...a, address }, readback: `On it — ${how} and pricing ${a.material ?? "architectural shingles"} with your roof book${w.who.name ? ` for ${w.who.name}` : ""}. ${back} the price and the link when it's ready${eagleView() ? " — a minute or two" : ""}.` };
+    // (what was said beyond the material, read back in plain words — on a change, with what the earlier build kept)
+    const also = roofOptionWords(a as unknown as Record<string, unknown>);
+    return { ok: true, payload: { ...a, address }, readback: `On it — ${how} and pricing ${a.material ?? "architectural shingles"} with your roof book${w.who.name ? ` for ${w.who.name}` : ""}${also.length ? `, with ${also.join(", ")}` : ""}. ${back} the price and the link when it's ready${eagleView() ? " — a minute or two" : ""}.` };
   },
   async execute({ actor, report }, p) {
     const org = actor.organizationId;
@@ -254,6 +336,10 @@ const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
     if (!sys) throw new Error("Your roof book has no system to price with yet (Settings → Roof catalog).");
     let spec = withSystem(defaultSpec(facts, book.lists, book.lowSlope), sys, facts, book.lists);
     if (p.tearOffLayers != null) spec = { ...spec, tearOffLayers: Math.min(3, p.tearOffLayers) as 0 | 1 | 2 | 3 };
+    // What a hand would set on the roof page, said instead (lib/assistant/estimatorWords withRoofOptions): set on the
+    // spec the page's way and priced by the package with the company's own rates.
+    const opted = withRoofOptions(spec, p, book.lists);
+    spec = opted.spec;
     const live = withBrandPrice(withBrand(spec, rankBrandsFor(sys.id, family, state), book.brands?.[sys.id] ?? null), book.brandRates);
     await report?.("Priced");
     const pkg = buildRoofPackage(live, facts);
@@ -285,8 +371,14 @@ const buildRoof: WriteTool<RoofArgs, RoofArgs & { address: string }> = {
     await report?.("Saved");
     const archived = p.replaces ? await archiveReplaced(actor, p.replaces) : false;
     const layers = live.tearOffLayers;
-    const facts2 = `${squares} squares ${read} · ${sys.label}${product ? ` (${product})` : ""} · ${layers ? `tear-off ${layers} layer${layers === 1 ? "" : "s"}` : "no tear-off (roofed over)"}`;
-    return landed(actor, id, { facts: facts2, archived });
+    const said: Record<string, unknown> = { ...p };
+    for (const k of opted.skipped) delete said[k];
+    const also = roofOptionWords(said);
+    // A roof that took an earlier draft's place says what it now carries FIRST ("With 15% waste, ice & water on the
+    // whole roof."), then the roof; a first build keeps it all in the one line of facts.
+    const did = archived && also.length ? `With ${also.join(", ")}` : null;
+    const facts2 = `${squares} squares ${read} · ${sys.label}${product ? ` (${product})` : ""} · ${layers ? `tear-off ${layers} layer${layers === 1 ? "" : "s"}` : "no tear-off (roofed over)"}${also.length && !did ? ` · ${also.join(" · ")}` : ""}`;
+    return landed(actor, id, { facts: facts2, archived, notes: opted.notes, replaced: p.replaces, did });
   },
 };
 

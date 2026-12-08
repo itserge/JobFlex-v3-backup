@@ -909,6 +909,12 @@ export function defaultStair(id = "s1", side: StairSide = "front", atFt = 0): St
   return { id, side, atFt, widthFt: 4, level: "upper", wrap: false, wrapSides: 1, landing: "pad", handrail: "auto", landings: [] };
 }
 
+/** Can box steps go all the way round this deck? Only one that stands free, or one with an open back edge past the
+ *  house's corner — against a house, the wall takes the fourth side. (The same rule the stairs are cleaned by.) */
+export function stepsAllRound(d: { placement: string; shape: DeckShape }): boolean {
+  return d.placement === "detached" || (d.shape.kind === "wall" && d.shape.back.some((b) => b.open));
+}
+
 export function defaultLowerLevel(): LowerLevel {
   return { on: false, place: "front", widthFt: 12, depthFt: 8, dropIn: 7.5, align: "centre", heightIn: 18 };
 }
