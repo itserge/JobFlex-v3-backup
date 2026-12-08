@@ -10,7 +10,9 @@
 import "../_lib/_server-only";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { boardFrom, cardText, countLine, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
+import { boardFrom, cardText, countLine, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, showFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
+import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
+import { speechParts } from "../../../src/components/v3/deck-voice/use-deck-speech";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
 import { EMPTY_TURN, takeEvent } from "../../../src/lib/assistant/stream";
 import { APP_HREF, CLASSIC_HREF, MOBILE_HREF, operatorHref } from "../../../src/components/v3/assistant/events";
@@ -217,6 +219,93 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const turn = app.slice(app.indexOf("function Turn("), app.indexOf("function Job("));
   check("a request reads: their words, the card of what is being done, then the Operator's words", turn.indexOf('opx-bub mine') > 0 && turn.indexOf('opx-bub mine') < turn.indexOf("<Job ") && turn.indexOf("<Job ") < turn.indexOf("data-opx-answer"));
   check("the words fill in while they are said, and can never cost the request: a recorder of its own, shown and not sent", /holdWords: true/.test(voice) && /if \(\(m\.how === "hold" && h\.current\.holdWords\) \|\| \(m\.how === "live" && h\.current\.snap\)\)/.test(ears) && /if \(media\.current === m\) h\.current\.onInterim\(words\);/.test(ears) && /new MediaRecorder\(stream/.test(captions) && !/onFinal|onError/.test(captions));
+}
+
+// ── what a card built or found, SHOWN (2026-12-07) ──
+// Owner, after his first roof estimates by voice on the board: "for roof estimate need to show roof when found at AI
+// Operator and when building deck need show at AI Operator — make smart show, interactivity, agentic."
+{
+  const link = "https://www.jobflex.app/dashboard/proposals/prop_abc123";
+  const deck = action("build_deck", "DONE", { link, facts: [{ k: "Deck", v: "12 × 16 ft · 192 sq ft" }] });
+  const roofRun = action("build_roof", "RUNNING", { facts: [{ k: "Where", v: "14 Oak St, Tacoma WA" }, { k: "Roof", v: "Architectural shingles" }], progress: "Aerial read" });
+  const roofDone = action("build_roof", "DONE", { link, facts: [{ k: "Where", v: "14 Oak St, Tacoma WA" }, { k: "Roof", v: "Architectural shingles" }] });
+  const fence = action("build_fence", "DONE", { link, facts: [{ k: "Where", v: "9 Elm Ct" }, { k: "Gates", v: "None" }, { k: "Fence", v: "6 ft cedar privacy" }] });
+  const s1 = showFor({ state: "done", action: deck, opens: [] });
+  check("a deck that is built shows its own drawing, by its proposal, with its size on it", s1?.proposalId === "prop_abc123" && s1.aerial === null && s1.hint === "deck" && s1.tags.join() === "12 × 16 ft · 192 sq ft", s1);
+  const s2 = showFor({ state: "working", action: roofRun, opens: [] });
+  check("a roof being measured shows the house from the air at once, by the change's own id — no proposal exists yet", s2?.aerial === roofRun.id && s2.proposalId === null && s2.hint === "roof", s2);
+  check("…queued counts too, and once it is saved the card shows the measurement's own picture", showFor({ state: "working", action: action("build_roof", "QUEUED"), opens: [] })?.aerial === "a-build_roof-QUEUED" && showFor({ state: "done", action: roofDone, opens: [] })?.proposalId === "prop_abc123");
+  check("a deck still being drawn has nothing to show yet, and neither has a build that failed or waits for a yes", showFor({ state: "working", action: action("build_deck", "RUNNING"), opens: [] }) === null && showFor({ state: "failed", action: action("build_roof", "FAILED"), opens: [] }) === null && showFor({ state: "needs", action: action("build_roof", "AWAITING"), opens: [] }) === null);
+  check("a change that draws nothing shows nothing", showFor({ state: "done", action: action("send_proposal", "DONE", { link }), opens: [] }) === null && showFor({ state: "done", action: action("build_hvac", "DONE", { link }), opens: [] }) === null);
+  const found = opensFor([rec("proposal", "prop_found9", "Henderson deck")], "Found the Henderson deck proposal.", ["find"], null, "proposal");
+  check("an answer about ONE proposal may show its drawing too — only the proposal knows whether it has one", showFor({ state: "done", action: null, opens: found })?.proposalId === "prop_found9" && showFor({ state: "done", action: null, opens: found })?.hint === null);
+  check("…a list of proposals is about none of them, and shows none", showFor({ state: "done", action: null, opens: opensFor([rec("proposal", "prop_a11111", "A"), rec("proposal", "prop_b22222", "B")], "You have 2 open proposals.", ["open_proposals"], null, "proposal") }) === null);
+
+  const dn = nextFor({ state: "done", kind: "build", asked: "build a 12 by 16 deck", action: deck, opens: [] });
+  check("after a deck: what is not on it yet, then sending it — each a request in plain words", dn.map((x) => x.label).join() === "Add stairs,Add a railing,Send it" && dn[0].say === "Add stairs to the 12 × 16 ft deck estimate you just built", dn);
+  const dn2 = nextFor({ state: "done", kind: "build", asked: "deck", action: action("build_deck", "DONE", { link, facts: [{ k: "Deck", v: "12 × 16 ft · 192 sq ft" }, { k: "Stairs", v: "Yes" }, { k: "Rail", v: "cable" }] }), opens: [] });
+  check("…what it already has is not offered again", dn2.map((x) => x.label).join() === "Add a roof over it,Send it", dn2);
+  const rn = nextFor({ state: "done", kind: "build", asked: "roof", action: roofDone, opens: [] });
+  check("after a roof: the other material, by its address", rn[0]?.label === "Price it in metal" && rn[0].say === "Price the roof estimate at 14 Oak St, Tacoma WA in standing seam metal instead" && rn[1]?.label === "Send it", rn);
+  check("…a metal roof is offered in shingles", nextFor({ state: "done", kind: "build", asked: "roof", action: action("build_roof", "DONE", { link, facts: [{ k: "Roof", v: "standing seam metal" }] }), opens: [] })[0]?.label === "Price it in shingles");
+  check("after a fence with no gate: a gate", nextFor({ state: "done", kind: "build", asked: "fence", action: fence, opens: [] })[0]?.say === "Add a 4 ft gate to the fence estimate at 9 Elm Ct");
+  const named = opensFor([rec("proposal", "prop_abc123", "Smith — 12 × 16 deck")], "Built it.", [], link, "build");
+  check("the proposal's own name is used when the card knows it", nextFor({ state: "done", kind: "build", asked: "deck", action: deck, opens: named })[0]?.say === 'Add stairs to the proposal "Smith — 12 × 16 deck"');
+  check("a build that is still running offers nothing yet", nextFor({ state: "working", kind: "build", asked: "roof", action: roofRun, opens: [] }).length === 0);
+
+  const board = boardFrom({ feed: feedOf([msg("IN", "roof estimate at 14 Oak St, Tacoma WA", 3), msg("OUT", "On it — measuring the roof.", 3, { action: roofRun })]), lives: [], now: NOW });
+  check("the board's card carries what to show", board.tasks[0]?.show?.aerial === roofRun.id && board.tasks[0].state === "working", board.tasks[0]?.show);
+
+  const show = src("src/components/v3/operator-app/build-show.tsx");
+  const screen = src("src/components/v3/operator-app/operator-board.tsx");
+  const aerial = src("src/app/api/assistant/aerial/[actionId]/route.ts");
+  check("the picture comes from the routes the phone's sheet already draws from — nothing new about the picture", /fetch\(`\/api\/assistant\/drawing\/\$\{id\}`\)/.test(show) && /src=\{`\/api\/assistant\/aerial\/\$\{id\}`\}/.test(show));
+  check("…read once for the visit; 'no drawing' is an answer that is kept, a failed read is not", /if \(r\.status === 404\) return null;/.test(show) && /asked\.delete\(id\);/.test(show));
+  check("a picture that cannot be had shows nothing — a card is never left with an empty frame or an empty strip", /if \(!d\.photo \|\| got === "bad"\) return null;/.test(show) && /if \(got === "bad"\) return null;/.test(show) && /else if \(!d\) pic = null;/.test(show) && /if \(!pic \|\| gone\) return null;/.test(show) && /onLost\(\);/.test(show));
+  check("the card shows it under its words, and a touch opens the whole of it; the sheet shows it large with the price and what was asked", /<button type="button" className="opb-show-b" onClick=\{onOpen\}/.test(show) && /<BuildShow show=\{t\.show\} size="card" onOpen=\{onOpen\} \/>/.test(screen) && /<BuildShow show=\{t\.show\} size="sheet" \/>/.test(screen) && /data-opb-price/.test(screen) && /data-opb-built-facts/.test(screen));
+  const card = screen.slice(screen.indexOf("function Card("), screen.indexOf("// ── atoms"));
+  check("the picture is never a control inside the card's own button", card.indexOf("data-opb-card-open") > 0 && card.indexOf("data-opb-card-open") < card.indexOf("</button>") && card.indexOf("</button>") < card.indexOf("<BuildShow"));
+  check("the photo is never a thing to drag: a swipe that starts on it turns the page as anywhere", (show.match(/draggable=\{false\}/g) ?? []).length === 2 && /\.opb-show img \{[^}]*pointer-events: none;/.test(src("src/components/v3/operator-app/operator-board.css")));
+  check("the house from the air is a person's own roof build only, behind the Operator's own gates, and its pictures are counted", /tool: "build_roof"/.test(aerial) && /userId: actor\.userId/.test(aerial) && /organizationId: actor\.organizationId/.test(aerial) && /pageLockedResponse\(actor\.organizationId, "operator"/.test(aerial) && /rateLimitShared\(`assistant-aerial:/.test(aerial));
+}
+
+// ── the answer's voice on an iPhone, and the phone's own times (2026-12-07) ──
+{
+  const ears = src("src/components/v3/deck-voice/use-deck-speech.ts");
+  const voice = src("src/components/v3/operator-app/use-board-voice.ts");
+  const speak = src("src/app/api/assistant/speak/route.ts");
+  check("on Apple's player the board asks for the answer's sound in parts — whole files — and plays them in order; elsewhere it streams", /partSpeech: true/.test(voice) && /if \(h\.current\.partSpeech && h\.current\.speakUrl && appleMedia\(\)\) \{/.test(ears) && ears.indexOf("h.current.partSpeech && h.current.speakUrl && appleMedia()) {") < ears.indexOf("if (h.current.streamSpeech && h.current.speakUrl) {"));
+  check("…the parts are asked for all at once, and the answer behind a 'one sec' while those words still sound", /const files = parts\.map\(\(part\) =>\s+fetch\(url, \{ method: "POST"/.test(ears) && /partsAhead\.current = askParts\(text, h\.current\.speakUrl\);/.test(ears));
+  check("…a part that cannot be had or played is said by the browser's voice, with what is left", /browserVoice\(parts\.slice\(i\)\.join\(" "\)\);/.test(ears));
+  check("…the voice's allowance counts calls, so it has room for three a reply", /rateLimitShared\(`assistant-speak:\$\{organizationId\}`, 600, HOUR\)/.test(speak));
+  check("the phone tells where its time went: the recorder's hand-over, the pieces, the first part of the sound", /cutMs: ears\?\.cutMs \?\? null, pieces: ears\?\.pieces \?\? null, madeMs: mark\.madeMs/.test(voice) && /lastCutMs\.current = Math\.round\(performance\.now\(\) - t\.endAt\);/.test(ears));
+  const built = speechParts('Built "Deck 12 × 16" for Dana Smith: $12,345.00 ($11,300.00 + $1,045.00 tax). 12 × 16 ft composite deck with cable rail. Tell me Dana\'s email and I\'ll send it. One more thing to know.');
+  check("a reply in parts: its first sentence alone, its second, then all the rest — a price's point is not a sentence's end", built.length === 3 && built[0] === 'Built "Deck 12 × 16" for Dana Smith: $12,345.00 ($11,300.00 + $1,045.00 tax).' && built[1] === "12 × 16 ft composite deck with cable rail." && built[2] === "Tell me Dana's email and I'll send it. One more thing to know.", built);
+  check("…one sentence is one part, nothing is nothing, and the whole is never more than the voice route takes", speechParts("You have 3 jobs tomorrow.").length === 1 && speechParts("  ").length === 0 && speechParts("Done. " + "word ".repeat(300)).join(" ").length <= 600 && speechParts("I'm here. What do you need?").join(" ") === "I'm here. What do you need?");
+  check("…the parts put together are the reply, word for word", speechParts("Tomorrow you have two visits. The first is at 9:30 a.m. at 14 Oak St. The second is at 2 p.m.").join(" ") === "Tomorrow you have two visits. The first is at 9:30 a.m. at 14 Oak St. The second is at 2 p.m.");
+  const kept = cleanClientTimes({ sentMs: 2400, heardMs: 1100, answeredMs: 1500, voiceMs: 900, cutMs: 310, pieces: 2, madeMs: 820, words: "never kept" });
+  check("…and the trace keeps those numbers, and nothing but numbers", kept?.cutMs === 310 && kept.pieces === 2 && kept.madeMs === 820 && !("words" in kept) && cleanClientTimes({ sentMs: 100 }) !== null && !("cutMs" in (cleanClientTimes({ sentMs: 100 }) ?? {})), kept);
+}
+
+// ── a card slides away (2026-12-07) ──
+// Owner: "make slide cards to move away, make smart agentic wow."
+{
+  const screen = src("src/components/v3/operator-app/operator-board.tsx");
+  const css = src("src/components/v3/operator-app/operator-board.css");
+  const slide = screen.slice(screen.indexOf("function Slide("), screen.indexOf("// ── one request, as a card"));
+  check("only a card that is over (or still in line) may leave on a slide — one that is working or waits for a yes cannot", /const canPutAway = \(t: BoardTask\) => t\.state === "done" \|\| t\.state === "failed" \|\| t\.state === "next";/.test(screen) && /<Slide key=\{t\.uid\} can=\{canPutAway\(t\)\}/.test(screen));
+  check("…what cannot leave gives a little and comes back, and says why", /setDx\(can \? mx : Math\.sign\(mx\) \* Math\.min\(64, Math\.abs\(mx\) \* 0\.22\)\);/.test(slide) && /if \(can && \(far \|\| flick\)\) \{/.test(slide) && /stay=\{t\.state === "needs" \? "Needs your OK" : "Still working"\}/.test(screen));
+  check("a slide that starts on a card is the card's: the pages do not turn under it — and up and down stays the page's scroll", /const down = [\s\S]{0,260}e\.stopPropagation\(\);/.test(slide) && /if \(Math\.abs\(my\) > SLIDE_START && Math\.abs\(my\) >= Math\.abs\(mx\)\) \{\s+d\.current = null;/.test(slide) && /\.opb-slide \{[^}]*touch-action: pan-y;/.test(css));
+  check("a slide is not a tap: what is under the finger when it lifts is not pressed", /onClickCapture=\{\(e\) => \{\s+if \(!dragged\.current\) return;\s+dragged\.current = false;\s+e\.preventDefault\(\);\s+e\.stopPropagation\(\);/.test(slide));
+  check("the finger taken away mid-slide (the system's own gesture) puts the card back where it was", /onPointerCancel=\{lost\}/.test(slide) && /onLostPointerCapture=\{lost\}/.test(slide));
+  const put = screen.slice(screen.indexOf("const putAway = "), screen.indexOf("const bringBack = "));
+  check("put away: one in line leaves the line as its own button does; one that is over leaves the page only", /if \(t\.state === "next"\) drop\(t\.id\);/.test(put) && /ids\.push\(t\.id\);/.test(put) && /writeAway\(next\);/.test(put));
+  check("…nothing is deleted: Results is read from the whole board, never from what is left on the page", /const results = useMemo\(\(\) => board\.tasks\.filter\(\(t\) => t\.state === "done"\), \[board\.tasks\]\);/.test(screen) && /still on Results/.test(put));
+  check("…and it can be taken back from the toast", /undo: ids \}\);/.test(put) && /if \(undo\) bringBack\(undo\);/.test(screen) && /<b>\{toast\.undo \? "Undo" : "View"\}<\/b>/.test(screen));
+  check("a card put away that needs them again, or is working again, is back on the page", /if \(away\.has\(t\.id\) && \(t\.state === "done" \|\| t\.state === "failed"\)\) return false;/.test(screen));
+  check("what is put away is kept on this device by the request's id, for two days, and read only once the page is awake", /const AWAY_KEEP_MS = 2 \* 24 \* 3_600_000;/.test(screen) && /const id = setTimeout\(\(\) => setAway\(readAway\(\)\), 0\);/.test(screen));
+  check("one touch tidies the board, and the same can be done without a slide from a card's own sheet", /data-opb-tidy/.test(screen) && /Clear \{finished\.length\} finished/.test(screen) && /data-opb-away/.test(screen) && /Clear from the board/.test(screen));
+  check("still no pause: a slide never stops a request", !/pause/i.test(slide) && !/pause/i.test(put));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

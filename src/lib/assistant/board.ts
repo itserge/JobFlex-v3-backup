@@ -42,6 +42,24 @@ export interface BoardNext {
   say: string;
 }
 
+/** WHAT A CARD CAN SHOW (2026-12-07, the owner after his first roof estimates on the board: "for roof estimate need
+ *  to show roof when found at AI Operator and when building deck need show at AI Operator — make smart show,
+ *  interactivity, agentic"): the picture of what was built or found, drawn by the page from routes that already
+ *  exist for the phone's sheet. Pure here: which picture a card may ask for, never the picture itself. */
+export interface BoardShow {
+  /** The proposal whose drawing it is (api/assistant/drawing): a deck's plan in its build order, a fence on its lot,
+   *  a roof from the air with the pin on it. Null while nothing is saved yet. */
+  proposalId: string | null;
+  /** A roof being measured right now: the house from the air, asked for by the change's own id
+   *  (api/assistant/aerial) — there is no proposal yet. */
+  aerial: string | null;
+  /** What the picture will be, when the tool says so (the frame it is drawn in while it loads); null when only the
+   *  proposal knows (a card about a proposal found, not built here). */
+  hint: "deck" | "roof" | "fence" | null;
+  /** One or two facts to stand on the picture ("12 × 16 ft · 192 sq ft"). */
+  tags: string[];
+}
+
 export interface BoardTask {
   id: string;
   /** Its name on the screen for as long as the page is open: a request asked here keeps the one it was given when
@@ -67,6 +85,8 @@ export interface BoardTask {
   steps: { label: string; done: boolean }[];
   opens: BoardOpen[];
   next: BoardNext[];
+  /** The picture of what it built or found, when there is one to ask for. */
+  show: BoardShow | null;
   at: string;
   /** How long the answer took, when it was timed. */
   ms: number | null;
@@ -243,7 +263,9 @@ export function nextFor(t: { state: BoardState; kind: BoardKind; asked: string |
   if (t.action) {
     // A change that is done: what follows a sent proposal is whether it was opened.
     if (t.action.tool === "send_proposal" && first) out.push({ label: "Did they open it?", say: `Has the proposal "${first.name}" been opened?` });
-    return out;
+    // What was just built: the changes people ask for next, each a request like any other (read back before it runs).
+    out.push(...buildNext(t.action, first?.kind === "proposal" ? first.name : ""));
+    return out.slice(0, 3);
   }
   if (first?.kind === "proposal") {
     out.push({ label: "Send it", say: `Send the proposal "${first.name}"` });
@@ -261,6 +283,68 @@ export function nextFor(t: { state: BoardState; kind: BoardKind; asked: string |
     out.push({ label: "Who's on site?", say: "Who is on site right now?" });
   }
   return out.slice(0, 2);
+}
+
+const SHOW_HINT: Record<string, BoardShow["hint"]> = { build_deck: "deck", change_deck: "deck", build_roof: "roof", build_fence: "fence" };
+
+const factOf = (a: FeedAction, k: string): string | null => a.facts.find((f) => f.k === k)?.v ?? null;
+
+/** What was built, in a few words a request can name it by ("the 12 × 16 ft deck estimate"): the proposal's own
+ *  name when the card knows it, else what the change was asked. */
+function builtWords(a: FeedAction, name: string): string {
+  if (name) return `the proposal "${name}"`;
+  const where = factOf(a, "Where");
+  if (a.tool === "build_deck") {
+    const size = /^(.+? ft)\b/.exec(factOf(a, "Deck") ?? "")?.[1];
+    return size ? `the ${size} deck estimate you just built` : "the deck estimate you just built";
+  }
+  if (a.tool === "change_deck") return "the deck estimate you just changed";
+  if (a.tool === "build_roof") return where ? `the roof estimate at ${where}` : "the roof estimate you just built";
+  if (a.tool === "build_fence") return where ? `the fence estimate at ${where}` : "the fence estimate you just built";
+  return "the estimate you just built";
+}
+
+/** After a deck, a roof or a fence is built: what is not on it yet, then sending it. */
+function buildNext(a: FeedAction, name: string): BoardNext[] {
+  if (a.status !== "DONE" || !SHOW_HINT[a.tool]) return [];
+  const it = builtWords(a, name);
+  const out: BoardNext[] = [];
+  if (a.tool === "build_deck") {
+    if (!factOf(a, "Stairs")) out.push({ label: "Add stairs", say: `Add stairs to ${it}` });
+    if (!factOf(a, "Rail")) out.push({ label: "Add a railing", say: `Add a railing to ${it}` });
+    else if (!factOf(a, "Cover")) out.push({ label: "Add a roof over it", say: `Add a roof over ${it}` });
+  } else if (a.tool === "build_roof") {
+    const metal = /metal/i.test(factOf(a, "Roof") ?? "");
+    out.push(metal ? { label: "Price it in shingles", say: `Price ${it} in architectural shingles instead` } : { label: "Price it in metal", say: `Price ${it} in standing seam metal instead` });
+  } else if (a.tool === "build_fence") {
+    if (factOf(a, "Gates") === "None") out.push({ label: "Add a gate", say: `Add a 4 ft gate to ${it}` });
+  }
+  out.push({ label: "Send it", say: `Send ${it} to the client` });
+  return out;
+}
+
+/** The picture a card may ask for. A deck, a roof or a fence built here: its drawing once it is saved — and for a
+ *  roof, the house from the air from the moment the address is known, while it is still being measured. A card that
+ *  is about one proposal found (not built here) may have a drawing too: only the proposal knows. */
+export function showFor(t: { state: BoardState; action: FeedAction | null; opens: readonly BoardOpen[] }): BoardShow | null {
+  const a = t.action;
+  const idIn = (href: string | null | undefined) => /\/dashboard\/proposals\/([A-Za-z0-9_-]{6,64})(?:[/?#]|$)/.exec(href ?? "")?.[1] ?? null;
+  if (a) {
+    const hint = SHOW_HINT[a.tool];
+    if (!hint) return null;
+    const tags = [a.tool === "build_deck" ? factOf(a, "Deck") : hint === "roof" ? factOf(a, "Roof") : hint === "fence" ? factOf(a, "Fence") : null].filter((x): x is string => Boolean(x));
+    if (t.state === "done") {
+      const proposalId = idIn(a.link);
+      return proposalId ? { proposalId, aerial: null, hint, tags } : null;
+    }
+    // Being measured (or waiting to start): the house from the air, by the change's own id.
+    if (t.state === "working" && a.tool === "build_roof" && (a.status === "QUEUED" || a.status === "RUNNING")) return { proposalId: null, aerial: a.id, hint, tags };
+    return null;
+  }
+  if (t.state !== "done") return null;
+  const about = t.opens.find((o) => o.about && o.kind === "proposal");
+  const proposalId = idIn(about?.href);
+  return proposalId ? { proposalId, aerial: null, hint: null, tags: [] } : null;
 }
 
 /** What to try when nothing is on the board yet. */
@@ -362,6 +446,7 @@ function finish(d: Draft, waiting: ReadonlySet<string>, stale: boolean): BoardTa
     steps: (a && !tools.length ? [a.tool] : tools).map((t) => ({ label: TOOL_LABEL[t] ?? t, done: true })),
     opens,
     next: nextFor(base),
+    show: showFor(base),
     at: last?.createdAt ?? d.at,
     ms,
   };
@@ -471,6 +556,7 @@ export function boardFrom(input: BoardInput): Board {
       steps: (t?.steps ?? []).map((x) => ({ label: x.label, done: x.done })),
       opens: [],
       next: [],
+      show: showFor({ state: "working", action: card, opens: [] }),
       ms: null,
     };
   };
@@ -518,6 +604,7 @@ export function boardFrom(input: BoardInput): Board {
           steps: [],
           opens: [],
           next: failed ? [{ label: "Try again", say: l.text }] : [],
+          show: null,
           at,
           ms: null,
         });
@@ -527,7 +614,7 @@ export function boardFrom(input: BoardInput): Board {
     // The request that is out now — unless it is a yes or a no (that one shows on its own card, above).
     if (pending && !answering && !isAnswerLine(pending, waitingIds.size > 0)) tasks.push(liveTask({ id: "live", uid: "live", asked: pending, at: now.toISOString() }, turn));
     for (const q of queue) {
-      tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], at: now.toISOString(), ms: null });
+      tasks.push({ id: q.id, uid: q.id, asked: q.text, title: titleOf(q.text), state: "next", kind: "answer", chip: "Next", text: null, line: null, action: null, waiting: false, progress: null, steps: [], opens: [], next: [], show: null, at: now.toISOString(), ms: null });
     }
   }
 

@@ -116,6 +116,33 @@ function isAppleMobile(): boolean {
   return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
+/** Apple's own player (every browser on an iPhone or iPad, Safari on a Mac). It holds a reply that is still being
+ *  made back about two seconds before it sounds (the owner's phone, 2026-12-07: the same route that sounded 0.4–0.8 s
+ *  after the answer elsewhere took 2.3–3.2 s there, every time); a whole file it plays at once. */
+function appleMedia(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return isAppleMobile() || (/Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg\/|Android/.test(navigator.userAgent));
+}
+
+/** A reply as its sound is asked for in parts (`partSpeech`): its first sentence alone — short, so it is made and
+ *  sounds soonest — its second, then all the rest: three at most, 600 characters in all (the voice route's own limit
+ *  for one). A sentence ends at . ! ? before a space and a capital, a digit or a quote, never inside "$1,200.50";
+ *  one sentence is one part. */
+export function speechParts(text: string): string[] {
+  const flat = text.replace(/\s+/g, " ").trim().slice(0, 600);
+  if (!flat) return [];
+  const out: string[] = [];
+  let rest = flat;
+  while (out.length < 2) {
+    const m = /^(.{12,}?[.!?]["”)]?)\s+(?=[A-Z0-9"“($])/.exec(rest);
+    if (!m || m[1].length > 220 || m[0].length >= rest.length) break;
+    out.push(m[1]);
+    rest = rest.slice(m[0].length);
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
 const canRecord = () => typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
 
 /** The level meter's audio context: one for the page, woken by a touch (an iPhone starts it only from one). */
@@ -360,6 +387,10 @@ export interface SpeechHandlers {
   transcribeUrl?: string;
   /** The voice route answers a GET with the audio as it is made (the Operator's): play it as it streams. */
   streamSpeech?: boolean;
+  /** The Operator's phone board (2026-12-07): on Apple's player, which holds a streamed reply back, the reply's
+   *  sound is asked for in parts (speechParts) — whole files, the first sentence's first — and played one after
+   *  the other. Elsewhere the stream, which is quicker there. */
+  partSpeech?: boolean;
   /** On an iPhone or iPad, record and let the server write it down instead of Safari's own recogniser (see the head
    *  of the file). The AI Operator asks for it; the Deck Studio doesn't. */
   appleServerEars?: boolean;
@@ -380,15 +411,17 @@ export interface SpeechHandlers {
   /** Server's ears: a request is being handed on — how long since their voice was last heard (null where no level
    *  could be read: the takes were timed), how long the last piece took to be written down, and whether the words
    *  sounded unfinished and were waited on (the admin's speed readout). */
-  onHandOn?: (t: { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean }) => void;
+  onHandOn?: (t: { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean; cutMs?: number | null; pieces?: number }) => void;
   /** A reply's sound started. */
   onVoiceStart?: () => void;
+  /** A reply's sound, asked for in parts: how long its first part took to be made and fetched. */
+  onVoiceMade?: (ms: number) => void;
 }
 
 /** Record mode: one recording, from the moment the meter says go to the pause after the speech in it. */
 /** `timed`: no level could be read for some of it, so it goes at the timed length whatever the meter noticed;
  *  `zero`: a meter was on it all along and read exactly nothing. */
-type Take = { recorder: MediaRecorder; chunks: Blob[]; send: boolean; spoke: boolean; timed: boolean; zero: boolean; voiceMs: number; quietMs: number; at: number };
+type Take = { recorder: MediaRecorder; chunks: Blob[]; send: boolean; spoke: boolean; timed: boolean; zero: boolean; voiceMs: number; quietMs: number; at: number; endAt?: number };
 
 export function useDeckSpeech(handlers: SpeechHandlers) {
   const mode = React.useSyncExternalStore(noop, handlers.serverEarsAlways ? modeServerAlways : handlers.appleServerEars ? modeServerOnApple : modeNow, () => "none" as HearMode);
@@ -439,13 +472,19 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   const lastHeardMs = React.useRef<number | null>(null);
   const timedSince = React.useRef(false);
   const inFlightVoiced = React.useRef(0);
+  /** …and, for the phone's own numbers (2026-12-07): how long the recorder took to hand over the last piece once it
+   *  was told to stop (an iPhone's writes its file out first), and how many pieces this request was written down in. */
+  const lastCutMs = React.useRef<number | null>(null);
+  const piecesHeard = React.useRef(0);
   const handingOn = React.useCallback((rest = false) => {
     const timed = timedSince.current;
-    h.current.onHandOn?.({ sinceVoiceMs: !timed && lastVoiceAt.current ? Date.now() - lastVoiceAt.current : null, heardMs: lastHeardMs.current, ears: timed ? "timed" : "meter", rest });
+    h.current.onHandOn?.({ sinceVoiceMs: !timed && lastVoiceAt.current ? Date.now() - lastVoiceAt.current : null, heardMs: lastHeardMs.current, ears: timed ? "timed" : "meter", rest, cutMs: lastCutMs.current, pieces: piecesHeard.current });
     // The next request is timed from its own last word, never from this one's (2026-11-13: after a turn the meter
     // could not read, the readout counted from the turn before — "sent after 22.7 s").
     lastVoiceAt.current = 0;
     timedSince.current = false;
+    lastCutMs.current = null;
+    piecesHeard.current = 0;
   }, []);
   const decideTimer = React.useRef(0);
   /** Snap: a tap ended it and its last piece is still being written down; that wait's limit; the pieces that came
@@ -465,6 +504,30 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   const sayAgain = React.useRef<(text: string) => void>(() => {});
   const natural = React.useRef(true);
   const streamFails = React.useRef(0);
+  /** A reply's sound asked for in parts: the file being played now (let go with the reply). */
+  const partUrl = React.useRef<string | null>(null);
+  const dropPart = React.useCallback(() => {
+    if (partUrl.current) URL.revokeObjectURL(partUrl.current);
+    partUrl.current = null;
+  }, []);
+  /** …and the parts of the answer that waits for a "one sec" to end, asked for while those words still sound. */
+  const partsAhead = React.useRef<{ text: string; parts: string[]; files: Promise<Blob>[]; askedAt: number } | null>(null);
+  const askParts = React.useCallback((text: string, url: string) => {
+    const parts = speechParts(text);
+    const files = parts.map((part) =>
+      fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: part }) }).then(async (res) => {
+        if (!res.ok) {
+          // Not set up, not allowed here: the browser's voice for the rest of the visit.
+          if (res.status === 403 || res.status === 503) natural.current = false;
+          throw new Error(String(res.status));
+        }
+        return res.blob();
+      }),
+    );
+    // (a part that fails is answered where it is waited for — never left unhandled meanwhile)
+    for (const f of files) f.catch(() => undefined);
+    return { text, parts, files, askedAt: performance.now() };
+  }, []);
 
   /** The streaming ears (stream-ears): the session and its microphone; whether they're off for this visit (the route
    *  said so, or a session never began); one being opened; and words being said on them right now. */
@@ -778,6 +841,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     async (blob: Blob, voiced: boolean) => {
       inFlight.current++;
       if (voiced) inFlightVoiced.current++;
+      piecesHeard.current++;
       setWriting(true);
       const { text } = await writeDown(blob);
       inFlight.current = Math.max(0, inFlight.current - 1);
@@ -849,6 +913,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     const t = m.take;
     if (t && t.recorder.state !== "inactive") {
       t.send = send;
+      t.endAt = performance.now();
       // The microphone goes once the recorder has its last piece (and in a moment regardless).
       t.recorder.addEventListener("stop", close, { once: true });
       window.setTimeout(close, 1500);
@@ -962,6 +1027,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
           return;
         }
         const blob = new Blob(t.chunks, { type: recorder.mimeType || type || "audio/mp4" });
+        if (t.endAt) lastCutMs.current = Math.round(performance.now() - t.endAt);
         if (t.timed && !t.spoke) timedSince.current = true;
         if (m.how === "live") void hearLive(blob, t.spoke);
         else void transcribe(blob, m.how);
@@ -977,6 +1043,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       if (!t) return;
       m.take = null;
       t.send = true;
+      t.endAt = performance.now();
       try {
         t.recorder.stop();
       } catch {
@@ -1227,6 +1294,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       timedSince.current = false;
       snapEnd.current = false;
       snapEmpty.current = 0;
+      lastCutMs.current = null;
+      piecesHeard.current = 0;
       window.clearTimeout(snapTimer.current);
       window.clearTimeout(decideTimer.current);
       quickEnds.current = 0;
@@ -1367,6 +1436,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       // A "one sec" is still sounding: what comes next is said the moment it ends, never over it.
       if (bridging.current && !opts?.more) {
         afterBridge.current = text;
+        // Its sound is asked for now, so it is here when the "one sec" ends.
+        if (natural.current && h.current.partSpeech && h.current.speakUrl && appleMedia()) partsAhead.current = askParts(text, h.current.speakUrl);
         return;
       }
       // Live on the server's ears, and they're still talking — or have said more since, still being written down or
@@ -1383,6 +1454,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         letGo(audio.current);
         audio.current = null;
       }
+      dropPart();
       const bridge = opts?.more === true;
       bridging.current = bridge;
       resumeAfterBridge.current = false;
@@ -1431,11 +1503,11 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         if (w && w !== "once" && w !== "hold") resume();
         else if (w && mode === "native") setMic("off");
       };
-      const browserVoice = () => {
+      const browserVoice = (words: string = text) => {
         if (run !== sayRun.current) return;
         if (!("speechSynthesis" in window)) return done();
         const synth = window.speechSynthesis;
-        const u = new SpeechSynthesisUtterance(text.replace(/\bft\b/g, "feet").replace(/\bin\.(?=\s|$)/g, "inches").replace(/\bsq ft\b/g, "square feet").replace(/(\d)\/12\b/g, "$1 in 12").replace(/\bpsf\b/g, "pounds per square foot").replace(/×/g, " by ").replace(/\s*—\s*/g, ", ").replace(/\s+,/g, ","));
+        const u = new SpeechSynthesisUtterance(words.replace(/\bft\b/g, "feet").replace(/\bin\.(?=\s|$)/g, "inches").replace(/\bsq ft\b/g, "square feet").replace(/(\d)\/12\b/g, "$1 in 12").replace(/\bpsf\b/g, "pounds per square foot").replace(/×/g, " by ").replace(/\s*—\s*/g, ", ").replace(/\s+,/g, ","));
         const v = pickVoice();
         if (v) u.voice = v;
         u.lang = v?.lang ?? "en-US";
@@ -1478,6 +1550,52 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         a.onerror = over;
         a.src = opts.clip;
         void a.play().catch(over);
+        return;
+      }
+      if (h.current.partSpeech && h.current.speakUrl && appleMedia()) {
+        // Asked for in parts, all at once, and played one after the other (2026-12-07): Apple's player starts a whole
+        // file at once and holds a streamed one back, and the first sentence's file is the soonest made. A part that
+        // cannot be had or played: the browser's voice says it and what is left.
+        const ahead = partsAhead.current?.text === text ? partsAhead.current : null;
+        partsAhead.current = null;
+        const { parts, files, askedAt } = ahead ?? askParts(text, h.current.speakUrl);
+        audio.current = a;
+        let started = false;
+        a.onplaying = () => {
+          if (run !== sayRun.current || bridge || started) return;
+          started = true;
+          h.current.onVoiceStart?.();
+        };
+        const play = (i: number) => {
+          if (run !== sayRun.current) return;
+          let failed = false;
+          const rest = () => {
+            if (failed || run !== sayRun.current) return;
+            failed = true;
+            dropPart();
+            if (audio.current === a) audio.current = null;
+            a.onended = null;
+            a.onerror = null;
+            browserVoice(parts.slice(i).join(" "));
+          };
+          if (i >= parts.length) {
+            dropPart();
+            if (audio.current === a) audio.current = null;
+            letGo(a);
+            return done();
+          }
+          files[i].then((blob) => {
+            if (run !== sayRun.current) return;
+            if (i === 0) h.current.onVoiceMade?.(Math.round(performance.now() - askedAt));
+            dropPart();
+            partUrl.current = URL.createObjectURL(blob);
+            a.onended = () => play(i + 1);
+            a.onerror = rest;
+            a.src = partUrl.current;
+            void a.play().catch(rest);
+          }, rest);
+        };
+        play(0);
         return;
       }
       if (h.current.streamSpeech && h.current.speakUrl) {
@@ -1532,7 +1650,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         })
         .catch(() => browserVoice());
     },
-    [mode, stopRecording, resume],
+    [mode, stopRecording, resume, dropPart, askParts],
   );
   React.useEffect(() => {
     sayAgain.current = say;
@@ -1549,12 +1667,14 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       letGo(audio.current);
       audio.current = null;
     }
+    dropPart();
+    partsAhead.current = null;
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     const wasTalking = talking.current;
     talking.current = false;
     setSpeaking(false);
     if (wasTalking || thinking.current) resume();
-  }, [resume]);
+  }, [resume, dropPart]);
 
   // Voices load late in Chrome; asking once wakes them. Everything stops when the panel goes.
   React.useEffect(() => {

@@ -1504,6 +1504,331 @@
   }
 }
 
+/* ── a card that follows the finger sideways (2026-12-07) ───────────────────
+   The row keeps the card's place: the card moves over a strip that says what letting go will do. Sent far enough, it
+   flies off that side and the row closes (a grid row going to nothing), so the cards under it glide up. */
+.jf-opb .opb-slide {
+  display: grid;
+  grid-template-rows: 1fr;
+  touch-action: pan-y;
+  transition: grid-template-rows 0.26s var(--opb-spring) 0.06s, margin 0.26s var(--opb-spring) 0.06s, opacity 0.2s linear 0.1s;
+}
+.jf-opb .opb-slide-in {
+  position: relative;
+  min-height: 0;
+}
+.jf-opb .opb-slide-c {
+  position: relative;
+  transition: transform 0.34s var(--opb-spring), opacity 0.22s;
+  will-change: transform;
+}
+.jf-opb .opb-slide[data-held] .opb-slide-c {
+  transition: none;
+}
+.jf-opb .opb-slide[data-gone] {
+  grid-template-rows: 0fr;
+  /* (the list's own gap goes with it) */
+  margin-bottom: -10px;
+  opacity: 0;
+  pointer-events: none;
+}
+.jf-opb .opb-slide[data-gone] .opb-slide-in {
+  overflow: hidden;
+}
+.jf-opb .opb-slide[data-gone="l"] .opb-slide-c {
+  transform: translate3d(-118%, 0, 0) rotate(-5deg);
+  opacity: 0;
+}
+.jf-opb .opb-slide[data-gone="r"] .opb-slide-c {
+  transform: translate3d(118%, 0, 0) rotate(5deg);
+  opacity: 0;
+}
+.jf-opb .opb-slide-b {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 20px;
+  border: 1px dashed var(--opb-edge);
+  border-radius: 20px;
+  background: var(--opb-glass);
+  font: 700 14px/1 var(--opb-sans);
+  color: var(--opb-muted);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+/* (the strip shows on the side the card has left) */
+.jf-opb .opb-slide-b[data-side="l"] {
+  justify-content: flex-end;
+}
+.jf-opb .opb-slide-b svg {
+  width: 20px;
+  height: 20px;
+}
+.jf-opb .opb-slide-b[data-can] {
+  color: var(--opb-soft);
+}
+.jf-opb .opb-slide-b[data-ready] {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--opb-ok) 70%, transparent);
+  background: color-mix(in srgb, var(--opb-ok) 14%, transparent);
+  color: var(--opb-ok);
+}
+/* (Clear finished: everything that is over leaves in turn, the newest first) */
+.jf-opb .opb-cards[data-sweep] .opb-slide:has(.opb-card[data-state="done"], .opb-card[data-state="failed"]) .opb-slide-c {
+  transform: translate3d(118%, 0, 0) rotate(5deg);
+  opacity: 0;
+  transition: transform 0.36s var(--opb-spring), opacity 0.3s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(2) .opb-slide-c {
+  transition-delay: 0.07s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(3) .opb-slide-c {
+  transition-delay: 0.14s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(4) .opb-slide-c {
+  transition-delay: 0.21s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(5) .opb-slide-c {
+  transition-delay: 0.28s;
+}
+.jf-opb .opb-cards[data-sweep] .opb-slide:nth-child(n + 6) .opb-slide-c {
+  transition-delay: 0.35s;
+}
+.jf-opb .opb-tidy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin: 8px 14px 0 0;
+  vertical-align: top;
+  padding: 0 16px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 999px;
+  background: var(--opb-glass);
+  font: 600 14px/1 var(--opb-sans);
+  color: var(--opb-soft);
+}
+.jf-opb .opb-tidy svg {
+  width: 18px;
+  height: 18px;
+  color: var(--opb-ok);
+}
+.jf-opb .opb-tidy:disabled {
+  opacity: 0.5;
+}
+/* (the link to earlier results can stand beside it: the two keep one line and a gap) */
+.jf-opb .opb-tidy + .opb-more {
+  vertical-align: top;
+}
+
+/* ── what a card built or found, shown (2026-12-07; ./build-show) ────────────
+   A deck's plan drawn on in its build order, a fence on its lot, a roof from the air. On the card's face it sits
+   under the words, the full width of the card; in the sheet it is larger and answers a touch. The tile then stands
+   beside the title instead of the middle of a card that has grown a picture. */
+.jf-opb .opb-card:has(.opb-show) .opb-tile {
+  top: 12px;
+  margin-top: 0;
+}
+/* (…and so does a running card's small control, clear of the picture; with no foot under it, the picture keeps its
+   own room at the bottom of the card) */
+.jf-opb .opb-card:has(.opb-show) .opb-dots {
+  top: 12px;
+  margin-top: 0;
+}
+.jf-opb .opb-card:not(:has(.opb-card-foot)) .opb-show-b {
+  padding-bottom: 10px;
+}
+.jf-opb .opb-show-b {
+  display: block;
+  width: 100%;
+  padding: 6px 10px 2px;
+}
+.jf-opb .opb-show {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--opb-edge);
+  border-radius: 16px;
+  background:
+    linear-gradient(transparent 23px, var(--opb-hair) 24px) 0 0 / 24px 24px,
+    linear-gradient(90deg, transparent 23px, var(--opb-hair) 24px) 0 0 / 24px 24px,
+    radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--opb-indigo) 34%, transparent), transparent 70%),
+    var(--opb-dark);
+  box-shadow: inset 0 1px 0 var(--opb-shine);
+  animation: opb-in 0.5s var(--opb-spring) both;
+}
+.jf-opb .opb-show[data-size="card"] {
+  height: 148px;
+}
+.jf-opb .opb-show[data-size="sheet"] {
+  height: 236px;
+}
+.jf-opb .opb-show-touch {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.jf-opb .opb-show svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 26px 10px 12px;
+}
+.jf-opb .opb-show[data-size="sheet"] svg {
+  padding: 32px 14px 16px;
+}
+.jf-opb .opb-show svg path {
+  fill: color-mix(in srgb, var(--opb-on) 6%, transparent);
+  stroke: color-mix(in srgb, var(--opb-cyan) 62%, var(--opb-on));
+  stroke-width: 0.9px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+/* (a deck: what carries it in the cool line, what is walked on in the warm one, the rail the brightest) */
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="decking"],
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="stair"] {
+  fill: color-mix(in srgb, var(--opb-violet) 26%, transparent);
+  stroke: color-mix(in srgb, var(--opb-magenta) 55%, var(--opb-on));
+}
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="rail"],
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="railing"] {
+  stroke: var(--opb-on);
+}
+.jf-opb .opb-show[data-kind="deck"] path[data-layer="house"] {
+  fill: color-mix(in srgb, var(--opb-on) 4%, transparent);
+  stroke: var(--opb-slate);
+}
+/* (a fence: lot lines dashed and faint, the house a washed block, the fence the bright line, a gate a short heavy one) */
+.jf-opb .opb-show[data-kind="fence"] path.lot {
+  fill: none;
+  stroke: var(--opb-muted);
+  stroke-dasharray: 3 2;
+}
+.jf-opb .opb-show[data-kind="fence"] path.house {
+  fill: color-mix(in srgb, var(--opb-on) 14%, transparent);
+  stroke: var(--opb-soft);
+}
+.jf-opb .opb-show[data-kind="fence"] path.neighbor {
+  fill: color-mix(in srgb, var(--opb-on) 4%, transparent);
+  stroke: var(--opb-hair);
+}
+.jf-opb .opb-show[data-kind="fence"] path.run {
+  fill: none;
+  stroke: var(--opb-cyan);
+  stroke-width: 2.4px;
+}
+.jf-opb .opb-show[data-kind="fence"] path.gate {
+  fill: none;
+  stroke: var(--opb-amber);
+  stroke-width: 4.5px;
+}
+/* (a roof: the photo fills the frame, the pin a dot ringed in white at its centre — never an outline) */
+/* (the photo is never a thing to drag or to press and hold: a swipe that starts on it turns the page as anywhere) */
+.jf-opb .opb-show img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  transition: transform 0.5s var(--opb-spring), opacity 0.4s;
+}
+.jf-opb .opb-show[data-kind="roof"][data-state="loading"] img {
+  opacity: 0;
+}
+.jf-opb .opb-show[data-near] img {
+  transform: scale(1.9);
+}
+.jf-opb .opb-show-pin {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--opb-rose);
+  box-shadow: 0 0 0 2.5px var(--opb-on), 0 0 0 5px color-mix(in srgb, var(--opb-night) 46%, transparent), 0 0 22px 4px var(--opb-rose);
+  pointer-events: none;
+}
+.jf-opb .opb-show[data-state="loading"] .opb-show-pin {
+  display: none;
+}
+/* (still being measured: a line of light goes over the house, top to bottom, again and again) */
+.jf-opb .opb-scan {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 44%;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--opb-cyan) 30%, transparent) 86%, var(--opb-cyan) 99%, transparent);
+  animation: opb-scan 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+/* (while a picture is on its way: the frame, with a sheen passing over it) */
+.jf-opb .opb-show[data-state="loading"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, var(--opb-shine) 50%, transparent 70%);
+  animation: opb-sheen 1.5s linear infinite;
+}
+.jf-opb .opb-show-cap {
+  position: absolute;
+  left: 9px;
+  top: 8px;
+  z-index: 1;
+  pointer-events: none;
+}
+.jf-opb .opb-show-cap b,
+.jf-opb .opb-show-tags b {
+  display: inline-block;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--opb-night) 68%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  font: 700 11.5px/1 var(--opb-sans);
+  letter-spacing: 0.02em;
+  color: var(--opb-on);
+}
+.jf-opb .opb-show-tags {
+  position: absolute;
+  right: 9px;
+  bottom: 8px;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  max-width: calc(100% - 18px);
+  pointer-events: none;
+}
+.jf-opb .opb-show-tags b {
+  border: 1px solid color-mix(in srgb, var(--opb-cyan) 46%, transparent);
+}
+/* (the price of what was built, large, over its facts) */
+.jf-opb .opb-price {
+  font: 800 34px/1 var(--opb-sans);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(96deg, var(--opb-on) 20%, var(--opb-cyan));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.jf-opb .opb-price small {
+  display: block;
+  margin-top: 6px;
+  font: 600 13px/1 var(--opb-sans);
+  letter-spacing: 0;
+  color: var(--opb-muted);
+  -webkit-text-fill-color: var(--opb-muted);
+}
+
 /* ── motion ──────────────────────────────────────────────────────────────── */
 @keyframes opb-in {
   from {
@@ -1515,6 +1840,14 @@
   from {
     opacity: 0;
     transform: translateY(6px) scale(0.6);
+  }
+}
+@keyframes opb-scan {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(230%);
   }
 }
 @keyframes opb-sweep {

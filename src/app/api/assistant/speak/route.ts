@@ -64,7 +64,9 @@ async function speak(text: string, stream: boolean): Promise<Response> {
   // The checks and the shop's voice read together, not one after another (2026-11-07): the reply sounds sooner.
   const [closed, limit, desk] = await Promise.all([
     refusal(actor, "today", false).catch(() => "Not signed in."),
-    rateLimitShared(`assistant-speak:${organizationId}`, 200, HOUR),
+    // (600 an hour since 2026-12-07: the Operator's phone board asks for a reply's sound in up to three parts —
+    // the same words and the same cost as one, three calls)
+    rateLimitShared(`assistant-speak:${organizationId}`, 600, HOUR),
     readDeskSettings(organizationId).catch(() => null),
   ]);
   if (closed) return NextResponse.json({ error: closed }, { status: 403 });
