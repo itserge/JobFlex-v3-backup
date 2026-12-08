@@ -130,6 +130,11 @@ export interface ClientTimes {
   cutMs?: number | null;
   pieces?: number | null;
   madeMs?: number | null;
+  /** The live ears (2026-12-08, components/v3/deck-voice/live-ears): how long the last piece's words took after its
+   *  turn was ended when they were the live ears' (absent: written down the way before), and what stood in their
+   *  way as a number (use-deck-speech lists them). */
+  liveMs?: number | null;
+  liveFail?: number | null;
 }
 
 /** The page's times as it may send them: whole milliseconds between 0 and ten minutes, anything else dropped. */
@@ -143,7 +148,9 @@ export function cleanClientTimes(raw: unknown): ClientTimes | null {
   const cutMs = ms(v.cutMs);
   const pieces = ms(v.pieces);
   const madeMs = ms(v.madeMs);
-  return { ...out, ...(cutMs !== null ? { cutMs } : {}), ...(pieces !== null ? { pieces } : {}), ...(madeMs !== null ? { madeMs } : {}) };
+  const liveMs = ms(v.liveMs);
+  const liveFail = typeof v.liveFail === "number" && Number.isInteger(v.liveFail) && v.liveFail >= 1 && v.liveFail <= 20 ? v.liveFail : null;
+  return { ...out, ...(cutMs !== null ? { cutMs } : {}), ...(pieces !== null ? { pieces } : {}), ...(madeMs !== null ? { madeMs } : {}), ...(liveMs !== null ? { liveMs } : {}), ...(liveFail !== null ? { liveFail } : {}) };
 }
 
 export function parseClientTimes(json: string | null | undefined): ClientTimes | null {

@@ -23,7 +23,7 @@ import { getOpenAI, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { rateLimitShared, HOUR } from "@/lib/rateLimit";
 import { takeTrialCap } from "@/lib/trialMeter";
 import { tidySpokenAddress } from "@/lib/assistant/address";
-import { MADE_UP } from "@/lib/assistant/heard";
+import { MADE_UP, OTHER_SCRIPT } from "@/lib/assistant/heard";
 import { operatorEngine, operatorKeywords } from "@/lib/assistant/speed";
 import { newEarsParams, NEW_EARS_MODEL } from "@/lib/assistant/words";
 
@@ -43,8 +43,8 @@ const WORDS = "JobFlex words: proposal, estimate, schedule, crew, invoice, payme
  *  addresses, so a real one said back is never mistaken for the prompt. */
 const ADDRESS_STYLE = "Addresses are written like 4518 132nd Ave NE, Bellevue, WA 98005 and 1720 W 3rd St, Tulsa, OK 74127.";
 const PROMPT = `${WORDS} ${ADDRESS_STYLE}`;
-/** Letters that aren't the Latin alphabet — an English word written in another script ("Президеншиал руф"). */
-const OTHER_SCRIPT = /[\u0400-\u04FF\u0590-\u06FF\u0900-\u0DFF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+// (letters that aren't the Latin alphabet — an English word written in another script — are lib/assistant/heard's
+//  OTHER_SCRIPT: the page's live ears use the same test)
 
 export async function POST(req: Request) {
   let organizationId: string;
