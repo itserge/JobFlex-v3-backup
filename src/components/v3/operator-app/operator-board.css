@@ -1444,6 +1444,54 @@
 .jf-opb .opb-set .opb-bar {
   margin-top: 8px;
 }
+/* Its voice, picked by ear (2026-12-07): ten voices in the open, two to a row; a tap says a line and keeps it. */
+.jf-opb .opb-voices {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--opb-hair);
+  border-radius: 16px;
+  background: var(--opb-glass);
+}
+.jf-opb .opb-voices-g {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.jf-opb .opb-voice {
+  position: relative;
+  display: grid;
+  gap: 2px;
+  min-height: 56px;
+  padding: 9px 30px 9px 12px;
+  border: 1px solid var(--opb-edge);
+  border-radius: 14px;
+  background: var(--opb-glass);
+  text-align: left;
+  color: var(--opb-ink);
+}
+.jf-opb .opb-voice b {
+  font: 600 15px/1.2 var(--opb-sans);
+}
+.jf-opb .opb-voice small {
+  font: 500 12.5px/1.3 var(--opb-sans);
+  color: var(--opb-muted);
+}
+.jf-opb .opb-voice svg {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 16px;
+  height: 16px;
+  color: var(--opb-ok);
+}
+.jf-opb .opb-voice[aria-pressed="true"] {
+  border-color: var(--opb-ok);
+  background: color-mix(in srgb, var(--opb-ok) 14%, transparent);
+}
+.jf-opb .opb-voice[data-trying] {
+  border-color: var(--opb-cyan);
+}
 .jf-opb .opb-sw {
   position: relative;
   flex: none;

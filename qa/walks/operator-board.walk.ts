@@ -508,7 +508,22 @@ async function main() {
   await mute.click();
   check("…says how many requests the plan's cycle has used, and leads back to the Operator before, by name", /requests (used )?this cycle/.test(await words(page, `${ROOT} [data-opb-sheet='menu']`)) && (await page.locator(`${ROOT} [data-opb-classic]`).getAttribute("href")) === "/mobile-assistant-v1?classic=1", await words(page, `${ROOT} [data-opb-sheet='menu']`));
   check("…its controls are 44 px too", (await small(page)).length === 0, await small(page));
+  // ITS VOICE, picked by ear (2026-12-07, the owner: "make nice voice"): ten voices in the open; a tap keeps one and
+  // says a line in it — the sound asked for after the choice is kept, so it is that voice's.
+  const voices = page.locator(`${ROOT} [data-opb-voices] [data-opb-voice]`);
+  check("the menu shows its voices in the open — ten, each with a few words on how it sounds", (await voices.count()) === 10 && /bright and friendly/.test(await words(page, `${ROOT} [data-opb-voices]`)), await voices.count());
+  const sample = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/assistant/speak" && /This is how I sound/.test(r.method() === "POST" ? (r.postData() ?? "") : decodeURIComponent(r.url())), { timeout: 20_000 }).catch(() => null);
+  const coral = page.locator(`${ROOT} [data-opb-voice='coral']`);
+  await coral.click();
+  const pressed = await page.waitForFunction(() => document.querySelector(".jf-opb [data-opb-voice='coral']")?.getAttribute("aria-pressed") === "true", undefined, { timeout: 10_000 }).then(() => true).catch(() => false);
+  check("a tap on a voice keeps it — and says a line in it", pressed && (await sample) !== null && (await page.locator(`${ROOT} [data-opb-voice][aria-pressed='true']`).count()) === 1);
   await shot(page, "13-menu");
+  await closeSheet(page);
+  // (kept with the person's own settings: it is still the one after the page is opened again)
+  await page.reload();
+  await page.locator(`${ROOT} [data-opb-open='menu']`).click();
+  await page.locator(`${ROOT} [data-opb-voices]`).waitFor({ timeout: 20_000 });
+  check("…and it is still the one when the screen is opened again", (await page.waitForFunction(() => document.querySelector(".jf-opb [data-opb-voice='coral']")?.getAttribute("aria-pressed") === "true", undefined, { timeout: 15_000 }).then(() => true).catch(() => false)));
   await closeSheet(page);
 
   // ── said to the microphone ──
@@ -537,8 +552,18 @@ async function main() {
   if (WAV) {
     // (how the answer's sound is asked for, all through the spoken requests below)
     const speaks: string[] = [];
+    /** Every line whose sound was asked for as a file (said now, or made ahead to be said at once). */
+    const saidOut: string[] = [];
     page.on("request", (r) => {
-      if (new URL(r.url()).pathname === "/api/assistant/speak") speaks.push(r.method());
+      if (new URL(r.url()).pathname !== "/api/assistant/speak") return;
+      speaks.push(r.method());
+      if (r.method() !== "POST") return;
+      try {
+        const t = (JSON.parse(r.postData() ?? "{}") as { text?: unknown }).text;
+        if (typeof t === "string") saidOut.push(t);
+      } catch {
+        /* not ours */
+      }
     });
     // Tapped: it listens, writes down what was said when the voice stops, and asks it — a card like a typed one.
     await fake({ reset: true, text: "How many proposals are waiting?", pieceMs: 30 });
@@ -585,6 +610,52 @@ async function main() {
     const client = sent ? ((JSON.parse(sent.postData() ?? "{}") as { client?: Record<string, unknown> }).client ?? null) : null;
     check("the page tells the server its own times for the request — numbers only", client !== null && typeof client.answeredMs === "number" && Object.values(client).every((v) => v === null || typeof v === "number"), client);
     check("…and where the time went on the phone itself: the recorder's hand-over, the pieces, the first part of the sound", client !== null && typeof client.cutMs === "number" && typeof client.pieces === "number" && client.pieces >= 1 && typeof client.madeMs === "number", client);
+
+    // A CONVERSATION (2026-12-07, the owner: "would talk to me while it's doing something, asking for anything
+    // else"). A roof asked for out loud: while it is being made the Operator asks whether there is anything else,
+    // and the microphone opens BY ITSELF for the answer — which is asked like any request, with no tap.
+    await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "off", undefined, { timeout: 30_000 }).catch(() => {});
+    check("an answer that asked nothing, with nothing being made: the microphone stays off", !(await page.locator(ROOT).getAttribute("data-opb-follow") !== null));
+    await page.route("**/api/assistant/aerial/**", (r) => r.fulfill({ status: 200, contentType: "image/svg+xml", body: AERIAL }));
+    await page.route("**/api/assistant/photo/**", (r) => r.fulfill({ status: 200, contentType: "image/svg+xml", body: AERIAL }));
+    // (the build takes its time, as a real one does: long enough to be kept company through)
+    await page.route("**/api/assistant/run", async (r) => {
+      await new Promise((done) => setTimeout(done, 9000));
+      await r.continue().catch(() => {});
+    });
+    await fake({ reset: true, text: "Roof estimate at 9 Elm St, Tacoma WA, 2000 sq ft, one story, architectural shingles", pieceMs: 30 });
+    await mic.click();
+    await card(page, "Roof estimate at 9 Elm St").waitFor({ timeout: 60_000 }).catch(() => {});
+    // (what the pretend ears hear next — into the microphone the page opens by itself)
+    await fake({ text: "What needs my attention today?" });
+    const yourTurn = await page
+      .waitForFunction(() => document.querySelector(".jf-opb")?.hasAttribute("data-opb-follow") && document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "listening", undefined, { timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+    // (its own answer — "On it…" — asks nothing, so the microphone can only have opened on "anything else?"; that
+    // line's sound was made ahead with the microphone's first use, long before here, so no new request shows it)
+    const onIt = saidOut.filter((t) => /^On it/.test(t)).pop() ?? "";
+    check("a build asked for out loud: its “On it…” is said, and asks nothing itself", onIt !== "" && !/\?/.test(saidOut.slice(saidOut.lastIndexOf(onIt)).join(" ")), saidOut.slice(-3));
+    check("…then it asks whether there is anything else, and the microphone opens by itself for the answer — “Your turn…”", yourTurn && /Your turn/.test(await words(page, `${ROOT} [data-opb-mic-title]`)), await words(page, `${ROOT} [data-opb-dock]`));
+    await shot(page, "16b-your-turn", 100);
+    const asksBefore = await page.locator(`${ROOT} [data-opb-task]`).filter({ has: page.locator(".opb-card-t", { hasText: "What needs my attention today" }) }).count();
+    const second = await page
+      .waitForFunction((n) => [...document.querySelectorAll(".jf-opb [data-opb-task]")].filter((c) => /What needs my attention today/.test(c.querySelector(".opb-card-t")?.textContent ?? "")).length > n, asksBefore, { timeout: 60_000 })
+      .then(() => true)
+      .catch(() => false);
+    // (nobody speaks from here on)
+    await fake({ text: "" });
+    check("…what is said into it is asked like any request, with no tap — beside the build still being made", second, await states(page));
+    await page.waitForFunction(() => !document.querySelector(".jf-opb")?.hasAttribute("data-opb-follow"), undefined, { timeout: 30_000 }).catch(() => {});
+    await settled(page, "Roof estimate at 9 Elm St", 90_000).catch(() => null);
+    await page.unroute("**/api/assistant/run");
+    await page.unroute("**/api/assistant/aerial/**");
+    await page.unroute("**/api/assistant/photo/**");
+    // The roof that landed asks who it is for: the microphone opens once more; nobody speaks (the pretend ears hear
+    // nothing now), and it closes without a word — no "Didn't catch that".
+    await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "off" && !document.querySelector(".jf-opb")?.hasAttribute("data-opb-follow"), undefined, { timeout: 60_000 }).catch(() => {});
+    check("a microphone it opened closes quietly when nobody speaks", (await page.locator(ROOT).getAttribute("data-opb-phase")) === "off" && !/Didn't catch/.test(await words(page, `${ROOT} [data-opb-dock]`)), await words(page, `${ROOT} [data-opb-dock]`));
+    await fake({ reset: true, pieceMs: 30 });
   } else console.log("skip talk (no QA_VOICE_WAV)");
 
   // ── said, not asked: a hello and a job with no job in it are answered at once, with no model ──

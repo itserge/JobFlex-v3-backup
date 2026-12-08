@@ -41,6 +41,14 @@ export function prepareClips(texts: readonly string[], speakUrl = "/api/assistan
   }
 }
 
+/** The voice changed (the Operator's own screen: one picked by ear): the sounds made ahead were the voice before's.
+ *  They are let go, and made again the next time the microphone comes on. */
+export function forgetClips(): void {
+  for (const url of clips.values()) URL.revokeObjectURL(url);
+  clips.clear();
+  asked.clear();
+}
+
 /** The sound of these exact words, when it was made ahead and is ready. */
 export function clipOf(text: string): string | null {
   return clips.get(text) ?? null;

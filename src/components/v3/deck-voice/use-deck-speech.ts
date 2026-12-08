@@ -490,6 +490,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   /** Snap: a tap ended it and its last piece is still being written down; that wait's limit; the pieces that came
    *  back with nothing in a row; and how the ears go off with the request (set once the recorder's own stop exists). */
   const snapEnd = React.useRef(false);
+  /** How long a take with nothing said in it is kept before it is given up (start's `idleMs`). */
+  const idleFor = React.useRef(IDLE_TAKE_MS);
   const snapTimer = React.useRef(0);
   const snapEmpty = React.useRef(0);
   const endSnapRef = React.useRef<() => void>(() => {});
@@ -1139,7 +1141,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         }
         // Nothing said in a long while: the take starts over (a long silence is never sent) — a single sentence's
         // listening (once) gives up instead.
-        if (!t.spoke && age > IDLE_TAKE_MS) {
+        if (!t.spoke && age > idleFor.current) {
           if (m.how === "once" || (m.how === "live" && h.current.snap && !livePending.current && !inFlight.current)) {
             stopRecording(false);
             off();
@@ -1276,8 +1278,10 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
 
   /** Start listening — once, free, hold or live (see the head of the file); `true` is free and `false` once. */
   const start = React.useCallback(
-    (how: boolean | HearHow) => {
+    (how: boolean | HearHow, opts?: { idleMs?: number }) => {
       const w: HearHow = how === true ? "free" : how === false ? "once" : how;
+      // (a microphone the page opened by itself — the board's follow-up — gives up sooner on nobody talking)
+      idleFor.current = opts?.idleMs && opts.idleMs > 0 ? opts.idleMs : IDLE_TAKE_MS;
       unlockVoice();
       window.clearTimeout(graceTimer.current);
       window.clearTimeout(restartTimer.current);

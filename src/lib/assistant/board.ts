@@ -647,3 +647,54 @@ export function tookWords(ms: number | null): string {
   if (ms < 60_000) return `${Math.round(ms / 100) / 10} s`;
   return `${Math.round(ms / 60_000)} min`;
 }
+
+// ── a conversation, not only a button (2026-12-07) ──────────────────────────
+// The owner: "would talk to me while it's doing something, asking for anything else". On the board the voice does
+// not stop at the answer: when what it just said leaves the next word to them, the microphone opens by itself for a
+// few seconds; while a build is still being made it asks whether there is anything else, and listens. The rules are
+// here, pure and checked; the screen's voice (operator-app/use-board-voice) only follows them.
+
+/** Said while a build is still being made, when the answer itself asked nothing. Made ahead, so they start at once. */
+export const ELSE_LINES = ["Anything else while I work on that?", "What else can I do in the meantime?", "Anything else while that runs?"] as const;
+/** Not asked again sooner than this. */
+export const ELSE_EVERY_MS = 60_000;
+/** A follow-up's microphone closes by itself after this long with nothing said — quietly. */
+export const FOLLOW_IDLE_MS = 7000;
+/** The voice follows up only on somebody who has been talking to it lately. */
+export const VOICE_ACTIVE_MS = 3 * 60_000;
+
+/** What was just said aloud leaves the next word to them: it asks, or it invites an answer ("Tell me their email
+ *  and I'll send it.", "Go on."). Only its last two sentences count — a question three sentences back was answered
+ *  by what came after it. */
+export function expectsAnswer(said: string): boolean {
+  const parts = said
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(/(?<=[.!?…])\s+/)
+    .filter(Boolean);
+  if (!parts.length) return false;
+  if (parts.slice(-2).some((p) => /\?["”')\]]*$/.test(p))) return true;
+  return /^(tell me|give me|which one|go on)\b/i.test(parts[parts.length - 1]);
+}
+
+export type AfterSaid = "listen" | "ask-else" | "rest";
+
+/** What the voice does when it has finished saying something and nothing else waits to be said.
+ *  · `rest` — nothing: they were not talking to it lately, the last time it listened by itself nobody spoke, or what
+ *    it said was a read-back (a change now waits on its own card: that yes is theirs to give with a tap or a new
+ *    request, never whatever the room says next into a microphone they did not open).
+ *  · `listen` — it asked, or invited an answer: the microphone opens for them.
+ *  · `ask-else` — a build is still being made and the answer asked nothing: it asks whether there is anything else. */
+export function afterSaid(i: { said: string; building: number; needsBefore: number; needsNow: number; voiceActive: boolean; quietBefore: boolean; askedElseAgoMs: number | null }): AfterSaid {
+  if (!i.voiceActive || i.quietBefore) return "rest";
+  if (i.needsNow > i.needsBefore) return "rest";
+  if (expectsAnswer(i.said)) return "listen";
+  if (i.building > 0 && (i.askedElseAgoMs === null || i.askedElseAgoMs >= ELSE_EVERY_MS)) return "ask-else";
+  return "rest";
+}
+
+/** The builds still being made (a change that runs behind: a roof, a deck) — a look-up that takes a second is not
+ *  something to keep them company through. */
+export function buildingNow(tasks: readonly Pick<BoardTask, "state" | "action">[]): number {
+  return tasks.filter((t) => t.state === "working" && t.action !== null && (t.action.status === "QUEUED" || t.action.status === "RUNNING")).length;
+}
