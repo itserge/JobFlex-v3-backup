@@ -58,6 +58,8 @@ export const UNIT_CENTS: Record<PaidService, Record<string, number>> = {
     // The AI desk (2026-10-13): a realtime minute on the mini model ≈ 3–5¢ (audio in
     // and out); a voice preview is a few seconds of gpt-4o-mini-tts.
     "realtime-minute": 4,
+    // The Operator's live ears (gpt-live-transcribe, $0.017 a minute of sound — OpenAI's price page, 2026-12-07).
+    "live-transcribe-minute": 1.7,
     "tts-preview": 1,
     // Deck Studio's voice (2026-10-22, was recorded at no price): one spoken
     // reply of gpt-4o-mini-tts, ~$0.015 an audio minute at list price; a reply

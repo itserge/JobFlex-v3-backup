@@ -8,6 +8,9 @@ import { tidySpokenAddress } from "@/lib/assistant/address";
  *  alone: one says yes to a read-back, the other ends a live conversation.) */
 export const MADE_UP = /^(thank you( (so much|very much))?|thanks( for watching)?|thank you for watching|you|hmm+|uh+|um+|please subscribe|subtitles by .*|\.+|♪+)[.!?\s]*$/i;
 
+/** Letters that aren't the Latin alphabet — an English word written in another script ("Президеншиал руф"). */
+export const OTHER_SCRIPT = /[\u0400-\u04FF\u0590-\u06FF\u0900-\u0DFF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+
 /** A finished piece of speech as the Operator should get it, or "" for room noise a model made words out of. */
 export function cleanHeard(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();

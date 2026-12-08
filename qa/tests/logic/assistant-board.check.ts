@@ -12,6 +12,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ELSE_EVERY_MS, ELSE_LINES, FOLLOW_IDLE_MS, afterSaid, boardFrom, buildingNow, cardText, countLine, expectsAnswer, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, showFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
 import { parsePrefs } from "../../../src/lib/assistant/prefs";
+import { DEFAULT_HEAR_MODEL, HEAR_SAMPLE_RATE, hearConfig, hearKeywords, hearSession } from "../../../src/lib/assistant/liveEars";
+import { MADE_UP, OTHER_SCRIPT, cleanHeard } from "../../../src/lib/assistant/heard";
 import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
 import { speechParts } from "../../../src/components/v3/deck-voice/use-deck-speech";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
@@ -360,6 +362,64 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   const screen = src("src/components/v3/operator-app/operator-board.tsx");
   check("the voices are in the open on the menu, and a tap keeps one and says a line in it", /data-opb-voices/.test(screen) && /\{VOICES\.map\(\(v\) => \(/.test(screen) && /void setOperatorSay\(\{ say: v \}\)\s+\.then\(\(\) => \{\s+forgetClips\(\);\s+voice\.preview\(VOICE_SAMPLE\);/.test(screen));
   check("…the other settings form does not lose it", /say: before\.say,/.test(src("src/actions/assistant.ts")));
+}
+
+// ── live listening (2026-12-08) ──
+// Owner, after his phone's own numbers ("it is very slow not instant" — a request left 2.4–3.6 s after his last word,
+// 1.0–1.9 s of that the write-down): "Live listening, OpenAI" on a one-click question. The microphone is streamed to
+// OpenAI's live transcription while he speaks, BESIDE the recorder; whatever the live ears cannot do, the piece is
+// written down the way before.
+{
+  // The pass.
+  const on = hearConfig({ OPENAI_API_KEY: "sk-test" });
+  check("on wherever the AI is set up, with OpenAI's live model, connecting where the key is made", on !== null && on.model === DEFAULT_HEAR_MODEL && on.base === "https://api.openai.com/v1" && on.socket === "wss://api.openai.com/v1/realtime?intent=transcription", on);
+  check("…off by one setting, and off with no key at all", hearConfig({ OPENAI_API_KEY: "sk-test", ASSISTANT_HEAR: "off" }) === null && hearConfig({}) === null);
+  const stand = hearConfig({ OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: "http://127.0.0.1:4721/v1/" });
+  check("…a stand's pretend service is never left for the real one: the connection follows the key", stand?.socket === "ws://127.0.0.1:4721/v1/realtime?intent=transcription" && stand.base === "http://127.0.0.1:4721/v1", stand);
+  check("…and both can be named", hearConfig({ OPENAI_API_KEY: "k", ASSISTANT_HEAR_MODEL: "other-model", ASSISTANT_HEAR_URL: "wss://example.test/x" })?.model === "other-model" && hearConfig({ OPENAI_API_KEY: "k", ASSISTANT_HEAR_URL: "wss://example.test/x" })?.socket === "wss://example.test/x");
+  const kw = hearKeywords(["Smith", "smith", " 202nd  St SE ", "a", "<b>GAF</b>", "x".repeat(51), "two\nlines", ...Array.from({ length: 150 }, (_, i) => `word ${i}`)]);
+  check("the company's words go as the live model takes them: each once, one line, no angle brackets, 2–50 characters, a hundred at most", kw[0] === "Smith" && kw[1] === "202nd St SE" && kw[2] === "b GAF /b" && kw[3] === "two lines" && kw.length === 100 && kw.every((w) => !/[<>\n]/.test(w) && w.length >= 2 && w.length <= 50), kw.slice(0, 6));
+  const full = hearSession({ model: DEFAULT_HEAR_MODEL }, "en", ["Smith"], false) as { type: string; audio: { input: { format?: { type: string; rate: number }; turn_detection?: unknown; transcription: { model: string; languages?: string[]; keywords?: string[] } } } };
+  check("the key is made for a session that can ONLY transcribe: 24 kHz PCM, the language, the words — and the page ends the turn (no turn detection asked)", full.type === "transcription" && full.audio.input.format?.rate === HEAR_SAMPLE_RATE && HEAR_SAMPLE_RATE === 24000 && full.audio.input.format.type === "audio/pcm" && full.audio.input.transcription.languages?.join() === "en" && full.audio.input.transcription.keywords?.join() === "Smith" && !("turn_detection" in full.audio.input), full);
+  const plain = hearSession({ model: DEFAULT_HEAR_MODEL }, "en", ["Smith"], true) as typeof full;
+  check("…asked the plainest way when that is not taken: the model alone", plain.type === "transcription" && JSON.stringify(plain.audio.input) === JSON.stringify({ transcription: { model: DEFAULT_HEAR_MODEL } }) && !("keywords" in (hearSession({ model: "m" }, "en", [], false) as typeof full).audio.input.transcription), plain);
+  const lib = src("src/lib/assistant/liveEars.ts");
+  check("…the company's key never reaches the page: the key handed over is made for it, short-lived", /realtime\/client_secrets/.test(lib) && /expires_after: \{ anchor: "created_at", seconds: HEAR_KEY_SECONDS \}/.test(lib) && /Authorization: `Bearer \$\{cfg\.key\}`/.test(lib) && /import "server-only";/.test(lib));
+
+  // Who may have one.
+  const route = src("src/app/api/assistant/hear/route.ts");
+  const order = (a: string, b: string) => route.indexOf(a) > 0 && route.indexOf(b) > route.indexOf(a);
+  check("a key is handed only to somebody signed in whom the Operator is open to — and whose own screen it is", /actorForSession\(\)/.test(route) && /refusal\(actor, "today", false\)/.test(route) && /if \(!\(await operatorAppFor\(userId\)\)\) return NextResponse\.json\(OFF, \{ status: 404 \}\)/.test(route) && order("operatorAppFor(userId)", "mintHear(") && order("actorForSession()", "mintHear("));
+  check("…from this site's own page, within the hour's allowance and the trial's — and what it hands over is not kept anywhere", /if \(!sameSite\(req\)\)/.test(route) && /rateLimitShared\(`assistant-live-ears:\$\{organizationId\}`/.test(route) && /takeTrialCap\(organizationId, "aiCalls"\)/.test(route) && /"Cache-Control": "no-store"/.test(route) && order("rateLimitShared(", "mintHear("));
+  check("…a key that could not be made costs the trial nothing, and the minutes streamed are noted for the cost page", /await trial\.refund\(\);/.test(route) && /notePaidCall\("openai", "live-transcribe-minute"/.test(route) && /"live-transcribe-minute": 1\.7/.test(src("src/lib/paidApiCosts.ts")));
+
+  // Beside the recorder, never instead of it.
+  const ears = src("src/components/v3/deck-voice/live-ears.ts");
+  const hook = src("src/components/v3/deck-voice/use-deck-speech.ts");
+  const words = hook.slice(hook.indexOf("const wordsOf = React.useCallback("), hook.indexOf("const livePassFor = React.useCallback("));
+  check("every piece is still recorded, and its words are the live ears' only when they are there in a moment", /const LIVE_HEDGE_MS = 350;/.test(hook) && /if \(!live\) return writeDown\(blob\);/.test(words) && /Promise\.race\(\[theirs, new Promise<null>\(\(r\) => window\.setTimeout\(\(\) => r\(null\), LIVE_HEDGE_MS\)\)\]\)/.test(words));
+  check("…late, not usable or not to be had: the recording is written down the way before — and whichever has words first is used", /const old = writeDown\(blob, quiet\);/.test(words) && /Promise\.race\(\[theirs\.then\(\(text\) => \(\{ live: text \}\)\), old\.then\(\(o\) => \(\{ old: o \}\)\)\]\)/.test(words) && (words.match(/return old;/g) ?? []).length === 2 && /quiet\.off = true;/.test(words));
+  check("…the live words are made ready as the server makes its own ready, and words in another script than the English asked for are not taken", /cleanHeard\(w\.text\)\.slice\(0, 600\)/.test(words) && /english && OTHER_SCRIPT\.test\(text\)/.test(words) && cleanHeard("Thank you.") === "" && MADE_UP.test("Thanks for watching!") && OTHER_SCRIPT.test("Президеншиал руф") && !OTHER_SCRIPT.test("Presidential roof at 12103 202nd St SE"));
+  check("…a write-down the live words beat says nothing afterwards — no error for a request that was heard", /if \(quiet\?\.off\) return \{ text: "", failed: false \};[\s\S]{0,120}lastHeardMs\.current = /.test(hook) && (hook.match(/if \(quiet\?\.off\) return \{ text: "", failed: false \};/g) ?? []).length === 2);
+  check("the live ears' turn ends exactly where the recorder's piece does — at the pause, and at the tap or the lift that ends it", /if \(m\.live\) t\.live = \{ words: m\.live\.take\(\), mark: m\.live\.mark \};\s+try \{\s+t\.recorder\.stop\(\);/.test(hook) && /if \(send && t && t\.recorder\.state !== "inactive"\) t\.live = \{ words: live\.take\(\), mark: live\.mark \};\s+live\.close\(send\);/.test(hook) && /void hearLive\(blob, t\.spoke, t\.live\);\s+else void transcribe\(blob, m\.how, t\.live\);/.test(hook));
+  check("…a take thrown away on silence is dropped by them too", /old\.send = false;\s+try \{\s+old\.recorder\.stop\(\);[\s\S]{0,160}m\.live\?\.clear\(\);/.test(hook));
+  check("they are opened only where a screen asks for them and listens for one request — the Operator's board; nobody else's microphone is streamed", /if \(h\.current\.liveEarsUrl && h\.current\.snap && \(m\.how === "live" \|\| m\.how === "hold"\)\) \{/.test(hook) && (hook.match(/openLiveEars\(/g) ?? []).length === 1);
+  const others = ["src/components/v3/assistant/conversation.tsx", "src/components/v3/assistant/operator-sheet.tsx", "src/components/v3/operator-app/use-operator-voice.ts", "src/components/v3/deck-voice/deck-voice.tsx"];
+  check("…and only the board asks: the conversation, the old sheet and Deck Studio listen the way they did", /liveEarsUrl: "\/api\/assistant\/hear",/.test(src("src/components/v3/operator-app/use-board-voice.ts")) && others.every((f) => !/liveEarsUrl/.test(src(f))), others);
+  check("they never throw and every wait has an end: a key not had, a connection that never opens or drops, a turn refused or never back — each answers null", /if \(!p\) return giveUp\(1\);/.test(ears) && /if \(!ready\) giveUp\(2\);/.test(ears) && /socket\.onclose = \(\) => giveUp\(ready \? 3 : 2\);/.test(ears) && /miss = 4;/.test(ears) && /miss = 5;\s+finish\(w, null\);\s+\}, LIVE_TAKE_MAX_MS\);/.test(ears) && /export const LIVE_TAKE_MAX_MS = 4000;/.test(ears) && /for \(const w of \[\.\.\.waiting\]\) finish\(w, null\);/.test(ears));
+  check("…the first words are not lost to the handshake: sound is kept while the connection comes up, then sent in order with the turn ends between", /pending\.push\(pcm\);/.test(ears) && /else pending\.push\("commit"\);/.test(ears) && /if \(p === "commit"\) send\(\{ type: "input_audio_buffer\.commit" \}\);\s+else append\(p\);/.test(ears));
+  check("…the session is said once more on connecting, and a refusal of that one message is let pass", /send\(\{ type: "session\.update", event_id: SESSION_EVENT, session: p\.session \}\)/.test(ears) && /if \(msg\.error && msg\.error\.event_id === SESSION_EVENT\) return;/.test(ears));
+  check("…the key goes with the connection itself, never in its address", /new WebSocket\(p\.url, \["realtime", `openai-insecure-api-key\.\$\{p\.key\}`\]\)/.test(ears) && !/[?&]key=|client_secret=/.test(ears));
+  check("three microphone openings in a row they could not be used on and they are left alone for the visit; a route that says they're off is not asked again", /const LIVE_STRIKES = 3;/.test(hook) && /if \(\+\+liveStrikes\.current >= LIVE_STRIKES\) liveOff\.current = true;/.test(hook) && /if \(res\.status === 404\) liveOff\.current = true;/.test(hook) && /if \(b\.ears\.worked\(\)\) \{\s+liveStrikes\.current = 0;/.test(hook));
+  check("…a kept key that is not taken is no strike: a new key for every opening from then on", /if \(b\.reused && \(mark === 1 \|\| mark === 2\)\) \{\s+liveKeep\.current = false;\s+livePass\.current = null;/.test(hook) && /if \(kept && liveKeep\.current && Date\.now\(\) - kept\.at < LIVE_PASS_MS\)/.test(hook));
+  check("words that come while they are said show on the screen, and the second recorder that wrote them down for the eye is let go", /if \(early && m\.captions\) \{\s+m\.captions\(\);\s+m\.captions = undefined;/.test(hook) && /ev\.onPartial\(text\.trim\(\), !waiting\.length\)/.test(ears));
+
+  // The phone's own numbers.
+  const kept = cleanClientTimes({ sentMs: 1050, heardMs: 280, answeredMs: 1500, voiceMs: 900, liveMs: 280, liveFail: 6, words: "never kept" });
+  check("the trace is told how long the live words took and what stood in their way — numbers only", kept?.liveMs === 280 && kept.liveFail === 6 && !("words" in kept) && !("liveFail" in (cleanClientTimes({ sentMs: 1, liveFail: "x" }) ?? {})) && !("liveFail" in (cleanClientTimes({ sentMs: 1, liveFail: 99 }) ?? {})) && !("liveMs" in (cleanClientTimes({ sentMs: 1 }) ?? {})), kept);
+  const glue = src("src/components/v3/operator-app/use-board-voice.ts");
+  check("…from the ears through the board to the request's own times", /liveMs: lastLiveMs\.current, liveFail: lastLiveFail\.current \}\);\s+lastLiveMs\.current = null;\s+lastLiveFail\.current = null;/.test(hook) && /liveMs: t\.liveMs \?\? null, liveFail: t\.liveFail \?\? null \};/.test(glue) && /liveMs: ears\?\.liveMs \?\? null, liveFail: ears\?\.liveFail \?\? null \}\),/.test(glue));
+  check("the live voice line stays off this screen, and so do the other vendor's ears: this only writes down what is said", !/useOperatorCall\(|streamEarsUrl/.test(glue));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

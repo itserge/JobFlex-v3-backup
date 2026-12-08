@@ -111,7 +111,7 @@ export function useBoardVoice({
    *  it the moment those words end. */
   const bridgeOn = useRef(false);
   /** The ears' own times for the request they are handing on, and the reply whose voice has not started yet. */
-  const handOn = useRef<{ sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; at: number; cutMs: number | null; pieces: number | null } | null>(null);
+  const handOn = useRef<{ sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; at: number; cutMs: number | null; pieces: number | null; liveMs: number | null; liveFail: number | null } | null>(null);
   const voiceMark = useRef<{ repliedAt: number; voiceAt: number; madeMs: number | null } | null>(null);
   // ── a conversation (the head of the file) ──
   const watchRef = useRef(watch);
@@ -178,7 +178,7 @@ export function useBoardVoice({
         // (a timed piece has no last word to count from: its wait is not told)
         // (and where the time went on the phone itself: the recorder handing its last piece over, the pieces this
         // request was written down in, the first part of the answer's sound being made)
-        times: () => ({ sentMs: ears && ears.ears !== "timed" ? ears.sinceVoiceMs : null, heardMs: ears?.heardMs ?? null, voiceMs: mark.voiceAt && mark.repliedAt ? Math.max(0, mark.voiceAt - mark.repliedAt) : null, cutMs: ears?.cutMs ?? null, pieces: ears?.pieces ?? null, madeMs: mark.madeMs }),
+        times: () => ({ sentMs: ears && ears.ears !== "timed" ? ears.sinceVoiceMs : null, heardMs: ears?.heardMs ?? null, voiceMs: mark.voiceAt && mark.repliedAt ? Math.max(0, mark.voiceAt - mark.repliedAt) : null, cutMs: ears?.cutMs ?? null, pieces: ears?.pieces ?? null, madeMs: mark.madeMs, liveMs: ears?.liveMs ?? null, liveFail: ears?.liveFail ?? null }),
         onEvent: (ev) => {
           // Only into silence: another answer may be being said.
           if (acked || mutedRef.current || busyRef.current || speakingRef.current || line.current.length || !wantsAck(ev, langRef.current)) return;
@@ -247,8 +247,11 @@ export function useBoardVoice({
     quick: earsFast,
     snap: true,
     holdWords: true,
+    // Live listening (2026-12-08, the owner's pick): the microphone is also streamed to OpenAI's live transcription
+    // while they speak, so the words are there at the pause; anything it cannot do, the way before does.
+    liveEarsUrl: "/api/assistant/hear",
     onHandOn: (t) => {
-      handOn.current = { sinceVoiceMs: t.sinceVoiceMs, heardMs: t.heardMs, ears: t.ears, at: Date.now(), cutMs: t.cutMs ?? null, pieces: t.pieces ?? null };
+      handOn.current = { sinceVoiceMs: t.sinceVoiceMs, heardMs: t.heardMs, ears: t.ears, at: Date.now(), cutMs: t.cutMs ?? null, pieces: t.pieces ?? null, liveMs: t.liveMs ?? null, liveFail: t.liveFail ?? null };
     },
     onVoiceMade: (ms) => {
       const m = voiceMark.current;

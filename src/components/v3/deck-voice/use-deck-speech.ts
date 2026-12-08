@@ -69,8 +69,9 @@
 
 import * as React from "react";
 import { holdMic } from "@/lib/micOwner";
-import { cleanHeard } from "@/lib/assistant/heard";
+import { OTHER_SCRIPT, cleanHeard } from "@/lib/assistant/heard";
 import { startHoldCaptions } from "./hold-captions";
+import { openLiveEars, type LiveEars, type LivePass, type LiveWords } from "./live-ears";
 import { openStreamEars, type StreamEars } from "./stream-ears";
 
 /** What another voice tool is told when this one is listening (lib/micOwner). */
@@ -328,6 +329,16 @@ const HOLD_RECORD_MAX_MS = 45_000;
 /** A take with no speech in it this long starts over (nothing is sent); where no level can be read, takes are this
  *  long and all of them go (the server sends back nothing for silence). */
 const IDLE_TAKE_MS = 15_000;
+/** THE LIVE EARS (live-ears; the Operator's phone board, 2026-12-08). Once the recorder has handed a piece over, its
+ *  live words are waited for this long before the piece is ALSO written down the way before — whichever has words
+ *  first is used. So a piece is never lost, and at the worst this much later than it was (ears that are known not
+ *  to work are not waited for at all). */
+const LIVE_HEDGE_MS = 350;
+/** A key for them is kept this long (it lives ten minutes — api/assistant/hear), and waited for this long. */
+const LIVE_PASS_MS = 8 * 60_000;
+const LIVE_PASS_WAIT_MS = 5000;
+/** This many microphone openings in a row they could not be used on, and they are off for the rest of the visit. */
+const LIVE_STRIKES = 3;
 const BLIND_TAKE_MS = 6_000;
 /** The level meter reads every this many ms; a meter that reads exactly nothing this long is not working. */
 const WATCH_MS = 50;
@@ -405,13 +416,18 @@ export interface SpeechHandlers {
    *  listening streams the microphone to them when the route says they're on (stream-ears): the words come back
    *  while they're said and the speech model says when a sentence is finished. Off, or failing, the server's ears. */
   streamEarsUrl?: string;
+  /** The Operator's phone board (2026-12-08; with `snap`): where to ask for the live ears' key (api/assistant/hear).
+   *  The microphone is then also streamed to OpenAI's live transcription while they speak (live-ears), BESIDE the
+   *  recorder: at the pause the words are already there, and the piece is not uploaded to be written down. Off (the
+   *  route says 404), refused, late or failing, the piece is written down the way before — never lost. */
+  liveEarsUrl?: string;
   /** Held, where the server writes it down: what is being said comes to onInterim while it is said (hold-captions).
    *  The Operator's own screen asks for it; without it a hold shows nothing until the finger lifts. */
   holdWords?: boolean;
   /** Server's ears: a request is being handed on — how long since their voice was last heard (null where no level
    *  could be read: the takes were timed), how long the last piece took to be written down, and whether the words
    *  sounded unfinished and were waited on (the admin's speed readout). */
-  onHandOn?: (t: { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean; cutMs?: number | null; pieces?: number }) => void;
+  onHandOn?: (t: { sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; rest: boolean; cutMs?: number | null; pieces?: number; liveMs?: number | null; liveFail?: number | null }) => void;
   /** A reply's sound started. */
   onVoiceStart?: () => void;
   /** A reply's sound, asked for in parts: how long its first part took to be made and fetched. */
@@ -421,7 +437,10 @@ export interface SpeechHandlers {
 /** Record mode: one recording, from the moment the meter says go to the pause after the speech in it. */
 /** `timed`: no level could be read for some of it, so it goes at the timed length whatever the meter noticed;
  *  `zero`: a meter was on it all along and read exactly nothing. */
-type Take = { recorder: MediaRecorder; chunks: Blob[]; send: boolean; spoke: boolean; timed: boolean; zero: boolean; voiceMs: number; quietMs: number; at: number; endAt?: number };
+type Take = { recorder: MediaRecorder; chunks: Blob[]; send: boolean; spoke: boolean; timed: boolean; zero: boolean; voiceMs: number; quietMs: number; at: number; endAt?: number; live?: LiveTake };
+/** A piece's words from the live ears (live-ears): on their way, and what went wrong with those ears if anything. */
+type LiveTake = { words: Promise<LiveWords | null>; mark: () => number | null };
+type Media = { stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; how: HearHow; captions?: () => void; live?: LiveEars };
 
 export function useDeckSpeech(handlers: SpeechHandlers) {
   const mode = React.useSyncExternalStore(noop, handlers.serverEarsAlways ? modeServerAlways : handlers.appleServerEars ? modeServerOnApple : modeNow, () => "none" as HearMode);
@@ -457,7 +476,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
   /** Live: a sentence was handed on — the ears rest until the reply has been said (or resume()). */
   const thinking = React.useRef(false);
   /** Record mode: the microphone, the take on it, the meter's nodes and its timer; and a microphone being opened. */
-  const media = React.useRef<{ stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; how: HearHow; captions?: () => void } | null>(null);
+  const media = React.useRef<Media | null>(null);
   const opening = React.useRef(false);
   /** Live: words heard and written down, not handed on yet; pieces still being written down; when the last piece
    *  came back; since when the words have stopped mid-sentence (0: they haven't); the wait before they go. */
@@ -476,9 +495,24 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
    *  was told to stop (an iPhone's writes its file out first), and how many pieces this request was written down in. */
   const lastCutMs = React.useRef<number | null>(null);
   const piecesHeard = React.useRef(0);
+  /** The live ears (live-ears, 2026-12-08): the key kept for the next microphone opening; whether they are off for
+   *  the visit; whether a key is kept at all (not once a kept one was not taken); the openings in a row they could
+   *  not be used on; the ears of the opening before (judged when the next one starts); and, for the phone's own
+   *  numbers, how long the last piece's live words took after its turn was ended (null: not theirs) and what stood
+   *  in their way (1–5 live-ears' own; 6 late — the write-down was first; 7 nothing usable in them; 8 off for the
+   *  visit; 9 no sound could be read; 10 a kept key was not taken). */
+  const livePass = React.useRef<{ at: number; pass: Promise<LivePass | null> } | null>(null);
+  const liveOff = React.useRef(false);
+  const liveKeep = React.useRef(true);
+  const liveStrikes = React.useRef(0);
+  const liveBefore = React.useRef<{ ears: LiveEars; reused: boolean } | null>(null);
+  const lastLiveMs = React.useRef<number | null>(null);
+  const lastLiveFail = React.useRef<number | null>(null);
   const handingOn = React.useCallback((rest = false) => {
     const timed = timedSince.current;
-    h.current.onHandOn?.({ sinceVoiceMs: !timed && lastVoiceAt.current ? Date.now() - lastVoiceAt.current : null, heardMs: lastHeardMs.current, ears: timed ? "timed" : "meter", rest, cutMs: lastCutMs.current, pieces: piecesHeard.current });
+    h.current.onHandOn?.({ sinceVoiceMs: !timed && lastVoiceAt.current ? Date.now() - lastVoiceAt.current : null, heardMs: lastHeardMs.current, ears: timed ? "timed" : "meter", rest, cutMs: lastCutMs.current, pieces: piecesHeard.current, liveMs: lastLiveMs.current, liveFail: lastLiveFail.current });
+    lastLiveMs.current = null;
+    lastLiveFail.current = null;
     // The next request is timed from its own last word, never from this one's (2026-11-13: after a turn the meter
     // could not read, the readout counted from the turn before — "sent after 22.7 s").
     lastVoiceAt.current = 0;
@@ -776,7 +810,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
    *  nothing worth sending was in it, live and free listen again. */
   const startRecordingRef = React.useRef<(() => Promise<void>) | null>(null);
   /** The server writes a take down: its words, or nothing (and whether that was a failure, already said). */
-  const writeDown = React.useCallback(async (blob: Blob): Promise<{ text: string; failed: boolean }> => {
+  /** (`quiet.off`, set while it is on its way: the live ears had the words first — its time and its failure are not told) */
+  const writeDown = React.useCallback(async (blob: Blob, quiet?: { off: boolean }): Promise<{ text: string; failed: boolean }> => {
     try {
       const form = new FormData();
       form.append("audio", blob, `voice.${/mp4|m4a|aac/.test(blob.type) ? "m4a" : /ogg/.test(blob.type) ? "ogg" : "webm"}`);
@@ -784,6 +819,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       const sent = performance.now();
       const res = await fetch(h.current.transcribeUrl ?? "/api/deck/voice/transcribe", { method: "POST", body: form });
       const body = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+      if (quiet?.off) return { text: "", failed: false };
       lastHeardMs.current = Math.round(performance.now() - sent);
       if (!res.ok) {
         h.current.onError(body.error ?? "Couldn't write that down.");
@@ -791,9 +827,104 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       }
       return { text: (body.text ?? "").trim(), failed: false };
     } catch {
+      if (quiet?.off) return { text: "", failed: false };
       h.current.onError("Couldn't reach the server to write that down.");
       return { text: "", failed: true };
     }
+  }, []);
+
+  /** A piece's words. With the live ears on it (live-ears) theirs, when they have them: made ready as the server
+   *  makes its own ready (lib/assistant/heard) — and words in another script than the English they were told to
+   *  hear are not taken (the server's ears have Whisper for that). Not there in a moment, nothing usable in them, or
+   *  not to be had: the recording is written down the way before, and while the live words are still on their way
+   *  whichever of the two has words first is used. */
+  const wordsOf = React.useCallback(
+    async (blob: Blob, live?: LiveTake): Promise<{ text: string; failed: boolean }> => {
+      if (!live) return writeDown(blob);
+      const english = (h.current.lang ?? "en-US").slice(0, 2).toLowerCase() === "en";
+      let back = false;
+      let ms: number | null = null;
+      let got = false;
+      const theirs = live.words
+        .catch(() => null)
+        .then((w) => {
+          back = true;
+          got = !!w;
+          ms = w ? w.ms : null;
+          const text = w ? cleanHeard(w.text).slice(0, 600) : "";
+          return text && !(english && OTHER_SCRIPT.test(text)) ? text : "";
+        });
+      const use = (text: string) => {
+        lastLiveMs.current = ms;
+        lastHeardMs.current = ms;
+        return { text, failed: false };
+      };
+      /** What stood in the live ears' way for this piece. */
+      const why = () => (got ? 7 : (live.mark() ?? 5));
+      const first = await Promise.race([theirs, new Promise<null>((r) => window.setTimeout(() => r(null), LIVE_HEDGE_MS))]);
+      if (first) return use(first);
+      const quiet = { off: false };
+      const old = writeDown(blob, quiet);
+      if (back) {
+        lastLiveFail.current = why();
+        return old;
+      }
+      const won = await Promise.race([theirs.then((text) => ({ live: text })), old.then((o) => ({ old: o }))]);
+      if ("live" in won && won.live) {
+        quiet.off = true;
+        return use(won.live);
+      }
+      lastLiveFail.current = "old" in won ? 6 : why();
+      return old;
+    },
+    [writeDown],
+  );
+
+  /** The live ears' key for a microphone opening: the one kept, or a new one asked for (never thrown — null). */
+  const livePassFor = React.useCallback((): { pass: Promise<LivePass | null>; reused: boolean } => {
+    const kept = livePass.current;
+    if (kept && liveKeep.current && Date.now() - kept.at < LIVE_PASS_MS) return { pass: kept.pass, reused: true };
+    const line = new AbortController();
+    const timer = window.setTimeout(() => line.abort(), LIVE_PASS_WAIT_MS);
+    const pass = fetch(h.current.liveEarsUrl ?? "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: (h.current.lang ?? "en-US").slice(0, 2).toLowerCase() }), signal: line.signal })
+      .then(async (res): Promise<LivePass | null> => {
+        // Not on here, or not for them: not asked again this visit.
+        if (res.status === 404) liveOff.current = true;
+        if (!res.ok) return null;
+        const j = (await res.json().catch(() => null)) as { key?: unknown; url?: unknown; session?: unknown } | null;
+        if (!j || typeof j.key !== "string" || !j.key || typeof j.url !== "string" || !/^wss?:\/\//.test(j.url)) return null;
+        return { key: j.key, url: j.url, session: j.session && typeof j.session === "object" ? (j.session as Record<string, unknown>) : null };
+      })
+      .catch(() => null)
+      .finally(() => window.clearTimeout(timer));
+    const entry = { at: Date.now(), pass };
+    livePass.current = entry;
+    // (a key that could not be had is not kept)
+    void pass.then((p) => {
+      if (!p && livePass.current === entry) livePass.current = null;
+    });
+    return { pass, reused: false };
+  }, []);
+  /** The live ears of the microphone opening before, now that they are done: used, and the count starts over; not
+   *  usable, and it is one more of LIVE_STRIKES — except a KEPT key that was not taken, which only means a new key
+   *  for every opening from now on. */
+  const judgeLive = React.useCallback(() => {
+    const b = liveBefore.current;
+    liveBefore.current = null;
+    if (!b) return;
+    if (b.ears.worked()) {
+      liveStrikes.current = 0;
+      return;
+    }
+    const mark = b.ears.mark();
+    if (mark === null) return;
+    if (b.reused && (mark === 1 || mark === 2)) {
+      liveKeep.current = false;
+      livePass.current = null;
+      lastLiveFail.current = 10;
+      return;
+    }
+    if (++liveStrikes.current >= LIVE_STRIKES) liveOff.current = true;
   }, []);
 
   /** Live on the server's ears: the request goes only when they're done — no piece still being written down, no
@@ -840,12 +971,12 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
 
   /** Live: a piece of what they said, written down while the microphone stays on; joined to the pieces before it. */
   const hearLive = React.useCallback(
-    async (blob: Blob, voiced: boolean) => {
+    async (blob: Blob, voiced: boolean, live?: LiveTake) => {
       inFlight.current++;
       if (voiced) inFlightVoiced.current++;
       piecesHeard.current++;
       setWriting(true);
-      const { text } = await writeDown(blob);
+      const { text } = await wordsOf(blob, live);
       inFlight.current = Math.max(0, inFlight.current - 1);
       if (voiced) inFlightVoiced.current = Math.max(0, inFlightVoiced.current - 1);
       if (!inFlight.current) setWriting(false);
@@ -873,13 +1004,13 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       }
       decideLive();
     },
-    [writeDown, decideLive, finishSnap],
+    [wordsOf, decideLive, finishSnap],
   );
 
   const transcribe = React.useCallback(
-    async (blob: Blob, how: HearHow) => {
+    async (blob: Blob, how: HearHow, live?: LiveTake) => {
       setMic("sending");
-      const { text, failed } = await writeDown(blob);
+      const { text, failed } = await wordsOf(blob, live);
       setMic((m) => (m === "sending" ? "off" : m));
       const w = want.current;
       if (text) {
@@ -893,7 +1024,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       if (how === "hold" && !failed) h.current.onNothing?.();
       if ((w === "live" || w === "free") && !talking.current && !thinking.current && !media.current) void startRecordingRef.current?.();
     },
-    [writeDown, handingOn],
+    [wordsOf, handingOn],
   );
 
   /** Record mode: the microphone off — the take on it sent to be written down, or thrown away. */
@@ -913,6 +1044,15 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     }
     const close = () => m.stream.getTracks().forEach((t) => t.stop());
     const t = m.take;
+    const live = m.live;
+    if (live) {
+      // The live ears: the last piece's turn is ended with the recorder's, and they close once its words are back.
+      if (send && t && t.recorder.state !== "inactive") t.live = { words: live.take(), mark: live.mark };
+      live.close(send);
+      const seconds = live.seconds();
+      // (how long they streamed, for the cost page)
+      if (seconds > 0 && h.current.liveEarsUrl) void fetch(h.current.liveEarsUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ended: seconds }), keepalive: true }).catch(() => undefined);
+    }
     if (t && t.recorder.state !== "inactive") {
       t.send = send;
       t.endAt = performance.now();
@@ -987,7 +1127,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((x) => MediaRecorder.isTypeSupported?.(x)) ?? "";
     // (`how` is the microphone's own from here on, and may change while it is open: a touch that began as a hold and
     //  lifted as a tap goes on as live listening on the SAME microphone — see start)
-    const m: { stream: MediaStream; take: Take | null; nodes: AudioNode[]; watch: number; how: HearHow; captions?: () => void } = { stream, take: null, nodes, watch: 0, how };
+    const m: Media = { stream, take: null, nodes, watch: 0, how };
     media.current = m;
 
     // The meter's state: the last three seconds of levels, and whether a level can be read right now (`blind`: not
@@ -1009,6 +1149,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         } catch {
           /* stopped */
         }
+        // (the live ears drop what they heard of it too)
+        m.live?.clear();
       }
       const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
       const t: Take = { recorder, chunks: [], send: false, spoke: false, timed: blind, zero: !!meter.analyser, voiceMs: 0, quietMs: 0, at: performance.now() };
@@ -1031,8 +1173,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         const blob = new Blob(t.chunks, { type: recorder.mimeType || type || "audio/mp4" });
         if (t.endAt) lastCutMs.current = Math.round(performance.now() - t.endAt);
         if (t.timed && !t.spoke) timedSince.current = true;
-        if (m.how === "live") void hearLive(blob, t.spoke);
-        else void transcribe(blob, m.how);
+        if (m.how === "live") void hearLive(blob, t.spoke, t.live);
+        else void transcribe(blob, m.how, t.live);
       };
       m.take = t;
       setVoiced(false);
@@ -1046,6 +1188,8 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
       m.take = null;
       t.send = true;
       t.endAt = performance.now();
+      // The live ears' turn ends where the recorder's piece does: its words are final in a moment.
+      if (m.live) t.live = { words: m.live.take(), mark: m.live.mark };
       try {
         t.recorder.stop();
       } catch {
@@ -1055,6 +1199,29 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
     };
 
     begin();
+    // THE LIVE EARS, beside the recorder (live-ears): the Operator's phone board, a request said out loud. Their key
+    // may still be on its way — the sound is kept for it. Whatever they cannot do, the recorder's piece is written
+    // down the way before (wordsOf).
+    if (h.current.liveEarsUrl && h.current.snap && (m.how === "live" || m.how === "hold")) {
+      judgeLive();
+      if (liveOff.current) lastLiveFail.current = 8;
+      else if (!ctx || ctx.state !== "running") lastLiveFail.current = 9;
+      else {
+        const { pass, reused } = livePassFor();
+        m.live = openLiveEars(pass, stream, ctx, {
+          onPartial: (words, early) => {
+            if (media.current !== m) return;
+            // They come while it is said: the second recorder that had the words written down for the eye is let go.
+            if (early && m.captions) {
+              m.captions();
+              m.captions = undefined;
+            }
+            if (!m.captions) h.current.onInterim(`${livePending.current} ${words}`.replace(/\s+/g, " ").trim());
+          },
+        });
+        liveBefore.current = { ears: m.live, reused };
+      }
+    }
     if ((m.how === "hold" && h.current.holdWords) || (m.how === "live" && h.current.snap)) {
       m.captions = startHoldCaptions(stream, {
         url: h.current.transcribeUrl ?? "/api/deck/voice/transcribe",
@@ -1154,7 +1321,7 @@ export function useDeckSpeech(handlers: SpeechHandlers) {
         else stopRecording(true);
       }
     }, WATCH_MS);
-  }, [stopRecording, off, transcribe, hearLive, finishSnap]);
+  }, [stopRecording, off, transcribe, hearLive, finishSnap, livePassFor, judgeLive]);
   React.useEffect(() => {
     startRecordingRef.current = startRecording;
   }, [startRecording]);

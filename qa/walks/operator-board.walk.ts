@@ -21,7 +21,7 @@
 // 48 kHz mono WAV for the fake microphone). The Operator's conversation cleared first. QA_WALK_SHOTS = a folder for
 // the pictures.
 import path from "node:path";
-import { chromium, type Page } from "@playwright/test";
+import { chromium, type Page, type Request } from "@playwright/test";
 import { baseUrl } from "../lib/env";
 import { authFile, signInRole } from "../lib/roles";
 
@@ -121,6 +121,52 @@ async function main() {
   if (!r.ok) throw new Error(`sign in: ${r.note}`);
   const ctx = await browser.newContext({ ...PHONE, storageState: authFile("owner"), permissions: ["microphone"] });
   const page = watch(await ctx.newPage());
+  // THE LIVE EARS (2026-12-08): the connection the board opens to the live transcription service while somebody
+  // speaks is played here — the page's own code runs against it, nothing leaves the machine. `mode` is what the
+  // service does: refuses the connection (all through the walk, until the live steps: every request is then heard
+  // the way before); hears (the words come while they are said, final when the page ends the turn — the text
+  // set, once — then nobody speaks); goes mute (connected, a turn never comes back); or drops in
+  // the middle of a sentence.
+  const live = { mode: "refuse" as "refuse" | "hear" | "mute" | "drop", text: "", opened: 0, said: 0, sound: 0, commits: 0 };
+  await page.routeWebSocket(/\/realtime\?intent=transcription/, (ws) => {
+    live.opened++;
+    const mode = live.mode;
+    if (mode === "refuse") {
+      // (a close code a page may be given: 1000, or 3000–4999 — any other is not carried out)
+      void ws.close({ code: 4001, reason: "refused by the walk" });
+      return;
+    }
+    const tell = (o: unknown) => ws.send(JSON.stringify(o));
+    tell({ type: "session.created" });
+    let items = 0;
+    let got = 0;
+    ws.onMessage((raw) => {
+      let m: { type?: string };
+      try {
+        m = JSON.parse(String(raw)) as { type?: string };
+      } catch {
+        return;
+      }
+      if (m.type === "session.update") {
+        live.said++;
+        tell({ type: "session.updated" });
+      } else if (m.type === "input_audio_buffer.append") {
+        live.sound++;
+        got++;
+        if (mode === "drop" && got === 4) void ws.close({ code: 4002, reason: "dropped by the walk" });
+        // (the first words, while they are still being said)
+        else if (mode === "hear" && got === 2 && items === 0 && live.text) tell({ type: "conversation.item.input_audio_transcription.delta", item_id: "live_1", delta: live.text.split(" ").slice(0, 2).join(" ") });
+      } else if (m.type === "input_audio_buffer.commit") {
+        live.commits++;
+        if (mode !== "hear") return;
+        const item = `live_${++items}`;
+        tell({ type: "input_audio_buffer.committed", item_id: item });
+        tell({ type: "conversation.item.input_audio_transcription.completed", item_id: item, transcript: live.text });
+        // (said once: the microphone the page opens by itself after the answer hears nobody)
+        live.text = "";
+      }
+    });
+  });
   const t0 = Date.now();
   await page.goto(`${BASE}/operator`, NAV);
   await page.locator(`${ROOT} [data-opb-mic]`).waitFor({ timeout: 180_000 });
@@ -550,6 +596,25 @@ async function main() {
   await page.waitForTimeout(600);
   check("…a slide off cancels: nothing was asked", (await page.locator(ROOT).getAttribute("data-opb-phase")) === "off" && (await page.locator(`${ROOT} [data-opb-task]`).count()) === cardsBefore, await words(page, `${ROOT} [data-opb-dock]`));
   if (WAV) {
+    /** The exchange is over: the answer has been said, and the microphone it may have opened for theirs has closed
+     *  again — nothing listens or speaks for a good two seconds. */
+    const atRest = () =>
+      page
+        .waitForFunction(
+          () => {
+            const w = window as unknown as { __opbRestAt?: number };
+            const el = document.querySelector(".jf-opb");
+            if (!(el?.getAttribute("data-opb-phase") === "off" && !el.hasAttribute("data-opb-follow"))) {
+              w.__opbRestAt = 0;
+              return false;
+            }
+            if (!w.__opbRestAt) w.__opbRestAt = Date.now();
+            return Date.now() - w.__opbRestAt > 2500;
+          },
+          undefined,
+          { timeout: 90_000, polling: 100 },
+        )
+        .catch(() => {});
     // (how the answer's sound is asked for, all through the spoken requests below)
     const speaks: string[] = [];
     /** Every line whose sound was asked for as a file (said now, or made ahead to be said at once). */
@@ -610,6 +675,8 @@ async function main() {
     const client = sent ? ((JSON.parse(sent.postData() ?? "{}") as { client?: Record<string, unknown> }).client ?? null) : null;
     check("the page tells the server its own times for the request — numbers only", client !== null && typeof client.answeredMs === "number" && Object.values(client).every((v) => v === null || typeof v === "number"), client);
     check("…and where the time went on the phone itself: the recorder's hand-over, the pieces, the first part of the sound", client !== null && typeof client.cutMs === "number" && typeof client.pieces === "number" && client.pieces >= 1 && typeof client.madeMs === "number", client);
+    // (the live connection is refused all through these requests: each was written down the way before)
+    check("…and that the live ears were not to be had for it, as a number — the request was heard all the same", client !== null && (client.liveFail === 2 || client.liveFail === 8) && client.liveMs === null, client);
 
     // A CONVERSATION (2026-12-07, the owner: "would talk to me while it's doing something, asking for anything
     // else"). A roof asked for out loud: while it is being made the Operator asks whether there is anything else,
@@ -653,8 +720,84 @@ async function main() {
     await page.unroute("**/api/assistant/photo/**");
     // The roof that landed asks who it is for: the microphone opens once more; nobody speaks (the pretend ears hear
     // nothing now), and it closes without a word — no "Didn't catch that".
-    await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "off" && !document.querySelector(".jf-opb")?.hasAttribute("data-opb-follow"), undefined, { timeout: 60_000 }).catch(() => {});
+    // (at rest for good: the roof's own words have been said, and the microphone they opened has closed again)
+    await atRest();
     check("a microphone it opened closes quietly when nobody speaks", (await page.locator(ROOT).getAttribute("data-opb-phase")) === "off" && !/Didn't catch/.test(await words(page, `${ROOT} [data-opb-dock]`)), await words(page, `${ROOT} [data-opb-dock]`));
+
+    // LIVE LISTENING (2026-12-08, the owner's pick on a one-click question: "Live listening, OpenAI" — his phone's
+    // own numbers had a request leave 2.4–3.6 s after his last word, 1.0–1.9 s of it the write-down). The microphone
+    // is streamed to the live transcription service WHILE he speaks, beside the recorder; at the pause the page only
+    // ends the turn and the words are there. Whatever the live connection cannot do, the way before does.
+    check("with the live connection refused, every request above was still heard — and after three microphone openings in a row it could not be used on, it was left alone for the visit", live.opened >= 3 && live.opened <= 6 && live.commits === 0, live);
+    const clientOf = async (asked: Promise<Request | null>) => {
+      const sent = await asked;
+      return sent ? ((JSON.parse(sent.postData() ?? "{}") as { client?: Record<string, unknown> }).client ?? null) : null;
+    };
+    const tellsItsTimes = () => page.waitForRequest((r) => r.url().includes("/api/assistant/turn") && r.method() === "POST" && /"trace"/.test(r.postData() ?? "") && /"client"/.test(r.postData() ?? ""), { timeout: 60_000 }).catch(() => null);
+    const keysMade = async () => ((await (await fetch(`${FAKE}/__fake/realtime`)).json()) as { sessions: Array<{ type?: string; audio?: { input?: { turn_detection?: unknown; format?: { rate?: number }; transcription?: { model?: string; languages?: string[] } } } }> }).sessions;
+    // (a new visit: the page asks for the live ears again)
+    await page.reload(NAV);
+    await mic.waitFor({ timeout: 120_000 });
+    await page.waitForLoadState("networkidle", { timeout: 60_000 }).catch(() => {});
+    await fetch(`${FAKE}/__fake/realtime`, { method: "POST", body: JSON.stringify({ reset: true }) });
+    Object.assign(live, { mode: "hear", text: "Who still owes me money?", opened: 0, said: 0, sound: 0, commits: 0 });
+    // (the old ears hear NOTHING from here on: words can only come from the live connection)
+    await fake({ reset: true, text: "", pieceMs: 30 });
+    let toldLive = tellsItsTimes();
+    await mic.click();
+    const whileSaid = await page
+      .waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "listening" && /Who still/.test(document.querySelector(".jf-opb [data-opb-dock]")?.textContent ?? ""), undefined, { timeout: 20_000 })
+      .then(() => true)
+      .catch(() => false);
+    check("live listening: the words show while they are still being said", whileSaid, await words(page, `${ROOT} [data-opb-dock]`));
+    await shot(page, "16c-live-words", 0);
+    const liveCard = await settled(page, "Who still owes me money", 90_000).catch(() => null);
+    check("…and when the voice stops they are the request — from the live connection, while the old ears hear nothing", liveCard !== null && (await liveCard.getAttribute("data-state")) === "done", await states(page));
+    let liveTimes = await clientOf(toldLive);
+    check("…the page says so in its own times: how long the live words took after the turn was ended, and nothing in their way", liveTimes !== null && typeof liveTimes.liveMs === "number" && liveTimes.liveMs < 2000 && liveTimes.liveFail === null && liveTimes.heardMs === liveTimes.liveMs, liveTimes);
+    check("…the session is said once more on connecting, the sound goes while it is spoken, and the page ends the turn itself", live.opened >= 1 && live.said === live.opened && live.sound > 3 && live.commits >= 1, live);
+    let keys = await keysMade();
+    const keyFor = keys[keys.length - 1];
+    check("…with a key JobFlex made for a session that can only transcribe — 24 kHz, English, no turn detection", keys.length === 1 && keyFor?.type === "transcription" && keyFor.audio?.input?.transcription?.model === "gpt-live-transcribe" && keyFor.audio.input.format?.rate === 24000 && keyFor.audio.input.transcription.languages?.join() === "en" && !("turn_detection" in (keyFor.audio.input ?? {})), keyFor);
+    // (its answer asks what they need, so the microphone opens by itself; nobody speaks, and it closes again)
+    await atRest();
+    check("…asked once", (await page.locator(`${ROOT} [data-opb-cards] [data-opb-task]`).filter({ has: page.locator(".opb-card-t", { hasText: "Who still owes me money" }) }).count()) === 1, await states(page));
+    // Held and let go: the lift ends the turn.
+    live.text = "What is on the schedule tomorrow?";
+    // (each request's own times are waited for before the next is said: they are told a few seconds after its answer)
+    toldLive = tellsItsTimes();
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.waitForFunction(() => document.querySelector(".jf-opb")?.getAttribute("data-opb-phase") === "listening" && document.querySelector(".jf-opb")?.hasAttribute("data-opb-voiced"), undefined, { timeout: 20_000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    const heldCard = await settled(page, "What is on the schedule tomorrow", 90_000).catch(() => null);
+    keys = await keysMade();
+    liveTimes = await clientOf(toldLive);
+    check("held and let go: the lift ends the turn, and the words are the live ones too — on the key kept from the tap before", heldCard !== null && live.opened >= 2 && keys.length === 1 && liveTimes !== null && typeof liveTimes.liveMs === "number" && liveTimes.liveFail === null, { live, keys: keys.length, liveTimes, cards: await states(page) });
+    // A connection that goes quiet: the piece is written down the way before a moment later.
+    await atRest();
+    live.mode = "mute";
+    await fake({ reset: true, text: "Did anyone call while I was out?", pieceMs: 30 });
+    toldLive = tellsItsTimes();
+    await mic.click();
+    const muteCard = await settled(page, "Did anyone call while I was out", 90_000).catch(() => null);
+    // (nobody speaks from here on)
+    await fake({ text: "" });
+    liveTimes = await clientOf(toldLive);
+    check("a live connection that goes quiet costs the request nothing: the piece is written down the way before, a moment later", muteCard !== null && liveTimes !== null && liveTimes.liveFail === 6 && liveTimes.liveMs === null && typeof liveTimes.heardMs === "number", liveTimes ?? (await states(page)));
+    // …and one that drops in the middle of a sentence.
+    await atRest();
+    live.mode = "drop";
+    await fake({ reset: true, text: "How many jobs are open right now?", pieceMs: 30 });
+    toldLive = tellsItsTimes();
+    await mic.click();
+    const dropCard = await settled(page, "How many jobs are open right now", 90_000).catch(() => null);
+    await fake({ text: "" });
+    liveTimes = await clientOf(toldLive);
+    check("…and one that drops in the middle of a sentence: the same, with no wait at all", dropCard !== null && liveTimes !== null && liveTimes.liveFail === 3 && liveTimes.liveMs === null, liveTimes ?? (await states(page)));
+    await atRest();
+    live.mode = "refuse";
     await fake({ reset: true, pieceMs: 30 });
   } else console.log("skip talk (no QA_VOICE_WAV)");
 
