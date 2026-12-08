@@ -206,6 +206,8 @@ export async function setAssistantPrefs(raw: unknown): Promise<AssistantPhoneVie
     voice: before.voice,
     route: before.route,
     tools: before.tools,
+    // …and the voice picked on the Operator's own screen (setOperatorSay).
+    say: before.say,
   });
   if (input.briefing.on && (!before.briefing.on || before.briefing.time !== input.briefing.time)) {
     const now = new Date();
@@ -215,6 +217,20 @@ export async function setAssistantPrefs(raw: unknown): Promise<AssistantPhoneVie
     }
   }
   return loadAssistantPhone();
+}
+
+/** The voice the Operator speaks to this person in (2026-12-07, the owner: "make nice voice"): picked by ear on the
+ *  Operator's own screen, one of the desk's voices; null goes back to the shop's desk voice. Their own setting. */
+export async function setOperatorSay(raw: unknown): Promise<{ say: string | null }> {
+  const { VOICES } = await import("@/lib/aiDesk/shared");
+  const input = z.object({ say: z.enum(VOICES).nullable() }).parse(raw);
+  const actor = await actorForSession();
+  const { requireOperator } = await import("@/lib/assistant/actor");
+  await requireOperator(actor);
+  const { readPrefs, writePrefs } = await import("@/lib/assistant/prefs");
+  const before = await readPrefs(actor.organizationId, actor.userId);
+  await writePrefs(actor.organizationId, actor.userId, { ...before, say: input.say });
+  return { say: input.say };
 }
 
 /** Set (or change) the 4-digit PIN that money actions ask for with the yes (2026-11-05). */

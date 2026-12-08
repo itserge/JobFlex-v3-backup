@@ -10,7 +10,8 @@
 import "../_lib/_server-only";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { boardFrom, cardText, countLine, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, showFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
+import { ELSE_EVERY_MS, ELSE_LINES, FOLLOW_IDLE_MS, afterSaid, boardFrom, buildingNow, cardText, countLine, expectsAnswer, firstLine, isAnswerLine, isTapLine, kindOf, nextFor, opensFor, showFor, titleOf, tookWords, TRY_SAYING } from "../../../src/lib/assistant/board";
+import { parsePrefs } from "../../../src/lib/assistant/prefs";
 import { cleanClientTimes } from "../../../src/lib/assistant/traceShape";
 import { speechParts } from "../../../src/components/v3/deck-voice/use-deck-speech";
 import { metaOf, packMeta, type AssistantFeed, type FeedAction, type FeedMessage, type WorkItem } from "../../../src/lib/assistant/shared";
@@ -306,6 +307,59 @@ const feedOf = (messages: FeedMessage[], awaiting: FeedAction | null = null): As
   check("what is put away is kept on this device by the request's id, for two days, and read only once the page is awake", /const AWAY_KEEP_MS = 2 \* 24 \* 3_600_000;/.test(screen) && /const id = setTimeout\(\(\) => setAway\(readAway\(\)\), 0\);/.test(screen));
   check("one touch tidies the board, and the same can be done without a slide from a card's own sheet", /data-opb-tidy/.test(screen) && /Clear \{finished\.length\} finished/.test(screen) && /data-opb-away/.test(screen) && /Clear from the board/.test(screen));
   check("still no pause: a slide never stops a request", !/pause/i.test(slide) && !/pause/i.test(put));
+}
+
+// ── somebody to talk to (2026-12-07) ──
+// Owner: "also make nice voice and that would talk to me while its doing something asking for anything else and can
+// talk to me on other subjects besides job flex, recommend if i ask, make smart."
+{
+  // What was just said leaves the next word to them.
+  check("a question at the end expects an answer", expectsAnswer("Cedar lasts longer outside. Want me to price it in cedar too?"));
+  check("…so does an invitation to say something, and a sentence they were asked to finish", expectsAnswer('Built "12 ft × 16 ft deck" for Mark Johnson: $11,989.09. Tell me Mark\'s email and I\'ll send it.') && expectsAnswer("Go on."));
+  check("…a plain answer does not, nor a question three sentences back", !expectsAnswer("Nothing's waiting on you today.") && !expectsAnswer("Which one? I found two. The first is in Tacoma. The second is in Kent."));
+  check("…and nothing said expects nothing", !expectsAnswer("") && !expectsAnswer("   "));
+
+  const base = { said: "Nothing's waiting on you today.", building: 0, needsBefore: 0, needsNow: 0, voiceActive: true, quietBefore: false, askedElseAgoMs: null };
+  check("it asked: the microphone opens for them", afterSaid({ ...base, said: "Who is it for?" }) === "listen");
+  check("a plain answer with nothing being made: it rests", afterSaid(base) === "rest");
+  check("a build still being made and the answer asked nothing: it asks whether there is anything else", afterSaid({ ...base, said: "On it — measuring the roof from the air. You'll see the price here in about half a minute.", building: 1 }) === "ask-else");
+  check("…once, not after every answer while that build runs", afterSaid({ ...base, building: 1, askedElseAgoMs: 20_000 }) === "rest" && afterSaid({ ...base, building: 1, askedElseAgoMs: ELSE_EVERY_MS }) === "ask-else");
+  check("…and what it then asks opens the microphone", ELSE_LINES.every((l) => afterSaid({ ...base, said: l, building: 1, askedElseAgoMs: 100 }) === "listen"));
+  check("a read-back is never followed up on: that yes is theirs to give, not the room's", afterSaid({ ...base, said: "Send the Smith proposal to John Smith?", needsBefore: 0, needsNow: 1 }) === "rest");
+  check("nobody was talking to it: it does not open a microphone on its own", afterSaid({ ...base, said: "Who is it for?", voiceActive: false }) === "rest");
+  check("it listened and nobody spoke: it does not try again until they do", afterSaid({ ...base, said: "Who is it for?", quietBefore: true }) === "rest" && afterSaid({ ...base, building: 1, quietBefore: true }) === "rest");
+  check("a follow-up's microphone gives up in seconds, not the quarter minute a tap gets", FOLLOW_IDLE_MS >= 5000 && FOLLOW_IDLE_MS <= 9000);
+
+  const t = (state: string, status: string | null) => ({ state, action: status ? action("build_roof", status as FeedAction["status"]) : null }) as Parameters<typeof buildingNow>[0][number];
+  check("what is 'being made' is a build that runs behind — not a look-up that takes a second, not a build that is over", buildingNow([t("working", "RUNNING"), t("working", "QUEUED"), t("working", null), t("done", "DONE"), t("needs", "AWAITING")]) === 2);
+
+  // The voice follows those rules, and only those.
+  const voice = src("src/components/v3/operator-app/use-board-voice.ts");
+  const ears = src("src/components/v3/deck-voice/use-deck-speech.ts");
+  const end = voice.slice(voice.indexOf("// Everything has been said."), voice.indexOf("// The microphone it opened closed again"));
+  check("the voice asks the rules when everything has been said — never while it is muted, they talk, the page is hidden or they type", /const what = afterSaid\(\{ said, building: w\.building, needsBefore: needsSeen\.current, needsNow: w\.needs, voiceActive: [^}]+\}\);/.test(end) && /if \(!said \|\| mutedRef\.current \|\| busyRef\.current \|\| !canFollow\.current\) return;/.test(end) && /document\.visibilityState !== "visible"/.test(end) && /INPUT\|TEXTAREA\|SELECT/.test(end));
+  check("…a 'One sec.' is not something to follow up on: only what was told", /lastSaid\.current = t;/.test(voice.slice(voice.indexOf("const tell = useCallback"), voice.indexOf("/** A voice tried by ear"))) && !/lastSaid\.current = ack/.test(voice.slice(voice.indexOf("const talkTurn"), voice.indexOf("// The ears' way of listening never changes"))));
+  check("…the microphone it opens is a tap's, with the shorter give-up", /beginRef\.current\("tap", \{ idleMs: FOLLOW_IDLE_MS \}\);/.test(end) && /speech\.start\(mode === "hold" \? "hold" : tapWay\(\), opts\);/.test(voice) && /idleFor\.current = opts\?\.idleMs && opts\.idleMs > 0 \? opts\.idleMs : IDLE_TAKE_MS;/.test(ears) && /if \(!t\.spoke && age > idleFor\.current\) \{/.test(ears));
+  check("…it closes without a word, and is theirs the moment they touch the button", /if \(follow\.current\) return;\s+setNote\(\{ text: "Didn't catch that/.test(voice) && (voice.match(/follow\.current = false;\s+quietBefore\.current = false;/g) ?? []).length === 2 && /quietBefore\.current = false;\s+follow\.current = false;\s+needsSeen\.current = watchRef\.current\(\)\.needs;/.test(voice));
+  check("…and only where the server writes it down (the browser's own recogniser complains about a silence)", /canFollow\.current = speech\.mode === "record";/.test(voice));
+  check("the screen says whose turn it is", /voice\.followUp \? "Your turn…" : "Listening…"/.test(src("src/components/v3/operator-app/operator-board.tsx")));
+
+  // Other subjects and a recommendation: the rules, on the board only.
+  const engine = src("src/lib/assistant/engine.ts");
+  const rules = engine.slice(engine.indexOf("export const COMPANION_RULES"), engine.indexOf("/** The prompt for a turn:"));
+  check("on its own screen it answers other subjects itself, with no tool — and their business still comes only from the tools", /OTHER SUBJECTS/.test(rules) && /never call a tool or ask for more tools for it/.test(rules) && /still comes only from the tools/.test(rules) && /no live news, weather or store prices/.test(rules) && /licensed professional/.test(rules));
+  check("…asked what it thinks, it picks one and says why", /RECOMMEND/.test(rules) && /ONE clear pick/.test(rules) && /Never answer 'it depends' alone/.test(rules));
+  check("…it offers the next step as a question, and leaves 'anything else?' to the screen", /KEEP IT A CONVERSATION/.test(rules) && /Never ask 'anything else\?'/.test(rules));
+  check("only requests asked on the board are told so, after the rules everyone shares", /companion \? COMPANION_RULES : "",\s+fast \? `THIS CONVERSATION/.test(engine) && /: null, boardNote, many\);/.test(engine) && (engine.match(/COMPANION_RULES/g) ?? []).length === 2);
+
+  // Its voice, picked by ear.
+  const speak = src("src/app/api/assistant/speak/route.ts");
+  check("a picked voice is one of the desk's, kept with the person's own settings", parsePrefs(JSON.stringify({ say: "coral" })).say === "coral" && parsePrefs(JSON.stringify({ say: "robot" })).say === null && parsePrefs("{}").say === null);
+  check("…it speaks in the one they picked, else the shop's desk voice as before — and a voice can be heard before it is kept", /const voice = tryVoice \?\? prefs\?\.say \?\? \(desk\?\.voice && \(VOICES as readonly string\[\]\)\.includes\(desk\.voice\) \? desk\.voice : "marin"\);/.test(speak) && /\(VOICES as readonly string\[\]\)\.includes\(body\.voice\) \? body\.voice : null/.test(speak));
+  check("…warmer on the Operator's own screen only: everyone else hears what they did", /instructions: own \? HOW_WARM : HOW/.test(speak) && /operatorAppFor\(actor\.userId\)\.catch\(\(\) => false\)/.test(speak));
+  const screen = src("src/components/v3/operator-app/operator-board.tsx");
+  check("the voices are in the open on the menu, and a tap keeps one and says a line in it", /data-opb-voices/.test(screen) && /\{VOICES\.map\(\(v\) => \(/.test(screen) && /void setOperatorSay\(\{ say: v \}\)\s+\.then\(\(\) => \{\s+forgetClips\(\);\s+voice\.preview\(VOICE_SAMPLE\);/.test(screen));
+  check("…the other settings form does not lose it", /say: before\.say,/.test(src("src/actions/assistant.ts")));
 }
 
 console.log(bad ? `\n${bad} FAILED` : "\nall passed");

@@ -15,6 +15,12 @@
 //    (./use-operator-many). "Add another task anytime."
 //  · Answers are said one after another, never over each other: several may come back close together. Nothing is
 //    said while the person is talking; a tap while it speaks quiets it.
+//  · A CONVERSATION (2026-12-07, the owner: "would talk to me while it's doing something, asking for anything
+//    else"): when what it just said leaves the next word to them — it asked, or invited an answer — the microphone
+//    opens by itself for a few seconds and closes quietly if nobody speaks; while a build is still being made and
+//    the answer asked nothing, it asks whether there is anything else, and listens. Only for somebody who has been
+//    talking to it, never after a read-back (that yes is given with a tap or a new request, not by the room), and
+//    not again once it listened and heard nobody. The rules are lib/assistant/board afterSaid; this follows them.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { unlockVoice, useDeckSpeech } from "@/components/v3/deck-voice/use-deck-speech";
@@ -22,6 +28,7 @@ import { wantsAck } from "@/lib/assistant/stream";
 import { clipOf, nextAck, prepareAcks, prepareClips } from "@/components/v3/assistant/ack";
 import { INSTANT_SAID } from "@/lib/assistant/quickAsks";
 import { forSpeech, type AssistantState } from "@/components/v3/assistant/use-assistant";
+import { ELSE_EVERY_MS, ELSE_LINES, FOLLOW_IDLE_MS, VOICE_ACTIVE_MS, afterSaid } from "@/lib/assistant/board";
 import type { ManyAsk } from "./use-operator-many";
 
 export type BoardVoicePhase = "off" | "listening" | "writing" | "speaking";
@@ -53,6 +60,10 @@ export interface BoardVoice {
   cancel: () => void;
   /** Say something aloud, in its turn (a build that landed). */
   tell: (words: string) => void;
+  /** The microphone opened by itself, after the Operator asked something. */
+  followUp: boolean;
+  /** Hear a voice (the menu's picker): said even with spoken answers off, and never followed up on. */
+  preview: (words: string) => void;
 }
 
 /** What the Operator's own code answers a hello or a bare "make a proposal" with, as it is said: made ahead. */
@@ -73,11 +84,14 @@ export function useBoardVoice({
   state,
   request,
   cancelOnly,
+  watch,
 }: {
   state: AssistantState;
   request: (text: string, opts?: ManyAsk) => Promise<string | null>;
   /** "Cancel that", said aloud: the read-back is called off when exactly one waits. False when it couldn't tell which. */
   cancelOnly: () => boolean;
+  /** The board this moment: the builds still being made, and the changes waiting for a yes. */
+  watch: () => { building: number; needs: number };
 }): BoardVoice {
   const { muted, lang, fast, warm } = state;
   const [heard, setHeard] = useState("");
@@ -99,12 +113,29 @@ export function useBoardVoice({
   /** The ears' own times for the request they are handing on, and the reply whose voice has not started yet. */
   const handOn = useRef<{ sinceVoiceMs: number | null; heardMs: number | null; ears: "meter" | "timed"; at: number; cutMs: number | null; pieces: number | null } | null>(null);
   const voiceMark = useRef<{ repliedAt: number; voiceAt: number; madeMs: number | null } | null>(null);
+  // ── a conversation (the head of the file) ──
+  const watchRef = useRef(watch);
+  /** When they last asked for something out loud. */
+  const spokeAt = useRef(0);
+  /** The last thing handed to the voice (an answer, a build that landed, "anything else?") — not a "One sec.". */
+  const lastSaid = useRef<string | null>(null);
+  /** The changes that were waiting for a yes before it. */
+  const needsSeen = useRef(0);
+  const askedElseAt = useRef(0);
+  const elseTurn = useRef(0);
+  /** The microphone is on because the page opened it; and the last time it did, nobody spoke. */
+  const follow = useRef(false);
+  const quietBefore = useRef(false);
+  const [followUp, setFollowUp] = useState(false);
+  const beginRef = useRef<(mode: "tap" | "hold", opts?: { idleMs?: number }) => void>(() => {});
+  const canFollow = useRef(false);
 
   /** Said now, or after what is being said; never while they talk or with the voice off. */
   const tell = useCallback((words: string) => {
     if (mutedRef.current || busyRef.current) return;
     const t = forSpeech(words);
     if (!t) return;
+    lastSaid.current = t;
     if (bridgeOn.current && !line.current.length) {
       bridgeOn.current = false;
       sayRef.current(t, withClip(t));
@@ -119,11 +150,25 @@ export function useBoardVoice({
     sayRef.current(t, withClip(t));
   }, []);
 
+  /** A voice tried by ear: whatever was sounding stops, and these words are said in the voice now kept. */
+  const preview = useCallback((words: string) => {
+    line.current = [];
+    lastSaid.current = null;
+    hushRef.current();
+    speakingRef.current = true;
+    sayRef.current(words);
+  }, []);
+
   /** One spoken request: "One sec." when a look-up starts, the answer said when its words exist. */
   const talkTurn = useCallback(
     async (said: string) => {
       let acked = false;
       let told = false;
+      // They are talking to it: it may follow up by voice; what waits for a yes now is not this request's.
+      spokeAt.current = Date.now();
+      quietBefore.current = false;
+      follow.current = false;
+      needsSeen.current = watchRef.current().needs;
       // The ears handed this on a moment ago: their times are this request's.
       const ears = handOn.current && Date.now() - handOn.current.at < 1500 ? handOn.current : null;
       handOn.current = null;
@@ -183,6 +228,8 @@ export function useBoardVoice({
     },
     onNothing: () => {
       setHeard("");
+      // A microphone the page opened by itself closes without a word.
+      if (follow.current) return;
       setNote({ text: "Didn't catch that. Tap the microphone and talk.", bad: false });
     },
     onError: (message) => {
@@ -225,7 +272,7 @@ export function useBoardVoice({
   /** How a tap listens: live for one request where the server writes it down (the ears' `snap`); where the browser
    *  hears for itself its own recogniser ends the sentence. */
   const tapWay = () => (speech.mode === "record" ? "live" : "once");
-  const begin = (mode: "tap" | "hold") => {
+  const begin = (mode: "tap" | "hold", opts?: { idleMs?: number }) => {
     setNote(null);
     line.current = [];
     if (speech.speaking) speech.hush();
@@ -234,9 +281,10 @@ export function useBoardVoice({
     if (!mutedRef.current) {
       prepareAcks();
       prepareClips(SAID_AHEAD);
+      prepareClips(ELSE_LINES);
     }
     setHeard("");
-    speech.start(mode === "hold" ? "hold" : tapWay());
+    speech.start(mode === "hold" ? "hold" : tapWay(), opts);
   };
   const cancel = () => {
     setHeard("");
@@ -250,6 +298,9 @@ export function useBoardVoice({
     if (speech.mode === "none") return;
     // Inside the touch itself: an iPhone lets a page make sound only from there.
     unlockVoice();
+    // Their own touch: whatever the page opened by itself is theirs now.
+    follow.current = false;
+    quietBefore.current = false;
     const hushed = speech.speaking;
     if (hushed) {
       line.current = [];
@@ -301,6 +352,8 @@ export function useBoardVoice({
   const tap = () => {
     if (speech.mode === "none") return;
     unlockVoice();
+    follow.current = false;
+    quietBefore.current = false;
     if (listening) speech.stop();
     else if (speech.speaking) {
       line.current = [];
@@ -328,6 +381,11 @@ export function useBoardVoice({
     };
     cancelOnlyRef.current = cancelOnly;
     requestRef.current = request;
+    watchRef.current = watch;
+    beginRef.current = begin;
+    // Where the server writes it down (an iPhone; the faster ears anywhere): the browser's own recogniser ends a
+    // silence with a complaint, so it is left to a tap.
+    canFollow.current = speech.mode === "record";
   });
   // One answer ended: the next one waiting is said.
   useEffect(() => {
@@ -335,7 +393,29 @@ export function useBoardVoice({
     if (speaking) return;
     bridgeOn.current = false;
     const next = line.current.shift();
-    if (next === undefined) return;
+    if (next === undefined) {
+      // Everything has been said. Does it leave the next word to them? (lib/assistant/board afterSaid)
+      const said = lastSaid.current;
+      lastSaid.current = null;
+      if (!said || mutedRef.current || busyRef.current || !canFollow.current) return;
+      if (typeof document !== "undefined" && (document.visibilityState !== "visible" || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? ""))) return;
+      const now = Date.now();
+      const w = watchRef.current();
+      const what = afterSaid({ said, building: w.building, needsBefore: needsSeen.current, needsNow: w.needs, voiceActive: spokeAt.current > 0 && now - spokeAt.current < VOICE_ACTIVE_MS, quietBefore: quietBefore.current, askedElseAgoMs: askedElseAt.current ? now - askedElseAt.current : null });
+      needsSeen.current = w.needs;
+      if (what === "ask-else") {
+        askedElseAt.current = now;
+        const ask = ELSE_LINES[elseTurn.current++ % ELSE_LINES.length];
+        lastSaid.current = ask;
+        speakingRef.current = true;
+        sayRef.current(ask, withClip(ask));
+      } else if (what === "listen") {
+        follow.current = true;
+        setFollowUp(true);
+        beginRef.current("tap", { idleMs: FOLLOW_IDLE_MS });
+      }
+      return;
+    }
     if (mutedRef.current || busyRef.current) {
       line.current = [];
       return;
@@ -343,6 +423,16 @@ export function useBoardVoice({
     speakingRef.current = true;
     sayRef.current(next, withClip(next));
   }, [speaking]);
+  // The microphone it opened closed again: with nothing said, it is not opened a second time until they speak.
+  useEffect(() => {
+    if (listening || !follow.current) {
+      if (!listening) setFollowUp(false);
+      return;
+    }
+    follow.current = false;
+    quietBefore.current = true;
+    setFollowUp(false);
+  }, [listening]);
 
   // The page is going: nothing keeps listening or talking behind it.
   useEffect(
@@ -353,5 +443,5 @@ export function useBoardVoice({
   );
 
   const phase: BoardVoicePhase = listening ? "listening" : writing ? "writing" : speaking ? "speaking" : "off";
-  return { canTalk: speech.mode !== "none", phase, how, voiced: speech.voiced, words: heard, note, clearNote: () => setNote(null), press, release, slideOff, tap, cancel, tell };
+  return { canTalk: speech.mode !== "none", phase, how, voiced: speech.voiced, words: heard, note, clearNote: () => setNote(null), press, release, slideOff, tap, cancel, tell, followUp, preview };
 }

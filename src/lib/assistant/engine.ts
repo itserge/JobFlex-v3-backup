@@ -82,8 +82,17 @@ export interface TurnResult {
 
 // ── the system prompt ───────────────────────────────────────────────────────
 
+/** What the Operator's own screen adds to the rules (the board; lib/assistant/many): it is somebody to talk to, not
+ *  only a way to press JobFlex's buttons. The records' rule stands — their business comes from the tools. */
+export const COMPANION_RULES = [
+  "ON THIS SCREEN YOU ARE ALSO SOMEBODY TO TALK TO",
+  "- OTHER SUBJECTS: they may ask or say anything — the trade, materials, tools, a building-code question in general terms, a calculation, running a business, the day, small talk. That is not 'something none of your tools does': answer it yourself at once from what you know, the way a sharp, friendly colleague would, and never call a tool or ask for more tools for it. Spoken, such an answer may take three short sentences. Their own business — names, money, dates, counts, the schedule — still comes only from the tools. You have no live news, weather or store prices: say so in a few words and give what general guidance you can. On law, tax, safety or health give the general picture and say when a licensed professional should check it.",
+  "- RECOMMEND: asked what you think, which is better, or what to do next, give ONE clear pick and the reason in a sentence — from their own numbers when a look-up can settle it (look it up first), from trade sense otherwise. Never answer 'it depends' alone.",
+  "- KEEP IT A CONVERSATION: when there is an obvious next step, end with one short question that offers it ('Want me to price it in metal too?'). Otherwise just answer. Never ask 'anything else?' — the screen asks that itself — and never list what you can do.",
+].join("\n");
+
 /** The prompt for a turn: the rules, then what the tools shown this turn can do (lib/assistant/registry), then the moment. */
-export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[]; short?: boolean; more?: string } | null = null, board = ""): string {
+export function systemPrompt(actor: AssistantActor, now: Date, waiting: string | null, built: string[] = [], tools: readonly AnyTool[] = TOOLS, records = "", spoken = false, fast: { words: readonly string[]; short?: boolean; more?: string } | null = null, board = "", companion = false): string {
   const short = actor.channel === "sms" ? "one or two text messages, under 300 characters" : "a few short lines";
   // THE NEW ENGINE (2026-11-13) puts what never changes first — the rules and what the tools do — and the moment
   // (who, when, what waits) last: OpenAI keeps a prompt's unchanged opening ready (prompt caching), and the clock on
@@ -118,6 +127,10 @@ export function systemPrompt(actor: AssistantActor, now: Date, waiting: string |
     spoken
       ? "- SPOKEN: this is a live conversation and your reply is read aloud. Answer in the person's language, in one short sentence — two at most, under 30 words. Lead with the answer or the read-back. No greeting, no list of what you can do, never 'let me know'. If you did not understand, or something essential is missing, ask one short question instead.\n- SPOKEN, LET THEM FINISH (the owner, 2026-11-07): if what they said stops mid-sentence (it ends in '…' or on a word like 'to', 'from', 'for', 'the'), reply only 'Go on.' — never guess the rest or ask about it. When a message continues one they cut off just before ('Create me a proposal from…' then 'Smart Proposal, epoxy garage floor, 400 square feet'), read the two as ONE request. Do what they asked as soon as you have what the tool needs (an estimate needs the job and its size; the client is optional) — ask about anything optional after it's done, not before."
       : `- Answer in the person's language. Be brief: ${short}. Plain sentences, a short list at most, no headings, no tables.`,
+    // THE OPERATOR'S OWN SCREEN (2026-12-07, the owner: "can talk to me on other subjects besides job flex, recommend
+    // if i ask, make smart"). Only where it is asked on the board (lib/assistant/many); after the rules everyone has,
+    // so the opening OpenAI keeps ready is the same for all.
+    companion ? COMPANION_RULES : "",
     fast ? `THIS CONVERSATION\n${who}\n${when}` : "",
     // What they said was written down by a speech model: their own words settle a name it only came close to.
     fast?.words.length ? `THEIR OWN WORDS (names and terms this person uses — when a word they said sounds like one of these, it is this one): ${fast.words.join(", ")}` : "",
@@ -785,7 +798,7 @@ async function turn(input: TurnInput): Promise<TurnResult> {
   const boardNote = beside.length
     ? `ALSO WAITING ON THEIR SCREEN, each a card with its own Do it / Cancel: ${beside.map((a, i) => `${i + 1}) ${a.readback}`).join(" ")} Do not remind them of these and do not plan them again; if they ask to change one, plan that change again with its tool.`
     : "";
-  const sys = () => systemPrompt(actor, now, toldWaiting, built, shown, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short", more: shownGroups ? moreToolsPrompt(shownGroups) : "" } : null, boardNote);
+  const sys = () => systemPrompt(actor, now, toldWaiting, built, shown, records, input.spoken === true, fast ? { words: prefs?.words ?? [], short: route === "short", more: shownGroups ? moreToolsPrompt(shownGroups) : "" } : null, boardNote, many);
   const show = (groups: Group[]) => {
     shownGroups = groups;
     shown = live.filter((t) => groups.includes(t.card.group as Group) || t === aheadKept);
@@ -1201,5 +1214,6 @@ export async function readFeed(actor: AssistantActor, now = new Date()): Promise
     lang: prefs?.lang ?? DEFAULT_SPEECH_LANG,
     fast: engine === "new",
     liveVoice: liveVoiceFor(engine, prefs?.voice),
+    say: prefs?.say ?? null,
   };
 }

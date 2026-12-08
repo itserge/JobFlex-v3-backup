@@ -12,6 +12,8 @@ import { NextResponse } from "next/server";
 import { actorForSession, refusal } from "@/lib/assistant/actor";
 import { readDeskSettings } from "@/lib/aiDesk/numbers";
 import { VOICES } from "@/lib/aiDesk/shared";
+import { operatorAppFor } from "@/lib/assistant/open";
+import { readPrefs } from "@/lib/assistant/prefs";
 import { getOpenAI, isOpenAIEnabled } from "@/lib/sdk/openai";
 import { rateLimitShared, HOUR } from "@/lib/rateLimit";
 import { notePaidCall } from "@/lib/trialMeter";
@@ -25,6 +27,9 @@ const MAX_CHARS = 600;
 
 const HOW =
   "A capable office assistant for a contracting business, talking to the owner. Natural, clear and friendly — short confident sentences, a quick professional pace, no filler.";
+/** On the Operator's own screen it is somebody to talk to (2026-12-07, the owner: "make nice voice"). */
+const HOW_WARM =
+  "A warm, upbeat right hand to the owner of a contracting business — a trusted colleague who is glad to help. Conversational and natural, a smile in the voice, lively intonation, quick but never rushed. No filler, never robotic.";
 
 function cut(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -41,7 +46,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  let body: { text?: unknown };
+  let body: { text?: unknown; voice?: unknown };
   try {
     body = (await req.json()) as typeof body;
   } catch {
@@ -49,10 +54,11 @@ export async function POST(req: Request) {
   }
   const text = typeof body.text === "string" ? cut(body.text) : "";
   if (!text) return NextResponse.json({ error: "Nothing to say." }, { status: 400 });
-  return speak(text, false);
+  // `voice`: one of the desk's voices, to hear it before it is picked (the Operator's own screen).
+  return speak(text, false, typeof body.voice === "string" && (VOICES as readonly string[]).includes(body.voice) ? body.voice : null);
 }
 
-async function speak(text: string, stream: boolean): Promise<Response> {
+async function speak(text: string, stream: boolean, tryVoice: string | null = null): Promise<Response> {
   let actor: Awaited<ReturnType<typeof actorForSession>>;
   try {
     actor = await actorForSession();
@@ -62,18 +68,21 @@ async function speak(text: string, stream: boolean): Promise<Response> {
   if (!isOpenAIEnabled()) return NextResponse.json({ error: "The voice needs the AI set up on this server." }, { status: 503 });
   const organizationId = actor.organizationId;
   // The checks and the shop's voice read together, not one after another (2026-11-07): the reply sounds sooner.
-  const [closed, limit, desk] = await Promise.all([
+  const [closed, limit, desk, prefs, own] = await Promise.all([
     refusal(actor, "today", false).catch(() => "Not signed in."),
     // (600 an hour since 2026-12-07: the Operator's phone board asks for a reply's sound in up to three parts —
     // the same words and the same cost as one, three calls)
     rateLimitShared(`assistant-speak:${organizationId}`, 600, HOUR),
     readDeskSettings(organizationId).catch(() => null),
+    // The voice this person picked for it, and whether theirs is the Operator's own screen (it speaks warmer there).
+    readPrefs(organizationId, actor.userId).catch(() => null),
+    operatorAppFor(actor.userId).catch(() => false),
   ]);
   if (closed) return NextResponse.json({ error: closed }, { status: 403 });
   if (!limit.ok) return NextResponse.json({ error: "Too much talking for one hour." }, { status: 429 });
-  const voice = desk?.voice && (VOICES as readonly string[]).includes(desk.voice) ? desk.voice : "marin";
+  const voice = tryVoice ?? prefs?.say ?? (desk?.voice && (VOICES as readonly string[]).includes(desk.voice) ? desk.voice : "marin");
   try {
-    const res = await getOpenAI().audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: text, response_format: "mp3", instructions: HOW });
+    const res = await getOpenAI().audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: text, response_format: "mp3", instructions: own ? HOW_WARM : HOW });
     if (stream && res.body) {
       void notePaidCall("openai", "tts-assistant", { orgId: organizationId }).catch(() => null);
       return new Response(res.body, { status: 200, headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store" } });

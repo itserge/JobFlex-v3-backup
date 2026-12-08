@@ -565,6 +565,9 @@ export interface AssistantFeed {
   /** A live conversation runs on the realtime voice line for this person (lib/assistant/liveCall): the tap on the
    *  dial opens it, and the way before is what it falls back to. */
   liveVoice?: boolean;
+  /** The voice this person picked for it on the Operator's own screen (lib/assistant/prefs `say`); null = the
+   *  shop's desk voice. */
+  say?: string | null;
 }
 
 /** A text message in the plain GSM alphabet (2026-11-05): one ×, — or curly quote turns a whole text into UCS-2,

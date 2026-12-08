@@ -51,15 +51,21 @@ import {
   X,
 } from "lucide-react";
 import { useAssistant } from "@/components/v3/assistant/use-assistant";
+import { forgetClips } from "@/components/v3/assistant/ack";
+import { unlockVoice } from "@/components/v3/deck-voice/use-deck-speech";
+import { setOperatorSay } from "@/actions/assistant";
+import { VOICES, VOICE_WORDS, type DeskVoice } from "@/lib/aiDesk/shared";
 import { CLASSIC_HREF } from "@/components/v3/assistant/events";
 import { APPROVAL_TTL_MS, BUILD_STEPS, PIN_TOOLS, SPEECH_LANGS, TOOL_LABEL, isBuild, type FeedAction } from "@/lib/assistant/shared";
-import { TRY_SAYING, cardText, firstLine, isAnswerLine, tookWords, type BoardKind, type BoardTask } from "@/lib/assistant/board";
+import { TRY_SAYING, buildingNow, cardText, firstLine, isAnswerLine, tookWords, type BoardKind, type BoardTask } from "@/lib/assistant/board";
 import { useOperatorMany } from "./use-operator-many";
 import { useBoardVoice } from "./use-board-voice";
 import { BuildShow } from "./build-show";
 import "./operator-board.css";
 
 const PAGES = ["voice", "tasks", "results", "activity"] as const;
+/** What a voice says when it is tried by ear (the menu). */
+const VOICE_SAMPLE = "Hi, I'm your Operator. This is how I sound. What can I do for you?";
 type Page = (typeof PAGES)[number];
 type Sheet = null | { kind: "type" } | { kind: "menu" } | { kind: "task"; uid: string } | { kind: "review"; uid: string };
 /** What a card's colours say: running, next in line, needs him, complete, didn't go. */
@@ -201,12 +207,36 @@ export function OperatorBoard() {
       setPage((p) => (p === "voice" ? p : "tasks"));
       return send(text, opts);
     },
+    // What the voice follows up on (lib/assistant/board afterSaid): the builds still being made, what waits for a yes.
+    watch: () => ({ building: buildingNow(board.tasks), needs: needing.length }),
     cancelOnly: () => {
       const only = needing.length === 1 ? needing[0].action : null;
       if (only) void answer(only.id, false);
       return needing.length <= 1;
     },
   });
+
+  // ITS VOICE, picked by ear (the menu): a tap keeps that voice and says a line in it. The sounds made ahead were
+  // the voice before's, so they are let go. (`undefined` = as the server last said.)
+  const [sayPick, setSayPick] = useState<string | null | undefined>(undefined);
+  const [trying, setTrying] = useState<string | null>(null);
+  const saidIn = sayPick === undefined ? (feed?.say ?? null) : sayPick;
+  const pickVoice = (v: DeskVoice) => {
+    // Inside the touch itself: an iPhone lets a page make sound only from there.
+    unlockVoice();
+    setSayPick(v);
+    setTrying(v);
+    void setOperatorSay({ say: v })
+      .then(() => {
+        forgetClips();
+        voice.preview(VOICE_SAMPLE);
+      })
+      .catch(() => {
+        setSayPick(undefined);
+        setToast({ uid: null, text: "That voice could not be kept. Try again.", bad: true });
+      })
+      .finally(() => setTrying(null));
+  };
 
   // Whether this browser can hear is known only once the page is awake in it: until then the button is drawn as it
   // will be for nearly everyone, so the page as the server sends it never says "No microphone" and then takes it back.
@@ -411,16 +441,16 @@ export function OperatorBoard() {
   };
   const listening = voice.phase === "listening";
   const status = listening ? "Listening" : voice.phase === "writing" ? "Got it" : running ? `${running} working` : voice.phase === "speaking" ? "Speaking" : "Ready";
-  const micTitle = !canTalk ? "No microphone here" : listening ? (voice.how === "hold" ? "Let go to send" : "Listening…") : voice.phase === "writing" ? "Writing it down…" : voice.phase === "speaking" ? "Tap to quiet" : "Tap to speak";
+  const micTitle = !canTalk ? "No microphone here" : listening ? (voice.how === "hold" ? "Let go to send" : voice.followUp ? "Your turn…" : "Listening…") : voice.phase === "writing" ? "Writing it down…" : voice.phase === "speaking" ? "Tap to quiet" : "Tap to speak";
   // (what it hears is shown where the eyes already are — under the microphone — on whichever page they are)
-  const micSub = !canTalk ? "Type your request instead" : listening ? (voice.words ? `“${voice.words}”` : voice.how === "hold" ? "Slide off to cancel" : "Tap again to send") : running ? `${running} running · add another anytime` : "Add another task anytime";
+  const micSub = !canTalk ? "Type your request instead" : listening ? (voice.words ? `“${voice.words}”` : voice.how === "hold" ? "Slide off to cancel" : voice.followUp ? "I'm listening · say it, or just leave it" : "Tap again to send") : running ? `${running} running · add another anytime` : "Add another task anytime";
 
   const open = (t: BoardTask) => setSheet(t.state === "needs" && t.waiting ? { kind: "review", uid: t.uid } : { kind: "task", uid: t.uid });
   const shownTask = sheet && "uid" in sheet ? (board.tasks.find((t) => t.uid === sheet.uid) ?? null) : null;
   const last = board.tasks.find((t) => t.asked && (t.text || t.state === "working")) ?? null;
 
   return (
-    <div className="jf-opb" data-opb-phase={voice.phase} data-opb-page={page} data-opb-voiced={voice.voiced ? "" : undefined}>
+    <div className="jf-opb" data-opb-phase={voice.phase} data-opb-page={page} data-opb-voiced={voice.voiced ? "" : undefined} data-opb-follow={voice.followUp ? "" : undefined}>
       <div className="opb-phone">
         <div className="opb-sky" aria-hidden>
           <i />
@@ -678,7 +708,7 @@ export function OperatorBoard() {
         ) : null}
 
         {sheet?.kind === "type" ? <TypeSheet lang={lang} onClose={() => setSheet(null)} onSend={say} /> : null}
-        {sheet?.kind === "menu" ? <MenuSheet muted={muted} setMuted={setMuted} lang={lang} usage={feed?.usage ?? null} onClose={() => setSheet(null)} /> : null}
+        {sheet?.kind === "menu" ? <MenuSheet muted={muted} setMuted={setMuted} lang={lang} usage={feed?.usage ?? null} say={saidIn} trying={trying} onSay={pickVoice} onClose={() => setSheet(null)} /> : null}
         {sheet?.kind === "task" && shownTask ? (
           <TaskSheet
             t={shownTask}
@@ -1351,7 +1381,7 @@ function TypeSheet({ lang, onClose, onSend }: { lang: string; onClose: () => voi
   );
 }
 
-function MenuSheet({ muted, setMuted, lang, usage, onClose }: { muted: boolean; setMuted: (m: boolean) => void; lang: string; usage: { used: number; limit: number | null } | null; onClose: () => void }) {
+function MenuSheet({ muted, setMuted, lang, usage, say, trying, onSay, onClose }: { muted: boolean; setMuted: (m: boolean) => void; lang: string; usage: { used: number; limit: number | null } | null; say: string | null; trying: string | null; onSay: (v: DeskVoice) => void; onClose: () => void }) {
   return (
     <SheetFrame name="menu" title="My business" onClose={onClose}>
       <div className="opb-set">
@@ -1362,6 +1392,23 @@ function MenuSheet({ muted, setMuted, lang, usage, onClose }: { muted: boolean; 
         <button type="button" className="opb-sw" role="switch" aria-checked={!muted} aria-label="Spoken answers" onClick={() => setMuted(!muted)} data-opb-mute>
           <i />
         </button>
+      </div>
+      {/* ITS VOICE (2026-12-07, the owner: "make nice voice"): picked by ear — a tap says a line in that voice and
+          keeps it. In the open, not behind a row: it is the newest thing on this sheet. */}
+      <div className="opb-voices" data-opb-voices>
+        <div className="opb-row-g">
+          <b>Its voice</b>
+          <small>{say ? "Tap one to hear it. The one you tap is the one it keeps." : "Tap one to hear it. Until you pick, it uses your phone desk's voice."}</small>
+        </div>
+        <div className="opb-voices-g" role="group" aria-label="Its voice">
+          {VOICES.map((v) => (
+            <button key={v} type="button" className="opb-voice" aria-pressed={say === v} data-trying={trying === v ? "" : undefined} onClick={() => onSay(v)} data-opb-voice={v}>
+              <b>{v[0].toUpperCase() + v.slice(1)}</b>
+              <small>{VOICE_WORDS[v].replace(/ — the one we recommend$/, "")}</small>
+              {say === v ? <Check aria-hidden /> : null}
+            </button>
+          ))}
+        </div>
       </div>
       {usage ? (
         <div className="opb-set">
